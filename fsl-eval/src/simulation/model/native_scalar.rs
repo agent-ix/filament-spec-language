@@ -64,9 +64,9 @@ pub trait NativeScalarPlan: Send + Sync {
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
     fn action(&self, index: u32) -> Option<&NativeScalarAction>;
-    /// Checked operation and physical receiver indices for this canonical action.
+    /// Checked operation, physical receiver and finite argument tuple ordinals.
     /// Plans without these bindings cannot issue fused packed successors.
-    fn action_binding(&self, _index: u32) -> Option<(usize, usize)> {
+    fn action_binding(&self, _index: u32) -> Option<(usize, usize, usize)> {
         None
     }
 }
@@ -119,7 +119,7 @@ impl NativeScalarPlan for Observed<'_> {
         self.inner.action(index)
     }
 
-    fn action_binding(&self, index: u32) -> Option<(usize, usize)> {
+    fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
         self.inner.action_binding(index)
     }
 }
@@ -317,7 +317,7 @@ impl ModelSystem<'_> {
         if selected.identity != property.identity || selected.name != property.name {
             return false;
         }
-        ir.operations.iter().all(|op| op.parameters.is_empty()) && self.native_actions_match(ir)
+        self.native_actions_match(ir)
     }
 
     fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
@@ -347,6 +347,12 @@ impl ModelSystem<'_> {
             };
             if app.declaration.parameters().len() != op.parameters.len()
                 || app.declaration.result().is_some()
+                || !app
+                    .declaration
+                    .parameters()
+                    .iter()
+                    .zip(&op.parameters)
+                    .all(|((name, _), parameter)| parameter.name.as_ref() == Some(name))
                 || op.operation_text != app.text
                 || action.operation() != &op.declaration
                 || action.requires().len() != 0

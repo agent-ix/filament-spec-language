@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
 //! Fixed live receivers, one variant, mandatory Boolean, enum or bounded integer fields.
-//! Every operation is parameterless and resultless, with total preconditions and
+//! Every operation is resultless, with fixed finite scalar arguments, total preconditions and
 //! one fully determined write per modified field. Checked equalities on the
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
 //! No contract here can become undefined between discovery and FIFO dequeue.
@@ -16,7 +16,8 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
     NativeFrameAction, NativeFrameObject, NativeKernelProviderFailure, NativeLiteral,
-    NativeObservation, NativeScalarAction, NativeScalarPlan, NativeValueDomain as Domain,
+    NativeObservation, NativeOperation, NativeScalarAction, NativeScalarPlan,
+    NativeValueDomain as Domain,
 };
 use ix_trace_rs::implements;
 
@@ -52,7 +53,7 @@ impl Bits {
 
 #[derive(Default)]
 struct Action {
-    binding: (usize, usize),
+    binding: (usize, usize, usize),
     guard: Bits,
     predicates: Vec<BoundGuard>,
     write: Bits,
@@ -140,7 +141,7 @@ impl NativeScalarPlan for Plan<'_> {
         self.labels.get(index as usize)
     }
 
-    fn action_binding(&self, index: u32) -> Option<(usize, usize)> {
+    fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
         self.actions
             .get(index as usize)
             .map(|action| action.binding)
@@ -172,6 +173,37 @@ fn compatible(source: &Domain, target: &Domain) -> bool {
         (source, target),
         (Domain::Integer { .. }, Domain::Integer { .. })
     ) || source == target
+}
+
+fn argument_count(domain: &Domain) -> Option<usize> {
+    let (lower, upper) = codes(domain)?;
+    usize::try_from(upper.checked_sub(lower)?.checked_add(1)?).ok()
+}
+
+fn argument_index(clause: &NativeClause, operation: &NativeOperation, slot: u32) -> Option<usize> {
+    let local = clause
+        .parameters
+        .iter()
+        .find(|parameter| parameter.slot == slot)?;
+    operation
+        .parameters
+        .iter()
+        .position(|parameter| parameter.name == local.name && parameter.domain == local.domain)
+}
+
+#[derive(Clone, Copy)]
+struct BoundArguments<'a> {
+    operation: &'a NativeOperation,
+    ranks: &'a [u128],
+}
+
+impl BoundArguments<'_> {
+    fn value(self, clause: &NativeClause, slot: u32) -> Option<i128> {
+        let index = argument_index(clause, self.operation, slot)?;
+        let (lower, upper) = codes(&self.operation.parameters[index].domain)?;
+        let value = lower.checked_add(i128::try_from(*self.ranks.get(index)?).ok()?)?;
+        (value <= upper).then_some(value)
+    }
 }
 
 fn encode(field: &NativeFieldLayout, value: i128) -> Option<Bits> {
@@ -283,13 +315,14 @@ fn equality(
     clause: &NativeClause,
     index: usize,
     fields: &[NativeFieldLayout],
+    arguments: Option<BoundArguments<'_>>,
 ) -> Option<(bool, Bits)> {
     let Expr::Equal(a, b) = clause.nodes.get(index)?.expression else {
         return None;
     };
     let mut left = operand(clause, a)?;
     let mut right = operand(clause, b)?;
-    if matches!(clause.nodes[left.0].expression, Expr::Literal(_)) {
+    if field_operand(clause, left, fields).is_none() {
         std::mem::swap(&mut left, &mut right);
     }
     let (pre, field) = field_operand(clause, left, fields)?;
@@ -307,6 +340,7 @@ fn equality(
         (Expr::Literal(NativeLiteral::EnumMember(rank)), Domain::Enumeration { .. }) => {
             i128::from(*rank)
         }
+        (Expr::Local(slot), _) => arguments?.value(clause, *slot)?,
         _ => return None,
     };
     Some((pre, encode(field, value)?))
@@ -318,6 +352,16 @@ fn lower(
     fields: &[NativeFieldLayout],
     pending: &mut Vec<usize>,
 ) -> Option<()> {
+    lower_with_arguments(action, clause, fields, pending, None)
+}
+
+fn lower_with_arguments(
+    action: &mut Action,
+    clause: &NativeClause,
+    fields: &[NativeFieldLayout],
+    pending: &mut Vec<usize>,
+    arguments: Option<BoundArguments<'_>>,
+) -> Option<()> {
     pending.clear();
     pending.push(clause.root);
     let mut remaining = clause.nodes.len();
@@ -327,16 +371,16 @@ fn lower(
             Expr::And(a, b) => pending.extend([b, a]),
             Expr::Literal(NativeLiteral::Boolean(true)) => {}
             Expr::Or(a, b) => {
-                let (true, x) = equality(clause, a, fields)? else {
+                let (true, x) = equality(clause, a, fields, arguments)? else {
                     return None;
                 };
-                let (true, y) = equality(clause, b, fields)? else {
+                let (true, y) = equality(clause, b, fields, arguments)? else {
                     return None;
                 };
                 action.guard.merge(x.union(y)?)?;
             }
             Expr::Equal(a, b) => {
-                let Some((pre, bits)) = equality(clause, index, fields) else {
+                let Some((pre, bits)) = equality(clause, index, fields, arguments) else {
                     copy_assignment(action, clause, a, b, fields)?;
                     continue;
                 };
@@ -359,6 +403,14 @@ fn lower(
 // comparisons. In particular an option unwrap, narrowing, history read or
 // additional local must never be treated as a false predicate.
 fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
+    pure_predicate_with_operation(clause, phase, None)
+}
+
+fn pure_predicate_with_operation(
+    clause: &NativeClause,
+    phase: NativeObservation,
+    operation: Option<&NativeOperation>,
+) -> bool {
     let receiver = |slot| {
         clause
             .parameters
@@ -366,7 +418,14 @@ fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
             .any(|p| p.slot == slot && p.name.as_deref() == Some("self"))
     };
     clause.nodes.iter().all(|node| match node.expression {
-        Expr::Local(slot) => receiver(slot),
+        Expr::Local(slot) => {
+            receiver(slot)
+                || operation
+                    .and_then(|operation| {
+                        argument_index(clause, operation, slot).map(|i| &operation.parameters[i])
+                    })
+                    .is_some_and(|parameter| argument_count(&parameter.domain).is_some())
+        }
         Expr::Field {
             object,
             observation,
@@ -531,10 +590,8 @@ fn lower_operation(
     fields: &[NativeFieldLayout],
     mut action: Action,
     pending: &mut Vec<usize>,
+    ranks: &[u128],
 ) -> Option<Action> {
-    if !op.parameters.is_empty() {
-        return None;
-    }
     let mut frame = 0;
     for item in &op.frame {
         let NativeFrameAction::WriteField {
@@ -553,7 +610,20 @@ fn lower_operation(
         frame |= mask;
     }
     for clause in &op.postconditions {
-        lower(&mut action, clause, fields, pending)?;
+        if ranks.is_empty() {
+            lower(&mut action, clause, fields, pending)?;
+        } else {
+            lower_with_arguments(
+                &mut action,
+                clause,
+                fields,
+                pending,
+                Some(BoundArguments {
+                    operation: op,
+                    ranks,
+                }),
+            )?;
+        }
     }
     if action.write.mask != frame {
         return None;
@@ -581,8 +651,32 @@ pub(super) fn prepare<'a>(
             _ => invalid().into(),
         }
     };
-    let count = ir.operations.len() * ir.layout.objects.len();
-    let mut actions = reserved(count)?;
+    let mut widths = reserved(ir.operations.len())?;
+    let mut total = 0_usize;
+    for operation in &ir.operations {
+        ctx.bounds().poll()?;
+        let Some(width) = operation
+            .parameters
+            .iter()
+            .try_fold(1_usize, |total, parameter| {
+                total.checked_mul(argument_count(&parameter.domain)?)
+            })
+        else {
+            return Ok(None);
+        };
+        let Some(next) = total.checked_add(width) else {
+            return Ok(None);
+        };
+        total = next;
+        widths.push(width);
+    }
+    let Some(count) = total
+        .checked_mul(ir.layout.objects.len())
+        .filter(|count| u32::try_from(*count).is_ok())
+    else {
+        return Ok(None);
+    };
+    let mut pairs = reserved(count)?;
     let max_nodes = ir
         .operations
         .iter()
@@ -593,23 +687,13 @@ pub(super) fn prepare<'a>(
     let mut pending = reserved(max_nodes.saturating_add(1))?;
     for (receiver, object) in ir.layout.objects.iter().enumerate() {
         let fields = &object.variants[0].fields;
-        for (operation, op) in ir.operations.iter().enumerate() {
+        for (operation, (op, &width)) in ir.operations.iter().zip(&widths).enumerate() {
             ctx.bounds().poll()?;
-            if !op
-                .preconditions
-                .iter()
-                .all(|clause| pure_predicate(clause, NativeObservation::Pre))
-            {
+            if !op.preconditions.iter().all(|clause| {
+                pure_predicate_with_operation(clause, NativeObservation::Pre, Some(op))
+            }) {
                 return Ok(None);
             }
-            let action = Action {
-                binding: (operation, receiver),
-                copies: reserved(fields.len())?,
-                ..Action::default()
-            };
-            let Some(mut action) = lower_operation(op, fields, action, &mut pending) else {
-                return Ok(None);
-            };
             let entries = model
                 .clauses
                 .precondition_indices(operation)
@@ -617,18 +701,41 @@ pub(super) fn prepare<'a>(
             if entries.len() != op.preconditions.len() {
                 return Err(invalid().into());
             }
-            action.predicates = reserved(entries.len())?;
-            for (&entry, clause) in entries.iter().zip(&op.preconditions) {
-                let receiver = receiver as u64;
-                let locals = bind_clause_locals(clause, Some(op), &[], ir, receiver)
-                    .map_err(binding_error)?;
-                action.predicates.push(BoundGuard {
-                    entry,
-                    receiver,
-                    locals,
-                });
+            let mut ranks = reserved(op.parameters.len())?;
+            ranks.resize(op.parameters.len(), 0_u128);
+            for tuple in 0..width {
+                ctx.bounds().poll()?;
+                let mut remaining = tuple;
+                for (rank, parameter) in ranks.iter_mut().zip(&op.parameters).rev() {
+                    let count = argument_count(&parameter.domain).ok_or_else(invalid)?;
+                    *rank = (remaining % count) as u128;
+                    remaining /= count;
+                }
+                let action = Action {
+                    binding: (operation, receiver, tuple),
+                    copies: reserved(fields.len())?,
+                    ..Action::default()
+                };
+                let Some(mut action) = lower_operation(op, fields, action, &mut pending, &ranks)
+                else {
+                    return Ok(None);
+                };
+                action.predicates = reserved(entries.len())?;
+                for (&entry, clause) in entries.iter().zip(&op.preconditions) {
+                    let receiver = receiver as u64;
+                    let locals = bind_clause_locals(clause, Some(op), &ranks, ir, receiver)
+                        .map_err(binding_error)?;
+                    action.predicates.push(BoundGuard {
+                        entry,
+                        receiver,
+                        locals,
+                    });
+                }
+                pairs.push((
+                    system.native_scalar_bound_action(ir, operation, receiver, &ranks, ctx)?,
+                    action,
+                ));
             }
-            actions.push(action);
         }
     }
     // The exporter already refused result-bearing operations, probabilistic
@@ -640,20 +747,12 @@ pub(super) fn prepare<'a>(
     system
         .native_scalar_state_key(shape.largest, ctx)?
         .ok_or_else(invalid)?;
-    let mut pairs = reserved(actions.len())?;
-    for action in actions.drain(..) {
-        ctx.bounds().poll()?;
-        let (operation, receiver) = action.binding;
-        pairs.push((
-            system.native_scalar_action(ir, operation, receiver, ctx)?,
-            action,
-        ));
-    }
     pairs.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
     if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
         return Ok(None);
     }
     let mut labels = reserved(pairs.len())?;
+    let mut actions = reserved(pairs.len())?;
     for (label, action) in pairs {
         labels.push(label);
         actions.push(action);
