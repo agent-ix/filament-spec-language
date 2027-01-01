@@ -114,7 +114,7 @@ where
             allowance,
             relation,
             producer,
-            ..
+            origin_publisher,
         } = self;
         let mut publisher = PreparedRootBatch {
             root: &root,
@@ -125,6 +125,7 @@ where
             allowance,
             relation: *relation,
             producer,
+            origin_publisher,
             ordinal,
         };
         visit(&root, &mut publisher, ctx)
@@ -156,6 +157,7 @@ where
         if ordinal != self.row_ids.len() || self.row_ids.len() != self.origins.len() {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
+        let origins = super::stamp_origins(self.origin_publisher, row_id, origins)?;
         self.row_ids.push(row_id);
         self.origins.push(origins);
         Ok(())
@@ -780,6 +782,7 @@ pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
     allowance: &'a mut Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
+    origin_publisher: &'a mut Option<RetainedOriginPublisher>,
     ordinal: RootOrdinal,
 }
 

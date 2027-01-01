@@ -570,6 +570,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     allowance,
                     relation: *relation_key,
                     producer: relation,
+                    origin_publisher,
                     parent,
                     parent_row,
                     parent_context: context,
@@ -630,14 +631,23 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
         }
         let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
         let mut origins = origins.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        if let Some(publisher) = &mut self.origin_publisher {
-            origins = publisher
-                .publish_new(row_id, origins)
-                .map_err(|_| StoreError::new(StoreErrorCode::UnknownId))?;
-        }
+        origins = stamp_origins(&mut self.origin_publisher, row_id, origins)?;
         self.row_ids.push(row_id);
         self.origins.push(origins);
         Ok(())
+    }
+}
+
+pub(super) fn stamp_origins(
+    publisher: &mut Option<RetainedOriginPublisher>,
+    row_id: ModelRowId,
+    origins: RetainedRowOrigins,
+) -> Result<RetainedRowOrigins, StoreError> {
+    match publisher {
+        Some(publisher) => publisher
+            .publish_new(row_id, origins)
+            .map_err(|_| StoreError::new(StoreErrorCode::UnknownId)),
+        None => Ok(origins),
     }
 }
 
@@ -658,6 +668,7 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     row_ids: &'p mut Vec<ModelRowId>,
     origins: &'p mut Vec<RetainedRowOrigins>,
     allowance: &'p mut Option<RetainedAllowance>,
+    origin_publisher: &'p mut Option<RetainedOriginPublisher>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
@@ -866,6 +877,8 @@ impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
         }
         let origins = origins
             .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
+        let origins = stamp_origins(self.origin_publisher, row_id, origins)
+            .map_err(DiscoveryError::Store)?;
         self.row_ids.push(row_id);
         self.origins.push(origins);
         Ok(())
