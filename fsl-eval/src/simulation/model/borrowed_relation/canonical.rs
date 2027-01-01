@@ -182,6 +182,31 @@ impl BorrowedRelation<'_, '_> {
         Ok((output.bytes, lease))
     }
 
+    /// Copy one range of canonical bytes into the cursor's fixed merge workspace.
+    pub(super) fn write_canonical_key_fragment(
+        &self,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+        start: usize,
+        bytes: &mut [u8],
+    ) -> Result<usize, ExpansionFailure> {
+        let mut output = KeyFragment {
+            bytes,
+            skip: start,
+            written: 0,
+        };
+        bounded::write_row_key(
+            self.system,
+            &self.layout,
+            &self.canonical_key,
+            row,
+            ctx,
+            &mut output,
+        )
+        .map_err(expansion_failure)?;
+        Ok(output.written)
+    }
+
     /// Project a producer row into a segmented exact-key view for C2 lookup.
     /// The same canonical writer supplies every byte; no contiguous key is
     /// assembled until the exact store reports a miss.
@@ -251,6 +276,25 @@ struct KeyOutput {
     length: usize,
 }
 
+struct KeyFragment<'a> {
+    bytes: &'a mut [u8],
+    skip: usize,
+    written: usize,
+}
+
+impl Sink for KeyFragment<'_> {
+    fn write_bytes(&mut self, input: &[u8]) -> Result<(), Error> {
+        let skip = self.skip.min(input.len());
+        self.skip -= skip;
+        let remaining = &input[skip..];
+        let copied = remaining.len().min(self.bytes.len() - self.written);
+        let end = self.written + copied;
+        self.bytes[self.written..end].copy_from_slice(&remaining[..copied]);
+        self.written = end;
+        Ok(())
+    }
+}
+
 impl Sink for KeyOutput {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         if bytes.len() > self.length - self.bytes.len() {
@@ -275,6 +319,30 @@ mod tests {
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn fixed_key_fragment_preserves_offset_across_writes() {
+        let mut bytes = [0; 4];
+        let mut fragment = KeyFragment {
+            bytes: &mut bytes,
+            skip: 5,
+            written: 0,
+        };
+        for chunk in [b"abc".as_slice(), b"de", b"f", b"ghij"] {
+            fragment.write_bytes(chunk).expect("fixed fragment");
+        }
+        assert_eq!(fragment.written, 4);
+        assert_eq!(&bytes, b"fghi");
+
+        let mut fragment = KeyFragment {
+            bytes: &mut bytes,
+            skip: 5,
+            written: 0,
+        };
+        fragment.write_bytes(b"123").expect("offset past key");
+        assert_eq!(fragment.written, 0);
+    }
 
     #[test]
     #[trace("FR-101-AC-11", "FR-1097-AC-9")]
