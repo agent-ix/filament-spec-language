@@ -7143,34 +7143,158 @@ fn copy_scheduled_identity(
     })
 }
 
-fn copy_probability_witness_steps(
+fn copy_probability_witness_step(
     exec: &ItemExec<'_>,
-    steps: &[fsl_replay::ProbabilityWitnessStep],
-) -> Result<Vec<fsl_replay::ProbabilityWitnessStep>, ProbabilityDocumentError> {
-    steps
-        .iter()
-        .map(|step| {
-            Ok(fsl_replay::ProbabilityWitnessStep {
-                choice: step.choice.clone(),
-                action: step
-                    .action
-                    .as_ref()
-                    .map(|identity| copy_scheduled_identity(exec, identity))
-                    .transpose()?,
-                transition: step.transition.clone(),
-                draw: step
-                    .draw
-                    .as_ref()
-                    .map(|values| copy_values(exec, values).map_err(candidate::arithmetic_error))
-                    .transpose()?,
-                post: step.post.clone(),
-                post_key: step.post_key.clone(),
-                resolved: step.resolved.clone(),
-                elapsed: arithmetic::owned_copy(exec, &step.elapsed)
-                    .map_err(candidate::arithmetic_error)?,
-            })
+    step: &fsl_replay::ProbabilityWitnessStep,
+) -> Result<fsl_replay::ProbabilityWitnessStep, ProbabilityDocumentError> {
+    Ok(fsl_replay::ProbabilityWitnessStep {
+        choice: step.choice.clone(),
+        action: step
+            .action
+            .as_ref()
+            .map(|identity| copy_scheduled_identity(exec, identity))
+            .transpose()?,
+        transition: step.transition.clone(),
+        draw: step
+            .draw
+            .as_ref()
+            .map(|values| copy_values(exec, values).map_err(candidate::arithmetic_error))
+            .transpose()?,
+        post: step.post.clone(),
+        post_key: step.post_key.clone(),
+        resolved: step.resolved.clone(),
+        elapsed: arithmetic::owned_copy(exec, &step.elapsed)
+            .map_err(candidate::arithmetic_error)?,
+    })
+}
+
+struct WitnessPrefix<T> {
+    tail: Option<usize>,
+    len: usize,
+}
+
+struct WitnessPrefixNode<T> {
+    parent: Option<usize>,
+    value: T,
+}
+
+impl<T> WitnessPrefix<T> {
+    fn empty() -> Self {
+        Self { tail: None, len: 0 }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn push(&self, nodes: &mut Vec<WitnessPrefixNode<T>>, value: T) -> Result<Self, ()> {
+        nodes.try_reserve(1).map_err(|_| ())?;
+        let index = nodes.len();
+        nodes.push(WitnessPrefixNode {
+            parent: self.tail,
+            value,
+        });
+        Ok(Self {
+            tail: Some(index),
+            len: self.len.saturating_add(1),
         })
-        .collect()
+    }
+
+    fn copy_ordered<E>(
+        &self,
+        nodes: &[WitnessPrefixNode<T>],
+        limit: u64,
+        mut copy: impl FnMut(&T) -> Result<E, ProbabilityDocumentError>,
+    ) -> Result<Vec<E>, ProbabilityDocumentError> {
+        let mut reversed = Vec::new();
+        reversed.try_reserve(self.len).map_err(|_| {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: limit,
+            }))
+        })?;
+        let mut node = self.tail;
+        while let Some(index) = node {
+            let Some(current) = nodes.get(index) else {
+                return Err(ProbabilityDocumentError::Malformed);
+            };
+            reversed.push(&current.value);
+            node = current.parent;
+        }
+        if reversed.len() != self.len {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        let mut ordered = Vec::new();
+        ordered.try_reserve(self.len).map_err(|_| {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: limit,
+            }))
+        })?;
+        for value in reversed.into_iter().rev() {
+            ordered.push(copy(value)?);
+        }
+        Ok(ordered)
+    }
+}
+
+#[cfg(test)]
+mod witness_prefix_tests {
+    use super::WitnessPrefix;
+
+    fn single_chain_has_linear_append_and_materialization_counts(length: usize) {
+        let mut prefix = WitnessPrefix::empty();
+        let mut nodes = Vec::new();
+        let mut appended = 0;
+        for position in 0..length {
+            prefix = prefix.push(&mut nodes, position).expect("append one step");
+            appended += 1;
+        }
+        let mut copied = 0;
+        let materialized = prefix
+            .copy_ordered(&nodes, 1_000_000, |step| {
+                copied += 1;
+                Ok(*step)
+            })
+            .expect("materialize the selected witness");
+        assert_eq!(appended, length);
+        assert_eq!(copied, length);
+        assert_eq!(materialized, (0..length).collect::<Vec<_>>());
+        eprintln!(
+            "QSL-5142 witness-prefix L={length} nodes_appended={appended} selected_steps_materialized={copied}"
+        );
+    }
+
+    #[test]
+    fn witness_prefix_copies_linearly_at_l_and_two_l() {
+        single_chain_has_linear_append_and_materialization_counts(512);
+        single_chain_has_linear_append_and_materialization_counts(1024);
+    }
+
+    #[test]
+    fn ambiguous_witnesses_share_their_prefix_and_keep_branch_order() {
+        let mut prefix = WitnessPrefix::empty();
+        let mut nodes = Vec::new();
+        for step in 0..256 {
+            prefix = prefix.push(&mut nodes, step).unwrap();
+        }
+        let shared_prefix_nodes = prefix.len();
+        let first = prefix.push(&mut nodes, 10_001).unwrap();
+        let second = prefix.push(&mut nodes, 10_002).unwrap();
+        let first = first.copy_ordered(&nodes, 1_000_000, |step| Ok(*step)).unwrap();
+        let second = second.copy_ordered(&nodes, 1_000_000, |step| Ok(*step)).unwrap();
+        assert_eq!(first.len(), 257);
+        assert_eq!(second.len(), 257);
+        assert_eq!(first[0], 0);
+        assert_eq!(first[255], 255);
+        assert_eq!(first[256], 10_001);
+        assert_eq!(second[256], 10_002);
+        eprintln!(
+            "QSL-5142 witness-branches shared_prefix_nodes={shared_prefix_nodes} branch_nodes={} emitted_path_steps={}",
+            nodes.len() - shared_prefix_nodes,
+            first.len() + second.len(),
+        );
+    }
 }
 
 /// Preserve the selected claim's typed refusal when a checker reports an
@@ -8564,7 +8688,8 @@ fn replay_produced_witness<
     let mut conversion_work = 0usize;
     let mut residual_used = std::collections::BTreeSet::new();
     for path in produced.paths {
-        let mut partials = vec![(initial_model.clone(), Vec::new())];
+        let mut partials = vec![(initial_model.clone(), WitnessPrefix::empty())];
+        let mut witness_nodes = Vec::new();
         let mut produced_steps = path.steps.into_iter();
         while let Some(mut step) = produced_steps.next() {
             if measure
@@ -8641,14 +8766,6 @@ fn replay_produced_witness<
                         exec,
                     );
                 }
-                if let Err(issue) = reserve_witness_storage(
-                    &mut producer_storage,
-                    std::mem::size_of::<ProbabilityWitnessStep>(),
-                    limits,
-                    cancel,
-                ) {
-                    return settled(*issue, subject, exec);
-                }
                 let ProductAction::Identity(identity) = &step.action else {
                     if !matches!(
                         &choice,
@@ -8662,32 +8779,50 @@ fn replay_produced_witness<
                     ) {
                         return not_yet(NOT_YET);
                     }
-                    let mut extended = match copy_probability_witness_steps(exec, &steps) {
-                        Ok(steps) => steps,
-                        Err(error) => {
-                            return document_failure_at_claim(error, subject, claim, exec)
+                    if let Err(issue) = reserve_witness_storage(
+                        &mut producer_storage,
+                        std::mem::size_of::<WitnessPrefixNode<ProbabilityWitnessStep>>()
+                            .saturating_add(post_key.as_bytes().len()),
+                        limits,
+                        cancel,
+                    ) {
+                        return settled(*issue, subject, exec);
+                    }
+                    let extended = match steps.push(
+                        &mut witness_nodes,
+                        ProbabilityWitnessStep {
+                            choice: choice.clone(),
+                            action: None,
+                            transition: None,
+                            draw: None,
+                            post: state.clone(),
+                            post_key: post_key.clone(),
+                            resolved: None,
+                            elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    return document_failure_at_claim(
+                                        candidate::arithmetic_error(error),
+                                        subject,
+                                        claim,
+                                        exec,
+                                    )
+                                }
+                            },
+                        },
+                    ) {
+                        Ok(extended) => extended,
+                        Err(()) => {
+                            return settled(
+                                ExactProbBuildIssue::Limit {
+                                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                                    value: limits.document.storage_bytes,
+                                },
+                                subject,
+                                exec,
+                            )
                         }
                     };
-                    extended.push(ProbabilityWitnessStep {
-                        choice: choice.clone(),
-                        action: None,
-                        transition: None,
-                        draw: None,
-                        post: state.clone(),
-                        post_key: post_key.clone(),
-                        resolved: None,
-                        elapsed: match arithmetic::owned_copy(exec, &step.elapsed) {
-                            Ok(value) => value,
-                            Err(error) => {
-                                return document_failure_at_claim(
-                                    candidate::arithmetic_error(error),
-                                    subject,
-                                    claim,
-                                    exec,
-                                )
-                            }
-                        },
-                    });
                     next.push((state, extended));
                     continue;
                 };
@@ -8834,10 +8969,7 @@ fn replay_produced_witness<
                     }
                     if let Err(issue) = reserve_witness_storage(
                         &mut producer_storage,
-                        steps
-                            .len()
-                            .saturating_add(1)
-                            .saturating_mul(std::mem::size_of::<ProbabilityWitnessStep>())
+                        std::mem::size_of::<WitnessPrefixNode<ProbabilityWitnessStep>>()
                             .saturating_add(post_key.as_bytes().len()),
                         limits,
                         cancel,
@@ -8854,35 +8986,49 @@ fn replay_produced_witness<
                             exec,
                         );
                     }
-                    let mut extended = Vec::new();
-                    if extended.try_reserve(steps.len().saturating_add(1)).is_err() {
-                        return settled(
-                            ExactProbBuildIssue::Limit {
-                                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                                value: limits.document.storage_bytes,
-                            },
-                            subject,
-                            exec,
-                        );
-                    }
-                    match copy_probability_witness_steps(exec, &steps) {
-                        Ok(copied) => extended.extend(copied),
-                        Err(error) => {
-                            return document_failure_at_claim(error, subject, claim, exec)
-                        }
-                    }
                     let post = candidate.post.clone();
-                    extended.push(candidate);
+                    let extended = match steps.push(&mut witness_nodes, candidate) {
+                        Ok(extended) => extended,
+                        Err(()) => {
+                            return settled(
+                                ExactProbBuildIssue::Limit {
+                                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                                    value: limits.document.storage_bytes,
+                                },
+                                subject,
+                                exec,
+                            )
+                        }
+                    };
                     next.push((post, extended));
                 }
             }
             partials = next;
         }
-        paths.extend(
-            partials
-                .into_iter()
-                .map(|(_, steps)| ProbabilityWitnessPath { steps }),
-        );
+        for (_, steps) in partials {
+            if let Err(issue) = reserve_witness_storage(
+                &mut producer_storage,
+                steps
+                    .len()
+                    .saturating_mul(
+                        std::mem::size_of::<ProbabilityWitnessStep>()
+                            .saturating_add(std::mem::size_of::<&ProbabilityWitnessStep>()),
+                    ),
+                limits,
+                cancel,
+            ) {
+                return settled(*issue, subject, exec);
+            }
+            let copied = match steps.copy_ordered(
+                &witness_nodes,
+                limits.document.storage_bytes,
+                |step| copy_probability_witness_step(exec, step),
+            ) {
+                Ok(steps) => steps,
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            };
+            paths.push(ProbabilityWitnessPath { steps: copied });
+        }
     }
     if monitor.is_some() || measure {
         retain_represented_scheduler_choices(&initial_key, &paths, &residual_used, &mut scheduler);
