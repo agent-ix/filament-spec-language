@@ -27,7 +27,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 mod admission;
-pub use admission::{CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey};
+pub use admission::{
+    CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey, PreparedRootBatch,
+    PreparedStepPublisher,
+};
 
 /// Failure from row ownership, exact discovery, producer custody, or a miss hook.
 #[derive(Debug)]
@@ -635,6 +638,44 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     parent: StoreProductStateId,
     parent_row: RowRef<'p>,
     parent_context: ObservationContext<'p>,
+}
+
+impl<'p, 'r, 's, 'm, B, K> ParentPublisher<'p, 'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+{
+    /// Lend one authenticated step to a reusable typed-product publisher.
+    /// The publisher can independently probe/admit each zero-to-many C5
+    /// target emitted by this step while preserving the exact parent visit.
+    pub fn with_prepared_step<T, E>(
+        &mut self,
+        step: StepRef<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(
+            &mut PreparedStepPublisher<'_, '_, 'p, 'r, 's, 'm, B, K>,
+            &mut EvalContext<'_>,
+        ) -> Result<T, DiscoveryError<E>>,
+    ) -> Result<T, DiscoveryError<E>> {
+        if self.producer.discovery_key() != self.relation
+            || !step.is_successor_of_context(&self.parent_context)
+        {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let row = step.post_state();
+        if row.schema() != self.rows.layout.row_schema() {
+            return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
+        }
+        let physical = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let mut publisher = PreparedStepPublisher {
+            parent: self,
+            step,
+            physical,
+        };
+        visit(&mut publisher, ctx)
+    }
 }
 
 impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
