@@ -990,9 +990,10 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
                 let next = relation
                     .retained_context(NativeParentOrdinal(index as u128 + 1), child)
                     .unwrap();
+                let after = next.parent_origins.unwrap();
+                assert!(after.shares_storage_with(before));
                 assert_eq!(
-                    next.parent_origins
-                        .unwrap()
+                    after
                         .field_reference_origins(node, "a", &identity)
                         .unwrap()
                         .population(),

@@ -78,14 +78,12 @@ impl OrderedRuns {
     pub(super) const WORKSPACE_BYTES: usize =
         std::mem::size_of::<Self>() + TILE_ROWS * std::mem::size_of::<u64>() + 2 * WINDOW;
 
-    pub(super) fn new(eval: &EvalContext<'_>) -> Result<Option<Self>, ExpansionFailure> {
+    pub(super) fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         #[cfg(test)]
         if SCRATCH_DENIED.get() {
-            return Ok(None);
+            return Err(spill_error());
         }
-        let Ok(records) = tempfile::tempfile() else {
-            return Ok(None);
-        };
+        let records = tempfile::tempfile().map_err(spill_failure)?;
         let workspace = eval
             .builder()
             .reserve(Self::WORKSPACE_BYTES as u64)
@@ -96,13 +94,13 @@ impl OrderedRuns {
             .map_err(|_| ExpansionFailure::allocation(TILE_ROWS * std::mem::size_of::<u64>()))?;
         #[cfg(test)]
         RUNS_OPENED.set(RUNS_OPENED.get() + 1);
-        Ok(Some(Self {
+        Ok(Self {
             records,
             end: 0,
             pending,
             levels: std::array::from_fn(|_| None),
             _workspace: workspace,
-        }))
+        })
     }
 
     /// Append the already-written projection and the producer's compact output.

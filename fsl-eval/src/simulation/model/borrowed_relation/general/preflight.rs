@@ -19,7 +19,6 @@ pub(super) struct Preflight {
     events: Vec<(Event, StorageLease)>,
     successful: Option<OrderedSuccessors<TicketArc<StagedStep>>>,
     runs: Option<StepRuns>,
-    scratch_unavailable: bool,
 }
 
 struct StagedFinding {
@@ -173,17 +172,13 @@ impl Preflight {
         let held = usize::try_from(step._lease.bytes()).unwrap_or(usize::MAX);
         let held = held.saturating_add(label.len());
         let successful = self.successful.get_or_insert_with(OrderedSuccessors::new);
-        if !self.scratch_unavailable && self.runs.is_none() && successful.needs_run(held, eval) {
-            if let Some(runs) = OrderedRuns::new(eval)? {
-                let mut runs = StepRuns::new(runs);
-                let tile = std::mem::replace(successful, OrderedSuccessors::new());
-                for (label, _, step) in tile.into_unsorted() {
-                    runs.push(&step, &label, relation, parent, eval)?;
-                }
-                self.runs = Some(runs);
-            } else {
-                self.scratch_unavailable = true;
+        if self.runs.is_none() && successful.needs_run(held, eval) {
+            let mut runs = StepRuns::new(OrderedRuns::new(eval)?);
+            let tile = std::mem::replace(successful, OrderedSuccessors::new());
+            for (label, _, step) in tile.into_unsorted() {
+                runs.push(&step, &label, relation, parent, eval)?;
             }
+            self.runs = Some(runs);
         }
         if let Some(runs) = &mut self.runs {
             runs.push(&step, &label, relation, parent, eval)
@@ -615,8 +610,8 @@ mod tests {
             };
 
             for (maximum, force_general, deny_scratch) in [
-                (10, false, false),
-                (10, true, false),
+                (10, false, true),
+                (10, true, true),
                 (32, false, false),
                 (194, false, false),
                 (194, true, false),
@@ -638,7 +633,7 @@ mod tests {
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut captured = Capture::default();
                 take_opened_for_test();
-                let summary = with_scratch_denied_for_test(deny_scratch, || {
+                let result = with_scratch_denied_for_test(deny_scratch, || {
                     relation.expand(
                         row,
                         &context,
@@ -646,8 +641,23 @@ mod tests {
                         &mut ExpansionScratch::new(&mut []),
                         &mut captured,
                     )
-                })
-                .unwrap();
+                });
+                if deny_scratch && maximum == 194 {
+                    assert_eq!(
+                        result
+                            .as_ref()
+                            .expect_err("the bounded tile requires scratch")
+                            .catalog_code(),
+                        fsl_foundation::diagnostic::CatalogCode::new(
+                            "resource_exhausted",
+                            "candidate-order-run-storage",
+                        )
+                    );
+                    assert!(captured.arguments.is_empty() && captured.choices.is_empty());
+                    assert_eq!(take_opened_for_test(), 0);
+                    continue;
+                }
+                let summary = result.unwrap();
                 assert!(summary.enabled);
                 let mut expected: Vec<_> = (0..=maximum as u128).collect();
                 expected.sort_by_key(|rank| rank.to_string());
