@@ -1263,18 +1263,26 @@ impl InvocationFacts {
         binding: &super::SubjectBinding<'_>,
         items: &[super::document::ResolvedItem],
     ) -> Self {
+        Self::resolve(model, binding, items, |item| super::claim_item_family(package, item))
+    }
+
+    pub(crate) fn resolve(
+        model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        binding: &super::SubjectBinding<'_>,
+        items: &[super::document::ResolvedItem],
+        family: impl Fn(&ClaimItem) -> Option<filament_checked::model::capability::DeclarationFamily>,
+    ) -> Self {
         let mut facts = Self::default();
         for item in items {
             let super::document::ResolvedItem::Claim(resolved) = item else {
                 continue;
             };
             let item = &resolved.item;
-            let family = super::claim_item_family(package, item);
             let temporal = match item.form.as_ref() {
                 Some(ItemForm::Temporal(form)) => Some((form.item_kind, form.protocol.clone())),
                 _ => None,
             };
-            let required = super::claim_requires_function_invocation(model, binding, item, family);
+            let required = super::claim_requires_function_invocation(model, binding, item, family(item));
             facts.any_required |= required;
             facts.items.insert(item.request_index, InvocationFact {
                 claim: item.claim.clone(),
@@ -1290,7 +1298,7 @@ impl InvocationFacts {
         self.any_required
     }
 
-    fn required_for(&self, item: &ClaimItem) -> Option<bool> {
+    pub(crate) fn required_for(&self, item: &ClaimItem) -> Option<bool> {
         let held = self.items.get(&item.request_index)?;
         let temporal = match item.form.as_ref() {
             Some(ItemForm::Temporal(form)) => Some((form.item_kind, form.protocol.as_ref())),
