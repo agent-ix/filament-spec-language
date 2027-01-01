@@ -4,6 +4,7 @@
 use super::*;
 use filament_exact::{Integer, StorageLease};
 use fsl_eval_kernel::row_view::RowField;
+use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use std::collections::BinaryHeap;
 use triomphe::Arc as TicketArc;
 
@@ -53,9 +54,8 @@ struct Group {
     binding: u128,
     transition: Arc<[u8]>,
     fields: Option<Scratch<Field>>,
-    frame: Option<CheckedFrame>,
-    frame_checked: bool,
-    origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+    runs: Scratch<MembershipRun>,
+    checked_base: Option<u128>,
     _key_lease: StorageLease,
 }
 
@@ -64,6 +64,85 @@ struct Field {
     object: ObjectReference,
     declaration: DeclarationKey,
     handle: RowField,
+}
+
+struct MembershipEdit {
+    population: DeclarationKey,
+    object: ObjectReference,
+    create: bool,
+}
+
+impl MembershipEdit {
+    fn update(&self) -> RowUpdate<'_> {
+        if self.create {
+            RowUpdate::Create {
+                population: &self.population,
+                object: &self.object,
+            }
+        } else {
+            RowUpdate::Remove {
+                population: &self.population,
+                object: &self.object,
+            }
+        }
+    }
+
+    fn effect(&self) -> preflight::Effect {
+        if self.create {
+            preflight::Effect::Create(self.population.clone(), self.object.clone())
+        } else {
+            preflight::Effect::Remove(self.population.clone(), self.object.clone())
+        }
+    }
+}
+
+struct Projection<'a> {
+    membership: &'a [MembershipEdit],
+    fields: &'a [Field],
+    origins: Option<&'a ReferenceOriginIndices>,
+}
+
+struct MembershipRun {
+    base: u128,
+    membership: Scratch<MembershipEdit>,
+    fields: Scratch<Field>,
+    frame: CheckedFrame,
+    origins: Option<ReferenceOriginIndices>,
+}
+
+impl MembershipRun {
+    fn projection(&self) -> Projection<'_> {
+        Projection {
+            membership: &self.membership,
+            fields: &self.fields,
+            origins: self.origins.as_ref(),
+        }
+    }
+
+    fn row<'a>(
+        &self,
+        choice: u64,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'a>,
+        values: &mut Scratch<FieldValue>,
+        out: &'a mut RowBuffer,
+        eval: &EvalContext<'_>,
+    ) -> Result<RowRef<'a>, ExpansionFailure> {
+        if self.membership.is_empty() && self.fields.is_empty() {
+            return Ok(parent);
+        }
+        self.frame.write(
+            self.projection(),
+            choice,
+            relation,
+            parent,
+            values,
+            out,
+            eval,
+        )?;
+        out.try_row(relation.layout.row_schema())
+            .map_err(|_| stop(BROKEN))
+    }
 }
 
 struct CompactStep {
@@ -87,27 +166,35 @@ impl Group {
         if self.fields.is_some() {
             return Ok(());
         }
-        let mut fields = Scratch::default();
-        for dimension in frame.dimensions.iter() {
-            let (population, object) = dimension.member;
-            let declaration = &dimension.field.key;
-            let id = layout
-                .field_id(population, object, declaration)
-                .map_err(read_failure)?;
-            let handle = layout.field(id).map_err(read_failure)?;
-            fields.push(
-                Field {
-                    population: population.clone(),
-                    object: object.clone(),
-                    declaration: declaration.clone(),
-                    handle,
-                },
-                eval,
-            )?;
-        }
-        self.fields = Some(fields);
+        self.fields = Some(bind_fields(layout, frame, eval)?);
         Ok(())
     }
+}
+
+fn bind_fields(
+    layout: &PackedLayout,
+    frame: &Frame<'_>,
+    eval: &EvalContext<'_>,
+) -> Result<Scratch<Field>, ExpansionFailure> {
+    let mut fields = Scratch::default();
+    for dimension in frame.dimensions.iter() {
+        let (population, object) = dimension.member;
+        let declaration = &dimension.field.key;
+        let id = layout
+            .field_id(population, object, declaration)
+            .map_err(read_failure)?;
+        let handle = layout.field(id).map_err(read_failure)?;
+        fields.push(
+            Field {
+                population: population.clone(),
+                object: object.clone(),
+                declaration: declaration.clone(),
+                handle,
+            },
+            eval,
+        )?;
+    }
+    Ok(fields)
 }
 
 impl CheckedOrder {
@@ -145,17 +232,27 @@ impl CheckedOrder {
             .map_err(|failure| super::super::canonical::expansion_failure(failure.into()))?;
         let group = self.group(invocation.rank, transition, eval)?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
-        group.bind_fields(&relation.layout, frame, eval)?;
+        let fields = bind_fields(&relation.layout, frame, eval)?;
         checked.take_domains(frame)?;
         checked.accept_all(width);
-        group.frame = Some(checked);
-        group.frame_checked = true;
+        group.runs.push(
+            MembershipRun {
+                base: 0,
+                membership: Scratch::default(),
+                fields,
+                frame: checked,
+                origins: None,
+            },
+            eval,
+        )?;
+        group.checked_base = Some(0);
         Ok(Some(width))
     }
 
     pub(super) fn finish_frame(
         &mut self,
         binding: u128,
+        base: u128,
         frame: &mut Frame<'_>,
     ) -> Result<(), ExpansionFailure> {
         if let Some(group) = self
@@ -164,8 +261,13 @@ impl CheckedOrder {
             .last_mut()
             .filter(|group| group.binding == binding)
         {
-            if let Some(checked) = group.frame.as_mut() {
-                checked.take_domains(frame)?;
+            if let Some(run) = group
+                .runs
+                .as_mut_slice()
+                .last_mut()
+                .filter(|run| run.base == base)
+            {
+                run.frame.take_domains(frame)?;
             }
         }
         Ok(())
@@ -177,6 +279,7 @@ impl CheckedOrder {
         relation: &BorrowedRelation<'_, '_>,
         invocation: &Invocation<'_>,
         frame: &Frame<'_>,
+        base: u128,
         occurrence: ActionOccurrence,
         choice: u128,
         parent: RowRef<'_>,
@@ -190,31 +293,59 @@ impl CheckedOrder {
         let group = self.group(invocation.rank, transition, eval)?;
         let layout = &*relation.layout;
         let effect = invocation.action.application.declaration.effect();
-        let reconstructible = effect.creates.is_empty()
+        let fixed_membership = effect.creates.is_empty()
             && effect.deletes.is_empty()
             && effect.deletes_arguments.is_empty()
             && !effect.deletes_receiver;
         if let (Some(choice), Some(result)) = (
-            u64::try_from(choice).ok().filter(|_| reconstructible),
+            choice
+                .checked_sub(base)
+                .and_then(|choice| u64::try_from(choice).ok()),
             ScalarResult::bind(result.as_ref()),
         ) {
             let group = &mut self.groups.as_mut_slice()[group as usize];
-            if !group.frame_checked {
-                group.frame = CheckedFrame::bind(frame, eval)?;
-                group.frame_checked = true;
-                // A fixed frame writes the same fields under the same parent
-                // origin index, including fields whose value stays equal.
-                group.origins = origins.cloned();
+            if group.checked_base != Some(base) {
+                group.checked_base = Some(base);
+                if let Some(checked) = CheckedFrame::bind(frame, eval)? {
+                    let fields = bind_fields(layout, frame, eval)?;
+                    let mut membership = Scratch::default();
+                    for ((population, object), create) in effects
+                        .removed
+                        .iter()
+                        .map(|member| (member, false))
+                        .chain(effects.created.iter().map(|member| (member, true)))
+                    {
+                        membership.push(
+                            MembershipEdit {
+                                population: (*population).clone(),
+                                object: (*object).clone(),
+                                create,
+                            },
+                            eval,
+                        )?;
+                    }
+                    group.runs.push(
+                        MembershipRun {
+                            base,
+                            membership,
+                            fields,
+                            frame: checked,
+                            origins: origins.cloned(),
+                        },
+                        eval,
+                    )?;
+                }
             }
-            if group.frame.is_some() {
-                group.bind_fields(layout, frame, eval)?;
+            if let Some(run) = group
+                .runs
+                .as_mut_slice()
+                .last_mut()
+                .filter(|run| run.base == base)
+            {
                 relation
                     .validate_canonical_key(post, eval)
                     .map_err(super::super::canonical::expansion_failure)?;
-                let Some(checked) = group.frame.as_mut() else {
-                    return Err(stop(BROKEN));
-                };
-                return checked.accept(choice, result, eval);
+                return run.frame.accept(choice, result, eval);
             }
         }
         let key = relation
@@ -222,7 +353,7 @@ impl CheckedOrder {
             .map_err(super::super::canonical::expansion_failure)?;
         let key = self.store_key(key, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
-            reconstructible
+            fixed_membership
                 && origins.is_none()
                 && !layout.has_reference_fields()
                 && result.is_none()
@@ -294,9 +425,8 @@ impl CheckedOrder {
                 binding,
                 transition,
                 fields: None,
-                frame: None,
-                frame_checked: false,
-                origins: None,
+                runs: Scratch::default(),
+                checked_base: None,
                 _key_lease,
             },
             eval,
@@ -399,7 +529,7 @@ impl CheckedOrder {
             stored = later;
             if same_label
                 .iter()
-                .any(|&group| groups[group].frame.is_some())
+                .any(|&group| !groups[group].runs.is_empty())
             {
                 delivery.publish_pages(same_label, entries, out, eval, sink)?;
             } else {
@@ -470,15 +600,31 @@ impl CompactStep {
             .layout
             .validate(&self.post[..parent.bytes().len()])
             .map_err(read_failure)?;
-        group.reopen(self.choice, result, relation, parent, post, context, eval)
+        let fields = group.fields.as_ref().ok_or_else(|| stop(BROKEN))?;
+        let projection = Projection {
+            membership: &[],
+            fields,
+            origins: None,
+        };
+        group.reopen(
+            u128::from(self.choice),
+            result,
+            projection,
+            relation,
+            parent,
+            post,
+            context,
+            eval,
+        )
     }
 }
 
 impl Group {
     fn reopen(
         &self,
-        choice: u64,
+        choice: u128,
         result: ScalarResult,
+        projection: Projection<'_>,
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         post: RowRef<'_>,
@@ -486,7 +632,6 @@ impl Group {
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
-        let choice = u128::from(choice);
         let ordinal = self
             .binding
             .checked_mul(relation.general.frame_stride)
@@ -496,11 +641,32 @@ impl Group {
             ActionOccurrence::general(binding, parent_id, visit, NativeRowOrdinal(ordinal));
         let action = relation.general.action_at(self.binding)?;
         let arguments = action.arguments_at(self.binding, eval)?;
-        let fields = self.fields.as_ref().ok_or_else(|| stop(BROKEN))?;
         let unchanged = relation
             .layout
             .equivalent_rows(parent, &relation.layout, post)
             .map_err(read_failure)?;
+        let writes = projection.fields.iter().map(|write| {
+            let value = relation
+                .layout
+                .materialize_field(post, &write.handle, eval)
+                .map_err(read_failure)?;
+            Ok(preflight::Effect::Field(
+                write.population.clone(),
+                write.object.clone(),
+                write.declaration.clone(),
+                value,
+            ))
+        });
+        let effects = projection
+            .membership
+            .iter()
+            .map(|member| Ok(member.effect()))
+            .chain(writes);
+        let count = projection
+            .membership
+            .len()
+            .checked_add(projection.fields.len())
+            .ok_or_else(|| stop(BROKEN))?;
         let step = StagedStep::capture_projected(
             occurrence,
             self.binding,
@@ -509,19 +675,9 @@ impl Group {
             post,
             unchanged,
             result.value(),
-            self.origins.as_ref(),
-            fields.iter().map(|write| {
-                let value = relation
-                    .layout
-                    .materialize_field(post, &write.handle, eval)
-                    .map_err(read_failure)?;
-                Ok(preflight::Effect::Field(
-                    write.population.clone(),
-                    write.object.clone(),
-                    write.declaration.clone(),
-                    value,
-                ))
-            }),
+            projection.origins,
+            effects,
+            count,
             eval,
         )?;
         TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())
@@ -544,18 +700,18 @@ impl Delivery<'_, '_, '_, '_> {
         if entry.saved & COMPACT_BIT != 0 {
             let group = &self.groups[entry.group as usize];
             let choice = self.compact[(entry.saved & !COMPACT_BIT) as usize].choice;
-            return self.ordinal(group, choice).map(Some);
+            return self.ordinal(group, u128::from(choice)).map(Some);
         }
         Ok(self.retained[entry.saved as usize]
             .as_ref()
             .map(|step| step.occurrence.ordinal().0))
     }
 
-    fn ordinal(&self, group: &Group, choice: u64) -> Result<u128, ExpansionFailure> {
+    fn ordinal(&self, group: &Group, choice: u128) -> Result<u128, ExpansionFailure> {
         group
             .binding
             .checked_mul(self.relation.general.frame_stride)
-            .and_then(|start| start.checked_add(u128::from(choice)))
+            .and_then(|start| start.checked_add(choice))
             .ok_or_else(|| stop(BROKEN))
     }
 
@@ -607,41 +763,33 @@ impl Delivery<'_, '_, '_, '_> {
             let mut page = CheckedPage::new(eval)?;
             for &group_index in same_label {
                 let group = &self.groups[group_index];
-                let Some(frame) = &group.frame else { continue };
-                let fields = group.fields.as_ref().ok_or_else(|| stop(BROKEN))?;
-                for (choice, result) in frame.accepted() {
-                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                    let row = if fields.is_empty() {
-                        self.parent
-                    } else {
-                        frame.write(
-                            fields,
-                            choice,
-                            self.relation,
-                            self.parent,
-                            &mut values,
-                            out,
+                for (run_index, run) in group.runs.iter().enumerate() {
+                    for (choice, result) in run.frame.accepted() {
+                        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                        let row =
+                            run.row(choice, self.relation, self.parent, &mut values, out, eval)?;
+                        let key = self
+                            .relation
+                            .canonical_key_bytes(row, eval)
+                            .map_err(super::super::canonical::expansion_failure)?;
+                        let absolute = run
+                            .base
+                            .checked_add(u128::from(choice))
+                            .ok_or_else(|| stop(BROKEN))?;
+                        let ordinal = self.ordinal(group, absolute)?;
+                        page.offer(
+                            key,
+                            ordinal,
+                            PageStep::Generated {
+                                group: group_index,
+                                run: run_index,
+                                choice,
+                                result,
+                            },
+                            boundary.as_ref(),
                             eval,
                         )?;
-                        out.try_row(self.relation.layout.row_schema())
-                            .map_err(|_| stop(BROKEN))?
-                    };
-                    let key = self
-                        .relation
-                        .canonical_key_bytes(row, eval)
-                        .map_err(super::super::canonical::expansion_failure)?;
-                    let ordinal = self.ordinal(group, choice)?;
-                    page.offer(
-                        key,
-                        ordinal,
-                        PageStep::Generated {
-                            group: group_index,
-                            choice,
-                            result,
-                        },
-                        boundary.as_ref(),
-                        eval,
-                    )?;
+                    }
                 }
             }
             for (index, entry) in stored.iter().enumerate() {
@@ -668,30 +816,22 @@ impl Delivery<'_, '_, '_, '_> {
                     PageStep::Stored(index) => self.publish_saved(&stored[*index], eval, sink)?,
                     PageStep::Generated {
                         group,
+                        run,
                         choice,
                         result,
                     } => {
                         let group = &self.groups[*group];
-                        let frame = group.frame.as_ref().ok_or_else(|| stop(BROKEN))?;
-                        let fields = group.fields.as_ref().ok_or_else(|| stop(BROKEN))?;
-                        let post = if fields.is_empty() {
-                            self.parent
-                        } else {
-                            frame.write(
-                                fields,
-                                *choice,
-                                self.relation,
-                                self.parent,
-                                &mut values,
-                                out,
-                                eval,
-                            )?;
-                            out.try_row(self.relation.layout.row_schema())
-                                .map_err(|_| stop(BROKEN))?
-                        };
+                        let run = &group.runs[*run];
+                        let post =
+                            run.row(*choice, self.relation, self.parent, &mut values, out, eval)?;
+                        let absolute = run
+                            .base
+                            .checked_add(u128::from(*choice))
+                            .ok_or_else(|| stop(BROKEN))?;
                         let step = group.reopen(
-                            *choice,
+                            absolute,
                             *result,
+                            run.projection(),
                             self.relation,
                             self.parent,
                             post,
@@ -721,6 +861,7 @@ impl Delivery<'_, '_, '_, '_> {
 enum PageStep {
     Generated {
         group: usize,
+        run: usize,
         choice: u64,
         result: ScalarResult,
     },

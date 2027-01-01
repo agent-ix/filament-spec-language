@@ -1572,6 +1572,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             let mut creations =
                 Odometer::borrowed(&creation_radices, creation_digits.as_mut_slice());
             while let Some(digits) = creations.next_borrowed() {
+                let frame_base = local;
                 created.replace(
                     membership
                         .creations
@@ -1790,6 +1791,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     self.complete(
                         &invocation,
                         &frame,
+                        frame_base,
                         observations,
                         post,
                         effects,
@@ -1817,7 +1819,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                 }
                 if let Distribution::Stage { order, .. } = &mut self.distribution {
-                    order.finish_frame(invocation.rank, &mut frame)?;
+                    order.finish_frame(invocation.rank, frame_base, &mut frame)?;
                 }
             }
         }
@@ -1828,6 +1830,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         &mut self,
         invocation: &Invocation<'_>,
         frame: &Frame<'_>,
+        frame_base: u128,
         observations: &RowObservations<'_>,
         post: RowRef<'_>,
         effects: FrameEffects<'_>,
@@ -1958,6 +1961,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         self.relation,
                         invocation,
                         frame,
+                        frame_base,
                         occurrence,
                         choice,
                         self.parent,

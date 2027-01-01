@@ -273,7 +273,7 @@ impl CheckedFrame {
 
     pub(super) fn write(
         &self,
-        fields: &[Field],
+        projection: Projection<'_>,
         choice: u64,
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
@@ -310,10 +310,11 @@ impl CheckedFrame {
             };
             values.push(value, eval)?;
         }
-        if rank != 0 || fields.len() != values.len() {
+        if rank != 0 || projection.fields.len() != values.len() {
             return Err(stop(BROKEN));
         }
-        let updates = fields
+        let writes = projection
+            .fields
             .iter()
             .zip(values.iter().rev())
             .map(|(field, value)| RowUpdate::Field {
@@ -322,6 +323,16 @@ impl CheckedFrame {
                 field: &field.declaration,
                 value,
             });
-        checked_write_sequence(&relation.layout, parent, updates, fields.len(), out, eval)
+        let updates = projection
+            .membership
+            .iter()
+            .map(MembershipEdit::update)
+            .chain(writes);
+        let count = projection
+            .membership
+            .len()
+            .checked_add(projection.fields.len())
+            .ok_or_else(|| stop(BROKEN))?;
+        checked_write_sequence(&relation.layout, parent, updates, count, out, eval)
     }
 }

@@ -294,7 +294,8 @@ impl StagedStep {
         unchanged: bool,
         result: Option<Value>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-        effects: impl ExactSizeIterator<Item = Result<Effect, ExpansionFailure>>,
+        effects: impl Iterator<Item = Result<Effect, ExpansionFailure>>,
+        effect_count: usize,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let row_bytes = if unchanged {
@@ -304,7 +305,7 @@ impl StagedStep {
                 .ok_or_else(|| allocation::<RetainedRow>())?
         };
         let bytes = std::mem::size_of::<Self>()
-            .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
             .saturating_add(row_bytes);
         let _lease = reserve(bytes, eval)?;
@@ -318,7 +319,7 @@ impl StagedStep {
         };
         let mut copied = Vec::new();
         copied
-            .try_reserve_exact(effects.len())
+            .try_reserve_exact(effect_count)
             .map_err(|_| allocation::<Effect>())?;
         for effect in effects {
             copied.push(effect?);
