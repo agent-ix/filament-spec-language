@@ -1447,6 +1447,62 @@ fn a_quiescent_state_target_no_step_reaches_is_accepted_as_infinite() {
     ));
 }
 
+#[trace("TC-639", "FR-203-AC-42", "FR-204-AC-25", "FR-921-AC-6")]
+#[test]
+fn ordinary_quiescent_mean_time_proves_infinite_minimum_without_certificate_bytes() {
+    let mut package: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "retried"])]))
+            .expect("a timed package");
+    package["types"][1]["operations"][0]["params"] =
+        json!([timed_world::boolean_parameter("send", "lost")]);
+    let world = timed_world::world(
+        &serde_json::to_vec(&package).expect("the package writes"),
+        PROFILES,
+        &format!(
+            "{}pre Send using v on M::Call::send {{ not self.retried and self.x >= 1 ms }}\n\
+             post Sent using v on M::Call::send {{ self.retried and self.late = not lost }}\n\
+             random M::Call::send(lost) ~ {{ true: 1, false: 1 }};\n{}",
+            timed_world::DENSE,
+            mean_claim("MeanTime", false, ">= 100 ms")
+        ),
+    );
+    // Send can reach late, but a loss runs into a quiescent continuation
+    // where the source has no new send. No scheduler reaches late a.s.
+    let mut request = request(&world, "MeanTime");
+    request.limits.document.bytes = 1;
+    let ordinary = settle_in_mode(request, EvidenceMode::Off);
+    assert!(
+        matches!(
+            ordinary.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            })
+        ),
+        "{ordinary:#?}"
+    );
+    assert!(ordinary.exact_probabilistic.is_none());
+    assert!(ordinary
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
+
+    let checked = settle(&world, "MeanTime");
+    let document = document(&checked);
+    assert_eq!(document["objective"]["timed"]["route"], "digital");
+    assert!(
+        !document["objective"]["targets"]
+            .as_array()
+            .expect("target rows")
+            .is_empty()
+    );
+    assert_eq!(document["values"], json!([]));
+    assert!(matches!(
+        check(&world, "MeanTime", &document),
+        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
+    ));
+}
+
 // --- FR-923 (TC-2492) -------------------------------------------------------
 
 /// A `discrete` delay over every scheduler leaves no choice: minimum and

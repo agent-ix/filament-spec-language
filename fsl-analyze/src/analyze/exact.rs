@@ -3372,14 +3372,27 @@ fn run_timed_mean<'a>(
         && !fair
         && !workload
         && !region
-        && holds
+        && holds;
+    let ordinary_complete = ordinary_holding
+        && lower_product.is_none()
+        && single_initial(&product.initial).is_some()
+        && !fsl_semantics::check::claim_reads_clock(claim.claim())
+        && crate::exact_probabilistic::every_delay_free(&system, claim)
+        && solved.values.len() == product.states.len();
+    if ordinary_complete && infinite && matches!(bound, Bound::AtLeast(_)) {
+        // The exact minimum is infinite only when no scheduler reaches
+        // the target almost surely. The complete product includes the
+        // permitted quiescent continuations.
+        return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
+    }
+    let finite_holding = ordinary_holding
         && starts.iter().all(|start| {
             matches!(
                 solved.values.get(start.index()),
                 Some(ExtRational::Finite(_))
             )
         });
-    let native_holding = if !ordinary_holding {
+    let native_holding = if !finite_holding {
         false
     } else if lower_product.is_some() {
         matches!(bound, Bound::AtLeast(_))
@@ -3387,10 +3400,7 @@ fn run_timed_mean<'a>(
         // The finite absorbing digital profile prices every admitted action
         // until the target. An idle-tail action needs the separate TS-5
         // continuation contract.
-        single_initial(&product.initial).is_some()
-            && !fsl_semantics::check::claim_reads_clock(claim.claim())
-            && crate::exact_probabilistic::every_delay_free(&system, claim)
-            && solved.values.len() == product.states.len()
+        ordinary_complete
             && solved
                 .values
                 .iter()
