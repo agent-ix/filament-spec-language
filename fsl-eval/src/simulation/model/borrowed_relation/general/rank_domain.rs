@@ -71,7 +71,9 @@ fn footprint(domain: &Domain, depth: usize) -> Option<usize> {
         return None;
     }
     match domain {
-        Domain::Boolean | Domain::Binary64 | Domain::SizeInteger { .. } => Some(0),
+        Domain::Boolean | Domain::Binary64 | Domain::SizeInteger { .. } | Domain::Text(_) => {
+            Some(0)
+        }
         Domain::Int { lower, .. } => Some(lower.copy_footprint().bytes),
         Domain::Reference(references) => array_bytes(references),
         Domain::Option { inner, .. } => {
@@ -91,27 +93,16 @@ fn footprint(domain: &Domain, depth: usize) -> Option<usize> {
             collection,
             element,
             ..
-        } => {
-            let element_bytes = match collection.element() {
-                ValueType::Boolean
-                | ValueType::Integer
-                | ValueType::Float(_)
-                | ValueType::Composite(_)
-                | ValueType::Reference(_)
-                | ValueType::Option(_)
-                | ValueType::Collection(_) => 0,
-                ValueType::Int(interval) => interval
-                    .lower()
-                    .copy_footprint()
-                    .bytes
-                    .checked_add(interval.upper().copy_footprint().bytes)?,
-                _ => return None,
-            };
-            std::mem::size_of_val(collection.as_ref())
-                .checked_add(std::mem::size_of::<Domain>())?
-                .checked_add(element_bytes)?
-                .checked_add(footprint(element, depth + 1)?)
-        }
+        } => std::mem::size_of_val(collection.as_ref())
+            .checked_add(type_footprint(collection.element())?)?
+            .checked_add(boxed_domain_footprint(element, depth + 1)?),
+        Domain::Map {
+            map, keys, values, ..
+        } => std::mem::size_of_val(map.as_ref())
+            .checked_add(type_footprint(map.key())?)?
+            .checked_add(type_footprint(map.values())?)?
+            .checked_add(boxed_domain_footprint(keys, depth + 1)?)?
+            .checked_add(boxed_domain_footprint(values, depth + 1)?),
         Domain::Listed(values) => listed(values),
         Domain::Space(space) => {
             std::mem::size_of::<Space>().checked_add(space_footprint(space, depth + 1)?)
@@ -146,7 +137,43 @@ fn space_footprint(space: &Space, depth: usize) -> Option<usize> {
                 bytes.checked_add(space_footprint(child, depth + 1)?)
             })
         }
-        Space::Union(_) => None,
+        Space::Union(members) => {
+            // The member's declaration and variant identities share backing.
+            // Each payload vector and its nested domains belong to the space.
+            members
+                .iter()
+                .try_fold(array_bytes(members)?, |bytes, (_, payloads)| {
+                    payloads.iter().try_fold(
+                        bytes.checked_add(array_bytes(payloads)?)?,
+                        |bytes, payload| bytes.checked_add(space_footprint(payload, depth + 1)?),
+                    )
+                })
+        }
+    }
+}
+
+fn boxed_domain_footprint(domain: &Domain, depth: usize) -> Option<usize> {
+    std::mem::size_of::<Domain>().checked_add(footprint(domain, depth)?)
+}
+
+fn type_footprint(ty: &ValueType) -> Option<usize> {
+    match ty {
+        ValueType::Boolean
+        | ValueType::Integer
+        | ValueType::Float(_)
+        | ValueType::Text(_)
+        | ValueType::Enum(_)
+        | ValueType::Composite(_)
+        | ValueType::Reference(_)
+        | ValueType::Option(_)
+        | ValueType::Collection(_)
+        | ValueType::Map(_) => Some(0),
+        ValueType::Int(interval) => interval
+            .lower()
+            .copy_footprint()
+            .bytes
+            .checked_add(interval.upper().copy_footprint().bytes),
+        _ => None,
     }
 }
 

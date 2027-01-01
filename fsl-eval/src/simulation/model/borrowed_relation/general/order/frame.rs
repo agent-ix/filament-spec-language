@@ -59,6 +59,7 @@ impl CheckedDomain {
         let captured = match &**domain {
             Domain::Boolean => Self::Scalar(Domain::Boolean),
             Domain::Binary64 => Self::Scalar(Domain::Binary64),
+            Domain::Text(text) => Self::Scalar(Domain::Text(*text)),
             Domain::Int { lower, len } if lower.to_i128().is_some() => Self::Scalar(Domain::Int {
                 lower: Integer::from(lower.to_i128().ok_or_else(|| stop(BROKEN))?),
                 len: *len,
