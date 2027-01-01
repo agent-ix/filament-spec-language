@@ -206,6 +206,25 @@ enum Preparation<'s, 'a> {
     Borrowed(&'s PreparedClauseLetters<'s, 'a>),
 }
 
+pub(super) enum BorrowedPositionBinding {
+    Bound {
+        object: ObjectReference,
+        absent: Option<PopulationKey>,
+    },
+    Refused(filament_exact::Refusal),
+}
+
+impl BorrowedPositionBinding {
+    fn receiver(&self) -> Result<(&ObjectReference, Option<&PopulationKey>), AtomStop> {
+        match self {
+            Self::Bound { object, absent } => Ok((object, absent.as_ref())),
+            Self::Refused(refusal) => Err(AtomStop::Refused(Box::new(
+                ClauseOutcome::KernelRefused(refusal.clone()),
+            ))),
+        }
+    }
+}
+
 impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
     type Target = PreparedClauseLetters<'s, 'a>;
 
@@ -253,22 +272,13 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     #[implements("FR-1097-AC-10")]
     pub(super) fn read_borrowed_activation(
         &self,
-        instance: &ModelInstance,
-        members: &[(&DeclarationKey, &ObjectReference)],
+        binding: &BorrowedPositionBinding,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         field: &crate::value::RowFieldRead<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, super::BorrowedPredicateError> {
-        self.check_borrowed_binding(instance)?;
-        self.check_borrowed_population(objects, ctx)?;
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let over = Value::Reference(match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        });
+        let (object, absent) = binding.receiver()?;
+        let over = Value::Reference(object.clone());
         let evaluation = match self.node {
             ClauseSource::Source(node) => {
                 let package = self.system.source_package().ok_or_else(|| stop(BROKEN))?;
@@ -280,7 +290,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     package,
                     node.identity(),
                     over,
-                    absent.as_ref(),
+                    absent,
                     objects,
                     &self.reference_bindings,
                     ctx,
@@ -304,7 +314,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     package,
                     key,
                     over,
-                    absent.as_ref(),
+                    absent,
                     objects,
                     &self.reference_bindings,
                     ctx,
@@ -326,26 +336,17 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     pub(super) fn read_borrowed_captures(
         &self,
         instance: &ModelInstance,
-        members: &[(&DeclarationKey, &ObjectReference)],
+        binding: &BorrowedPositionBinding,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         field: &crate::value::RowFieldRead<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(CaptureReading, Vec<Value>), super::BorrowedPredicateError> {
-        self.check_borrowed_binding(instance)?;
-        self.check_borrowed_population(objects, ctx)?;
+        let (object, absent) = binding.receiver()?;
         let clause = self.clause();
         if clause.captures().iter().next().is_none() {
             return Ok((CaptureReading::Fixed, Vec::new()));
         }
         let binders = 1 + usize::from(clause.trigger().is_some());
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let object = match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        };
         let mut values = Vec::new();
         for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.node {
@@ -357,7 +358,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         .map(|(body, slots)| (body.root(), *slots))
                         .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
                     let (arguments, absent) = capture_arguments(
-                        &object,
+                        object,
                         binders,
                         &values,
                         absent.is_some().then_some(instance),
@@ -391,7 +392,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         key,
                         index,
                         Value::Reference(object.clone()),
-                        absent.as_ref(),
+                        absent,
                         &values,
                         objects,
                         &self.reference_bindings,
@@ -414,52 +415,34 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok((CaptureReading::Fixed, values))
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The evaluator uses the original checked binding and row loan"
-    )]
     #[implements("FR-1097-AC-10")]
-    pub(super) fn read_borrowed_atom(
+    pub(super) fn bind_borrowed_position(
         &self,
-        system: &ModelSystem<'_>,
-        atom: FormulaNodeId,
         instance: &ModelInstance,
-        captures: &[Value],
         members: &[(&DeclarationKey, &ObjectReference)],
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        field: &crate::value::RowFieldRead<'_>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
-        if !self.matches_borrowed_model(system)
-            || !matches!(
-                self.clause().formula().nodes().get(atom.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds)
-            )
-            || !self.overlapping.contains(&&instance.population)
-            || !system
-                .universes
-                .get(&instance.population)
-                .is_some_and(|keys| keys.contains(&instance.key))
-        {
-            return Err(stop(BROKEN).into());
-        }
-        if matches!(
-            self.node,
-            ClauseSource::Package {
-                use_claim: None,
-                ..
-            }
-        ) {
-            return Err(super::BorrowedPredicateError::MissingClaim);
-        }
-        if self.step_reads.reads_any() {
-            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
-        }
+        ctx: &EvalContext<'_>,
+    ) -> Result<BorrowedPositionBinding, super::BorrowedPredicateError> {
+        self.check_borrowed_binding(instance)?;
         if let Some(refusal) = self.borrowed_population_refusal(objects, ctx)? {
-            return Ok(super::PredicateReading::Refused(Arc::new(
-                ClauseOutcome::KernelRefused(refusal),
-            )));
+            return Ok(BorrowedPositionBinding::Refused(refusal));
         }
+        let bound = self.bound(members.iter().copied(), instance, ctx)?;
+        let absent = bound
+            .is_none()
+            .then(|| PopulationKey::from_declaration(&instance.population));
+        let object = match bound {
+            Some(reference) => reference,
+            None => self.key_reference(instance, ctx)?,
+        };
+        Ok(BorrowedPositionBinding::Bound { object, absent })
+    }
+
+    pub(super) fn validate_borrowed_captures(
+        &self,
+        captures: &[Value],
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), super::BorrowedPredicateError> {
         let declared = self.clause().captures();
         if captures.len() != declared.len() {
             return Err(super::BorrowedPredicateError::CaptureCount {
@@ -468,7 +451,8 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             });
         }
         for (index, ((_, value_type), value)) in declared.iter().zip(captures).enumerate() {
-            if !system
+            if !self
+                .system
                 .types
                 .admits(value_type, value, ctx.bounds(), ctx.builder())
                 .map_err(|error| match error {
@@ -486,14 +470,40 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                 return Err(super::BorrowedPredicateError::CaptureType { index });
             }
         }
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let over = Value::Reference(match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        });
+        Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The evaluator uses the original checked binding and row loan"
+    )]
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn read_borrowed_atom(
+        &self,
+        atom: FormulaNodeId,
+        binding: &BorrowedPositionBinding,
+        captures: &[Value],
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        field: &crate::value::RowFieldRead<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
+        if !matches!(
+            self.clause().formula().nodes().get(atom.index()),
+            Some(filament_checked::model::temporal::FormulaNode::Holds)
+        ) {
+            return Err(stop(BROKEN).into());
+        }
+        let (over, absent) = match binding {
+            BorrowedPositionBinding::Bound { object, absent } => {
+                (Value::Reference(object.clone()), absent.as_ref())
+            }
+            BorrowedPositionBinding::Refused(refusal) => {
+                return Ok(super::PredicateReading::Refused(Arc::new(
+                    ClauseOutcome::KernelRefused(refusal.clone()),
+                )));
+            }
+        };
+        let system = self.system;
         let evaluation = match self.node {
             ClauseSource::Source(node) => {
                 let package = system.source_package().ok_or_else(|| stop(BROKEN))?;
@@ -508,7 +518,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         position: atom.index(),
                     },
                     over,
-                    absent.as_ref(),
+                    absent,
                     captures,
                     objects,
                     &self.reference_bindings,
@@ -535,7 +545,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         position: atom.index(),
                     },
                     over,
-                    absent.as_ref(),
+                    absent,
                     captures,
                     objects,
                     &self.reference_bindings,

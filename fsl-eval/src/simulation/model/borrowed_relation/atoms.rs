@@ -6,7 +6,7 @@ use filament_exact::{ObjectReference, Value};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
-use super::super::{PredicateReading, PreparedClauseLetters};
+use super::super::{letters::BorrowedPositionBinding, PredicateReading, PreparedClauseLetters};
 use super::{
     observation, BorrowedRelation, EvalContext, ExpansionFailure, ObservationContext, RowRef,
 };
@@ -69,6 +69,76 @@ pub struct BorrowedPredicateReader<'r, 'bounds, 's, 'm> {
     eval: &'r mut EvalContext<'bounds>,
 }
 
+/// An atom reader using the already-checked captures of one activation.
+pub type BoundAtomReader<'a> =
+    dyn FnMut(FormulaNodeId) -> Result<PredicateReading, BorrowedPredicateError> + 'a;
+
+/// Activation, capture and atom access to one original position and instance.
+pub struct BoundPredicateReader<'a, 's, 'm, 'bounds> {
+    prepared: &'a PreparedClauseLetters<'s, 'm>,
+    instance: &'a ModelInstance,
+    binding: BorrowedPositionBinding,
+    objects: &'a ObjectEnvironment,
+    fields: &'a RowFieldRead<'a>,
+    eval: &'a mut EvalContext<'bounds>,
+}
+
+impl BoundPredicateReader<'_, '_, '_, '_> {
+    /// Read the selected clause's activation at the bound position.
+    ///
+    /// # Errors
+    /// Returns the original typed activation failure.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_activation(&mut self) -> Result<AtomReading, BorrowedPredicateError> {
+        self.prepared
+            .read_borrowed_activation(&self.binding, self.objects, self.fields, self.eval)
+    }
+
+    /// Read the capture initializers in checked declaration order.
+    ///
+    /// # Errors
+    /// Returns the original typed capture failure.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_captures(
+        &mut self,
+    ) -> Result<(CaptureReading, Vec<Value>), BorrowedPredicateError> {
+        self.prepared.read_borrowed_captures(
+            self.instance,
+            &self.binding,
+            self.objects,
+            self.fields,
+            self.eval,
+        )
+    }
+
+    /// Supply atom reads with one validated capture vector for this activation.
+    ///
+    /// # Errors
+    /// Returns the original typed capture admission failure.
+    #[implements("FR-1097-AC-10")]
+    pub fn with_atoms<T>(
+        &mut self,
+        captures: &[Value],
+        visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
+        if matches!(self.binding, BorrowedPositionBinding::Bound { .. }) {
+            self.prepared
+                .validate_borrowed_captures(captures, self.eval)?;
+        }
+        let mut read = |atom| {
+            self.prepared.read_borrowed_atom(
+                atom,
+                &self.binding,
+                captures,
+                self.objects,
+                self.fields,
+                self.eval,
+            )
+        };
+        Ok(visit(&mut read))
+    }
+}
+
 impl<'s, 'm> BorrowedRelation<'s, 'm> {
     /// Lend predicate execution to a consumer for the original request.
     pub fn predicate_reader<'r, 'bounds>(
@@ -112,51 +182,32 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
         Ok(self.relation.checked_observation_row(context)?)
     }
 
-    /// Read the checked activation guard at the authenticated position.
-    #[implements("FR-1097-AC-10")]
-    pub fn read_activation(
-        &mut self,
-        prepared: &PreparedClauseLetters<'_, '_>,
-        instance: &ModelInstance,
-        context: &ObservationContext<'_>,
-    ) -> Result<AtomReading, BorrowedPredicateError> {
-        self.with_observation(prepared, context, |members, objects, field, eval| {
-            prepared.read_borrowed_activation(instance, members, objects, field, eval)
-        })
-    }
-
-    /// Read capture initializers in checked declaration order at this position.
-    #[implements("FR-1097-AC-10")]
-    pub fn read_captures(
-        &mut self,
-        prepared: &PreparedClauseLetters<'_, '_>,
-        instance: &ModelInstance,
-        context: &ObservationContext<'_>,
-    ) -> Result<(CaptureReading, Vec<Value>), BorrowedPredicateError> {
-        self.with_observation(prepared, context, |members, objects, field, eval| {
-            prepared.read_borrowed_captures(instance, members, objects, field, eval)
-        })
-    }
-
-    /// Read one authenticated temporal expression at the producer-issued position.
+    /// Bind the receiver and its absence at the producer-issued position.
     ///
-    /// `captures` are the fixed values of the selected activation in checked
-    /// declaration order. A discrete model visit can supply model pre/post rows.
-    /// Protocol step identities require their own protocol observation.
+    /// The visitor can read activation, captures and checked holds expressions
+    /// on the same position. A discrete model visit supplies its original pre
+    /// and post rows. Protocol step identities use a separate observation path.
+    ///
+    /// # Errors
+    /// Returns the original typed failure to authenticate or bind the position.
     #[implements("FR-1097-AC-10")]
-    pub fn read_holds(
+    pub fn with_position<T>(
         &mut self,
         prepared: &PreparedClauseLetters<'_, '_>,
-        atom: FormulaNodeId,
         instance: &ModelInstance,
-        captures: &[Value],
         context: &ObservationContext<'_>,
-    ) -> Result<PredicateReading, BorrowedPredicateError> {
-        let system = self.relation.system;
+        visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
         self.with_observation(prepared, context, |members, objects, field, eval| {
-            prepared.read_borrowed_atom(
-                system, atom, instance, captures, members, objects, field, eval,
-            )
+            let binding = prepared.bind_borrowed_position(instance, members, objects, eval)?;
+            Ok(visit(&mut BoundPredicateReader {
+                prepared,
+                instance,
+                binding,
+                objects,
+                fields: field,
+                eval,
+            }))
         })
     }
 
@@ -238,25 +289,22 @@ mod tests {
             assert_eq!(context.phase(), ObservationPhase::Successor);
             assert!(context.pre_state().is_some());
             assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
-            let mut reader = self.relation.predicate_reader(eval);
-            assert_eq!(
-                reader.read_activation(self.prepared, self.instance, &context)?,
-                AtomReading::True,
-            );
-            let (reading, values) = reader.read_captures(self.prepared, self.instance, &context)?;
-            assert_eq!(reading, CaptureReading::Fixed);
-            assert!(matches!(values.as_slice(), [Value::Boolean(true)]));
-            assert!(matches!(
-                reader.read_holds(
-                    self.prepared,
-                    self.atom,
-                    self.instance,
-                    &[Value::Boolean(true)],
-                    &context,
-                )?,
-                PredicateReading::True
-            ));
-            Ok(())
+            self.relation.predicate_reader(eval).with_position(
+                self.prepared,
+                self.instance,
+                &context,
+                |position| {
+                    assert_eq!(position.read_activation()?, AtomReading::True);
+                    let (reading, values) = position.read_captures()?;
+                    assert_eq!(reading, CaptureReading::Fixed);
+                    assert!(matches!(values.as_slice(), [Value::Boolean(true)]));
+                    assert!(matches!(
+                        position.with_atoms(&values, |read| read(self.atom))??,
+                        PredicateReading::True
+                    ));
+                    Ok(())
+                },
+            )?
         }
     }
 
@@ -331,52 +379,49 @@ mod tests {
                         let root = loan.observation_context();
                         assert_eq!(root.phase(), ObservationPhase::Initial);
                         assert!(root.pre_state().is_none());
-                        let mut reader = relation.predicate_reader(eval);
-                        assert_eq!(
-                            reader.read_activation(&prepared, &instance, &root).unwrap(),
-                            AtomReading::False,
-                        );
-                        let (reading, values) =
-                            reader.read_captures(&prepared, &instance, &root).unwrap();
-                        assert_eq!(reading, CaptureReading::Fixed);
-                        assert!(matches!(values.as_slice(), [Value::Boolean(false)]));
-                        assert!(matches!(
-                            reader.read_holds(&prepared, atom, &instance, &[], &root),
-                            Err(BorrowedPredicateError::CaptureCount {
-                                expected: 1,
-                                actual: 0
-                            })
-                        ));
-                        assert!(matches!(
-                            reader.read_holds(
-                                &prepared,
-                                atom,
-                                &instance,
-                                &[Value::Integer(filament_exact::Integer::from(0_i64))],
-                                &root,
-                            ),
-                            Err(BorrowedPredicateError::CaptureType { index: 0 })
-                        ));
                         let captures = [Value::Boolean(true)];
+                        relation
+                            .predicate_reader(eval)
+                            .with_position(&prepared, &instance, &root, |position| {
+                                assert_eq!(position.read_activation().unwrap(), AtomReading::False);
+                                let (reading, values) = position.read_captures().unwrap();
+                                assert_eq!(reading, CaptureReading::Fixed);
+                                assert!(matches!(values.as_slice(), [Value::Boolean(false)]));
+                                assert!(matches!(
+                                    position.with_atoms(&[], |_| ()),
+                                    Err(BorrowedPredicateError::CaptureCount {
+                                        expected: 1,
+                                        actual: 0
+                                    })
+                                ));
+                                assert!(matches!(
+                                    position.with_atoms(
+                                        &[Value::Integer(filament_exact::Integer::from(0_i64))],
+                                        |_| (),
+                                    ),
+                                    Err(BorrowedPredicateError::CaptureType { index: 0 })
+                                ));
+                                position
+                                    .with_atoms(&captures, |read| {
+                                        assert!(matches!(
+                                            read(atom).unwrap(),
+                                            PredicateReading::False
+                                        ));
+                                        assert!(matches!(
+                                            read(atom).unwrap(),
+                                            PredicateReading::False
+                                        ));
+                                    })
+                                    .unwrap();
+                            })
+                            .unwrap();
                         assert!(matches!(
-                            reader
-                                .read_holds(&prepared, atom, &instance, &captures, &root)
-                                .unwrap(),
-                            PredicateReading::False
-                        ));
-                        assert!(matches!(
-                            foreign
-                                .predicate_reader(eval)
-                                .read_holds(&prepared, atom, &instance, &captures, &root,),
-                            Err(BorrowedPredicateError::Expansion(_))
-                        ));
-                        let mut foreign_reader = foreign.predicate_reader(eval);
-                        assert!(matches!(
-                            foreign_reader.read_activation(&prepared, &instance, &root),
-                            Err(BorrowedPredicateError::Expansion(_))
-                        ));
-                        assert!(matches!(
-                            foreign_reader.read_captures(&prepared, &instance, &root),
+                            foreign.predicate_reader(eval).with_position(
+                                &prepared,
+                                &instance,
+                                &root,
+                                |_| panic!("a foreign row cannot bind"),
+                            ),
                             Err(BorrowedPredicateError::Expansion(_))
                         ));
                         let parent = relation.context(NativeParentOrdinal(0), loan.row())?;
@@ -384,7 +429,10 @@ mod tests {
                         assert!(matches!(
                             relation
                                 .predicate_reader(eval)
-                                .read_holds(&prepared, atom, &instance, &captures, &parent,)
+                                .with_position(&prepared, &instance, &parent, |position| {
+                                    position.with_atoms(&captures, |read| read(atom)).flatten()
+                                })
+                                .flatten()
                                 .unwrap(),
                             PredicateReading::False
                         ));
@@ -478,29 +526,31 @@ mod tests {
                 relation
                     .with_admitted_root(&initial, eval, |loan, eval| {
                         let context = loan.observation_context();
-                        let mut reader = relation.predicate_reader(eval);
-                        if system.source_package().is_some() {
-                            assert!(matches!(
-                                reader.read_activation(&prepared, &instance, &context),
-                                Err(BorrowedPredicateError::Atom(AtomStop::Fault(_)))
-                            ));
-                        }
-                        let (reading, values) = reader
-                            .read_captures(&prepared, &instance, &context)
+                        relation
+                            .predicate_reader(eval)
+                            .with_position(&prepared, &instance, &context, |position| {
+                                if system.source_package().is_some() {
+                                    assert!(matches!(
+                                        position.read_activation(),
+                                        Err(BorrowedPredicateError::Atom(AtomStop::Fault(_)))
+                                    ));
+                                }
+                                let (reading, values) = position.read_captures().unwrap();
+                                assert!(matches!(
+                                    values.as_slice(),
+                                    [Value::Boolean(true), Value::Boolean(true)]
+                                ));
+                                assert_eq!(
+                                    reading,
+                                    CaptureReading::Undefined {
+                                        capture: "unused".to_owned(),
+                                        cause: crate::temporal::UndefinedCause::Kernel(
+                                            filament_exact::Undefined::DivisionByZero
+                                        ),
+                                    }
+                                );
+                            })
                             .unwrap();
-                        assert!(matches!(
-                            values.as_slice(),
-                            [Value::Boolean(true), Value::Boolean(true)]
-                        ));
-                        assert_eq!(
-                            reading,
-                            CaptureReading::Undefined {
-                                capture: "unused".to_owned(),
-                                cause: crate::temporal::UndefinedCause::Kernel(
-                                    filament_exact::Undefined::DivisionByZero
-                                ),
-                            }
-                        );
                         Ok(())
                     })
                     .unwrap();

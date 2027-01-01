@@ -183,15 +183,23 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         cells: &mut Vec<AtomCell>,
     ) -> Result<(), TemporalRowError> {
-        if self.atoms.is_empty() {
-            cells.clear();
+        cells.clear();
+        let Some(&(first, _)) = self.atoms.first() else {
             return reader
                 .validate_observation(self.prepared, context)
                 .map_err(TemporalRowError::Observation);
-        }
-        read_ordered_cells(&self.atoms, cells, |atom| {
-            reader.read_holds(self.prepared, atom, instance, captures, context)
-        })
+        };
+        reader
+            .with_position(self.prepared, instance, context, |bound| {
+                bound.with_atoms(captures, |read| {
+                    read_ordered_cells(&self.atoms, cells, read)
+                })
+            })
+            .flatten()
+            .map_err(|source| TemporalRowError::Read {
+                atom: first,
+                source,
+            })?
     }
 }
 
