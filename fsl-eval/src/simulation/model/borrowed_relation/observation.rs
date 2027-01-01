@@ -150,16 +150,25 @@ mod materialized_tests {
                     assert_eq!(arena.intern(row).unwrap(), root);
                     let root_origins =
                         relation.retain_root_origins(&loan, &arena, root, root_ordinal)?;
-                    let parent = relation.context(root_ordinal, row)?;
+                    let raw = relation.context(root_ordinal, row)?;
+                    assert_origin_read_refused(&relation, &raw, eval);
+                    let parent = relation.context_with_bound_origins(
+                        root_ordinal,
+                        &arena,
+                        root,
+                        &root_origins,
+                    )?;
+                    let mut child_arena = ModelRowArena::new();
                     let mut sink = CommitGraphStep {
                         relation: &relation,
-                        arena: &mut arena,
+                        arena: &mut child_arena,
+                        root_arena: &arena,
                         root,
                         ordinal: step_ordinal,
                         retained: None,
                     };
                     relation.expand_all_results(
-                        row,
+                        parent.pre_state().unwrap(),
                         &parent,
                         eval,
                         &mut ExpansionScratch::new(&mut []),
@@ -199,14 +208,14 @@ mod materialized_tests {
                         .context_with_bound_origins(root_ordinal, &arena, root, &root_origins)
                         .is_err());
                     assert!(relation
-                        .retain_root_origins(&loan, &arena, child, step_ordinal)
+                        .retain_root_origins(&loan, &child_arena, child, step_ordinal)
                         .is_err());
 
                     let alias_view =
                         relation.context_with_bound_origins(alias_ordinal, &arena, root, &alias)?;
                     let successor = relation.context_with_bound_origins(
                         step_ordinal,
-                        &arena,
+                        &child_arena,
                         child,
                         &child_origins,
                     )?;
@@ -227,7 +236,7 @@ mod materialized_tests {
                     let mut rejected = RejectLegacyGraphStep {
                         relation: &relation,
                         root_ordinal,
-                        arena: &arena,
+                        arena: &child_arena,
                         child,
                         step_ordinal,
                         observed: false,
@@ -249,6 +258,7 @@ mod materialized_tests {
     struct CommitGraphStep<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         arena: &'a mut ModelRowArena,
+        root_arena: &'a ModelRowArena,
         root: ModelRowId,
         ordinal: NativeParentOrdinal,
         retained: Option<(ModelRowId, RetainedRowOrigins)>,
@@ -260,7 +270,7 @@ mod materialized_tests {
         fn observe(
             &mut self,
             event: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
+            eval: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
             let ExpansionEvent::Enabled(step) = event else {
                 panic!("expected a changed successor: {event:?}");
@@ -270,8 +280,11 @@ mod materialized_tests {
             assert_ne!(child, self.root);
             assert!(self
                 .relation
-                .retain_step_origins(step, self.arena, self.root, self.ordinal)
+                .retain_step_origins(step, self.root_arena, self.root, self.ordinal)
                 .is_err());
+            let snapshot = step.retain_observation()?;
+            let unregistered = self.relation.retained_context(self.ordinal, &snapshot)?;
+            assert_origin_read_refused(self.relation, &unregistered, eval);
             let origins =
                 self.relation
                     .retain_step_origins(step, self.arena, child, self.ordinal)?;

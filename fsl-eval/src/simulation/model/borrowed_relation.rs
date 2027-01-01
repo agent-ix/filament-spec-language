@@ -421,14 +421,13 @@ impl BorrowedRelation<'_, '_> {
             row,
             self.system.native_candidate_meter().limit(),
         )?;
-        if (self.layout.has_reference_fields() || self.root_origins.is_some())
+        if self.root_origins.is_some()
             && self
                 .root
                 .row_view()
                 .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()) && root == row)
         {
             context.parent_origins = self.root_origins.as_ref();
-            context.origin_custody = OriginCustody::Original;
         }
         Ok(context)
     }
@@ -448,11 +447,6 @@ impl BorrowedRelation<'_, '_> {
             observation.row().map_err(observation::read_failure)?,
         )?;
         context.parent_origins = observation.origins.as_ref();
-        context.origin_custody = if observation.authenticated_origins {
-            OriginCustody::Original
-        } else {
-            OriginCustody::Unbound
-        };
         Ok(context)
     }
 

@@ -69,7 +69,6 @@ impl<'loan> AdmittedRoot<'loan> {
             relation: self.owner,
             row: self.row.retain().map_err(RowLayoutError::from)?,
             origins: self.origins.cloned(),
-            authenticated_origins: true,
         })
     }
 

@@ -873,7 +873,6 @@ pub struct RetainedObservation {
     pub(super) relation: BorrowedRelationKey,
     pub(super) row: RetainedRow,
     pub(super) origins: Option<ReferenceOriginIndices>,
-    pub(super) authenticated_origins: bool,
 }
 
 /// Producer-issued reference-origin custody without a copied model row.
@@ -894,7 +893,6 @@ impl RetainedObservation {
             relation: self.relation,
             row: self.row.try_clone().map_err(RowLayoutError::from)?,
             origins: self.origins.clone(),
-            authenticated_origins: self.authenticated_origins,
         })
     }
 
@@ -1039,7 +1037,6 @@ impl<'a> StepRef<'a> {
             relation: BorrowedRelationKey(relation),
             row: self.post_state.retain().map_err(RowLayoutError::from)?,
             origins: self.origins.cloned(),
-            authenticated_origins: self.authenticated_origins,
         })
     }
 
