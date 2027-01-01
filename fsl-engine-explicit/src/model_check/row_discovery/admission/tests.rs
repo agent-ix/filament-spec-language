@@ -218,31 +218,31 @@ impl SuccessorSink for CheckAdmission<'_, '_, '_, '_, '_> {
             assert!(current.is_none());
             if self.admitted.is_some() || capacity == 2 {
                 let denied: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> =
-                    publisher.discover(&[4], ctx, |_| panic!("a denied composite cannot retain a post"));
+                    publisher.discover_bytes(&[4], ctx, |_| panic!("a denied composite cannot retain a post"));
                 assert!(matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound));
                 self.rejected_other_model = true;
                 return Ok(None);
             }
 
-            let first = publisher.discover(&[4], ctx, |_| Ok::<_, ()>((vec![4], ())))?;
+            let first = publisher.discover_bytes(&[4], ctx, |_| Ok::<_, ()>((vec![4], ())))?;
             let CheckedStepDiscovery::New(first, (row, ())) = first else {
                 panic!("the parent's remainder on the actual post row is a new identity");
             };
             assert_ne!(first, self.parent);
             assert_ne!(row, self.parent_row);
-            let second = publisher.discover(&[2], ctx, |_| Ok::<_, ()>((vec![2], ())))?;
+            let second = publisher.discover_bytes(&[2], ctx, |_| Ok::<_, ()>((vec![2], ())))?;
             let CheckedStepDiscovery::New(second, (other, ())) = second else {
                 panic!("a distinct remainder needs its own position");
             };
             assert_ne!(first, second);
             assert_eq!(row, other);
             assert_eq!(publisher.lookup(&[4]).unwrap(), Some(first));
-            let duplicate: CheckedStepDiscovery<(_, ())> = publisher.discover(&[2], ctx, |_| {
+            let duplicate: CheckedStepDiscovery<(_, ())> = publisher.discover_bytes(&[2], ctx, |_| {
                 panic!("a complete composite hit needs no preparation")
             })?;
             assert!(matches!(duplicate, CheckedStepDiscovery::Existing(id) if id == second));
             let denied: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> =
-                publisher.discover(&[3], ctx, |_| panic!("the full owner denies another remainder"));
+                publisher.discover_bytes(&[3], ctx, |_| panic!("the full owner denies another remainder"));
             assert!(matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound));
             Ok::<_, DiscoveryError<()>>(Some(second))
         }).unwrap();
@@ -362,7 +362,7 @@ impl SuccessorSink for CheckFailedPublication<'_, '_, '_, '_, '_> {
         let result = self
             .publisher
             .with_product_step(step, ctx, |mut publisher, ctx| {
-                publisher.discover(&[0], ctx, |_| {
+                publisher.discover_bytes(&[0], ctx, |_| {
                     retained = true;
                     Ok::<_, ()>((vec![0], ()))
                 })
