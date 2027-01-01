@@ -489,10 +489,10 @@ fn singleton_assignments(
     };
     let target = |index: usize| match clause.nodes.get(index).map(|node| &node.expression) {
         Some(Expr::Field {
-            object: None,
+            object,
             field,
             observation: NativeObservation::Post,
-        }) => Some(*field),
+        }) if receiver(clause, *object) => Some(*field),
         _ => None,
     };
     let (field, source) = match node.expression {
@@ -547,16 +547,28 @@ fn pre_only(clause: &NativeClause, index: usize, pre: bool, depth: usize) -> boo
             Expr::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) | Expr::Local(_),
         ) => true,
         Some(Expr::Field {
-            object: None,
+            object,
             observation,
             ..
-        }) => pre || *observation == NativeObservation::Pre,
+        }) => receiver(clause, *object) && (pre || *observation == NativeObservation::Pre),
         Some(Expr::Pre(child)) => pre_only(clause, *child, true, depth + 1),
         Some(Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. }) => {
             pre_only(clause, *child, pre, depth + 1)
         }
         _ => false,
     }
+}
+
+fn receiver(clause: &NativeClause, object: Option<usize>) -> bool {
+    object.is_none_or(|object| {
+        let Some(Expr::Local(slot)) = clause.nodes.get(object).map(|node| &node.expression) else {
+            return false;
+        };
+        clause
+            .parameters
+            .iter()
+            .any(|parameter| parameter.slot == *slot && parameter.name.as_deref() == Some("self"))
+    })
 }
 
 fn reads_post(clause: &NativeClause, index: usize, depth: usize) -> bool {
@@ -711,7 +723,15 @@ mod tests {
                 let frame = direct_frame(operation, &writes, true);
                 match name {
                     "pour" | "move" => {
-                        let frame = frame.expect("the authored frame has a direct rank");
+                        let frame = frame.unwrap_or_else(|| {
+                            let expressions: Vec<_> = operation
+                                .postconditions
+                                .iter()
+                                .flat_map(|clause| &clause.nodes)
+                                .map(|node| (&node.expression, &node.domain))
+                                .collect();
+                            panic!("{name} must have a direct rank: {expressions:?}");
+                        });
                         assert_eq!(
                             (frame.width, frame.full_domain),
                             if name == "pour" {
