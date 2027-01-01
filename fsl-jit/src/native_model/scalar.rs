@@ -183,10 +183,6 @@ struct Plan<'a> {
     fixed_root: Option<Vec<u8>>,
     actions: Vec<ActionSlot>,
     labels: Vec<NativeScalarAction>,
-    invariant: Option<usize>,
-    locals: Vec<Vec<u128>>,
-    complete: bool,
-    shift: u32,
     bits: u32,
 }
 
@@ -194,22 +190,6 @@ struct Plan<'a> {
 impl NativeScalarPlan for Plan<'_> {
     fn key_bits(&self) -> u32 {
         self.bits
-    }
-
-    fn scalar_key(&self, row: u64) -> u64 {
-        let receivers = self.model.ir.layout.objects.len() as u32;
-        if receivers == 1 {
-            return row >> self.shift;
-        }
-        // Constant membership and tag bits separate equal-width field runs.
-        let width = self.bits / receivers;
-        let mask = (1_u64 << width) - 1;
-        let mut key = 0;
-        for slot in 0..receivers {
-            let offset = self.shift + slot * (self.shift + width);
-            key |= ((row.checked_shr(offset).unwrap_or(0)) & mask) << (slot * width);
-        }
-        key
     }
 
     fn root(&self) -> u64 {
@@ -222,34 +202,6 @@ impl NativeScalarPlan for Plan<'_> {
 
     fn action_count(&self) -> u32 {
         self.actions.len() as u32
-    }
-
-    fn visit_positions(
-        &self,
-        parent: u64,
-        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
-    ) -> Result<u32, NativeKernelProviderFailure> {
-        emit::visit(self, parent, emit)
-    }
-
-    fn supports_invariant(&self) -> bool {
-        self.invariant.is_some()
-    }
-
-    fn holds(&self, state: u64) -> Option<bool> {
-        let invariant = self.invariant?;
-        let bytes = state.to_le_bytes();
-        for (receiver, locals) in self.locals.iter().enumerate() {
-            if !self
-                .model
-                .clauses
-                .evaluate(invariant, &bytes, &bytes, locals, receiver as u64)
-                .ok()?
-            {
-                return Some(false);
-            }
-        }
-        Some(true)
     }
 
     fn action(&self, index: u32) -> Option<&NativeScalarAction> {
@@ -284,10 +236,6 @@ impl NativeScalarPlan for Plan<'_> {
             for predicate in &action.predicates {
                 add_table_bytes(&mut bytes, &predicate.locals)?;
             }
-        }
-        add_table_bytes(&mut bytes, &self.locals)?;
-        for locals in &self.locals {
-            add_table_bytes(&mut bytes, locals)?;
         }
         add_table_bytes(&mut bytes, &self.labels)?;
         for label in &self.labels {
@@ -645,12 +593,7 @@ fn pure_predicate_with_operation(
     })
 }
 
-struct Shape {
-    shift: u32,
-    bits: u32,
-}
-
-fn shape(model: &PreparedNativeModel, root: &[u8], largest: &mut [u8]) -> Option<Shape> {
+fn checked_key_bits(model: &PreparedNativeModel, root: &[u8], largest: &mut [u8]) -> Option<u32> {
     let ir = &model.ir;
     if !ir.homogeneous_scalar_receivers() {
         return None;
@@ -726,10 +669,7 @@ fn shape(model: &PreparedNativeModel, root: &[u8], largest: &mut [u8]) -> Option
         return None;
     }
     u32::try_from(ir.operations.len().checked_mul(ir.layout.objects.len())?).ok()?;
-    Some(Shape {
-        shift: shift as u32,
-        bits: u32::try_from(end.checked_sub(shift.checked_mul(ir.layout.objects.len())?)?).ok()?,
-    })
+    u32::try_from(end.checked_sub(shift.checked_mul(ir.layout.objects.len())?)?).ok()
 }
 
 fn write_lane(row: &mut [u8], offset: usize, width: u8, value: u64) -> Option<()> {
@@ -1331,15 +1271,16 @@ fn prepare_rows<'a>(
         return Ok(None);
     }
     let ir = &model.ir;
-    let Some(property_index) = system.native_scalar_invariant_index(ir, invariant) else {
+    if system
+        .native_scalar_invariant_index(ir, invariant)
+        .and_then(|index| ir.invariants.get(index))
+        .is_none()
+    {
         return Ok(None);
-    };
-    let Some(property) = ir.invariants.get(property_index) else {
-        return Ok(None);
-    };
+    }
     let mut largest = reserved(root.len())?;
     largest.extend_from_slice(root);
-    let Some(shape) = shape(model, root, &mut largest) else {
+    let Some(bits) = checked_key_bits(model, root, &mut largest) else {
         return Ok(None);
     };
     let wide = root.len() != 8;
@@ -1487,30 +1428,6 @@ fn prepare_rows<'a>(
         actions.push(action);
     }
 
-    let variant = &ir.layout.objects[0].variants[0];
-    let legacy_property = pure_predicate(property, NativeObservation::Current)
-        && (variant.declaration == property.locus.declaration
-            || variant.conforms_to.contains(&property.locus.declaration));
-    let mut locals = Vec::new();
-    let invariant = if legacy_property && !wide {
-        locals = reserved(ir.layout.objects.len())?;
-        for receiver in 0..ir.layout.objects.len() {
-            locals.push(
-                bind_clause_locals(property, None, &[], ir, receiver as u64)
-                    .map_err(binding_error)?,
-            );
-        }
-        Some(
-            *model
-                .clauses
-                .invariant_indices()
-                .get(property_index)
-                .ok_or_else(invalid)?,
-        )
-    } else {
-        None
-    };
-    let complete = !wide && actions.iter().all(|slot| slot.effect.is_some());
     let fixed_root = if fixed {
         let mut bytes = reserved(root.len())?;
         bytes.extend_from_slice(root);
@@ -1524,11 +1441,7 @@ fn prepare_rows<'a>(
         fixed_root,
         actions,
         labels,
-        invariant,
-        locals,
-        complete,
-        shift: shape.shift,
-        bits: shape.bits,
+        bits,
     })))
 }
 
