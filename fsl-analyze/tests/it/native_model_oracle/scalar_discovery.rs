@@ -378,7 +378,7 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
                 Some(CompletedDelivery {
                     direct,
                     staged,
-                    row_stride_bytes: relation.root().row_view().unwrap().bytes().len(),
+                    row_stride_bytes: relation.root().with_row_bytes(<[u8]>::len).unwrap(),
                     row_bits: relation.packed_layout().row_schema().bit_len(),
                 }),
             );
