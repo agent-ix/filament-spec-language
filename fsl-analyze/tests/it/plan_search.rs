@@ -1534,7 +1534,7 @@ fn the_canonical_exploration_pins_stopped_counts() {
 }
 
 #[test]
-#[trace("FR-1012-AC-26", "FR-1012-AC-27")]
+#[trace("FR-1012-AC-27")]
 fn a_plan_position_hit_at_the_cap_keeps_both_edges_and_the_winning_prefix() {
     let world = counter_world();
     let system = world_system(&world);

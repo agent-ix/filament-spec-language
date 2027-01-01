@@ -111,8 +111,11 @@ plan positions nor cost dominance.
 
 A full position hit at the novel-position cap retains each ordered incoming
 step occurrence, including the checked invocation, delay and outcome
-identity. A novel target reserves its position and retained representation
-before publication. A representative replacement commits its new cost,
+identity. Probe using the borrowed target view. On a miss, check the bounds
+and reserve capacity for the position, retained target, predecessor and
+frontier before constructing the retained representation. Publish them
+together. A failed admission releases its reservations and leaves no visible
+target, edge or work item. A representative replacement commits its new cost,
 concrete predecessor, prefix and any affected goal value together. A denied
 reservation or failed objective read leaves the previous representative and
 retained evidence intact. Preserve the defined semantic result and original
@@ -121,12 +124,15 @@ Use the retained concrete path for the selected plan under the existing
 settlement rules. Independent replay and certificate checking remain
 opt-in under FR-755 and FR-1081.
 
-Qualify the cutover through a bounded public synthesis request with a route
-receipt that identifies actual shared stepping and admission. Compare the
-verdict, exact objective, canonical tied plan, concrete prefix, findings
-and typed semantic limits against the existing fixture. Record preparation
-time, invocation wall time and peak RSS. Inspect the live route for deletion
-of its displaced admission and index.
+Qualify the cutover with the public `run021` and `run021-refusal` inputs
+from FR-350-AC-79. With `NotFour`, synthesis selects the optimal plan
+`inc, inc, double, inc, inc` at exact integer cost 5 and concrete values
+`1, 2, 3, 6, 7, 8`. The checked run reproduces its potential certificate
+and selected path. The missing-policy input retains the typed
+`missing-name` refusal at the first policy entry. Record preparation time,
+invocation wall time, peak RSS and the actual stepping and admission route
+for the successful request. Inspect the live route for deletion of its
+displaced admission and index.
 
 ## Acceptance Criteria
 
@@ -160,7 +166,7 @@ of its displaced admission and index.
 | FR-1012-AC-26 | At the novel-position cap, a full plan-position hit retains every ordered incoming step occurrence and the representative selected by the existing dominance rule, while a denied novel target retains no plan representation, predecessor or queue entry. | Test (pending shared-admission cutover) |
 | FR-1012-AC-27 | At a two-position cap, equal one-step counter successors retain both original edges. Lower cost selects the later invocation as representative, and equal costs retain the canonical earlier invocation. A denied replacement leaves the original plan and cost. | Test |
 | FR-1012-AC-28 | Over the converging policy diamond, a whole-plan objective that reads the first operation selects either prefix when that operation is rewarded, despite equal final rows. The exact objective, concrete history and independently accepted closure certificate agree. | Test |
-| FR-1012-AC-29 | Bounded public synthesis reports the executed shared route and reproduces the selected plan, exact objective and typed outcomes. Route inspection confirms retirement of the caller's private index and admission. | Demonstration and inspection |
+| FR-1012-AC-29 | Public `run021` and `run021-refusal` reproduce the recorded synthesis plan and missing-policy refusal. The successful run records shared route use, preparation time, invocation wall time and peak RSS. Inspection confirms retirement of the caller's private index and admission. | Demonstration and inspection |
 
 ## Dependencies
 
