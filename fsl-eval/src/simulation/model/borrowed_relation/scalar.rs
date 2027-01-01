@@ -260,7 +260,7 @@ fn bind_action_order(
     Ok(())
 }
 
-fn verify_action_order(
+pub(super) fn verify_action_order(
     system: &ModelSystem<'_>,
     model: &NativeModelIr,
     plan: &dyn NativeScalarPlan,

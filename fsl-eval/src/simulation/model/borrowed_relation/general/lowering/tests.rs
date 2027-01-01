@@ -724,12 +724,15 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
             &mut DenyFirst(false),
         )
         .unwrap_err();
-    assert!(matches!(
-        failure,
-        crate::simulation::model::RowKeyExpansionError::Expansion(
-            crate::simulation::model::RowExpansionFailure::Layout(error)
-        ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
-    ));
+    assert!(
+        matches!(
+            &failure,
+            crate::simulation::model::RowKeyExpansionError::Expansion(
+                crate::simulation::model::RowExpansionFailure::Layout(error)
+            ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
+        ),
+        "the first enabled edge must reach the sink: {failure:?}"
+    );
 }
 
 #[test]

@@ -36,12 +36,17 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{ChoiceGroupEvent, PreparedAction, RowLayout};
+use crate::simulation::{
+    NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
+};
 use crate::value::OperationClause;
 
 mod lowering;
 use super::NativeIrExportError;
 mod order;
+mod packed_positions;
 mod preflight;
+pub(super) use packed_positions::PackedPositions;
 pub(in crate::simulation) use preflight::StagedStep;
 
 pub(super) struct PreparedActions<'s> {
@@ -49,6 +54,7 @@ pub(super) struct PreparedActions<'s> {
     frame_stride: u128,
     has_frame_arms: bool,
     can_report_findings: bool,
+    packed_positions: Option<PackedPositions<'s>>,
 }
 
 /// Reusable worker storage for the prepared simultaneous frame solver.
@@ -336,6 +342,7 @@ impl<'s> PreparedActions<'s> {
             frame_stride,
             has_frame_arms,
             can_report_findings,
+            packed_positions: None,
         }))
     }
 
@@ -881,6 +888,7 @@ impl BorrowedRelation<'_, '_> {
                 eval,
                 scratch,
                 Distribution::Stage {
+                    sink,
                     window: Some(&mut window),
                     findings: Some(&mut findings),
                     rejected: Rejections::Deferred(&mut rejections),
@@ -896,6 +904,7 @@ impl BorrowedRelation<'_, '_> {
                     eval,
                     scratch,
                     Distribution::Stage {
+                        sink,
                         window: None,
                         findings: None,
                         rejected: Rejections::Deferred(&mut rejections),
@@ -912,9 +921,10 @@ impl BorrowedRelation<'_, '_> {
                 eval,
                 scratch,
                 Distribution::Stage {
+                    sink,
                     window: Some(&mut window),
                     findings: None,
-                    rejected: Rejections::Immediate(&mut *sink),
+                    rejected: Rejections::Immediate,
                     reselection: false,
                 },
             )?
@@ -952,6 +962,7 @@ impl BorrowedRelation<'_, '_> {
                 eval,
                 scratch,
                 Distribution::Stage {
+                    sink,
                     window: Some(&mut window),
                     findings: None,
                     rejected: Rejections::Ignore,
@@ -999,6 +1010,15 @@ impl BorrowedRelation<'_, '_> {
         eval: &EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
     ) -> Result<(), ExpansionFailure> {
+        self.validate_general_parent(parent, context)?;
+        scratch.frame_arms.prepare(self, eval)
+    }
+
+    fn validate_general_parent(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
         let (binding, _, _, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
         if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
@@ -1009,7 +1029,7 @@ impl BorrowedRelation<'_, '_> {
         {
             return Err(stop(BROKEN));
         }
-        scratch.frame_arms.prepare(self, eval)
+        Ok(())
     }
 
     fn traverse_general<S: SuccessorSink>(
@@ -1064,9 +1084,19 @@ impl BorrowedRelation<'_, '_> {
             }
             let bindings = selected.map_or_else(|| action.bindings.clone(), |rank| rank..rank + 1);
             for rank in bindings {
-                let arguments = action.arguments_at(rank, eval)?;
+                let packed = prepared
+                    .packed_positions
+                    .as_ref()
+                    .filter(|_| self.root_limits == *eval.bounds().limits())
+                    .filter(|_| matches!(traversal.distribution, Distribution::Stage { .. }))
+                    .and_then(|plan| plan.position(rank).map(|position| (plan, position)));
+                let arguments = if let Some((_, position)) = packed {
+                    std::borrow::Cow::Borrowed(position.arguments.as_slice())
+                } else {
+                    std::borrow::Cow::Owned(action.arguments_at(rank, eval)?)
+                };
                 let mut live_arguments = true;
-                for (_, value) in &arguments {
+                for (_, value) in arguments.iter() {
                     let live = |reference: &ObjectReference| {
                         members.iter().any(|(_, member)| *member == reference)
                     };
@@ -1093,12 +1123,12 @@ impl BorrowedRelation<'_, '_> {
                     arguments: &arguments,
                     observations: &observations,
                 };
-                traversal.invocation(invocation, &members, out, frame_arms, eval)?;
+                traversal.invocation(invocation, packed, &members, out, frame_arms, eval)?;
                 if let Distribution::Choices(preflight) = &mut traversal.distribution {
                     preflight.event(
                         preflight::Event::CompleteGroup {
                             binding: rank,
-                            arguments,
+                            arguments: arguments.into_owned(),
                         },
                         eval,
                     )?;
@@ -1201,9 +1231,10 @@ impl Invocation<'_> {
 enum Distribution<'a, S> {
     Choices(&'a mut preflight::Preflight),
     Stage {
+        sink: &'a mut S,
         window: Option<&'a mut order::EdgeWindow>,
         findings: Option<&'a mut preflight::Preflight>,
-        rejected: Rejections<'a, S>,
+        rejected: Rejections<'a>,
         reselection: bool,
     },
     Selected {
@@ -1213,8 +1244,8 @@ enum Distribution<'a, S> {
     },
 }
 
-enum Rejections<'a, S> {
-    Immediate(&'a mut S),
+enum Rejections<'a> {
+    Immediate,
     Deferred(&'a mut preflight::RejectionWindow),
     Ignore,
 }
@@ -1285,6 +1316,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     fn invocation(
         &mut self,
         invocation: Invocation<'_>,
+        packed: Option<(&PackedPositions<'_>, &packed_positions::Position<'_>)>,
         live: &[Member<'_>],
         out: &mut RowBuffer,
         frame_arms: &mut lowering::FrameArmScratch,
@@ -1382,6 +1414,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     narrowing.as_ref(),
                     eval,
                 )?;
+                let packed = packed.filter(|_| {
+                    frame.width() == 1
+                        && membership.deletions.is_empty()
+                        && membership.creations.is_empty()
+                        && invocation.action.application.declaration.result().is_none()
+                });
                 let selected_frame = if let Some(choice) = selected {
                     let rank = choice - local;
                     let width = frame.width();
@@ -1428,9 +1466,56 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         }
                         continue;
                     }
-                    frame.assign(choice_ranks, &mut assignment, eval)?;
+                    let mut packed_post = [0_u8; 8];
+                    let prepared_post = if let Some((plan, position)) = packed {
+                        let accepted = plan
+                            .execute(position, self.parent, &mut packed_post)
+                            .map_err(|failure| self.provider_failure(ordinal, failure))?;
+                        if !accepted {
+                            self.reject(self.occurrence(ordinal), None, eval)?;
+                            continue;
+                        }
+                        if transition.is_none() {
+                            let label = plan.label(position).ok_or_else(|| {
+                                self.provider_failure(
+                                    ordinal,
+                                    NativeKernelProviderFailure::MalformedOutput,
+                                )
+                            })?;
+                            transition = Some(label.key.clone());
+                        }
+                        let post = layout.validate(&packed_post).map_err(|_| {
+                            self.provider_failure(
+                                ordinal,
+                                NativeKernelProviderFailure::MalformedOutput,
+                            )
+                        })?;
+                        assignment.clear();
+                        for dimension in frame.dimensions.iter() {
+                            let (_, handle) = position
+                                .writes
+                                .iter()
+                                .find(|(field, _)| *field == &dimension.field.key)
+                                .ok_or_else(|| {
+                                    self.provider_failure(
+                                        ordinal,
+                                        NativeKernelProviderFailure::MalformedOutput,
+                                    )
+                                })?;
+                            let value = layout
+                                .materialize_field(post, handle, eval)
+                                .map_err(read_failure)?;
+                            assignment.push(value, eval)?;
+                        }
+                        Some(post)
+                    } else {
+                        frame.assign(choice_ranks, &mut assignment, eval)?;
+                        None
+                    };
                     let effects = frame.effects(&removed, &created, &assignment);
-                    let post = if effects.len() == 0 {
+                    let post = if let Some(post) = prepared_post {
+                        post
+                    } else if effects.len() == 0 {
                         self.parent
                     } else {
                         checked_write_sequence(
@@ -1476,6 +1561,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         &frame.references,
                         ordinal,
                         choice,
+                        packed.is_some(),
                         &mut transition,
                         eval,
                     )?;
@@ -1497,6 +1583,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         references: &[ObjectReference],
         ordinal: u128,
         choice: u128,
+        provider_accepted: bool,
         transition: &mut Option<Arc<[u8]>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
@@ -1563,14 +1650,18 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                 }
             }
-            let verdict = evaluate(
-                self.relation,
-                invocation,
-                observations,
-                false,
-                selected_result.as_ref(),
-                eval,
-            )?;
+            let verdict = if provider_accepted {
+                Verdict::True
+            } else {
+                evaluate(
+                    self.relation,
+                    invocation,
+                    observations,
+                    false,
+                    selected_result.as_ref(),
+                    eval,
+                )?
+            };
             match verdict {
                 Verdict::False => continue,
                 Verdict::Partial(partials) => {
@@ -1695,7 +1786,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         match &mut self.distribution {
             Distribution::Choices(_) | Distribution::Selected { .. } => Ok(()),
             Distribution::Stage {
-                rejected: Rejections::Immediate(sink),
+                sink,
+                rejected: Rejections::Immediate,
                 ..
             } => observe_rejection(occurrence, reason.as_deref(), eval, *sink),
             Distribution::Stage {
@@ -1706,6 +1798,22 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 rejected: Rejections::Ignore,
                 ..
             } => Ok(()),
+        }
+    }
+
+    fn provider_failure(
+        &mut self,
+        ordinal: u128,
+        failure: NativeKernelProviderFailure,
+    ) -> S::Error {
+        match &mut self.distribution {
+            Distribution::Stage { sink, .. } => {
+                sink.native_provider_failure(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(ordinal),
+                    failure,
+                })
+            }
+            _ => stop(BROKEN).into(),
         }
     }
 
@@ -1724,7 +1832,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 ..
             } => preflight,
             Distribution::Stage {
-                rejected: Rejections::Immediate(_) | Rejections::Deferred(_),
+                rejected: Rejections::Immediate | Rejections::Deferred(_),
                 ..
             } => {
                 return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));

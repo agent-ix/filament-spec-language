@@ -5,6 +5,7 @@ use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
 use super::model::{FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
+use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
 use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
@@ -1010,6 +1011,25 @@ pub trait SuccessorSink {
     /// The producer finished the parent findings and can now lend candidates.
     fn preflight_complete(&mut self, _eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
         Ok(())
+    }
+
+    /// Project an operational native action failure through the sink's error channel.
+    fn native_provider_failure(&mut self, stop: NativeExpansionProviderStop) -> Self::Error {
+        let cause = match stop.failure {
+            NativeKernelProviderFailure::Allocation => "native-action-provider-allocation",
+            NativeKernelProviderFailure::ScratchBoundUnknown => {
+                "native-action-provider-scratch-bound"
+            }
+            NativeKernelProviderFailure::Backend => "native-action-provider-backend",
+            NativeKernelProviderFailure::MalformedOutput => {
+                "native-action-provider-malformed-output"
+            }
+        };
+        ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            cause,
+        ))
+        .into()
     }
 
     /// Observe one event from the current parent. Successful emissions are

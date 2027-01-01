@@ -79,6 +79,7 @@ pub struct BorrowedRelation<'s, 'm> {
     canonical_key: super::packed::PreparedRowKey,
     general: general::PreparedActions<'s>,
     predicates: conditions::CurrentPredicates,
+    selected_invariant: Option<&'s str>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     root_origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
@@ -220,6 +221,9 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         let predicates = conditions::CurrentPredicates::prepare(self, &layout, invariant, ctx)?;
+        let selected_invariant = invariant
+            .and_then(|name| self.scalar_invariant(name))
+            .map(|(_, claim)| claim.name.as_str());
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
@@ -227,6 +231,7 @@ impl<'m> ModelSystem<'m> {
             layout,
             general,
             predicates,
+            selected_invariant,
             root_anchor,
             root_origins,
             root_source,
@@ -235,6 +240,83 @@ impl<'m> ModelSystem<'m> {
             binding,
             action_execution: AtomicU8::new(0),
         }))
+    }
+}
+
+impl<'s> BorrowedRelation<'s, '_> {
+    /// Prepare requested invariant reads and the supported positions of the
+    /// same relation using the checked first root already held by discovery.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_invariant(
+        &mut self,
+        first_root: &ModelSimState,
+        eval: &mut EvalContext<'_>,
+        meter: &mut dyn super::NativeKernelPreparationMeter,
+    ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
+        use super::{
+            native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
+        };
+        let broken = || FusedPrepareError::Binding(stop(BROKEN).into());
+        let invariant = self.selected_invariant.ok_or_else(broken)?;
+        if !first_root.admitted_by(&self.system.observation_owner)
+            || !self.root_source.matches(first_root)
+        {
+            return Err(broken());
+        }
+        let coverage = self.compile(meter).map_err(|error| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
+        })?;
+        if !self
+            .system
+            .prepare_packed_provider(first_root, invariant, eval, meter)?
+        {
+            return Ok(coverage);
+        }
+        let plan = self
+            .system
+            .prepare_scalar_plan(first_root, invariant, eval, true);
+        check_fused_preparation(meter)?;
+        let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
+            return Ok(coverage);
+        };
+        if plan.position_executor().is_none() {
+            return Ok(coverage);
+        }
+        let root = self.root.row_view().map_err(|_| broken())?;
+        if root.bytes() != plan.root().to_le_bytes() {
+            return Err(broken());
+        }
+        let model = &self
+            .system
+            .native_successors
+            .get()
+            .ok_or_else(broken)?
+            .model;
+        if !self.system.native_scalar_matches(model) {
+            return Err(broken());
+        }
+        scalar::verify_action_order(self.system, model, plan.as_ref(), eval, false)
+            .map_err(FusedPrepareError::Binding)?;
+        let Some(positions) = self
+            .general
+            .bind_packed_positions(plan, model, self.system, &self.layout, eval)
+            .map_err(FusedPrepareError::Binding)?
+        else {
+            return Ok(coverage);
+        };
+        if !ModelSystem::retain_fused_plan(positions.plan.as_ref(), meter)? {
+            return Ok(coverage);
+        }
+        meter
+            .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
+            .map_err(|_| {
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                    super::NativeKernelCompileError::PreparationStopped,
+                ))
+            })?;
+        check_fused_preparation(meter)?;
+        self.general.install_packed_positions(positions);
+        Ok(coverage)
     }
 }
 

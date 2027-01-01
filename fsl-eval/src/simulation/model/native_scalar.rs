@@ -203,8 +203,30 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
         preparation: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Option<NativeScalarRelation<'_>>, FusedPrepareError> {
-        if self.scalar_invariant(invariant).is_none() {
+        if !self.prepare_packed_provider(root, invariant, ctx, preparation)? {
             return Ok(None);
+        }
+        let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
+        check_fused_preparation(preparation)?;
+        let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
+            return Ok(None);
+        };
+        if !Self::retain_fused_plan(relation.plan(), preparation)? {
+            return Ok(None);
+        }
+        check_fused_preparation(preparation)?;
+        Ok(Some(relation))
+    }
+
+    pub(super) fn prepare_packed_provider(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        preparation: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<bool, FusedPrepareError> {
+        if self.scalar_invariant(invariant).is_none() {
+            return Ok(false);
         }
         if !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
@@ -216,48 +238,41 @@ impl ModelSystem<'_> {
             || *ctx.bounds().limits() != fsl_foundation::setting::default_value_limits()
             || self.identity_limits() != Default::default()
         {
-            return Ok(None);
+            return Ok(false);
         }
         let anchor = root
             .required_anchor()
             .map_err(|error| FusedPrepareError::Binding(error.into()))?;
         if anchor.kind != super::AnchorKind::Initialization {
-            return Ok(None);
+            return Ok(false);
         }
         let Some(layout) = self
             .packed_layout(ctx)
             .map_err(|error| FusedPrepareError::Binding(error.into()))?
         else {
-            return Ok(None);
+            return Ok(false);
         };
         if layout.packed_row_bytes() != 8 {
-            return Ok(None);
+            return Ok(false);
         }
-        let check = |meter: &mut dyn NativeKernelPreparationMeter| {
-            meter.check_reuse().map_err(|_| {
-                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-                    super::NativeKernelCompileError::PreparationStopped,
-                ))
-            })
-        };
         if self.native_successors.get().is_none() {
             if self.input().native_kernel_compiler().is_none() {
-                return Ok(None);
+                return Ok(false);
             }
-            check(preparation)?;
+            check_fused_preparation(preparation)?;
             let prepared = self.prepare_native_successors(ctx, preparation);
-            check(preparation)?;
+            check_fused_preparation(preparation)?;
             match prepared {
                 Ok(true) => {}
                 Ok(false)
                 | Err(NativeModelPreparationError::Export(
                     NativeIrExportError::Unsupported { .. }
                     | NativeIrExportError::UnrepresentableLayout,
-                )) => return Ok(None),
+                )) => return Ok(false),
                 Err(error) => return Err(FusedPrepareError::Preparation(error)),
             }
         }
-        check(preparation)?;
+        check_fused_preparation(preparation)?;
         let installed = self
             .native_successors
             .get()
@@ -266,20 +281,8 @@ impl ModelSystem<'_> {
             .native_scalar_invariant_index(&installed.model, invariant)
             .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
         let arithmetic_free = fused_predicates_without_arithmetic(&installed.model, index);
-        check(preparation)?;
-        if !arithmetic_free {
-            return Ok(None);
-        }
-        let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
-        check(preparation)?;
-        let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
-            return Ok(None);
-        };
-        if !Self::retain_fused_plan(relation.plan(), preparation)? {
-            return Ok(None);
-        }
-        check(preparation)?;
-        Ok(Some(relation))
+        check_fused_preparation(preparation)?;
+        Ok(arithmetic_free)
     }
 
     #[implements("FR-1070-AC-7")]
@@ -576,6 +579,16 @@ impl ModelSystem<'_> {
             ctx,
         )?)
     }
+}
+
+pub(super) fn check_fused_preparation(
+    meter: &mut dyn NativeKernelPreparationMeter,
+) -> Result<(), FusedPrepareError> {
+    meter.check_reuse().map_err(|_| {
+        FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+            super::NativeKernelCompileError::PreparationStopped,
+        ))
+    })
 }
 
 // The fused execution has no earlier contract-finding pass. Keep arithmetic
