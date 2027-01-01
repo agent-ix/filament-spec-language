@@ -1939,7 +1939,7 @@ mod tests {
         assert_eq!(store.len(), 1);
         assert_eq!(
             store
-                .with_predecessor(first, PredecessorView::root_ordinal)
+                .with_predecessor(first, |view| view.root_ordinal())
                 .unwrap(),
             Some(RootOrdinal(0))
         );
@@ -1967,7 +1967,7 @@ mod tests {
         assert_eq!(store.len(), 2);
         assert_eq!(
             store
-                .with_predecessor(second, PredecessorView::root_ordinal)
+                .with_predecessor(second, |view| view.root_ordinal())
                 .unwrap(),
             Some(RootOrdinal(2))
         );
