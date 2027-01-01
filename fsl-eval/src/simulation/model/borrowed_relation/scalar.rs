@@ -116,7 +116,10 @@ impl ModelSystem<'_> {
             {
                 return Ok(None);
             }
-            verify_fused_action_order(model, plan.as_ref(), ctx)?;
+            if u64::from(plan.action_count()) > self.native_candidate_meter().limit() {
+                return Ok(None);
+            }
+            verify_fused_action_order(self, model, plan.as_ref(), ctx)?;
             None
         } else {
             let domains = super::super::native_export::ResultDomains::new();
@@ -183,15 +186,7 @@ impl ModelSystem<'_> {
             )
         })?;
         for (parameter, rank) in parameters.iter().zip(ranks) {
-            ctx.bounds().poll()?;
-            let range = RegisterRange::bind(&parameter.domain).ok_or_else(|| stop(BROKEN))?;
-            let value = range.at(*rank).ok_or_else(|| stop(BROKEN))?;
-            let filament_exact::FieldValue::Present(value) =
-                range.field_value(value, &parameter.domain)?
-            else {
-                return Err(stop(BROKEN).into());
-            };
-            arguments.push(frames::text_of(&value, self.typing())?);
+            arguments.push(scalar_argument_text(self, &parameter.domain, *rank, ctx)?);
         }
         self.bound_action_label(model, operation, receiver, arguments, ctx)
     }
@@ -259,6 +254,7 @@ fn bind_action_order(
 }
 
 fn verify_fused_action_order(
+    system: &ModelSystem<'_>,
     model: &NativeModelIr,
     plan: &dyn NativeScalarPlan,
     ctx: &EvalContext<'_>,
@@ -294,6 +290,14 @@ fn verify_fused_action_order(
     if count != plan.action_count() as usize {
         return Err(stop(BROKEN).into());
     }
+    let mut receiver_texts = Vec::new();
+    receiver_texts.try_reserve_exact(receivers).map_err(|_| {
+        ExpansionFailure::allocation(receivers.saturating_mul(std::mem::size_of::<String>()))
+    })?;
+    for receiver in 0..receivers {
+        ctx.bounds().poll()?;
+        receiver_texts.push(system.scalar_receiver_text(model, receiver, ctx)?);
+    }
     let mut seen = Vec::new();
     seen.try_reserve_exact(count)
         .map_err(|_| ExpansionFailure::allocation(count))?;
@@ -301,14 +305,16 @@ fn verify_fused_action_order(
     let mut prior = None;
     for index in 0..plan.action_count() {
         ctx.bounds().poll()?;
-        let key = &plan.action(index).ok_or_else(|| stop(BROKEN))?.key;
-        if prior.is_some_and(|previous| previous >= key) {
+        let action = plan.action(index).ok_or_else(|| stop(BROKEN))?;
+        if prior.is_some_and(|previous: &NativeScalarAction| {
+            previous.key >= action.key || previous.transition >= action.transition
+        }) {
             return Err(stop(BROKEN).into());
         }
-        prior = Some(key);
-        let (operation, receiver, tuple) =
+        prior = Some(action);
+        let (operation_index, receiver, tuple) =
             plan.action_binding(index).ok_or_else(|| stop(BROKEN))?;
-        let (offset, width) = *domains.get(operation).ok_or_else(|| stop(BROKEN))?;
+        let (offset, width) = *domains.get(operation_index).ok_or_else(|| stop(BROKEN))?;
         if receiver >= receivers || tuple >= width {
             return Err(stop(BROKEN).into());
         }
@@ -316,8 +322,43 @@ fn verify_fused_action_order(
         if std::mem::replace(seen, true) {
             return Err(stop(BROKEN).into());
         }
+        let operation = &model.operations[operation_index];
+        let arguments = action.transition.arguments();
+        if action.transition.operation() != operation.operation_text
+            || action.transition.receiver() != Some(receiver_texts[receiver].as_str())
+            || arguments.len() != operation.parameters.len()
+        {
+            return Err(stop(BROKEN).into());
+        }
+        let mut remaining = tuple;
+        for (argument, parameter) in arguments.iter().zip(&operation.parameters).rev() {
+            let radix = RegisterRange::bind(&parameter.domain)
+                .and_then(RegisterRange::count)
+                .ok_or_else(|| stop(BROKEN))?;
+            let expected =
+                scalar_argument_text(system, &parameter.domain, (remaining % radix) as u128, ctx)?;
+            if *argument != expected {
+                return Err(stop(BROKEN).into());
+            }
+            remaining /= radix;
+        }
     }
     Ok(())
+}
+
+fn scalar_argument_text(
+    system: &ModelSystem<'_>,
+    domain: &super::super::native_ir::NativeValueDomain,
+    rank: u128,
+    ctx: &EvalContext<'_>,
+) -> Result<String, ModelKeyExpansionError> {
+    ctx.bounds().poll()?;
+    let range = RegisterRange::bind(domain).ok_or_else(|| stop(BROKEN))?;
+    let value = range.at(rank).ok_or_else(|| stop(BROKEN))?;
+    let filament_exact::FieldValue::Present(value) = range.field_value(value, domain)? else {
+        return Err(stop(BROKEN).into());
+    };
+    Ok(frames::text_of(&value, system.typing())?)
 }
 
 impl TransitionLabel for NativeScalarAction {
@@ -650,12 +691,17 @@ mod tests {
                 .is_err());
             actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
             let mut plan = Actions(actions);
-            verify_fused_action_order(&model, &plan, ctx).unwrap();
+            verify_fused_action_order(&system, &model, &plan, ctx).unwrap();
             plan.0.swap(0, 1);
-            assert!(verify_fused_action_order(&model, &plan, ctx).is_err());
+            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
             plan.0.swap(0, 1);
+            let (first, second) = plan.0.split_at_mut(1);
+            std::mem::swap(&mut first[0].0, &mut second[0].0);
+            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
+            let (first, second) = plan.0.split_at_mut(1);
+            std::mem::swap(&mut first[0].0, &mut second[0].0);
             plan.0[1].0 = plan.0[0].0;
-            assert!(verify_fused_action_order(&model, &plan, ctx).is_err());
+            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
         });
     }
 }

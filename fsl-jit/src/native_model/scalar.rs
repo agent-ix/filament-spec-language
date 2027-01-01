@@ -673,6 +673,10 @@ pub(super) fn prepare<'a>(
     let Some(count) = total
         .checked_mul(ir.layout.objects.len())
         .filter(|count| u32::try_from(*count).is_ok())
+        .filter(|count| {
+            u64::try_from(*count)
+                .is_ok_and(|count| count <= system.native_candidate_meter().limit())
+        })
     else {
         return Ok(None);
     };

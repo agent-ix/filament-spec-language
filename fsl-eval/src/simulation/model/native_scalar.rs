@@ -3,7 +3,7 @@
 
 use super::{
     encode, frames,
-    native_ir::{NativeIrExportError, NativeModelIr},
+    native_ir::{NativeExpression, NativeIrExportError, NativeModelIr},
     ModelKeyExpansionError, ModelSimState, ModelSystem, ModelTransition,
     NativeKernelPreparationMeter, NativeModelPreparationError, NativeScalarRelation,
 };
@@ -226,6 +226,15 @@ impl ModelSystem<'_> {
             }
         }
         check(preparation)?;
+        let installed = self
+            .native_successors
+            .get()
+            .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
+        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model);
+        check(preparation)?;
+        if !arithmetic_free {
+            return Ok(None);
+        }
         let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
         check(preparation)?;
         relation.map_err(FusedPrepareError::Binding)
@@ -405,21 +414,11 @@ impl ModelSystem<'_> {
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
         let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
-        let Some(object) = ir.layout.objects.get(receiver_index) else {
-            return Err(malformed().into());
-        };
-        let reference = &ir
-            .layout
-            .references
-            .iter()
-            .find(|r| object.contains_reference(r))
-            .ok_or_else(malformed)?
-            .reference;
         let op = ir.operations.get(index).ok_or_else(malformed)?;
         if op.parameters.len() != arguments.len() {
             return Err(malformed().into());
         }
-        let receiver = encode::bounded::reference_text(reference, self.identity_limits(), ctx)?;
+        let receiver = self.scalar_receiver_text(ir, receiver_index, ctx)?;
         let transition = ModelTransition::new(
             op.operation_text.clone(),
             Some(receiver),
@@ -430,4 +429,56 @@ impl ModelSystem<'_> {
         let key = self.shared_transition_key(&transition)?;
         Ok(NativeScalarAction { key, transition })
     }
+
+    pub(super) fn scalar_receiver_text(
+        &self,
+        ir: &NativeModelIr,
+        receiver_index: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<String, ModelKeyExpansionError> {
+        use super::ModelKeyError;
+        let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
+        let object = ir
+            .layout
+            .objects
+            .get(receiver_index)
+            .ok_or_else(malformed)?;
+        let reference = &ir
+            .layout
+            .references
+            .iter()
+            .find(|reference| object.contains_reference(reference))
+            .ok_or_else(malformed)?
+            .reference;
+        Ok(encode::bounded::reference_text(
+            reference,
+            self.identity_limits(),
+            ctx,
+        )?)
+    }
+}
+
+// The fused execution has no earlier contract-finding pass. Keep arithmetic
+// on the ordinary route until preparation proves every intermediate total.
+fn fused_predicates_without_arithmetic(model: &NativeModelIr) -> bool {
+    model
+        .invariants
+        .iter()
+        .chain(
+            model
+                .operations
+                .iter()
+                .flat_map(|operation| &operation.preconditions),
+        )
+        .flat_map(|clause| &clause.nodes)
+        .all(|node| {
+            !matches!(
+                node.expression,
+                NativeExpression::IntegerAdd(..)
+                    | NativeExpression::IntegerSubtract(..)
+                    | NativeExpression::IntegerMultiply(..)
+                    | NativeExpression::IntegerModulo(..)
+                    | NativeExpression::IntegerQuotient(..)
+            )
+        })
 }
