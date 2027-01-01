@@ -10,7 +10,7 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{
-    ExactKeyAccessError, ExactKeyBackend, ExactStateStore, TypedExactKeyBackend,
+    ExactKeyBackend, ExactStateStore, TypedExactKeyBackend,
 };
 use fsl_eval::simulation::model::{
     compiled_rows::ActionExecution, AdmittedRoot, BorrowedRelation, ClauseOutcome,
@@ -294,7 +294,7 @@ impl SelectedDiscovery {
             let transition = relation.retained_label(occurrence, parent, ctx)?.transition;
             steps.push(ModelStep {
                 transition,
-                post_state: read_state_key(store, child)?,
+                post_state: read_state_key(adapter, relation, ctx, child)?,
                 delay: None,
             });
         }
@@ -304,7 +304,7 @@ impl SelectedDiscovery {
             Some(found) => CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                 site: UndefinedSite {
                     position: widen(steps.len()),
-                    state_key: read_state_key(store, end.id)?,
+                    state_key: read_state_key(adapter, relation, ctx, end.id)?,
                     locus: found.locus.clone(),
                     transition: found.transition.clone(),
                     time: None,
@@ -1215,20 +1215,20 @@ fn witness_refusal(error: ModelWitnessError) -> ModelCheckRefusal {
 }
 
 fn read_state_key<B: ExactKeyBackend<Vec<u8>>>(
-    store: &ExactStateStore<Vec<u8>, B>,
+    adapter: &ProductDiscoveryStore<'_, '_, '_, B>,
+    relation: &BorrowedRelation<'_, '_>,
+    ctx: &EvalContext<'_>,
     id: StoreProductStateId,
-) -> Result<StateKey, StoreError> {
-    let mut output = Vec::new();
-    store.visit_key(id, |chunk| {
-        output
-            .try_reserve(chunk.len())
-            .map_err(|_| ExactKeyAccessError::Allocation {
-                requested_bytes: chunk.len(),
-            })?;
-        output.extend_from_slice(chunk);
-        Ok(())
-    })?;
-    Ok(StateKey::from_canonical_bytes(output))
+) -> Result<StateKey, ModelWitnessError> {
+    let bytes = adapter.with_retained_row(id, |row| relation.canonical_key_bytes(row, ctx))?;
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => match expansion_error(error) {
+            Ok(error) => return Err(ModelKeyExpansionError::Expansion(error).into()),
+            Err(refusal) => return Err(refusal.into()),
+        },
+    };
+    Ok(StateKey::from_canonical_bytes(bytes))
 }
 
 #[cfg(test)]
