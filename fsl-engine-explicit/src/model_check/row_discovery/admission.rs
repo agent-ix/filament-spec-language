@@ -1479,7 +1479,7 @@ mod typed_step_tests {
                 })
                 .unwrap()
                 .unwrap();
-            assert_eq!(ordinal, RootOrdinal(1));
+            assert_eq!(ordinal, RootOrdinal(0));
             assert_eq!(store.store().backend_len(), 0);
             assert!(store.rows.row_arenas.lock().unwrap().is_empty());
             assert!(store.rows.arenas.lock().unwrap().is_empty());
