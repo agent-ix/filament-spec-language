@@ -48,6 +48,7 @@ pub(super) struct ClaimExpansions<'a> {
     /// `None` for a set handed to a certificate checker alone.
     engine: Option<Arc<ReaderExpansions>>,
     checker: Arc<ReaderExpansions>,
+    preparation: Option<Arc<super::claim_preparation::SubjectPreparation<'a>>>,
 }
 
 /// A request's expansions as its certificate checkers hold them: those of
@@ -148,6 +149,7 @@ impl<'a> ClaimExpansions<'a> {
             snapshots,
             engine: Some(Arc::default()),
             checker: Arc::default(),
+            preparation: Some(Arc::default()),
         }
     }
 
@@ -155,6 +157,19 @@ impl<'a> ClaimExpansions<'a> {
         match reader {
             ExpansionReader::Engine => self.engine.as_ref(),
             ExpansionReader::CertificateChecker => Some(&self.checker),
+        }
+    }
+
+    pub(super) fn preparation(
+        &self,
+        request: &super::ModelSimulationRequest<'_>,
+    ) -> Option<&super::claim_preparation::SubjectPreparation<'a>> {
+        if std::ptr::eq(self.packages, request.packages)
+            && std::ptr::eq(self.snapshots, request.snapshots)
+        {
+            self.preparation.as_deref()
+        } else {
+            None
         }
     }
 }
@@ -180,6 +195,7 @@ impl<'a> ModelCheckInput<'a> {
     pub fn checker_expansions(&self) -> CheckerExpansions<'a> {
         CheckerExpansions(self.claim_expansions.clone().map(|claims| ClaimExpansions {
             engine: None,
+            preparation: None,
             ..claims
         }))
     }
@@ -406,6 +422,44 @@ mod tests {
             })
             .collect();
         (generated.get(), keys)
+    }
+
+    #[test]
+    #[trace("FR-125-AC-9", "FR-940-AC-61", "FR-169-AC-20")]
+    fn root_admission_is_shared_only_within_the_original_request() {
+        fn check(plain: ModelSystem<'_>) {
+            let mut request = plain.worker_request.clone();
+            request.input = request
+                .input
+                .with_claim_expansions(request.packages, request.snapshots);
+            let admit = |request| with_ctx(|ctx| ModelSystem::new(request, ctx));
+            let first = admit(request.clone()).unwrap();
+            let next = admit(request.clone()).unwrap();
+            let first_root = initial(&first);
+            let next_root = initial(&next);
+            let members = |state: &ModelSimState| {
+                state.state().populations.values().next().unwrap().clone()
+            };
+            assert!(Arc::ptr_eq(&members(&first_root), &members(&next_root)));
+            assert!(first_root.admitted_by(&first.observation_owner));
+            assert!(next_root.admitted_by(&next.observation_owner));
+            assert!(!first_root.admitted_by(&next.observation_owner));
+
+            let mut checker_request = request.clone();
+            checker_request.input = plain
+                .input()
+                .clone()
+                .with_checker_expansions(request.input.checker_expansions());
+            let checker = admit(checker_request).unwrap();
+            assert!(!Arc::ptr_eq(&members(&first_root), &members(&initial(&checker))));
+
+            request.limits.observation.document_bytes = 1;
+            assert!(admit(request).is_err());
+        }
+
+        let world = counter();
+        check(world.system());
+        world.with_package_system(check);
     }
 
     /// FR-126-AC-36, FR-169-AC-20: a later claim's engine reads the expansion

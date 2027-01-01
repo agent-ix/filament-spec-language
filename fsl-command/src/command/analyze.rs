@@ -2005,6 +2005,9 @@ fn settle_unadmitted_analyze(
     caller: &CommandLimits,
     cancel: &Cancel,
 ) -> Result<RunResult> {
+    if !is_interruption(&cause) {
+        return Err(cause);
+    }
     let Some(open) = OpenRequest::of_bytes(
         bytes,
         super::request_shape::Family::Analyze,
@@ -2701,7 +2704,7 @@ pub(super) fn run_prove_bytes(
         )?
     };
     run().or_else(|cause| {
-        if observed {
+        if observed || !is_interruption(&cause) {
             return Err(cause);
         }
         let family = super::request_shape::Family::Prove;

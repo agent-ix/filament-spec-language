@@ -3878,6 +3878,14 @@ fn region_not_built<'i>(
     {
         return Ok(None);
     }
+    let selected = request.claim.subject();
+    let input = &request.subject.simulation.input;
+    if input
+        .timed_model_in(&selected.alias, &selected.package.identity)
+        .is_none_or(|timed| !input.time_sources.iter().any(|source| timed.is_timed_by(source)))
+    {
+        return Ok(None);
+    }
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,

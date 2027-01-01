@@ -22,6 +22,7 @@ pub(super) use admission_failure::fault;
 use admission_failure::refused;
 mod behaviours;
 mod claim_expansions;
+mod claim_preparation;
 #[cfg(feature = "test-support")]
 pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
@@ -3951,171 +3952,47 @@ impl<'a> ModelSystem<'a> {
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
-        let universes = finite_replay::admit_universes(
-            request.universes,
-            &populations,
-            other_populations,
-            || {
-                bounds.poll().map_err(|stop| {
-                    crate::automaton::PolicyStateError::NativeKey(ModelKeyError::from(stop))
-                })
-            },
-        )
-        .map_err(universe_failure)?;
-
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
-        let mut initial = Vec::new();
-        let snapshot_clock_shapes: Vec<_> = clock_size_places
-            .iter()
-            .filter(|selected| selected.needs_snapshot_shape() || selected.needs_snapshot_map())
-            .map(
-                |selected| fsl_semantics::model::observation::ClockSnapshotShape {
-                    owner: selected.field.owner(),
-                    path: selected.field.path(),
-                    presence: selected.field.presence_bit(),
-                    cell: &selected.cell,
-                },
-            )
-            .collect();
-        for document in &request.initial {
-            let (state, anchor, environment) = if snapshot_clock_shapes.is_empty() {
-                match other_models {
-                    Some(all_models) => model.admit_initial_scoped_with_origins(
-                        all_models,
-                        request.snapshots,
-                        document,
-                        request.limits.observation,
-                        bounds,
-                        storage,
-                    ),
-                    None => model.admit_initial_with_origins(
-                        request.snapshots,
-                        document,
-                        request.limits.observation,
-                        bounds,
-                        storage,
-                    ),
-                }
-            } else {
-                model.admit_initial_with_clock_shapes(
-                    other_models,
-                    request.snapshots,
-                    document,
-                    request.limits.observation,
-                    &snapshot_clock_shapes,
-                    bounds,
-                    storage,
-                )
-            }?;
-            for population in universes.keys() {
-                if !state.populations.contains_key(population) {
-                    return Err(AdmissionFailure::Incomplete(Box::new(record(
-                        Code::IncompletePopulation,
-                        "incomplete-scope",
-                        &[("population", population.node.clone())],
-                    ))));
-                }
-            }
-            for (population, objects) in &state.populations {
-                let Some(keys) = universes.get(population) else {
-                    continue;
-                };
-                'objects: for key in objects.keys() {
-                    for held in keys {
-                        if held.as_str() == key.as_ref() {
-                            continue 'objects;
-                        }
-                    }
-                    return Err(refused(
-                        Code::InvalidRuntimeInput,
-                        "invalid-value",
-                        &[
-                            ("population", population.node.clone()),
-                            ("object", key.to_string()),
-                        ],
-                    ));
-                }
-            }
-            initial.push(ModelSimState::anchored_admitted(state, anchor, environment));
-        }
-
-        if initial_domain {
-            let mut supplied_types = BTreeMap::new();
-            for reference in request.snapshots.keys() {
-                let (environment, _) = fsl_semantics::model::observation::admit_current_snapshot(
-                    selections,
-                    types,
-                    request.packages,
-                    request.limits.normalization,
-                    request.snapshots,
-                    reference,
-                    request.limits.observation,
-                    bounds,
-                    storage,
-                )?;
-                for population in &populations {
-                    for object in environment
-                        .population_members(
-                            &fsl_semantics::model::key::PopulationKey::from_declaration(
-                                &population.key,
-                            ),
-                        )
-                        .into_iter()
-                        .flatten()
-                    {
-                        let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(fault("admitted-universe-object-type"));
-                        };
-                        let key = (population.key.clone(), object.object().as_str().to_owned());
-                        if supplied_types
-                            .insert(key, type_key.clone())
-                            .is_some_and(|previous| previous != *type_key)
-                        {
-                            return Err(refused(
-                                Code::InvalidRuntimeInput,
-                                "conflicting-identity",
-                                &[("object", object.object().as_str().to_owned())],
-                            ));
-                        }
-                    }
-                }
-            }
-            initial.push(initial_domain::basis(
+        let prepare = || {
+            claim_preparation::admit_roots(
+                &worker_request,
+                &input,
+                &model,
                 &populations,
-                &universes,
-                &supplied_types,
-            )?);
-        }
-
-        // Before reference bindings or any instance is formed: otherwise one
-        // reference could denote different objects depending on which
-        // population or initial snapshot supplied the row.
-        let (admitted_types, split_identities) =
-            admitted_types(&model, &universes, &initial, bounds, storage)?;
-
-        let reference_bindings = if let Some(package) = input.source_package() {
-            match ReferenceBindings::bind(
-                package.checked(),
-                reference_bindings::ReferenceLiteralContext {
-                    model: &model,
-                    types,
-                    populations: &populations,
-                    universes: &universes,
-                    initial: &initial,
-                },
+                other_models,
+                other_populations,
+                selections,
+                initial_domain,
+                &clock_size_places,
                 bounds,
                 storage,
-            ) {
-                Ok(bindings) => bindings,
-                // A claim over the split key refuses it before it reads a
-                // literal, so a literal that cannot bind does not preempt it.
-                Err(_) if !split_identities.is_empty() => ReferenceBindings::default(),
-                Err(failure) => return Err(failure),
-            }
-        } else {
-            ReferenceBindings::default()
+            )
         };
-
+        let preparation = input
+            .claim_expansions
+            .as_ref()
+            .and_then(|claims| claims.preparation(&worker_request))
+            .filter(|_| {
+                !initial_domain && other_models.is_none() && std::ptr::eq(only, input.model_selections)
+            });
+        let claim_preparation::AdmittedRoots {
+            universes,
+            initial,
+            admitted_types,
+            split_identities,
+            reference_bindings,
+        } = match preparation {
+            Some(preparation) => preparation.get_or_admit(
+                &worker_request,
+                &input,
+                normalized_models,
+                &clock_size_places,
+                bounds,
+                storage,
+                prepare,
+            )?,
+            None => prepare()?,
+        };
         let mut fields = BTreeMap::new();
         let mut applications = BTreeMap::new();
         for declaration in types.object_types() {
