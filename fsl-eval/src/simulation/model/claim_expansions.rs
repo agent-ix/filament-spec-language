@@ -448,6 +448,20 @@ mod tests {
             assert!(next_root.admitted_by(&next.observation_owner));
             assert!(!first_root.admitted_by(&next.observation_owner));
 
+            with_ctx(|ctx| {
+                let layout = first.native_packed_layout(ctx).unwrap().unwrap();
+                let next_layout = next.native_packed_layout(ctx).unwrap().unwrap();
+                assert_ne!(layout, next_layout, "each layout has its own row authority");
+                let facts = next.prepared_model_facts.as_ref().unwrap();
+                let references = facts
+                    .layout_references(ctx.bounds(), ctx.builder(), || {
+                        panic!("the original packed reference catalog was retained")
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(references.values().map(Vec::len).sum::<usize>(), 1);
+            });
+
             let declared = &first.populations()[0].member_types[0];
             let parameter = first.model.type_identity(declared).unwrap();
             let over = filament_exact::ValueType::Reference(parameter);
@@ -520,7 +534,7 @@ mod tests {
                             admitted_types: BTreeMap::new(),
                             split_identities: BTreeMap::new(),
                             reference_bindings: Default::default(),
-                            bindings: None,
+                            facts: None,
                             reusable,
                         })
                     },

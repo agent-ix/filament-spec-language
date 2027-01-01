@@ -8,7 +8,7 @@ use super::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    length_amount, Bounds, EffectiveId, StorageBudget, StorageLease, ValueLimits,
+    length_amount, Bounds, EffectiveId, ObjectReference, StorageBudget, StorageLease, ValueLimits,
 };
 use fsl_foundation::Code;
 use fsl_semantics::model::{
@@ -31,7 +31,7 @@ pub(super) struct AdmittedRoots {
     pub(super) admitted_types: AdmittedTypes,
     pub(super) split_identities: SplitIdentities,
     pub(super) reference_bindings: ReferenceBindings,
-    pub(super) bindings: Option<Arc<PreparedBindings>>,
+    pub(super) facts: Option<Arc<PreparedModelFacts>>,
     pub(super) reusable: bool,
 }
 
@@ -48,7 +48,7 @@ impl AdmittedRoots {
             admitted_types: self.admitted_types.clone(),
             split_identities: self.split_identities.clone(),
             reference_bindings: self.reference_bindings.clone(),
-            bindings: self.bindings.clone(),
+            facts: self.facts.clone(),
             reusable: self.reusable,
         }
     }
@@ -57,8 +57,9 @@ impl AdmittedRoots {
 #[derive(Default)]
 pub(super) struct SubjectPreparation(Mutex<Vec<PreparedSubject>>);
 
-pub(super) struct PreparedBindings {
+pub(super) struct PreparedModelFacts {
     entries: Mutex<Vec<BindingEntry>>,
+    layout_references: Mutex<Vec<LayoutReferencesEntry>>,
     cache: StorageBudget,
 }
 
@@ -70,7 +71,65 @@ struct BindingEntry {
     _lease: StorageLease,
 }
 
-impl PreparedBindings {
+pub(super) type LayoutReferences = BTreeMap<EffectiveId, Vec<ObjectReference>>;
+
+struct LayoutReferencesEntry {
+    values: ValueLimits,
+    builder_bytes: u64,
+    references: Arc<LayoutReferences>,
+    _lease: StorageLease,
+}
+
+impl PreparedModelFacts {
+    #[implements("FR-101-AC-21", "FR-125-AC-9")]
+    pub(super) fn layout_references(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        prepare: impl FnOnce() -> Result<Option<LayoutReferences>, super::ExpansionFailure>,
+    ) -> Result<Option<Arc<LayoutReferences>>, super::ExpansionFailure> {
+        let mut held = self
+            .layout_references
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = held.iter().find(|entry| {
+            entry.values == *bounds.limits() && entry.builder_bytes == storage.bound()
+        }) {
+            bounds.poll().map_err(super::ExpansionFailure::from_stop)?;
+            return Ok(Some(Arc::clone(&entry.references)));
+        }
+        let Some(references) = prepare()? else {
+            return Ok(None);
+        };
+        let retained = references.values().fold(
+            std::mem::size_of::<LayoutReferencesEntry>(),
+            |total, objects| {
+                total
+                    .saturating_add(std::mem::size_of::<(EffectiveId, Vec<ObjectReference>)>())
+                    .saturating_add(
+                        objects
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                    )
+                    .saturating_add(objects.iter().fold(0usize, |bytes, object| {
+                        bytes.saturating_add(object.object().as_str().len())
+                    }))
+            },
+        );
+        let references = Arc::new(references);
+        if let Ok(lease) = self.cache.reserve(length_amount(retained)) {
+            if held.try_reserve_exact(1).is_ok() {
+                held.push(LayoutReferencesEntry {
+                    values: *bounds.limits(),
+                    builder_bytes: storage.bound(),
+                    references: Arc::clone(&references),
+                    _lease: lease,
+                });
+            }
+        }
+        Ok(Some(references))
+    }
+
     #[implements("FR-125-AC-19", "FR-125-AC-20")]
     pub(super) fn get_or_bind(
         &self,
@@ -205,8 +264,9 @@ impl SubjectPreparation {
         if prepared.try_reserve_exact(1).is_err() {
             return Ok(roots);
         }
-        roots.bindings = Some(Arc::new(PreparedBindings {
+        roots.facts = Some(Arc::new(PreparedModelFacts {
             entries: Mutex::default(),
+            layout_references: Mutex::default(),
             cache: cache.clone(),
         }));
         prepared.push(PreparedSubject {
@@ -418,7 +478,7 @@ pub(super) fn admit_roots(
         admitted_types,
         split_identities,
         reference_bindings,
-        bindings: None,
+        facts: None,
         reusable,
     })
 }

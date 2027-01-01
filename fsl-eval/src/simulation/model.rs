@@ -2129,7 +2129,7 @@ pub struct ModelSystem<'a> {
     reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
-    prepared_bindings: Option<Arc<claim_preparation::PreparedBindings>>,
+    prepared_model_facts: Option<Arc<claim_preparation::PreparedModelFacts>>,
     /// FR-125 "Instancing": the type of the member record the initial states
     /// admit for each (universe, key) that has one type across them.
     admitted_types: AdmittedTypes,
@@ -3983,7 +3983,7 @@ impl<'a> ModelSystem<'a> {
             admitted_types,
             split_identities,
             reference_bindings,
-            bindings: prepared_bindings,
+            facts: prepared_model_facts,
             ..
         } = match preparation {
             Some(preparation) => preparation.get_or_admit(
@@ -4230,7 +4230,7 @@ impl<'a> ModelSystem<'a> {
             packed_layout: std::sync::OnceLock::new(),
             reconstruction_layout: std::sync::OnceLock::new(),
             reference_bindings,
-            prepared_bindings,
+            prepared_model_facts,
             admitted_types,
             split_identities,
             applications: BTreeMap::new(),
@@ -4340,7 +4340,66 @@ impl<'a> ModelSystem<'a> {
                 return Ok(layout.clone());
             }
         }
-        let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
+        let prepare_references = || self.prepare_packed_references(strict, ctx);
+        let shared_references;
+        let local_references;
+        let references = match &self.prepared_model_facts {
+            Some(prepared) => {
+                shared_references =
+                    prepared.layout_references(ctx.bounds(), ctx.builder(), prepare_references)?;
+                shared_references.as_deref()
+            }
+            None => {
+                local_references = prepare_references()?;
+                local_references.as_ref()
+            }
+        };
+        let Some(references) = references else {
+            return Ok(None);
+        };
+        let layout = PackedLayout::new(
+            Some(self),
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            references,
+            binary64,
+            ctx.bounds(),
+            ctx.builder(),
+        );
+        let layout = match layout {
+            Ok(Some(mut layout)) => {
+                layout.probe = self.input().row_probe();
+                match triomphe::Arc::try_new(layout) {
+                    Ok(layout) => Some(layout),
+                    Err(_) if strict => {
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
+                            PackedLayout,
+                        >()));
+                    }
+                    Err(_) => return Ok(None),
+                }
+            }
+            Ok(None) => None,
+            Err(stop @ Stop::Cancelled { .. }) => {
+                return Err(ExpansionFailure::from_stop(stop));
+            }
+            Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
+            Err(_) => return Ok(None),
+        };
+        if strict && cache.get().is_some_and(Option::is_none) {
+            return Ok(layout);
+        }
+        Ok(cache.get_or_init(|| layout).clone())
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn prepare_packed_references(
+        &self,
+        strict: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<claim_preparation::LayoutReferences>, ExpansionFailure> {
+        let mut references = claim_preparation::LayoutReferences::new();
         for population in &self.populations {
             let Some(objects) = self.universes.get(&population.key) else {
                 continue;
@@ -4387,40 +4446,7 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        let layout = PackedLayout::new(
-            Some(self),
-            &self.populations,
-            &self.universes,
-            &self.fields,
-            &references,
-            binary64,
-            ctx.bounds(),
-            ctx.builder(),
-        );
-        let layout = match layout {
-            Ok(Some(mut layout)) => {
-                layout.probe = self.input().row_probe();
-                match triomphe::Arc::try_new(layout) {
-                    Ok(layout) => Some(layout),
-                    Err(_) if strict => {
-                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
-                            PackedLayout,
-                        >()));
-                    }
-                    Err(_) => return Ok(None),
-                }
-            }
-            Ok(None) => None,
-            Err(stop @ Stop::Cancelled { .. }) => {
-                return Err(ExpansionFailure::from_stop(stop));
-            }
-            Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
-            Err(_) => return Ok(None),
-        };
-        if strict && cache.get().is_some_and(Option::is_none) {
-            return Ok(layout);
-        }
-        Ok(cache.get_or_init(|| layout).clone())
+        Ok(Some(references))
     }
 
     /// Pack `state` under the system's checked finite layout.
@@ -6680,7 +6706,7 @@ impl<'a> ModelSystem<'a> {
                 &footprints::universe::Legacy { bounds, storage },
             )
         };
-        match &self.prepared_bindings {
+        match &self.prepared_model_facts {
             Some(prepared) => prepared.get_or_bind(parameter, bounds, storage, bind),
             None => bind(),
         }
