@@ -2103,6 +2103,152 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
     }
 }
 
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
+    let model = Model {
+        package: "test/wide-order-keys",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 3)],
+        fields: vec![
+            ("x", "ix://test/wide-order-keys/Digit".into()),
+            ("ready", BOOLEAN.into()),
+        ],
+        operations: ["first", "second"]
+            .into_iter()
+            .map(|name| Operation {
+                name,
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            })
+            .collect(),
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "pre First using v on M::Cell::first { self.ready }\n",
+            "pre Second using v on M::Cell::second { self.ready }",
+        )
+        .into(),
+        initial: json!({"x": {"integer": "0"}, "ready": {"boolean": false}}),
+    };
+    let long_key = "z".repeat(16 * 1024);
+    let fixture = World::with_population(
+        &model,
+        &[(
+            &long_key,
+            json!({"x": {"integer": "0"}, "ready": {"boolean": true}}),
+        )],
+        |_| {},
+    );
+    let system = fixture.system_within(12);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+    struct Edge {
+        transition: Vec<u8>,
+        post: Vec<u8>,
+        occurrence: NativeRowOrdinal,
+        choice: u128,
+    }
+
+    struct Capture<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        context: ObservationContext<'a>,
+        edges: Vec<Edge>,
+    }
+
+    impl SuccessorSink for Capture<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("unexpected wide-key edge: {other:?}"),
+            };
+            assert!(step.is_successor_of_context(&self.context));
+            assert!(step.post_state().bytes().len() <= 8);
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the emitted edge must preserve its original rank");
+            };
+            self.edges.push(Edge {
+                transition: step.encode_transition(eval).unwrap().to_vec(),
+                post: self
+                    .relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                occurrence: step.occurrence().ordinal(),
+                choice,
+            });
+            Ok(())
+        }
+    }
+
+    let run = |budget: usize| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            budget as u64,
+        );
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let row = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = Capture {
+            relation: &relation,
+            context,
+            edges: Vec::new(),
+        };
+        let summary = relation
+            .expand(
+                row,
+                &context,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("wide-key drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, 10);
+        assert!(summary.enabled && !summary.finding);
+        assert_eq!(sink.edges.len(), 8);
+        assert!(sink.edges.windows(2).all(|pair| pair[0] < pair[1]));
+        sink.edges
+    };
+    let roomy = run(1024 * 1024);
+    for group in roomy.chunks_exact(4) {
+        assert!(group.iter().all(|edge| edge.transition == group[0].transition));
+        let mut choices: Vec<_> = group.iter().map(|edge| edge.choice).collect();
+        choices.sort_unstable();
+        assert_eq!(choices, [0, 1, 2, 3]);
+    }
+    assert_ne!(roomy[0].transition, roomy[4].transition);
+    let (mut min_transition, mut min_post, mut max_key) = (usize::MAX, usize::MAX, 0);
+    for edge in &roomy {
+        min_transition = min_transition.min(edge.transition.len());
+        min_post = min_post.min(edge.post.len());
+        max_key = max_key.max(edge.transition.len() + edge.post.len());
+    }
+    let tight = max_key + 8 * 1024;
+    // Both transition groups exceed bulk staging's half-budget. One full key
+    // still fits with workspace, but the watermark plus a new post key cannot fit.
+    assert!(2 * min_transition > tight / 2);
+    assert!(min_transition + 2 * min_post > tight);
+    assert_eq!(run(tight), roomy);
+}
+
 fn fixture_object<'a>(
     document: &'a mut serde_json::Value,
     model: &Model,
