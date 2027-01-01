@@ -3,10 +3,12 @@
 
 use super::Plan;
 use fsl_eval::simulation::NativeKernelProviderFailure;
+use ix_trace_rs::implements;
 
 /// Lend each visited position in prepared order, including disabled positions.
 /// An enabled self-loop lends the predecessor word. Returning false from `emit`
 /// counts the current position and stops before evaluating the next guard.
+#[implements("FR-1070-AC-1")]
 pub(super) fn visit(
     plan: &Plan<'_>,
     parent: u64,
