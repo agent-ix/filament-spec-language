@@ -190,19 +190,40 @@ fn explorer_handoff_settles_all_roots_before_their_children() {
     );
 }
 
-#[trace("FR-126-AC-5", "FR-127-AC-22")]
+#[trace("FR-1070-AC-17", "FR-126-AC-5", "FR-127-AC-22")]
 #[test]
 fn explorer_handoff_preserves_the_requested_depth_horizon() {
-    check_ordered(&[("root", 0)], 2, Some(1), |bound, _| {
-        let (_, _, _, outcome) = bound.into_parts();
-        let RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached { depth, stats }) = outcome
-        else {
-            panic!("expected the requested horizon: {outcome:?}");
-        };
-        assert_eq!(depth, 1);
-        assert_eq!(stats.product_states, 2);
-        assert_eq!(stats.product_edges, 1);
-    });
+    use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
+    use std::{cell::RefCell, rc::Rc};
+
+    let boundaries = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&boundaries);
+    observe_product_boundaries(
+        move |event| observed.borrow_mut().push(event),
+        || {
+            check_ordered(&[("root", 0)], 2, Some(1), |bound, _| {
+                let (_, _, _, outcome) = bound.into_parts();
+                let RuntimeOutcome::Exploration(ModelCheckOutcome::BoundReached { depth, stats }) =
+                    outcome
+                else {
+                    panic!("expected the requested horizon: {outcome:?}");
+                };
+                assert_eq!(depth, 1);
+                assert_eq!(stats.product_states, 2);
+                assert_eq!(stats.product_edges, 1);
+            });
+        },
+    );
+    let boundaries = boundaries.borrow();
+    assert!(boundaries.contains(&ProductRouteBoundary::OrderedParent(1)));
+    let started: Vec<_> = boundaries
+        .iter()
+        .filter_map(|event| match event {
+            ProductRouteBoundary::BeforeExpansion(parent) => Some(*parent),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [0]);
 }
 
 #[trace("FR-126-AC-5", "FR-127-AC-22")]

@@ -3,6 +3,7 @@
 
 use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
 use ix_trace_rs::implements;
+use serde::Serialize;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,10 +12,24 @@ use std::sync::Mutex;
 const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
 
 /// Counts from the ordered borrowed discovery path that actually ran.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct OrderedDiscoveryCounts {
     /// The chosen action producer used the prepared scalar specialization.
     pub scalar_specialized: bool,
+    /// Whether a completed C3 parent visit lent steps directly in final order.
+    pub direct: Option<bool>,
+    /// Whether a completed C3 parent visit staged steps for ordered delivery.
+    pub staged: Option<bool>,
+    /// Fixed packed row stride in bytes, as reported by C3.
+    pub row_stride_bytes: usize,
+    /// Logical bits in each packed row, excluding stride padding.
+    pub row_bits: usize,
+    /// Identity of one position in this product.
+    pub product: OrderedDiscoveryProduct,
+    /// The C2 backend configured for this run.
+    pub storage: OrderedDiscoveryStorage,
+    /// Workers that executed the ordered discovery loop.
+    pub workers: usize,
     /// Distinct positions in the shared C2 store.
     pub states: u64,
     /// Candidate positions consumed by completed producer visits.
@@ -23,8 +38,27 @@ pub struct OrderedDiscoveryCounts {
     pub transitions: u64,
 }
 
+/// Complete C2 identity retained for an ordinary invariant position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderedDiscoveryProduct {
+    /// A checked model row with no additional product components.
+    ModelRow,
+}
+
+/// C2 storage selected by the ordinary invariant coordinator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderedDiscoveryStorage {
+    /// In-memory C2 storage.
+    Memory,
+    /// Spill-capable C2 storage, without asserting that a write spilled.
+    SpillCapable,
+}
+
 thread_local! {
     static ORDERED_DISCOVERY: Cell<Option<Option<OrderedDiscoveryCounts>>> = const { Cell::new(None) };
+    static GENERIC_FIXED_STRIDE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// Observe one borrowed discovery run on this thread through the public command.
@@ -50,6 +84,26 @@ pub(super) fn ordered_discovery_requested() -> bool {
 
 pub(super) fn ordered_discovery_completed(counts: OrderedDiscoveryCounts) {
     ORDERED_DISCOVERY.set(Some(Some(counts)));
+}
+
+/// Run a qualification item without preparing the register specialization.
+/// The scope keeps packed rows, compiled frame and predicate preparation, and
+/// the normal checked expansion and discovery interfaces.
+pub fn with_generic_fixed_stride<R>(request_index: u64, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GENERIC_FIXED_STRIDE.set(self.0);
+        }
+    }
+    let _restore = Restore(GENERIC_FIXED_STRIDE.replace(Some(request_index)));
+    run()
+}
+
+pub(super) fn generic_fixed_stride_requested(request_index: Option<u64>) -> bool {
+    GENERIC_FIXED_STRIDE
+        .get()
+        .is_some_and(|selected| request_index == Some(selected))
 }
 
 /// Counters observed inside one model-check run.

@@ -6668,6 +6668,9 @@ pub struct AnalyzeRouteObservation<'a> {
     /// Execution class reported by the producer that ran this item.
     /// `None` means the producer did not expose the executed route.
     pub execution_class: Option<ExecutedRouteClass>,
+    /// The completed ordinary row-discovery work reported by this item.
+    #[cfg(feature = "engine-probe")]
+    pub ordered_discovery: Option<fsl_engine_explicit::model_check::OrderedDiscoveryCounts>,
 }
 
 /// A caller-owned route observer. It must leave execution controls unchanged.
@@ -7321,6 +7324,8 @@ fn run(
             backend: item.disposition.target().map(|candidate| candidate.id()),
             stage: AnalyzeRouteStage::Attempted,
             execution_class: None,
+            #[cfg(feature = "engine-probe")]
+            ordered_discovery: None,
         });
     }
     let diagnostic_route = item.diagnostic_applicable(engines);
@@ -7418,6 +7423,10 @@ fn run(
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
     let invokes_native = matches!(&work, ItemWork::Engine(_));
+    #[cfg(feature = "engine-probe")]
+    let observe_discovery = invokes_native && observer.is_some();
+    #[cfg(feature = "engine-probe")]
+    let ordered_discovery = std::cell::Cell::new(None);
     let mut notify_native = |stage, execution_class| {
         if let Some(observe) = observer.as_mut().filter(|_| invokes_native) {
             observe(AnalyzeRouteObservation {
@@ -7425,6 +7434,8 @@ fn run(
                 backend: Some(&backend),
                 stage,
                 execution_class,
+                #[cfg(feature = "engine-probe")]
+                ordered_discovery: ordered_discovery.get(),
             });
         }
     };
@@ -7452,14 +7463,27 @@ fn run(
         ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
             notify_native(AnalyzeRouteStage::NativeEntry, None);
             let evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
-            let outcome = work(
-                cancel,
-                engine,
-                claim.as_ref(),
-                diagnostic_execution.filter(|_| diagnostic_route),
-                output_admission,
-                phases,
-            );
+            let execute = || {
+                work(
+                    cancel,
+                    engine,
+                    claim.as_ref(),
+                    diagnostic_execution.filter(|_| diagnostic_route),
+                    output_admission,
+                    phases,
+                )
+            };
+            #[cfg(feature = "engine-probe")]
+            let outcome = if observe_discovery {
+                let (outcome, observed) =
+                    fsl_engine_explicit::model_check::probe_ordered_discovery(execute);
+                ordered_discovery.set(observed);
+                outcome
+            } else {
+                execute()
+            };
+            #[cfg(not(feature = "engine-probe"))]
+            let outcome = execute();
             drop(evaluation);
             let (outcome, refused, execution_class) = take_native_return_observation(outcome);
             notify_native(

@@ -10,18 +10,20 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{
-    ExactKeyAccessError, ExactKeyBackend, ExactStateStore,
+    ExactKeyBackend, ExactStateStore, TypedExactKeyBackend,
 };
 use fsl_eval::simulation::model::{
-    compiled_rows::ActionExecution, AdmittedRoot, BorrowedRelation, ClauseOutcome, ModelFinding,
-    ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem, RowExpansionFailure,
-    RowKeyExpansionError,
+    compiled_rows::ActionExecution, AdmittedRoot, BorrowedRelation, ClauseOutcome,
+    FusedPrepareError, ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
+    ModelSystem, NativeModelPreparationError, RowExpansionFailure, RowKeyExpansionError,
+    SelectedInvariantFinding,
 };
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, StepRef, SuccessorSink,
 };
 use fsl_eval::simulation::{
-    ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream, NativeIrExportError,
+    ExpansionFailure, ExplorationLimits, InitialStateRefusal, InitialStream,
+    NativeExpansionProviderStop, NativeIrExportError, NativeKernelCompileError,
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -39,10 +41,14 @@ use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use ix_trace_rs::implements;
 
-use super::super::native_prepare::{prepare_borrowed_relation, PreparationMeter};
+use super::super::native_prepare::{NativePreparationError, PreparationMeter};
+use super::super::ordered_frontier::{self, OrderedProducer, PendingState};
+#[cfg(feature = "engine-probe")]
+use super::super::probe::{
+    self, OrderedDiscoveryCounts, OrderedDiscoveryProduct, OrderedDiscoveryStorage,
+};
 use super::super::row_discovery::{DiscoveryError, ProductDiscoveryStore};
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
-use super::ordered_frontier::{self, OrderedProducer, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
 use super::{
     fault, initial_admission_stats, model_expansion_outcome, model_initial_refusal,
@@ -58,14 +64,26 @@ struct Successors<'a, Publish> {
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     selected: &'a mut Option<PendingFinding>,
-    horizon: Option<usize>,
-    horizon_cut: &'a mut bool,
     preflight_done: bool,
 }
 
 struct PendingFinding {
     end: PendingState,
-    finding: ModelFinding,
+    finding: DiscoveryFinding,
+}
+
+enum DiscoveryFinding {
+    Invariant(SelectedInvariantFinding),
+    Parent(ModelFinding),
+}
+
+impl DiscoveryFinding {
+    fn model_finding(&self) -> &ModelFinding {
+        match self {
+            Self::Invariant(reading) => &reading.finding,
+            Self::Parent(finding) => finding,
+        }
+    }
 }
 
 enum FindingDisposition {
@@ -156,6 +174,7 @@ enum DiscoveryFailure {
     Projection(RowKeyExpansionError),
     Store(StoreError),
     Publication(ExpansionFailure),
+    NativeProvider(NativeExpansionProviderStop),
 }
 
 impl From<InitialStateRefusal> for DiscoveryFailure {
@@ -248,13 +267,14 @@ impl SelectedDiscovery {
             Vec<u8>,
             ExactStateStore<Vec<u8>, B>,
         >(adapter.store(), end.id, |store, _| {
-            self.reconstruct(store, relation, ctx, undefined.as_ref())
+            self.reconstruct(adapter, store, relation, ctx, undefined.as_ref())
         })?;
         history.selected_end()?.reconstruct()
     }
 
     fn reconstruct<B: ExactKeyBackend<Vec<u8>>>(
         &self,
+        adapter: &ProductDiscoveryStore<'_, '_, '_, B>,
         store: &ExactStateStore<Vec<u8>, B>,
         relation: &BorrowedRelation<'_, '_>,
         ctx: &EvalContext<'_>,
@@ -279,7 +299,7 @@ impl SelectedDiscovery {
             let transition = relation.retained_label(occurrence, parent, ctx)?.transition;
             steps.push(ModelStep {
                 transition,
-                post_state: read_state_key(store, child)?,
+                post_state: read_state_key(adapter, relation, ctx, child)?,
                 delay: None,
             });
         }
@@ -289,7 +309,7 @@ impl SelectedDiscovery {
             Some(found) => CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                 site: UndefinedSite {
                     position: widen(steps.len()),
-                    state_key: read_state_key(store, end.id)?,
+                    state_key: read_state_key(adapter, relation, ctx, end.id)?,
                     locus: found.locus.clone(),
                     transition: found.transition.clone(),
                     time: None,
@@ -334,6 +354,8 @@ fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessE
 struct DiscoveryRun {
     exit: DiscoveryExit,
     stats: RunStats,
+    #[cfg(feature = "engine-probe")]
+    positions: Option<u64>,
 }
 
 impl DiscoveryRun {
@@ -371,35 +393,40 @@ impl DiscoveryRun {
                     stats,
                 )?,
                 DiscoveryFailure::Store(error) => return Err(product_store_error(error).into()),
+                DiscoveryFailure::NativeProvider(error) => {
+                    return Err(ModelCheckRefusal::NativeProvider(error).into());
+                }
                 DiscoveryFailure::Publication(error) => {
                     model_expansion_outcome(error, ctx, system.max_candidates(), stats)?
                 }
             },
-            DiscoveryExit::Finding(selected) => match disposition(&selected.selection.finding)? {
-                FindingDisposition::Stopped(stop) => ModelCheckOutcome::Stopped { stop, stats },
-                FindingDisposition::Incomplete(cause) => {
-                    ModelCheckOutcome::Incomplete { cause, stats }
-                }
-                FindingDisposition::Undecided => ModelCheckOutcome::Undecided {
-                    cause: UndecidedCause::UndecidedSuccessor,
-                    stats,
-                },
-                FindingDisposition::Refuted(undefined) => {
-                    match selected.witness(adapter, relation, ctx, undefined) {
-                        Ok(witness) => {
-                            selected_witness = true;
-                            ModelCheckOutcome::Violated {
-                                counterexample: Box::new(witness),
-                                stats,
+            DiscoveryExit::Finding(selected) => {
+                match disposition(selected.selection.finding.model_finding())? {
+                    FindingDisposition::Stopped(stop) => ModelCheckOutcome::Stopped { stop, stats },
+                    FindingDisposition::Incomplete(cause) => {
+                        ModelCheckOutcome::Incomplete { cause, stats }
+                    }
+                    FindingDisposition::Undecided => ModelCheckOutcome::Undecided {
+                        cause: UndecidedCause::UndecidedSuccessor,
+                        stats,
+                    },
+                    FindingDisposition::Refuted(undefined) => {
+                        match selected.witness(adapter, relation, ctx, undefined) {
+                            Ok(witness) => {
+                                selected_witness = true;
+                                ModelCheckOutcome::Violated {
+                                    counterexample: Box::new(witness),
+                                    stats,
+                                }
                             }
+                            Err(ModelWitnessError::Stopped(stop)) => {
+                                ModelCheckOutcome::Stopped { stop, stats }
+                            }
+                            Err(error) => return Err(error),
                         }
-                        Err(ModelWitnessError::Stopped(stop)) => {
-                            ModelCheckOutcome::Stopped { stop, stats }
-                        }
-                        Err(error) => return Err(error),
                     }
                 }
-            },
+            }
         };
         Ok((
             outcome,
@@ -417,11 +444,11 @@ struct RootPublisher<'a, 'relation, 's, 'm, B> {
     selected: Option<PendingFinding>,
 }
 
-impl<B: ExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
+impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
+    #[implements("FR-1097-AC-10")]
     fn observe(
         &mut self,
         root: AdmittedRoot<'_>,
-        invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), DiscoveryFailure> {
         let max_states = self.store.store().max_states();
@@ -429,7 +456,8 @@ impl<B: ExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
             .store
             .discover_root(root, ctx, |root, ctx| {
                 if self.selected.is_none() {
-                    Ok::<_, DiscoveryFailure>(root.first_finding(invariant, ctx)?)
+                    root.selected_invariant_finding(ctx)
+                        .map_err(DiscoveryFailure::from)
                 } else {
                     Ok(None)
                 }
@@ -438,18 +466,11 @@ impl<B: ExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
         if let CheckedStepDiscovery::New(id, Some(finding)) = result {
             self.selected = Some(PendingFinding {
                 end: PendingState { id, depth: 0 },
-                finding,
+                finding: DiscoveryFinding::Invariant(finding),
             });
         }
         Ok(())
     }
-}
-
-fn is_selected_invariant(finding: &ModelFinding, name: &str) -> bool {
-    matches!(finding,
-        ModelFinding::InvariantViolated { clause, .. }
-        | ModelFinding::InvariantUndetermined { clause, .. } if clause == name
-    )
 }
 
 fn discovery_fault(cause: &'static str) -> ExpansionFailure {
@@ -506,11 +527,19 @@ where
         StepRef<'step>,
         &mut EvalContext<'eval>,
     ) -> Result<
-        CheckedStepDiscovery<Option<ModelFinding>>,
+        CheckedStepDiscovery<Option<SelectedInvariantFinding>>,
         DiscoveryFailure,
     >,
 {
     type Error = DiscoveryFailure;
+
+    fn observes_disabled(&self) -> bool {
+        false
+    }
+
+    fn native_provider_failure(&mut self, error: NativeExpansionProviderStop) -> Self::Error {
+        DiscoveryFailure::NativeProvider(error)
+    }
 
     fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
         if std::mem::replace(&mut self.preflight_done, true) {
@@ -533,12 +562,16 @@ where
             ExpansionEvent::Finding { finding, .. } => {
                 if self.selected.as_ref().is_none_or(|pending| {
                     pending.end != self.parent
-                        || (pending.finding.undefined_contract().is_none()
+                        || (pending
+                            .finding
+                            .model_finding()
+                            .undefined_contract()
+                            .is_none()
                             && finding.undefined_contract().is_some())
                 }) {
                     *self.selected = Some(PendingFinding {
                         end: self.parent,
-                        finding: finding.clone(),
+                        finding: DiscoveryFinding::Parent(finding.clone()),
                     });
                 }
                 return Ok(());
@@ -557,10 +590,6 @@ where
         // Complete the producer visit while keeping the first pending
         // position in the FIFO. Earlier parents can still report findings.
         if self.selected.is_some() {
-            return Ok(());
-        }
-        if self.horizon.is_some_and(|limit| self.parent.depth >= limit) {
-            *self.horizon_cut = true;
             return Ok(());
         }
         #[cfg(feature = "test-support")]
@@ -588,34 +617,11 @@ where
                     id,
                     depth: self.parent.depth + 1,
                 },
-                finding,
+                finding: DiscoveryFinding::Invariant(finding),
             });
         }
         Ok(())
     }
-}
-
-fn prepare_step_finding(
-    relation: &BorrowedRelation<'_, '_>,
-    invariant: &str,
-    parent: NativeParentOrdinal,
-    step: StepRef<'_>,
-    eval: &mut EvalContext<'_>,
-) -> Result<Option<ModelFinding>, DiscoveryFailure> {
-    let holds = relation.step_holds(parent, step, eval)?;
-    if holds {
-        return Ok(None);
-    }
-    let mut finding = None;
-    relation.visit_step_findings(parent, step, eval, |candidate| {
-        if finding.is_none() && is_selected_invariant(&candidate, invariant) {
-            finding = Some(candidate);
-        }
-        Ok(())
-    })?;
-    finding
-        .map(Some)
-        .ok_or_else(|| discovery_fault("borrowed-discovery-missing-finding").into())
 }
 
 struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
@@ -623,7 +629,6 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     relation: &'relation BorrowedRelation<'system, 'model>,
     store: &'run mut ProductDiscoveryStore<'relation, 'system, 'model, B>,
     roots: Option<SearchRoots<'run>>,
-    invariant: &'run str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
     scratch: ExpansionScratch<'run>,
@@ -637,8 +642,13 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     positions: Option<u64>,
 }
 
-impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProducer
-    for BorrowedProducer<'run, 'relation, 'system, 'model, B>
+impl<
+        'run,
+        'relation,
+        'system,
+        'model,
+        B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
+    > OrderedProducer for BorrowedProducer<'run, 'relation, 'system, 'model, B>
 {
     type Frontier = ProductDiscoveryStore<'relation, 'system, 'model, B>;
     type Error = ModelCheckRefusal;
@@ -653,7 +663,7 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
             selected: None,
         };
         let admission = roots.publish(self.relation, ctx, |root, ctx| {
-            publisher.observe(root, self.invariant, ctx)?;
+            publisher.observe(root, ctx)?;
             Ok(publisher.store.store().backend_len())
         });
         self.selected = publisher.selected;
@@ -677,6 +687,7 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
         self.store
     }
 
+    #[implements("FR-1070-AC-1", "FR-1070-AC-17", "FR-1097-AC-9", "FR-1097-AC-10")]
     fn publish_parent(
         &mut self,
         id: StoreProductStateId,
@@ -698,6 +709,10 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
         {
             return Ok(false);
         }
+        if self.max_depth.is_some_and(|limit| parent.depth >= limit) {
+            self.horizon_cut = true;
+            return Ok(false);
+        }
         #[cfg(feature = "test-support")]
         fsl_eval::simulation::model::record_product_boundary(
             fsl_eval::simulation::model::ProductRouteBoundary::BeforeExpansion(index),
@@ -713,7 +728,9 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
                 let publish = |step: StepRef<'_>, eval: &mut EvalContext<'_>| {
                     publisher
                         .discover_checked_step(step, eval, |step, eval| {
-                            prepare_step_finding(self.relation, self.invariant, ordinal, step, eval)
+                            self.relation
+                                .selected_step_invariant_finding(ordinal, step, eval)
+                                .map_err(DiscoveryFailure::from)
                         })
                         .map_err(|error| adapter_failure(error, self.limits.max_states))
                 };
@@ -723,8 +740,6 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
                     limits: self.limits,
                     stats: &mut self.stats,
                     selected: &mut self.selected,
-                    horizon: self.max_depth,
-                    horizon_cut: &mut self.horizon_cut,
                     preflight_done: false,
                 };
                 self.relation
@@ -790,32 +805,23 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
             };
         }
         #[cfg(feature = "engine-probe")]
-        if let Some(positions) = self
+        let positions = self
             .positions
-            .filter(|_| matches!(exit, DiscoveryExit::Exhausted))
-        {
-            super::super::probe::ordered_discovery_completed(
-                super::super::probe::OrderedDiscoveryCounts {
-                    scalar_specialized: false,
-                    states: self.stats.product_states,
-                    positions,
-                    transitions: self.stats.product_edges,
-                },
-            );
-        }
+            .filter(|_| matches!(exit, DiscoveryExit::Exhausted));
         Ok(DiscoveryRun {
             exit,
             stats: self.stats,
+            #[cfg(feature = "engine-probe")]
+            positions,
         })
     }
 }
 
-fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
+fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>(
     system: &'s ModelSystem<'m>,
     relation: &'relation BorrowedRelation<'s, 'm>,
     store: &mut ProductDiscoveryStore<'relation, 's, 'm, B>,
     roots: SearchRoots<'_>,
-    invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
     ctx: &mut EvalContext<'_>,
@@ -825,7 +831,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         relation,
         store,
         roots: Some(roots),
-        invariant,
         limits,
         max_depth,
         scratch: ExpansionScratch::new(&mut []),
@@ -836,7 +841,7 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         level_end: 0,
         horizon_cut: false,
         #[cfg(feature = "engine-probe")]
-        positions: super::super::probe::ordered_discovery_requested().then_some(0),
+        positions: probe::ordered_discovery_requested().then_some(0),
     };
     ordered_frontier::explore(&mut producer, ctx)?;
     producer.into_run(ctx)
@@ -853,6 +858,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     native_meter: &mut PreparationMeter<'_>,
     retained: &Budget,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] request_index: Option<u64>,
     ctx: &mut EvalContext<'_>,
     materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
@@ -876,6 +882,8 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
                 )),
                 native_meter,
                 execution_class,
+                #[cfg(feature = "engine-probe")]
+                probe::generic_fixed_stride_requested(request_index),
                 ctx,
             )? {
                 let outcome = match outcome {
@@ -989,6 +997,7 @@ where
     run.finish_search(outcome)
 }
 
+#[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn decide_borrowed_invariant<'a>(
     system: &ModelSystem<'_>,
     claim: CheckItem<'a>,
@@ -999,6 +1008,7 @@ fn decide_borrowed_invariant<'a>(
     retained_limit: u64,
     native_meter: &mut PreparationMeter<'_>,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
     let discovered = Cell::new(0);
@@ -1065,8 +1075,14 @@ fn decide_borrowed_invariant<'a>(
         }
     };
     if compiled {
-        prepare_borrowed_relation(&mut relation, native_meter)
-            .map_err(super::native_preparation_refusal)?;
+        prepare_invariant_relation(
+            &mut relation,
+            &roots.first,
+            ctx,
+            native_meter,
+            #[cfg(feature = "engine-probe")]
+            force_generic_fixed_stride,
+        )?;
     }
     let outcome = if let Some(ceiling) = spill {
         if Resident::minimum()
@@ -1097,11 +1113,12 @@ fn decide_borrowed_invariant<'a>(
             &relation,
             adapter,
             roots,
-            invariant,
             limits.limits,
             max_depth,
             claim,
             execution_class,
+            #[cfg(feature = "engine-probe")]
+            OrderedDiscoveryStorage::SpillCapable,
             ctx,
         )
     } else {
@@ -1112,27 +1129,83 @@ fn decide_borrowed_invariant<'a>(
             &relation,
             adapter,
             roots,
-            invariant,
             limits.limits,
             max_depth,
             claim,
             execution_class,
+            #[cfg(feature = "engine-probe")]
+            OrderedDiscoveryStorage::Memory,
             ctx,
         )
     }?;
     Ok(Some(outcome))
 }
 
-fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
+fn prepare_invariant_relation(
+    relation: &mut BorrowedRelation<'_, '_>,
+    first_root: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+    meter: &mut PreparationMeter<'_>,
+    #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
+) -> Result<(), ModelCheckRefusal> {
+    #[cfg(feature = "engine-probe")]
+    if force_generic_fixed_stride {
+        return relation.compile(meter).map(|_| ()).map_err(|error| {
+            invariant_preparation_refusal(
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error)),
+                meter,
+            )
+        });
+    }
+    relation
+        .prepare_invariant(first_root, ctx, meter)
+        .map(|_| ())
+        .map_err(|error| invariant_preparation_refusal(error, meter))
+}
+
+fn invariant_preparation_refusal(
+    error: FusedPrepareError,
+    meter: &mut PreparationMeter<'_>,
+) -> ModelCheckRefusal {
+    use NativeModelPreparationError::{Compile, Export};
+    let error = match error {
+        FusedPrepareError::Binding(ModelKeyExpansionError::Expansion(error)) => {
+            return ModelCheckRefusal::StateUnobservable(error);
+        }
+        FusedPrepareError::Binding(ModelKeyExpansionError::Key(error)) => {
+            return ModelCheckRefusal::KeyConstruction(error);
+        }
+        FusedPrepareError::Preparation(error) => error,
+    };
+    let failure = match error {
+        Compile(NativeKernelCompileError::PreparationStopped)
+        | Export(NativeIrExportError::Meter(_)) => meter.take_failure(),
+        Compile(error) => NativePreparationError::Compiler(error),
+        Export(NativeIrExportError::Model(error)) => NativePreparationError::Model(error),
+        Export(NativeIrExportError::Admission(error)) => {
+            return ModelCheckRefusal::Admission(Box::new(error));
+        }
+        _ => NativePreparationError::Compiler(NativeKernelCompileError::Backend),
+    };
+    super::native_preparation_refusal(failure)
+}
+
+fn settle_rows<
+    'a,
+    'relation,
+    's,
+    'm,
+    B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
+>(
     system: &'s ModelSystem<'m>,
     relation: &'relation BorrowedRelation<'s, 'm>,
     mut adapter: ProductDiscoveryStore<'relation, 's, 'm, B>,
     roots: SearchRoots<'_>,
-    invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
     claim: CheckItem<'a>,
     execution_class: &mut Option<ExecutedRouteClass>,
+    #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
     let search = search(
@@ -1140,7 +1213,6 @@ fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         relation,
         &mut adapter,
         roots,
-        invariant,
         limits,
         max_depth,
         ctx,
@@ -1155,6 +1227,32 @@ fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
             },
         );
     }
+    #[cfg(feature = "engine-probe")]
+    let observed = search.as_ref().ok().and_then(|run| {
+        let positions = run.positions?;
+        let completed = relation.completed_delivery();
+        let (row_stride_bytes, row_bits) = completed.as_ref().map_or_else(
+            || {
+                let layout = relation.packed_layout();
+                (layout.packed_row_bytes(), layout.row_schema().bit_len())
+            },
+            |summary| (summary.row_stride_bytes, summary.row_bits),
+        );
+        let (packed_staged, packed_direct) = relation.packed_action_execution();
+        Some(OrderedDiscoveryCounts {
+            scalar_specialized: packed_staged || packed_direct,
+            direct: completed.as_ref().map(|summary| summary.direct),
+            staged: completed.as_ref().map(|summary| summary.staged),
+            row_stride_bytes,
+            row_bits,
+            product: OrderedDiscoveryProduct::ModelRow,
+            storage,
+            workers: 1,
+            states: run.stats.product_states,
+            positions,
+            transitions: run.stats.product_edges,
+        })
+    });
     let outcome = search.and_then(|run| {
         run.bind(claim, system, ctx, relation, &adapter)
             .map_err(witness_refusal)
@@ -1162,6 +1260,10 @@ fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
     let close = adapter.close().map_err(product_store_error);
     let outcome = outcome?;
     close?;
+    #[cfg(feature = "engine-probe")]
+    if let Some(counts) = observed {
+        probe::ordered_discovery_completed(counts);
+    }
     Ok(outcome)
 }
 
@@ -1177,20 +1279,20 @@ fn witness_refusal(error: ModelWitnessError) -> ModelCheckRefusal {
 }
 
 fn read_state_key<B: ExactKeyBackend<Vec<u8>>>(
-    store: &ExactStateStore<Vec<u8>, B>,
+    adapter: &ProductDiscoveryStore<'_, '_, '_, B>,
+    relation: &BorrowedRelation<'_, '_>,
+    ctx: &EvalContext<'_>,
     id: StoreProductStateId,
-) -> Result<StateKey, StoreError> {
-    let mut output = Vec::new();
-    store.visit_key(id, |chunk| {
-        output
-            .try_reserve(chunk.len())
-            .map_err(|_| ExactKeyAccessError::Allocation {
-                requested_bytes: chunk.len(),
-            })?;
-        output.extend_from_slice(chunk);
-        Ok(())
-    })?;
-    Ok(StateKey::from_canonical_bytes(output))
+) -> Result<StateKey, ModelWitnessError> {
+    let bytes = adapter.with_retained_row(id, |row| relation.canonical_key_bytes(row, ctx))?;
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => match expansion_error(error) {
+            Ok(error) => return Err(ModelKeyExpansionError::Expansion(error).into()),
+            Err(refusal) => return Err(refusal.into()),
+        },
+    };
+    Ok(StateKey::from_canonical_bytes(bytes))
 }
 
 #[cfg(test)]
