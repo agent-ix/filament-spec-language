@@ -73,7 +73,7 @@ mod unlisted_rejection_route_tests {
                 "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
             );
 
-            let listed =
+            let mut listed =
                 run_with_rejection(operation, CertificateRule::NotRefutation, query_base())
                     .expect("the listed neighbor remains a result");
             assert_eq!(listed.category, Category::Inconclusive);
@@ -81,6 +81,18 @@ mod unlisted_rejection_route_tests {
             assert_eq!(listed.document["category"], "inconclusive");
             assert_eq!(listed.items()[0]["record"]["result"], "inconclusive");
             assert_eq!(listed.document["aggregate"]["status"], "incomplete");
+            let item_storage = listed.document["items"].as_array().unwrap().as_ptr();
+            assert_eq!(listed.items().as_ptr(), item_storage);
+            let items = listed.take_items();
+            assert_eq!(items.as_ptr(), item_storage);
+            assert!(listed.items().is_empty());
+            for malformed in [json!(42), json!({}), json!({"items": null})] {
+                listed.document = malformed;
+                assert!(matches!(
+                    listed.bind_run(b"{}"),
+                    Err(AnalyzeDocumentError::Fault)
+                ));
+            }
         }
     }
 }

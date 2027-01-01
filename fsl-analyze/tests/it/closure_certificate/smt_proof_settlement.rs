@@ -930,7 +930,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     let absent_evidence = vec![absent_evidence];
-    let mut settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
+    let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
         &mut crate::analyze_cli_support::Fr290,
         &cancel,
@@ -954,22 +954,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
     );
     assert_eq!(read.items()[0], settled.items()[0]);
-    let items_ptr = settled.items().as_ptr();
-    let items = settled.take_items();
-    assert_eq!(items_ptr, items.as_ptr());
-    assert!(settled.items().is_empty());
-    assert_eq!(read.items()[0], items[0]);
-    for malformed in [
-        serde_json::json!(42),
-        serde_json::json!({}),
-        serde_json::json!({"items": null}),
-    ] {
-        settled.document = malformed;
-        assert!(matches!(
-            settled.bind_run(b"{}"),
-            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)
-        ));
-    }
 
     let mut foreign_query = expected_query.clone();
     foreign_query.push(b' ');
