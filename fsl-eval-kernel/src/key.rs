@@ -34,6 +34,7 @@ pub struct StateKey(Arc<StateKeyStorage>);
 #[derive(Debug)]
 enum StateKeyStorage {
     Memory(Arc<[u8]>),
+    MemoryOwned(Vec<u8>),
     FileRange {
         file: Arc<File>,
         offset: u64,
@@ -44,22 +45,34 @@ enum StateKeyStorage {
 }
 
 impl StateKeyStorage {
+    fn memory(&self) -> Option<&[u8]> {
+        match self {
+            Self::Memory(bytes) => Some(bytes),
+            Self::MemoryOwned(bytes) => Some(bytes),
+            Self::FileRange { .. } => None,
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Memory(bytes) => bytes.len(),
+            Self::MemoryOwned(bytes) => bytes.len(),
             Self::FileRange { len, .. } => *len,
         }
     }
 
     fn read_range(&self, offset: usize, bytes: &mut [u8]) -> io::Result<()> {
         match self {
-            Self::Memory(source) => {
+            Self::Memory(_) | Self::MemoryOwned(_) => {
                 let end = offset.checked_add(bytes.len()).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "state-key range overflow")
                 })?;
-                let source = source.get(offset..end).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::UnexpectedEof, "state-key range is short")
-                })?;
+                let source = self
+                    .memory()
+                    .and_then(|source| source.get(offset..end))
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::UnexpectedEof, "state-key range is short")
+                    })?;
                 bytes.copy_from_slice(source);
                 Ok(())
             }
@@ -104,6 +117,7 @@ impl StateKeyStorage {
     fn prefix(&self) -> &[u8] {
         match self {
             Self::Memory(bytes) => &bytes[..bytes.len().min(64)],
+            Self::MemoryOwned(bytes) => &bytes[..bytes.len().min(64)],
             Self::FileRange { prefix, .. } => prefix,
         }
     }
@@ -111,6 +125,7 @@ impl StateKeyStorage {
     fn bytes(&self) -> &[u8] {
         match self {
             Self::Memory(bytes) => bytes,
+            Self::MemoryOwned(bytes) => bytes,
             Self::FileRange { len, cached, .. } => cached
                 .get_or_init(|| {
                     let mut bytes = vec![0; *len];
@@ -148,9 +163,7 @@ impl Ord for StateKey {
         if Arc::ptr_eq(&self.0, &other.0) {
             return Ordering::Equal;
         }
-        if let (StateKeyStorage::Memory(left), StateKeyStorage::Memory(right)) =
-            (&*self.0, &*other.0)
-        {
+        if let (Some(left), Some(right)) = (self.0.memory(), other.0.memory()) {
             return left.cmp(right);
         }
         let prefix_order = self.0.prefix().cmp(other.0.prefix());
@@ -210,6 +223,13 @@ impl StateKey {
     /// Construct a key from bytes already encoded as RFC 8785 JCS.
     pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
         Self(Arc::new(StateKeyStorage::Memory(bytes.into())))
+    }
+
+    /// Take custody of an already allocated canonical key buffer without
+    /// copying its bytes or changing its capacity.
+    #[implements("FR-1070-AC-14")]
+    pub fn from_owned_canonical_bytes(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(StateKeyStorage::MemoryOwned(bytes)))
     }
 
     /// Layout of the private allocation owned by a state key.
@@ -587,6 +607,23 @@ mod tests {
         let clone = key.clone();
         assert!(key.shares_bytes_with(&clone));
         assert_eq!(key.as_bytes(), clone.as_bytes());
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-126-AC-32")]
+    fn owned_state_key_reuses_its_canonical_buffer() {
+        let bytes = b"{\"value\":1}".to_vec();
+        let buffer = bytes.as_ptr();
+        let owned = StateKey::from_owned_canonical_bytes(bytes);
+        assert_eq!(owned.as_bytes().as_ptr(), buffer);
+        let shared = StateKey::from_canonical_bytes(owned.as_bytes().to_vec());
+        assert_eq!(owned, shared);
+        let hash = |key: &StateKey| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&owned), hash(&shared));
     }
 
     /// FR-126-AC-34/35: an exact certificate key can compare and hash through
