@@ -70,6 +70,51 @@ pub(in crate::simulation) struct FrameArmWorkspace {
     relation: Option<u64>,
 }
 
+/// Reusable ordered custody for a finding-free fixed-stride parent.
+#[derive(Default)]
+pub(in crate::simulation) struct FixedStageWorkspace {
+    rows: Scratch<u8>,
+    occurrences: Scratch<(u128, u128)>,
+    owner: Option<filament_exact::StorageLease>,
+}
+
+impl std::fmt::Debug for FixedStageWorkspace {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FixedStageWorkspace")
+            .field("has_storage_owner", &self.owner.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FixedStageWorkspace {
+    fn prepare(
+        &mut self,
+        stride: usize,
+        positions: usize,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let owner = eval
+            .builder()
+            .reserve(0)
+            .map_err(ExpansionFailure::from_stop)?;
+        let new_owner = match &mut self.owner {
+            Some(previous) => previous.merge(owner).err(),
+            None => Some(owner),
+        };
+        if let Some(owner) = new_owner {
+            *self = Self {
+                owner: Some(owner),
+                ..Self::default()
+            };
+        }
+        self.occurrences.clear();
+        self.occurrences.reserve(positions, eval)?;
+        let bytes = stride.checked_mul(positions).ok_or_else(allocation::<u8>)?;
+        self.rows.resize(bytes, 0, eval)
+    }
+}
+
 impl std::fmt::Debug for FrameArmWorkspace {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -910,15 +955,49 @@ impl BorrowedRelation<'_, '_> {
                 .is_some_and(|plan| plan.admits_parent(parent) && plan.direct_order().is_some())
         {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            sink.preflight_complete(eval)?;
-            return self.traverse_general(
-                parent,
-                context,
-                eval,
-                scratch,
-                Distribution::Direct { sink, context },
-                &mut owner,
-            );
+            let plan = self
+                .general
+                .packed_positions
+                .as_ref()
+                .ok_or_else(|| stop(BROKEN))?;
+            let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
+            if plan.plan.fixed_root().is_some() {
+                let stage = &mut scratch.fixed_stage;
+                let result = stage.prepare(parent.bytes().len(), order.len(), eval);
+                match result {
+                    Ok(()) => {
+                        sink.preflight_complete(eval)?;
+                        return self.traverse_general(
+                            parent,
+                            context,
+                            eval,
+                            scratch,
+                            Distribution::Direct {
+                                sink,
+                                context,
+                                staged: true,
+                            },
+                            &mut owner,
+                        );
+                    }
+                    Err(failure) if reselection::builder_pressure(&failure) => {}
+                    Err(failure) => return Err(failure.into()),
+                }
+            } else {
+                sink.preflight_complete(eval)?;
+                return self.traverse_general(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    Distribution::Direct {
+                        sink,
+                        context,
+                        staged: false,
+                    },
+                    &mut owner,
+                );
+            }
         }
         scratch.frame_arms.prepare(self, eval)?;
         let mut order = order::CheckedOrder::default();
@@ -928,7 +1007,9 @@ impl BorrowedRelation<'_, '_> {
         let mut overflowed = false;
         let mut stage_retained = 0;
         let plan = self.general.packed_positions.as_ref().filter(|plan| {
-            self.root_limits == *eval.bounds().limits() && plan.admits_parent(parent)
+            plan.plan.fixed_root().is_none()
+                && self.root_limits == *eval.bounds().limits()
+                && plan.admits_parent(parent)
         });
         let mut packed = reselection::PackedCustody::prepare(
             plan,
@@ -1155,6 +1236,14 @@ impl BorrowedRelation<'_, '_> {
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
             let builder = eval.builder().clone();
+            if matches!(
+                traversal.distribution,
+                Distribution::Direct { staged: true, .. }
+            ) {
+                traversal.stage_fixed(plan, order, &mut scratch.fixed_stage, &builder, eval)?;
+                traversal.execution.entered |= COMPLETED_STAGED;
+                return Ok(traversal.summary);
+            }
             for &rank in order {
                 let action = prepared.action_at(rank)?;
                 let position = plan.position(rank).ok_or_else(|| stop(BROKEN))?;
@@ -1196,7 +1285,9 @@ impl BorrowedRelation<'_, '_> {
                     .packed_positions
                     .as_ref()
                     .filter(|plan| {
-                        self.root_limits == *eval.bounds().limits() && plan.admits_parent(parent)
+                        plan.plan.fixed_root().is_none()
+                            && self.root_limits == *eval.bounds().limits()
+                            && plan.admits_parent(parent)
                     })
                     .filter(|_| traversal.distribution.has_packed_custody())
                     .and_then(|plan| plan.position(rank).map(|position| (plan, position)));
@@ -1413,6 +1504,7 @@ enum Distribution<'a, S> {
     Direct {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
+        staged: bool,
     },
     Stage {
         sink: &'a mut S,
@@ -1730,34 +1822,113 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         builder: &filament_exact::StorageBudget,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
-        let layout = &*self.relation.layout;
+        let mut bytes = [0_u8; 8];
+        let Some((choice, tail)) =
+            self.check_prepared_position(plan, position, binding, &mut bytes, eval)?
+        else {
+            return Ok(());
+        };
+        self.emit_prepared_position(
+            plan, position, action, binding, choice, &bytes, builder, eval,
+        )?;
+        self.charge_attempt_range(tail, eval)?;
+        Ok(())
+    }
+
+    fn stage_fixed(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        order: &[u128],
+        stage: &mut FixedStageWorkspace,
+        builder: &filament_exact::StorageBudget,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), S::Error> {
+        let stride = self.parent.bytes().len();
+        for &binding in order {
+            let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
+            let offset = stage.occurrences.len() * stride;
+            let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
+            if let Some((choice, tail)) =
+                self.check_prepared_position(plan, position, binding, post, eval)?
+            {
+                stage.occurrences.push((binding, choice), eval)?;
+                self.charge_attempt_range(tail, eval)?;
+            }
+        }
+        for ((binding, choice), row) in stage
+            .occurrences
+            .iter()
+            .copied()
+            .zip(stage.rows.chunks_exact(stride))
+        {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let action = self.relation.general.action_at(binding)?;
+            let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
+            self.emit_prepared_position(
+                plan, position, action, binding, choice, row, builder, eval,
+            )?;
+        }
+        Ok(())
+    }
+
+    // The charge after a successful candidate remains a separate operation:
+    // the direct visitor can stop at the loan, while staged publication first
+    // completes the parent.
+    fn check_prepared_position(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        position: &packed_positions::Position<'_>,
+        binding: u128,
+        bytes: &mut [u8],
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<(u128, u128)>, S::Error> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let start = binding * self.stride;
         let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
-        let mut bytes = [0_u8; 8];
         self.charge_attempt(eval)?;
-        let outcome = self.execute_packed_position(plan, position, &mut bytes, start)?;
+        let outcome = self.execute_packed_position(plan, position, bytes, start)?;
         if let Some(probe) = self.relation.system.input().native_probe() {
             probe.borrowed_operation(true);
         }
         let choice = match outcome {
             NativeScalarPositionOutcome::PreconditionFalse => {
                 self.summary.candidates += 1;
-                return Ok(());
+                return Ok(None);
             }
             NativeScalarPositionOutcome::PostconditionFalse => {
-                return self
-                    .charge_attempt_range(frame.width, eval)
-                    .map_err(Into::into);
+                self.charge_attempt_range(frame.width, eval)?;
+                return Ok(None);
             }
             NativeScalarPositionOutcome::Enabled => position
                 .direct_rank(frame, bytes)
                 .ok_or_else(|| self.provider_failure(start, malformed))?,
         };
         self.charge_attempt_range(choice + 1, eval)?;
-        let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
+        if matches!(self.distribution, Distribution::Direct { staged: true, .. }) {
+            self.relation
+                .layout
+                .validate(bytes)
+                .map_err(|_| self.provider_failure(start + choice, malformed))?;
+        }
+        Ok(Some((choice, frame.width - choice - 1)))
+    }
+
+    fn emit_prepared_position(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        position: &packed_positions::Position<'_>,
+        action: &ActionBinding<'_>,
+        binding: u128,
+        choice: u128,
+        bytes: &[u8],
+        builder: &filament_exact::StorageBudget,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), S::Error> {
+        let layout = &*self.relation.layout;
+        let malformed = NativeKernelProviderFailure::MalformedOutput;
+        let ordinal = binding * self.stride + choice;
         let post_state = layout
-            .validate(&bytes)
+            .validate(bytes)
             .map_err(|_| self.provider_failure(ordinal, malformed))?;
         let label = plan
             .label(position)
@@ -1773,7 +1944,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 _ => return Err(stop(BROKEN).into()),
             };
         }
-        let Distribution::Direct { sink, context } = &mut self.distribution else {
+        let Distribution::Direct { sink, context, .. } = &mut self.distribution else {
             return Err(stop(BROKEN).into());
         };
         let effects = packed_positions::PackedEffects {
@@ -1811,7 +1982,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             label,
         };
         sink.observe(
-            if bytes.as_slice() == self.parent.bytes() {
+            if bytes == self.parent.bytes() {
                 ExpansionEvent::EnabledSelfLoop(step)
             } else {
                 ExpansionEvent::Enabled(step)
@@ -1819,7 +1990,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             eval,
         )?;
         self.summary.enabled = true;
-        self.charge_attempt_range(frame.width - choice - 1, eval)?;
         Ok(())
     }
 
@@ -2554,11 +2724,14 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         &mut self,
         plan: &PackedPositions<'_>,
         position: &packed_positions::Position<'_>,
-        packed_post: &mut [u8; 8],
+        packed_post: &mut [u8],
         ordinal: u128,
     ) -> Result<NativeScalarPositionOutcome, S::Error> {
         self.execution.entered |= super::compiled_rows::COMPILED
-            | if matches!(self.distribution, Distribution::Direct { .. }) {
+            | if matches!(
+                self.distribution,
+                Distribution::Direct { staged: false, .. }
+            ) {
                 PACKED_DIRECT
             } else {
                 PACKED_STAGED

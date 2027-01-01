@@ -11,7 +11,7 @@ pub mod compiled_rows;
 mod conditions;
 mod general;
 pub use general::CompletedDelivery;
-pub(in crate::simulation) use general::{FrameArmWorkspace, StagedStep};
+pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod membership;
 mod observation;
 mod origins;
@@ -254,6 +254,27 @@ impl<'s> BorrowedRelation<'s, '_> {
         eval: &mut EvalContext<'_>,
         meter: &mut dyn super::NativeKernelPreparationMeter,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
+        self.prepare_invariant_positions(first_root, eval, meter, false)
+    }
+
+    /// Prepare staged fixed-stride position delivery for the selected invariant.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn prepare_fixed_stride(
+        &mut self,
+        first_root: &ModelSimState,
+        eval: &mut EvalContext<'_>,
+        meter: &mut dyn super::NativeKernelPreparationMeter,
+    ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
+        self.prepare_invariant_positions(first_root, eval, meter, true)
+    }
+
+    fn prepare_invariant_positions(
+        &mut self,
+        first_root: &ModelSimState,
+        eval: &mut EvalContext<'_>,
+        meter: &mut dyn super::NativeKernelPreparationMeter,
+        force_stride: bool,
+    ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
         use super::{
             native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
         };
@@ -273,9 +294,15 @@ impl<'s> BorrowedRelation<'s, '_> {
         {
             return Ok(coverage);
         }
-        let plan = self
-            .system
-            .prepare_scalar_plan(first_root, invariant, eval, true);
+        let root = self.root.row_view().map_err(|_| broken())?;
+        let fixed = force_stride || root.bytes().len() != 8;
+        let plan = if fixed {
+            self.system
+                .prepare_fixed_position_plan(first_root, root.bytes(), invariant, eval)
+        } else {
+            self.system
+                .prepare_scalar_plan(first_root, invariant, eval, true)
+        };
         check_fused_preparation(meter)?;
         let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
             return Ok(coverage);
@@ -283,8 +310,7 @@ impl<'s> BorrowedRelation<'s, '_> {
         if plan.position_executor().is_none() {
             return Ok(coverage);
         }
-        let root = self.root.row_view().map_err(|_| broken())?;
-        if root.bytes() != plan.root().to_le_bytes() {
+        if !fixed && root.bytes() != plan.root().to_le_bytes() {
             return Err(broken());
         }
         let model = &self

@@ -11,7 +11,7 @@ mod borrowed;
 mod emit;
 pub(super) use borrowed::compile_predicates;
 
-use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
+use super::provider::{bind_clause_locals, read_bits, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, NativeScalarPositionExecutor,
@@ -62,6 +62,21 @@ struct Action {
     write: Bits,
     copies: Vec<FieldCopy>,
     arithmetic: Option<PreparedArithmeticEffect>,
+    projection: Option<RegisterProjection>,
+}
+
+// A prepared invocation can use register instructions even when its physical
+// row spans several words. Only the fields used by the checked effect enter
+// the register. Guards still receive the original predecessor bytes.
+struct RegisterProjection {
+    lanes: Vec<FieldLane>,
+}
+
+#[derive(Clone, Copy)]
+struct FieldLane {
+    row_offset: usize,
+    width: u8,
+    register_offset: usize,
 }
 
 struct ActionSlot {
@@ -165,6 +180,7 @@ struct FieldCopy {
 struct Plan<'a> {
     model: &'a PreparedNativeModel,
     root: u64,
+    fixed_root: Option<Vec<u8>>,
     actions: Vec<ActionSlot>,
     labels: Vec<NativeScalarAction>,
     invariant: Option<usize>,
@@ -198,6 +214,10 @@ impl NativeScalarPlan for Plan<'_> {
 
     fn root(&self) -> u64 {
         self.root
+    }
+
+    fn fixed_root(&self) -> Option<&[u8]> {
+        self.fixed_root.as_deref()
     }
 
     fn action_count(&self) -> u32 {
@@ -249,11 +269,17 @@ impl NativeScalarPlan for Plan<'_> {
     fn retained_fused_bytes(&self) -> Option<u64> {
         let mut bytes = std::mem::size_of_val(self);
         add_table_bytes(&mut bytes, &self.actions)?;
+        if let Some(root) = &self.fixed_root {
+            add_table_bytes(&mut bytes, root)?;
+        }
         for action in self.actions.iter().filter_map(|slot| slot.effect.as_ref()) {
             if let Some(effect) = &action.arithmetic {
                 effect.add_retained_bytes(&mut bytes)?;
             }
             add_table_bytes(&mut bytes, &action.copies)?;
+            if let Some(projection) = &action.projection {
+                add_table_bytes(&mut bytes, &projection.lanes)?;
+            }
             add_table_bytes(&mut bytes, &action.predicates)?;
             for predicate in &action.predicates {
                 add_table_bytes(&mut bytes, &predicate.locals)?;
@@ -618,10 +644,9 @@ fn pure_predicate_with_operation(
 struct Shape {
     shift: u32,
     bits: u32,
-    largest: u64,
 }
 
-fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
+fn shape(model: &PreparedNativeModel, root: &[u8], largest: &mut [u8]) -> Option<Shape> {
     let ir = &model.ir;
     if !ir.homogeneous_scalar_receivers() {
         return None;
@@ -637,16 +662,11 @@ fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
         .variant_bit
         .checked_add(usize::from(object.variant_width))?;
     let mut end = 0usize;
-    if ir.layout.bit_len > 64
-        || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
-    {
-        return None;
-    }
-    let mut largest = root;
     for object in &ir.layout.objects {
         if object.presence_bit != end
             || object.variant_bit != end + 1
-            || root & (1u64.checked_shl(end.try_into().ok()?)?) == 0
+            || read_bits(root, end, 1).ok()? == 0
+            || read_bits(root, object.variant_bit, usize::from(object.variant_width)).ok()? != 0
         {
             return None;
         }
@@ -658,9 +678,8 @@ fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
             end = end.checked_add(usize::from(field.bit_width))?;
             let (lo, hi) = codes(&field.domain)?;
             let max_rank = u64::try_from(hi.checked_sub(lo)?).ok()?;
-            if end > 64
-                || max_rank.checked_shr(field.bit_width.into())? != 0
-                || ((root >> field.bit_offset) & ((1u64 << field.bit_width) - 1)) > max_rank
+            if max_rank.checked_shr(field.bit_width.into())? != 0
+                || read_bits(root, field.bit_offset, usize::from(field.bit_width)).ok()? > max_rank
             {
                 return None;
             }
@@ -695,8 +714,8 @@ fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
             } else {
                 hi
             };
-            let bits = encode(field, longest)?;
-            largest = (largest & !bits.mask) | bits.value;
+            let rank = u64::try_from(longest.checked_sub(lo)?).ok()?;
+            write_lane(largest, field.bit_offset, field.bit_width, rank)?;
         }
     }
     if end != ir.layout.bit_len {
@@ -705,9 +724,59 @@ fn shape(model: &PreparedNativeModel, root: u64) -> Option<Shape> {
     u32::try_from(ir.operations.len().checked_mul(ir.layout.objects.len())?).ok()?;
     Some(Shape {
         shift: shift as u32,
-        bits: (end - shift * ir.layout.objects.len()) as u32,
-        largest,
+        bits: u32::try_from(end.checked_sub(shift.checked_mul(ir.layout.objects.len())?)?).ok()?,
     })
+}
+
+fn write_lane(row: &mut [u8], offset: usize, width: u8, value: u64) -> Option<()> {
+    for bit in 0..usize::from(width) {
+        let absolute = offset.checked_add(bit)?;
+        let byte = row.get_mut(absolute / 8)?;
+        let mask = 1 << (absolute % 8);
+        *byte &= !mask;
+        if value & (1_u64.checked_shl(bit.try_into().ok()?)?) != 0 {
+            *byte |= mask;
+        }
+    }
+    Some(())
+}
+
+fn position_projection(
+    operation: &NativeOperation,
+    fields: &[NativeFieldLayout],
+) -> Result<Option<(Vec<NativeFieldLayout>, RegisterProjection)>, ModelKeyExpansionError> {
+    let mut local_fields = reserved(fields.len())?;
+    let mut lanes = reserved(fields.len())?;
+    let mut offset = 0_usize;
+    for field in fields {
+        let read = operation.postconditions.iter().any(|clause| {
+            clause.nodes.iter().any(|node| {
+                matches!(node.expression, Expr::Field { field: index, .. } if index == field.index)
+            })
+        });
+        let written = operation.frame.iter().any(|action| {
+            matches!(action, NativeFrameAction::WriteField { field: index, .. } if *index == field.index)
+        });
+        if !read && !written {
+            continue;
+        }
+        let Some(end) = offset
+            .checked_add(usize::from(field.bit_width))
+            .filter(|end| *end <= 64)
+        else {
+            return Ok(None);
+        };
+        lanes.push(FieldLane {
+            row_offset: field.bit_offset,
+            width: field.bit_width,
+            register_offset: offset,
+        });
+        let mut field = field.clone();
+        field.bit_offset = offset;
+        local_fields.push(field);
+        offset = end;
+    }
+    Ok(Some((local_fields, RegisterProjection { lanes })))
 }
 
 fn frame_mask(op: &NativeOperation, fields: &[NativeFieldLayout]) -> Option<u64> {
@@ -1231,6 +1300,27 @@ pub(super) fn prepare<'a>(
     invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+    prepare_rows(model, system, &root.to_le_bytes(), false, invariant, ctx)
+}
+
+pub(super) fn prepare_fixed<'a>(
+    model: &'a PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    root: &[u8],
+    invariant: &str,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+    prepare_rows(model, system, root, true, invariant, ctx)
+}
+
+fn prepare_rows<'a>(
+    model: &'a PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    root: &[u8],
+    fixed: bool,
+    invariant: &str,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
     // The synthetic largest-row check proves a bound for the whole profile.
     // A smaller caller limit must be enforced at the real row that reaches it.
     if system.identity_limits() != Default::default() {
@@ -1243,9 +1333,12 @@ pub(super) fn prepare<'a>(
     let Some(property) = ir.invariants.get(property_index) else {
         return Ok(None);
     };
-    let Some(shape) = shape(model, root) else {
+    let mut largest = reserved(root.len())?;
+    largest.extend_from_slice(root);
+    let Some(shape) = shape(model, root, &mut largest) else {
         return Ok(None);
     };
+    let wide = root.len() != 8;
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
     let binding_error = |error| -> ModelKeyExpansionError {
         match error {
@@ -1306,8 +1399,17 @@ pub(super) fn prepare<'a>(
                         }
                     )
                 });
-            let frame = frame_mask(op, fields).filter(|_| {
+            let projected = if wide {
+                position_projection(op, fields)?
+            } else {
+                None
+            };
+            let effect_fields = projected
+                .as_ref()
+                .map_or(fields.as_slice(), |(fields, _)| fields);
+            let frame = frame_mask(op, effect_fields).filter(|_| {
                 !fixed_receiver
+                    && (!wide || projected.is_some())
                     && op.preconditions.iter().all(|clause| {
                         pure_predicate_with_operation(clause, NativeObservation::Pre, Some(op))
                     })
@@ -1330,10 +1432,15 @@ pub(super) fn prepare<'a>(
                     remaining /= count;
                 }
                 let mut effect = match frame {
-                    Some(frame) => lower_site(op, fields, &mut pending, &ranks, frame, ctx)?,
+                    Some(frame) => lower_site(op, effect_fields, &mut pending, &ranks, frame, ctx)?,
                     None => None,
                 };
                 if let Some(action) = &mut effect {
+                    if let Some((_, projection)) = &projected {
+                        let mut lanes = reserved(projection.lanes.len())?;
+                        lanes.extend_from_slice(&projection.lanes);
+                        action.projection = Some(RegisterProjection { lanes });
+                    }
                     action.predicates = reserved(entries.len())?;
                     for (&entry, clause) in entries.iter().zip(&op.preconditions) {
                         let receiver = receiver as u64;
@@ -1363,7 +1470,7 @@ pub(super) fn prepare<'a>(
         return Err(invalid().into());
     }
     system
-        .native_scalar_state_key(shape.largest, ctx)?
+        .native_fixed_state_key(&largest, ctx)?
         .ok_or_else(invalid)?;
     pairs.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
     if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
@@ -1381,7 +1488,7 @@ pub(super) fn prepare<'a>(
         && (variant.declaration == property.locus.declaration
             || variant.conforms_to.contains(&property.locus.declaration));
     let mut locals = Vec::new();
-    let invariant = if legacy_property {
+    let invariant = if legacy_property && !wide {
         locals = reserved(ir.layout.objects.len())?;
         for receiver in 0..ir.layout.objects.len() {
             locals.push(
@@ -1399,10 +1506,18 @@ pub(super) fn prepare<'a>(
     } else {
         None
     };
-    let complete = actions.iter().all(|slot| slot.effect.is_some());
+    let complete = !wide && actions.iter().all(|slot| slot.effect.is_some());
+    let fixed_root = if fixed {
+        let mut bytes = reserved(root.len())?;
+        bytes.extend_from_slice(root);
+        Some(bytes)
+    } else {
+        None
+    };
     Ok(Some(Box::new(Plan {
         model,
-        root,
+        root: root.try_into().map(u64::from_le_bytes).unwrap_or_default(),
+        fixed_root,
         actions,
         labels,
         invariant,

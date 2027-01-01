@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Visit ordered action positions directly on a packed predecessor.
 
-use super::{Action, ArithmeticComparison, PackedArithmeticField, Plan, PreparedArithmeticEffect};
+use super::{
+    read_bits, write_lane, Action, ArithmeticComparison, PackedArithmeticField, Plan,
+    PreparedArithmeticEffect,
+};
 use super::{PreparedArithmeticExpr, PreparedArithmeticGuard};
 use fsl_eval::simulation::model::NativeScalarPositionOutcome;
 use fsl_eval::simulation::NativeKernelProviderFailure;
@@ -54,29 +57,50 @@ pub(super) fn execute_position(
         .get(index as usize)
         .and_then(|slot| slot.effect.as_ref())
         .ok_or(NativeKernelProviderFailure::Backend)?;
-    let parent: &[u8; 8] = parent
-        .try_into()
-        .map_err(|_| NativeKernelProviderFailure::Backend)?;
-    let post: &mut [u8; 8] = post
-        .try_into()
-        .map_err(|_| NativeKernelProviderFailure::Backend)?;
-    Ok(
-        match successor(plan, action, u64::from_le_bytes(*parent), parent)? {
-            Position::PreconditionFalse => NativeScalarPositionOutcome::PreconditionFalse,
-            Position::PostconditionFalse => NativeScalarPositionOutcome::PostconditionFalse,
-            Position::Enabled(row) => {
-                *post = row.to_le_bytes();
-                NativeScalarPositionOutcome::Enabled
+    let width = plan.fixed_root.as_ref().map_or(8, Vec::len);
+    if parent.len() != width || post.len() != width {
+        return Err(NativeKernelProviderFailure::Backend);
+    }
+    let register = if let Some(projection) = &action.projection {
+        let mut register = 0;
+        for lane in &projection.lanes {
+            let value = read_bits(parent, lane.row_offset, usize::from(lane.width))
+                .map_err(|_| NativeKernelProviderFailure::Backend)?;
+            register |= value << lane.register_offset;
+        }
+        register
+    } else {
+        u64::from_le_bytes(
+            parent
+                .try_into()
+                .map_err(|_| NativeKernelProviderFailure::Backend)?,
+        )
+    };
+    Ok(match successor(plan, action, register, parent)? {
+        Position::PreconditionFalse => NativeScalarPositionOutcome::PreconditionFalse,
+        Position::PostconditionFalse => NativeScalarPositionOutcome::PostconditionFalse,
+        Position::Enabled(row) => {
+            if let Some(projection) = &action.projection {
+                post.copy_from_slice(parent);
+                for lane in &projection.lanes {
+                    let mask = (1_u64 << lane.width) - 1;
+                    let value = (row >> lane.register_offset) & mask;
+                    write_lane(post, lane.row_offset, lane.width, value)
+                        .ok_or(NativeKernelProviderFailure::Backend)?;
+                }
+            } else {
+                post.copy_from_slice(&row.to_le_bytes());
             }
-        },
-    )
+            NativeScalarPositionOutcome::Enabled
+        }
+    })
 }
 
 fn successor(
     plan: &Plan<'_>,
     action: &Action,
     parent: u64,
-    bytes: &[u8; 8],
+    bytes: &[u8],
 ) -> Result<Position, NativeKernelProviderFailure> {
     for predicate in &action.predicates {
         if !plan
@@ -272,6 +296,7 @@ mod tests {
         let mut plan = Plan {
             model: &model,
             root: parent,
+            fixed_root: None,
             actions: vec![
                 slot(
                     0,

@@ -21,6 +21,7 @@ pub(in crate::simulation::model::borrowed_relation) struct PackedPositions<'s> {
     supported: usize,
     direct_order: Vec<u128>,
     variable_bits: u64,
+    fixed_variable_bits: Vec<u8>,
 }
 
 pub(super) struct Position<'s> {
@@ -30,6 +31,7 @@ pub(super) struct Position<'s> {
     pub(super) writes: Vec<Write<'s>>,
     pub(super) ranks: Vec<NativeRank>,
     write_mask: u64,
+    fixed_write_mask: Vec<u8>,
     direct_frame: Option<DirectFrame>,
 }
 
@@ -57,14 +59,33 @@ impl<'s> PreparedActions<'s> {
         if layout.has_reference_fields() || !model.homogeneous_scalar_receivers() {
             return Ok(None);
         }
-        let variable_bits = model
-            .layout
-            .objects
-            .iter()
-            .flat_map(|object| &object.variants[0].fields)
-            .try_fold(0_u64, |mask, field| Some(mask | field_bits(field)?));
-        let Some(variable_bits) = variable_bits else {
-            return Ok(None);
+        let fixed_width = plan.fixed_root().map_or(0, <[u8]>::len);
+        let fields = || {
+            model
+                .layout
+                .objects
+                .iter()
+                .flat_map(|object| &object.variants[0].fields)
+        };
+        let mut fixed_variable_bits = Vec::new();
+        let variable_bits = if fixed_width != 0 {
+            fixed_variable_bits
+                .try_reserve_exact(fixed_width)
+                .map_err(|_| allocation::<u8>())?;
+            fixed_variable_bits.resize(fixed_width, 0);
+            for field in fields() {
+                if !mark_field(&mut fixed_variable_bits, field) {
+                    return Ok(None);
+                }
+            }
+            0
+        } else {
+            let Some(mask) =
+                fields().try_fold(0_u64, |mask, field| Some(mask | field_bits(field)?))
+            else {
+                return Ok(None);
+            };
+            mask
         };
         let count = plan.action_count();
         let total = self.actions.last().map_or(0, |action| action.bindings.end);
@@ -134,6 +155,13 @@ impl<'s> PreparedActions<'s> {
                 continue;
             }
             let mut write_mask = 0;
+            let mut fixed_write_mask = Vec::new();
+            if fixed_width != 0 {
+                fixed_write_mask
+                    .try_reserve_exact(fixed_width)
+                    .map_err(|_| allocation::<u8>())?;
+                fixed_write_mask.resize(fixed_width, 0);
+            }
             let mut writes = Vec::new();
             writes
                 .try_reserve_exact(operation.frame.len())
@@ -158,11 +186,15 @@ impl<'s> PreparedActions<'s> {
                     .iter()
                     .find(|candidate| candidate.index == *field)
                     .ok_or_else(|| stop(BROKEN))?;
-                let bits = field_bits(field).ok_or_else(|| stop(BROKEN))?;
-                if write_mask & bits != 0 {
+                if fixed_width == 0 {
+                    let bits = field_bits(field).ok_or_else(|| stop(BROKEN))?;
+                    if write_mask & bits != 0 {
+                        return Err(stop(BROKEN).into());
+                    }
+                    write_mask |= bits;
+                } else if !mark_field(&mut fixed_write_mask, field) {
                     return Err(stop(BROKEN).into());
                 }
-                write_mask |= bits;
                 let handle = layout
                     .field_id(&action.population, reference, &field.declaration)
                     .and_then(|field| layout.field(field))
@@ -206,6 +238,7 @@ impl<'s> PreparedActions<'s> {
                     arguments,
                     writes,
                     write_mask,
+                    fixed_write_mask,
                     direct_frame,
                 })
                 .is_some()
@@ -222,12 +255,18 @@ impl<'s> PreparedActions<'s> {
         {
             direct_order = Vec::new();
         }
+        // The exact staged cursor still supports mixed register positions.
+        // Fixed-width loans need a complete plan with checked original ranks.
+        if fixed_width != 0 && direct_order.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(PackedPositions {
             plan,
             positions,
             supported,
             direct_order,
             variable_bits,
+            fixed_variable_bits,
         }))
     }
 
@@ -269,7 +308,9 @@ impl PackedPositions<'_> {
             for (name, _) in &position.arguments {
                 bytes = bytes.checked_add(name.capacity())?;
             }
+            bytes = bytes.checked_add(position.fixed_write_mask.capacity())?;
         }
+        bytes = bytes.checked_add(self.fixed_variable_bits.capacity())?;
         bytes = bytes.checked_add(
             self.direct_order
                 .capacity()
@@ -283,6 +324,9 @@ impl PackedPositions<'_> {
     }
 
     pub(super) fn admits_parent(&self, parent: RowRef<'_>) -> bool {
+        if let Some(root) = self.plan.fixed_root() {
+            return matches_mask(root, parent.bytes(), &self.fixed_variable_bits);
+        }
         <[u8; 8]>::try_from(parent.bytes()).is_ok_and(|bytes| {
             (self.plan.root() ^ u64::from_le_bytes(bytes)) & !self.variable_bits == 0
         })
@@ -304,7 +348,7 @@ impl PackedPositions<'_> {
         &self,
         position: &Position<'_>,
         parent: RowRef<'_>,
-        post: &mut [u8; 8],
+        post: &mut [u8],
     ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let executor = self.plan.position_executor().ok_or(malformed)?;
@@ -312,12 +356,45 @@ impl PackedPositions<'_> {
         if outcome != NativeScalarPositionOutcome::Enabled {
             return Ok(outcome);
         }
+        if self.plan.fixed_root().is_some() {
+            return matches_mask(parent.bytes(), post, &position.fixed_write_mask)
+                .then_some(outcome)
+                .ok_or(malformed);
+        }
         let before = u64::from_le_bytes(parent.bytes().try_into().map_err(|_| malformed)?);
-        if (before ^ u64::from_le_bytes(*post)) & !position.write_mask != 0 {
+        let after = u64::from_le_bytes(post.try_into().map_err(|_| malformed)?);
+        if (before ^ after) & !position.write_mask != 0 {
             return Err(malformed);
         }
         Ok(outcome)
     }
+}
+
+fn matches_mask(before: &[u8], after: &[u8], mask: &[u8]) -> bool {
+    before.len() == mask.len()
+        && after.len() == mask.len()
+        && before
+            .iter()
+            .zip(after)
+            .zip(mask)
+            .all(|((&before, &after), &mask)| (before ^ after) & !mask == 0)
+}
+
+fn mark_field(mask: &mut [u8], field: &NativeFieldLayout) -> bool {
+    let Some(end) = field.bit_offset.checked_add(usize::from(field.bit_width)) else {
+        return false;
+    };
+    for absolute in field.bit_offset..end {
+        let Some(byte) = mask.get_mut(absolute / 8) else {
+            return false;
+        };
+        let bit = 1 << (absolute % 8);
+        if *byte & bit != 0 {
+            return false;
+        }
+        *byte |= bit;
+    }
+    true
 }
 
 fn field_bits(field: &NativeFieldLayout) -> Option<u64> {
@@ -376,19 +453,23 @@ impl Position<'_> {
         self.direct_frame
     }
 
-    pub(super) fn direct_rank(&self, frame: DirectFrame, row: [u8; 8]) -> Option<u128> {
+    pub(super) fn direct_rank(&self, frame: DirectFrame, row: &[u8]) -> Option<u128> {
         if !frame.full_domain {
             return Some(0);
         }
-        let row = u64::from_le_bytes(row);
         self.writes.iter().try_fold(0_u128, |rank, write| {
             let field = write.native;
             let radix = radix(&field.domain)?;
             if field.bit_width == 0 {
                 return (radix == 1).then_some(rank);
             }
-            let mask = u64::MAX.checked_shr(u64::BITS.checked_sub(u32::from(field.bit_width))?)?;
-            let digit = u128::from((row >> field.bit_offset) & mask);
+            let mut digit = 0_u128;
+            for bit in 0..field.bit_width {
+                let absolute = field.bit_offset.checked_add(usize::from(bit))?;
+                if row.get(absolute / 8)? & (1 << (absolute % 8)) != 0 {
+                    digit |= 1_u128.checked_shl(u32::from(bit))?;
+                }
+            }
             (digit < radix).then_some(rank.checked_mul(radix)?.checked_add(digit)?)
         })
     }
@@ -849,6 +930,7 @@ mod tests {
                                     ranks: Vec::new(),
                                     writes,
                                     write_mask: 0,
+                                    fixed_write_mask: Vec::new(),
                                     direct_frame: Some(frame),
                                 },
                             ),
@@ -890,7 +972,7 @@ mod tests {
                     {
                         let name = step.operation().node.rsplit('/').next().unwrap();
                         if let Some((&name, (frame, position))) = self.frames.get_key_value(name) {
-                            let row = step.post_state().bytes().try_into().unwrap();
+                            let row = step.post_state().bytes();
                             let rank = position.direct_rank(*frame, row).unwrap();
                             assert_eq!(step.choice(), NativeRank::Present(rank));
                             *self.visits.entry(name).or_default() += 1;
