@@ -86,3 +86,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[cfg(all(test, feature = "engine-probe"))]
+mod tests {
+    use super::*;
+    use fsl_bench::field_fixture::{fixture, Family, Variant};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-126-AC-26")]
+    fn small_commit_completes_through_ordered_row_discovery() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let model = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+        std::fs::write(dir.join("commit.fsl"), model.unit()).unwrap();
+        std::fs::write(dir.join("commit-model.json"), model.document()).unwrap();
+        std::fs::write(dir.join("initial.json"), model.snapshot()).unwrap();
+        let request = dir.join("analyze-ordered.json");
+        std::fs::write(
+            &request,
+            include_str!("../../models/qsl-1907/requests/commit-12/analyze-ordered.json"),
+        )
+        .unwrap();
+
+        let (result, counts) = fsl_engine_explicit::model_check::probe_ordered_discovery(|| {
+            analyze_with_providers_and_limits(
+                &request,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &mut ExplicitOnly,
+                vec![Engine::model_check().unwrap()],
+                &ProviderOptions {
+                    engine_set: EngineSet::Empty,
+                    ..ProviderOptions::default()
+                },
+                &Cancel::new(),
+            )
+        });
+        let result = result.unwrap();
+        assert_eq!(result.exit_code, 0, "{:?}", result.value);
+        let counts = counts.expect("ordered discovery completed");
+        assert!(
+            counts.scalar_specialized,
+            "the fixture must exercise the scalar producer"
+        );
+        assert_eq!(
+            (counts.states, counts.positions, counts.transitions),
+            (18, 180, 44)
+        );
+    }
+}
