@@ -490,8 +490,8 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             .map_err(exact_key_error_to_store)
     }
 
-    /// Probe the shared memory or spill index and lend candidate IDs to the
-    /// caller's complete borrowed identity comparison.
+    /// Probe typed entries in the shared memory or spill index and lend
+    /// candidate IDs to the caller's complete borrowed identity comparison.
     #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
     pub fn lookup_by<E>(
         &self,
@@ -1824,9 +1824,11 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-126-AC-34")]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
     fn typed_membership_compares_colliding_payloads_in_memory_and_spill() {
         const LAST_STATE: usize = 48;
+        const COLLIDING_BYTES: &[u8] = b"opaque metadata";
+        const CAPACITY: usize = LAST_STATE + 2;
 
         fn exercise<B: ExactKeyBackend<FingerprintedKey>>(
             mut store: ExactStateStore<FingerprintedKey, B>,
@@ -1844,19 +1846,23 @@ mod tests {
             else {
                 panic!("initial state must publish");
             };
-            let fingerprint = 0;
-            let mut held = vec![0];
+            let fingerprint = ExactKeyFingerprint::exact_key_fingerprint(COLLIDING_BYTES);
+            let mut held = vec![None];
             let initial_capacity = store.index_capacity();
+            let mut byte_row = None;
             for state in 1..=LAST_STATE {
                 let CheckedStepDiscovery::New(id, value) = store
                     .discover_synthetic_step_by(
                         root,
                         fingerprint,
-                        |id| Ok::<_, Infallible>(held[id.index()] == state),
+                        |id| {
+                            let stored = held[id.index()].expect("typed probe lent a byte row");
+                            Ok::<_, Infallible>(stored == state)
+                        },
                         || {
                             Ok((
                                 FingerprintedKey {
-                                    bytes: Vec::new(),
+                                    bytes: COLLIDING_BYTES.to_vec(),
                                     fingerprint,
                                 },
                                 state,
@@ -1868,25 +1874,46 @@ mod tests {
                     panic!("different property states sharing a fingerprint must publish");
                 };
                 assert_eq!(id.index(), held.len());
-                held.push(value);
+                held.push(Some(value));
+                if state == 1 {
+                    assert_eq!(store.lookup_bytes(COLLIDING_BYTES).unwrap(), None);
+                    let Insertion::New(id) = store
+                        .discover_root_bytes(COLLIDING_BYTES, || {
+                            Ok(FingerprintedKey {
+                                bytes: COLLIDING_BYTES.to_vec(),
+                                fingerprint,
+                            })
+                        })
+                        .unwrap()
+                    else {
+                        panic!("typed metadata must not mask a new byte-domain row");
+                    };
+                    assert_eq!(id.index(), held.len());
+                    held.push(None);
+                    byte_row = Some(id);
+                }
             }
             if expect_growth {
                 assert!(store.index_capacity() > initial_capacity);
             }
             assert_eq!(store.lookup_bytes(b"root").unwrap(), Some(root));
-            let last = store.id_at(LAST_STATE).unwrap();
+            assert_eq!(store.lookup_bytes(COLLIDING_BYTES).unwrap(), byte_row);
+            let last = store.id_at(CAPACITY - 1).unwrap();
             let repeated = store
                 .discover_synthetic_step_by(
                     root,
                     fingerprint,
-                    |id| Ok::<_, Infallible>(held[id.index()] == LAST_STATE),
+                    |id| {
+                        let stored = held[id.index()].expect("typed probe lent a byte row");
+                        Ok::<_, Infallible>(stored == LAST_STATE)
+                    },
                     || -> Result<(FingerprintedKey, usize), StoreError> {
                         panic!("exact hits must skip retention even at capacity");
                     },
                 )
                 .unwrap();
             assert!(matches!(repeated, CheckedStepDiscovery::Existing(id) if id == last));
-            assert_eq!(store.queued_at(LAST_STATE).unwrap(), Some(last));
+            assert_eq!(store.queued_at(CAPACITY - 1).unwrap(), Some(last));
             assert_eq!(
                 store.with_predecessor(last, |p| p.parent()).unwrap(),
                 Some(root)
@@ -1915,18 +1942,18 @@ mod tests {
                 matches!(denied, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Bound)
             );
             assert_eq!(store.backend_len(), held.len());
-            assert_eq!(store.queued_at(LAST_STATE + 1).unwrap(), None);
+            assert_eq!(store.queued_at(CAPACITY).unwrap(), None);
             store.close().unwrap();
         }
 
-        exercise(ExactStateStore::new(LAST_STATE + 1), true);
+        exercise(ExactStateStore::new(CAPACITY), true);
         exercise(
-            ExactStateStore::with_dense_domain(LAST_STATE + 1, 1).unwrap(),
+            ExactStateStore::with_dense_domain(CAPACITY, 1).unwrap(),
             false,
         );
         for ceiling in [None, Some(0)] {
             exercise(
-                ExactStateStore::with_backend(LAST_STATE + 1, SeenSetBackend::new(ceiling)),
+                ExactStateStore::with_backend(CAPACITY, SeenSetBackend::new(ceiling)),
                 true,
             );
         }

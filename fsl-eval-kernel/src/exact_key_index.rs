@@ -268,14 +268,14 @@ pub trait ExactKeyBackend<K> {
         0
     }
 
-    /// Look up an exact borrowed byte projection.
+    /// Look up an exact borrowed byte projection among byte entries.
     fn lookup<Q: ExactKeyView + ?Sized>(
         &self,
         query: &Q,
     ) -> Result<Option<usize>, ExactKeyAccessError>;
 
-    /// Probe this index with a fingerprint, resolving collisions by full
-    /// borrowed equality against each retained handle.
+    /// Probe typed entries with a fingerprint, resolving collisions by full
+    /// borrowed equality against each retained typed handle.
     #[implements("FR-1097-AC-8")]
     fn lookup_by<E>(
         &self,
@@ -286,13 +286,13 @@ pub trait ExactKeyBackend<K> {
     /// Reserve index and key-entry capacity before publication.
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError>;
 
-    /// Publish a key at its C2-assigned discovery handle. On error, the
+    /// Publish a byte entry at its C2-assigned discovery handle. On error, the
     /// handle must remain absent from lookup and `len` must remain unchanged.
     fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError>;
 
-    /// Publish a handle after an exact miss with the fingerprint used for the
-    /// probe. `key` supplies backend metadata, while the caller retains the
-    /// complete semantic identity for later comparisons.
+    /// Publish a typed handle after an exact miss with the fingerprint used
+    /// for the probe. `key` supplies backend metadata, while the caller
+    /// retains the complete semantic identity for later comparisons.
     #[implements("FR-1097-AC-8")]
     fn insert_by_fingerprint(
         &mut self,
@@ -333,6 +333,10 @@ pub struct MemoryBackend<K> {
     keys: Vec<K>,
     index: ExactKeyIndex,
 }
+
+// Tag only the private index handle. The key array and public discovery IDs
+// use untagged handles, so both domains fit in the existing index slots.
+const TYPED_INDEX_HANDLE: usize = 1 << (usize::BITS - 1);
 
 impl<K> Default for MemoryBackend<K> {
     fn default() -> Self {
@@ -397,7 +401,14 @@ impl<K> MemoryBackend<K> {
         self.keys.get(handle)
     }
 
-    /// Look up a borrowed typed key with a caller-owned exact comparator.
+    fn byte_key_at(keys: &[K], handle: usize) -> Option<&K> {
+        if handle & TYPED_INDEX_HANDLE != 0 {
+            return None;
+        }
+        keys.get(handle)
+    }
+
+    /// Look up a borrowed projection of a byte-domain key.
     pub fn lookup_by<Q: ExactKeyFingerprint + ?Sized, E>(
         &self,
         query: &Q,
@@ -406,11 +417,14 @@ impl<K> MemoryBackend<K> {
     where
         K: ExactKeyFingerprint,
     {
-        self.index
-            .get_by(query, |handle| self.keys.get(handle), matches)
+        self.index.get_by(
+            query,
+            |handle| Self::byte_key_at(&self.keys, handle),
+            matches,
+        )
     }
 
-    /// Insert one retained key under a borrowed query and exact comparator.
+    /// Insert one byte-domain key under its borrowed projection.
     pub fn insert_by<Q: ExactKeyFingerprint + ?Sized, E>(
         &mut self,
         query: &Q,
@@ -421,7 +435,7 @@ impl<K> MemoryBackend<K> {
     where
         K: ExactKeyFingerprint,
     {
-        if handle != self.keys.len() {
+        if handle != self.keys.len() || handle >= TYPED_INDEX_HANDLE {
             return Err(ExactKeyIndexInsertError::Index(
                 ExactKeyIndexError::InvalidDomain,
             ));
@@ -432,9 +446,12 @@ impl<K> MemoryBackend<K> {
             })
         })?;
         let keys = &self.keys;
-        let inserted = self
-            .index
-            .try_insert_by(query, handle, |index| keys.get(index), matches)?;
+        let inserted = self.index.try_insert_by(
+            query,
+            handle,
+            |index| Self::byte_key_at(keys, index),
+            matches,
+        )?;
         if inserted {
             self.keys.push(key);
         }
@@ -473,7 +490,7 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         let fingerprint = ViewFingerprint(exact_key_view_fingerprint(query)?);
         self.index.get_by(
             &fingerprint,
-            |handle| self.keys.get(handle),
+            |handle| Self::byte_key_at(&self.keys, handle),
             |stored, _| exact_key_views_equal(stored, query),
         )
     }
@@ -484,18 +501,22 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         mut equals_retained: impl FnMut(usize) -> Result<bool, E>,
     ) -> Result<Option<usize>, ExactKeyProbeError<E>> {
         let retained_fingerprint = |handle| {
+            if handle & TYPED_INDEX_HANDLE == 0 {
+                return None;
+            }
             self.keys
-                .get(handle)
+                .get(handle & !TYPED_INDEX_HANDLE)
                 .map(ExactKeyFingerprint::exact_key_fingerprint)
         };
         self.index
             .get_by_handle(fingerprint, retained_fingerprint, |handle| {
                 if retained_fingerprint(handle) == Some(fingerprint) {
-                    equals_retained(handle)
+                    equals_retained(handle & !TYPED_INDEX_HANDLE)
                 } else {
                     Ok(false)
                 }
             })
+            .map(|found| found.map(|handle| handle & !TYPED_INDEX_HANDLE))
             .map_err(ExactKeyProbeError::Comparison)
     }
 
@@ -520,7 +541,7 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
     }
 
     fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError> {
-        if handle != self.keys.len() {
+        if handle != self.keys.len() || handle >= TYPED_INDEX_HANDLE {
             return Err(ExactKeyAccessError::KeyMismatch);
         }
         self.reserve_insert(1)?;
@@ -528,12 +549,13 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         if ExactKeyView::exact_key_fingerprint(&key)? != fingerprint.0 {
             return Err(ExactKeyAccessError::KeyMismatch);
         }
+        let keys = &self.keys;
         if !self
             .index
             .try_insert_by(
                 &fingerprint,
                 handle,
-                |held| self.keys.get(held),
+                |held| Self::byte_key_at(keys, held),
                 |stored, _| exact_key_views_equal(stored, &key),
             )
             .map_err(|error| match error {
@@ -553,11 +575,23 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         fingerprint: u64,
         handle: usize,
     ) -> Result<(), ExactKeyAccessError> {
-        if ExactKeyFingerprint::exact_key_fingerprint(&key) != fingerprint {
+        if handle != self.keys.len()
+            || handle >= TYPED_INDEX_HANDLE
+            || ExactKeyFingerprint::exact_key_fingerprint(&key) != fingerprint
+        {
             return Err(ExactKeyAccessError::KeyMismatch);
         }
-        match self.insert_by(&fingerprint, key, handle, |_, _| Ok::<_, Infallible>(false)) {
-            Ok(true) => Ok(()),
+        self.reserve_insert(1)?;
+        match self.index.try_insert_by(
+            &fingerprint,
+            handle | TYPED_INDEX_HANDLE,
+            |_| None::<&K>,
+            |_, _| Ok::<_, Infallible>(false),
+        ) {
+            Ok(true) => {
+                self.keys.push(key);
+                Ok(())
+            }
             Ok(false) => Err(ExactKeyAccessError::KeyMismatch),
             Err(ExactKeyIndexInsertError::Index(error)) => Err(index_access_error(error)),
             Err(ExactKeyIndexInsertError::Projection(never)) => match never {},

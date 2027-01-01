@@ -320,12 +320,38 @@ fn usize_bytes(capacity: usize, element_size: usize) -> u64 {
 const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 
+// The resident arena fits in isize and the spill segment fits in i64. Use the
+// spare high bit of the existing length field to tag metadata-only entries.
+const MEMORY_TYPED_KEY: usize = 1 << (usize::BITS - 1);
+const SPILL_TYPED_KEY: u64 = 1 << (u64::BITS - 1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExactKeyDomain {
+    Bytes,
+    Typed,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct MemorySeenKey {
     offset: usize,
+    /// Byte length with the key domain in the high bit.
     len: usize,
     index: usize,
     fingerprint: u64,
+}
+
+impl MemorySeenKey {
+    fn byte_len(&self) -> usize {
+        self.len & !MEMORY_TYPED_KEY
+    }
+
+    fn domain(&self) -> ExactKeyDomain {
+        if self.len & MEMORY_TYPED_KEY == 0 {
+            ExactKeyDomain::Bytes
+        } else {
+            ExactKeyDomain::Typed
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -448,10 +474,12 @@ impl MemorySeenSet {
             &query,
             |handle| self.ranges.get(handle),
             |stored, query| {
-                if stored.fingerprint != query.fingerprint {
+                if stored.domain() != ExactKeyDomain::Bytes
+                    || stored.fingerprint != query.fingerprint
+                {
                     return Ok(false);
                 }
-                let Some(end) = stored.offset.checked_add(stored.len) else {
+                let Some(end) = stored.offset.checked_add(stored.byte_len()) else {
                     return Err(ExactKeyAccessError::Read);
                 };
                 let bytes = self
@@ -481,7 +509,12 @@ impl MemorySeenSet {
         self.index
             .get_by_handle(fingerprint, retained_fingerprint, |handle| {
                 match self.ranges.get(handle) {
-                    Some(range) if range.fingerprint == fingerprint => equals_retained(range.index),
+                    Some(range)
+                        if range.domain() == ExactKeyDomain::Typed
+                            && range.fingerprint == fingerprint =>
+                    {
+                        equals_retained(range.index)
+                    }
                     _ => Ok(false),
                 }
             })
@@ -537,7 +570,7 @@ impl MemorySeenSet {
             for (handle, range) in self.ranges.iter().enumerate() {
                 if range
                     .offset
-                    .checked_add(range.len)
+                    .checked_add(range.byte_len())
                     .and_then(|end| self.keys.get(range.offset..end))
                     .is_none()
                 {
@@ -732,7 +765,7 @@ impl MemorySeenSet {
             return Ok(());
         }
         let fingerprint = MemoryQuery::new(identity, self.fingerprint_override()).fingerprint;
-        self.append_reserved(identity, fingerprint, index)
+        self.append_reserved(identity, fingerprint, index, ExactKeyDomain::Bytes)
     }
 
     fn append_reserved(
@@ -740,10 +773,15 @@ impl MemorySeenSet {
         identity: &[u8],
         fingerprint: u64,
         index: usize,
+        domain: ExactKeyDomain,
     ) -> Result<(), MemoryReserveFailure> {
         debug_assert!(self.keys.capacity().saturating_sub(self.keys.len()) >= identity.len());
         let offset = self.keys.len();
         let handle = self.ranges.len();
+        let len_and_domain = match domain {
+            ExactKeyDomain::Bytes => identity.len(),
+            ExactKeyDomain::Typed => identity.len() | MEMORY_TYPED_KEY,
+        };
         // The caller already performed the exact lookup for this identity.
         match self.index.try_insert_by(
             &fingerprint,
@@ -755,7 +793,7 @@ impl MemorySeenSet {
                 self.keys.extend_from_slice(identity);
                 self.ranges.push(MemorySeenKey {
                     offset,
-                    len: identity.len(),
+                    len: len_and_domain,
                     index,
                     fingerprint,
                 });
@@ -776,7 +814,10 @@ impl MemorySeenSet {
 }
 
 fn memory_key_matches(keys: &[u8], stored: &MemorySeenKey, query: &MemoryQuery<'_>) -> bool {
-    let Some(end) = stored.offset.checked_add(stored.len) else {
+    if stored.domain() != ExactKeyDomain::Bytes {
+        return false;
+    }
+    let Some(end) = stored.offset.checked_add(stored.byte_len()) else {
         return false;
     };
     keys.get(stored.offset..end) == Some(query.bytes)
@@ -893,7 +934,9 @@ impl SeenSet {
         // Zero marks an empty disk slot. Equality resolves the additional collision.
         let fingerprint = self.fingerprint_override().unwrap_or(fingerprint.max(1));
         if let Some(index) = &self.index_segment {
-            self.lookup_disk_by(index, fingerprint, |handle, _, _| equals_retained(handle))
+            self.lookup_disk_by(index, fingerprint, ExactKeyDomain::Typed, |handle, _, _| {
+                equals_retained(handle)
+            })
         } else {
             Ok(self.memory.lookup_by(fingerprint, equals_retained))
         }
@@ -992,7 +1035,7 @@ impl SeenSet {
             .ok_or_else(|| invalid_segment("seen-set", "read"))?;
         let end = range
             .offset
-            .checked_add(range.len)
+            .checked_add(range.byte_len())
             .ok_or_else(|| invalid_segment("seen-set", "read"))?;
         let bytes = self
             .memory
@@ -1085,7 +1128,7 @@ impl SeenSet {
                     #[cfg(test)]
                     &self.diagnostics,
                 )?);
-            return self.lookup_disk_by(index, hash, |_, offset, len| {
+            return self.lookup_disk_by(index, hash, ExactKeyDomain::Bytes, |_, offset, len| {
                 seen_key_matches::<WINDOW, Q>(
                     keys,
                     offset,
@@ -1111,6 +1154,7 @@ impl SeenSet {
         &self,
         index: &File,
         hash: u64,
+        domain: ExactKeyDomain,
         mut equals_retained: impl FnMut(usize, u64, u64) -> Result<bool, E>,
     ) -> Result<Result<Option<usize>, E>, SpillStorageError> {
         let mut slot = hash % self.slots;
@@ -1125,10 +1169,16 @@ impl SeenSet {
             if stored_hash == 0 {
                 return Ok(Ok(None));
             }
-            if stored_hash == hash {
+            let len_and_domain = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
+            let stored_domain = if len_and_domain & SPILL_TYPED_KEY == 0 {
+                ExactKeyDomain::Bytes
+            } else {
+                ExactKeyDomain::Typed
+            };
+            if stored_hash == hash && stored_domain == domain {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let handle = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
-                let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
+                let len = len_and_domain & !SPILL_TYPED_KEY;
                 let handle =
                     usize::try_from(handle).map_err(|_| invalid_segment("seen-set", "verify"))?;
                 match equals_retained(handle, offset, len) {
@@ -1197,7 +1247,7 @@ impl SeenSet {
                 .reserve_insert(identity.len(), None)
                 .map_err(memory_reserve_error)?;
             self.memory
-                .append_reserved(identity, fingerprint, index)
+                .append_reserved(identity, fingerprint, index, ExactKeyDomain::Typed)
                 .map_err(memory_reserve_error)
         }
     }
@@ -1333,7 +1383,8 @@ impl SeenSet {
             if hash != 0 {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
-                let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
+                let len_and_domain =
+                    u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
                 place_seen_index(
                     &mut next,
                     new_slots,
@@ -1341,7 +1392,7 @@ impl SeenSet {
                     hash,
                     offset,
                     index,
-                    len,
+                    len_and_domain,
                     #[cfg(test)]
                     &self.diagnostics,
                 )?;
@@ -1362,14 +1413,20 @@ impl SeenSet {
         fingerprint: Option<u64>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
-        let hash = match fingerprint {
-            Some(fingerprint) => fingerprint,
-            None => self
-                .fingerprint_override()
-                .unwrap_or(identity.hash::<WINDOW>(
-                    #[cfg(test)]
-                    &self.diagnostics,
-                )?),
+        let len = identity.len();
+        if len >= SPILL_TYPED_KEY {
+            return Err(invalid_segment("seen-set", "write"));
+        }
+        let (hash, len_and_domain) = match fingerprint {
+            Some(fingerprint) => (fingerprint, len | SPILL_TYPED_KEY),
+            None => (
+                self.fingerprint_override()
+                    .unwrap_or(identity.hash::<WINDOW>(
+                        #[cfg(test)]
+                        &self.diagnostics,
+                    )?),
+                len,
+            ),
         };
         let keys = self
             .key_segment_writer
@@ -1415,7 +1472,7 @@ impl SeenSet {
                     hash,
                     offset,
                     u64::try_from(index_value).map_err(|_| invalid_segment("seen-set", "write"))?,
-                    identity.len(),
+                    len_and_domain,
                 ),
             )?;
             inject("seen-set", "flush", Some(0))?;
@@ -2244,12 +2301,12 @@ fn read_seen_slot(index: &File, slot: u64, segment: u64) -> Result<[u8; 32], Spi
     Ok(bytes)
 }
 
-fn seen_index_record(hash: u64, offset: u64, value: u64, len: u64) -> [u8; 32] {
+fn seen_index_record(hash: u64, offset: u64, value: u64, len_and_domain: u64) -> [u8; 32] {
     let mut record = [0; 32];
     record[..8].copy_from_slice(&hash.to_le_bytes());
     record[8..16].copy_from_slice(&offset.to_le_bytes());
     record[16..24].copy_from_slice(&value.to_le_bytes());
-    record[24..32].copy_from_slice(&len.to_le_bytes());
+    record[24..32].copy_from_slice(&len_and_domain.to_le_bytes());
     record
 }
 
@@ -2331,7 +2388,7 @@ fn place_seen_index(
     hash: u64,
     offset: u64,
     value: u64,
-    len: u64,
+    len_and_domain: u64,
     #[cfg(test)] diagnostics: &Cell<SeenDiagnostics>,
 ) -> Result<(), SpillStorageError> {
     let (slot, existing) = find_seen_slot(
@@ -2348,7 +2405,7 @@ fn place_seen_index(
         index,
         slot,
         segment,
-        seen_index_record(hash, offset, value, len),
+        seen_index_record(hash, offset, value, len_and_domain),
     )?;
     let _ = existing;
     Ok(())
