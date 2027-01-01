@@ -165,7 +165,8 @@ mod materialized_tests {
                     assert!(other_publisher
                         .prepare_new(root, root_origins.clone())
                         .is_err());
-                    let other_origins = other_publisher.prepare_new(root, raw_origins)?.commit();
+                    let other_origins =
+                        other_publisher.prepare_new(root, raw_origins.clone())?.commit();
                     assert!(relation
                         .context_with_bound_origins(
                             root_ordinal,
