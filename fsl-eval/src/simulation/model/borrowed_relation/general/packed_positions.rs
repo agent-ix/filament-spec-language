@@ -95,6 +95,9 @@ impl<'s> PreparedActions<'s> {
         let Some(executor) = plan.position_executor() else {
             return Ok(None);
         };
+        if fixed_width != 0 && !executor.supports_reselection() {
+            return Ok(None);
+        }
         let mut positions = Vec::new();
         let mut direct_order = Vec::new();
         positions
@@ -356,7 +359,7 @@ impl PackedPositions<'_> {
         if outcome != NativeScalarPositionOutcome::Enabled {
             return Ok(outcome);
         }
-        if self.plan.fixed_root().is_some() {
+        if !position.fixed_write_mask.is_empty() {
             return matches_mask(parent.bytes(), post, &position.fixed_write_mask)
                 .then_some(outcome)
                 .ok_or(malformed);

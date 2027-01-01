@@ -36,6 +36,13 @@ pub trait NativeScalarPositionExecutor: Send + Sync {
         true
     }
 
+    /// Prove that replaying a checked position on the same predecessor is
+    /// deterministic and has no side effects. Fixed-stride staging requires
+    /// this capability when the builder cannot hold an entire parent.
+    fn supports_reselection(&self) -> bool {
+        false
+    }
+
     /// Evaluate one canonical plan index and write its complete row if enabled.
     /// The caller prepares and verifies that this position is supported first.
     fn execute_position(
