@@ -15,7 +15,7 @@ Verify the second phase: no liveness half without `ensure` rows,
 terminal stutter independently of `terminal` declarations, a decided half
 (never `unsupported`) with hidden fields or a strong `F_A` constraint (FR-899), and the scheduler constraints in the `F_C` filter.
 
-Scope: FR-143-AC-1 to FR-143-AC-7.
+Scope: FR-143-AC-1 to FR-143-AC-9.
 
 ## Test Procedure
 
@@ -34,6 +34,7 @@ Fixtures: `CasRefinesCounter` and its divergence variant (ADR-020 §8);
    with `scheduling adversarial`.
 6. Check `Pair` with `ensure fair strong whole Spec::Pair::flipB`, with its safety half violated, and with `ensure fair weak` in its place; `RegisterHistory` without `prev` and with `ensure fair strong` (FR-143-AC-6).
 7. Inject a second-phase internal fault into a refinement whose safety half holds (FR-143-AC-7).
+8. On a refinement with equal visible rows and a finite hidden candidate set, produce two distinct checked incoming occurrences that reach the same candidate. Confirm the position coalesces while both edges remain in canonical order. Confirm the SCC/lasso consumer cannot observe a parent prefix before close; after close it sees both occurrences and terminal stutter. Include a raw enabled model step that product filtering removes and confirm the fairness set still records it as enabled.
 
 Tag the tests `#[trace("TC-548", "FR-143-AC-n")]`.
 
@@ -52,3 +53,4 @@ Tag the tests `#[trace("TC-548", "FR-143-AC-n")]`.
   passes and is returned as the violation.
 - Step 6: safety `Holds{Exhaustive}`, liveness `Checked(Violated)` with the lasso looping `flipA, flipA` through `a = 0`; `None` beside a violated safety half; `Checked(HoldsReduced{reductions: []})` for the weak variant; for `RegisterHistory` a `Checked` liveness half by FR-899, never `Unsupported`.
 - Step 7: a refusal carrying the fault and no outcome; the item settles `failed`.
+- Step 8: one candidate position, two ordered incoming edges, no open-prefix SCC input, a closed range containing both occurrences and terminal stutter, and raw enabledness containing the filtered model step.

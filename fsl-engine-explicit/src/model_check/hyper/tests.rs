@@ -64,8 +64,7 @@ struct UniversalWitnessSet {
     "TC-601",
     "TC-603",
     "FR-1097-AC-11",
-    "FR-177-AC-15",
-    "FR-178-AC-10"
+    "FR-177-AC-15"
 )]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     let baseline = Position {
@@ -139,13 +138,4 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
             "every ordered hyper component is identity"
         );
     }
-
-    // Equal successor identities deduplicate in the shared typed domain while
-    // the two incoming skipped edge occurrences remain separately ordered.
-    let first_post = baseline.clone();
-    let second_post = baseline.clone();
-    assert_eq!(first_post, second_post);
-    let skipped_edges = [("mix", first_post), ("mix", second_post)];
-    assert_eq!(skipped_edges.len(), 2);
-    assert_eq!(skipped_edges[0].1, skipped_edges[1].1);
 }
