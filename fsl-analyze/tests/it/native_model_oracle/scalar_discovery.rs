@@ -216,6 +216,7 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
             other => panic!("unexpected emission {other:?}"),
         };
         assert!(step.is_successor_of(self.relation.discovery_key(), self.row, self.parent));
+        step.post_state().check_publication().unwrap();
         let mut writes = Vec::new();
         step.visit_effects(|update| {
             let RowUpdate::Field {
