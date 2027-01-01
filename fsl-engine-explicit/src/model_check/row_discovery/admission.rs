@@ -123,6 +123,21 @@ where
         self.ordinal
     }
 
+    fn record_row(
+        &mut self,
+        id: StoreProductStateId,
+        row_id: ModelRowId,
+        origins: RetainedRowOrigins,
+    ) -> Result<(), StoreError> {
+        let ordinal = self.store.discovery_ordinal(id)?;
+        if ordinal != self.row_ids.len() || self.row_ids.len() != self.origins.len() {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
+        self.row_ids.push(row_id);
+        self.origins.push(origins);
+        Ok(())
+    }
+
     /// Publish one typed root branch. Exact hits call `on_existing`; exact
     /// misses reserve C1 and the caller's product sidecar before C2 makes the
     /// new ID visible. `PreparedProductCommit::commit` is infallible and runs
@@ -261,9 +276,8 @@ where
             if let Some(limit) = retention_limit {
                 return Err(DiscoveryError::RetainedBytes { limit });
             }
-            let (id, branch_ordinal, row_id, origins, output) = row_result
-                .map_err(DiscoveryError::Row)?
-                .map_err(DiscoveryError::Store)?;
+            let admitted = row_result.map_err(DiscoveryError::Row)?;
+            let (id, branch_ordinal, row_id, origins, output) = admitted?;
             self.record_row(id, Some(row_id), Some(origins))
                 .map_err(DiscoveryError::Store)?;
             if let Some(allowance) = self.allowance {
@@ -804,9 +818,8 @@ where
             if let Some(limit) = retention_limit {
                 return Err(DiscoveryError::RetainedBytes { limit });
             }
-            let (id, row_id, origins, output) = result
-                .map_err(DiscoveryError::Row)?
-                .map_err(DiscoveryError::Store)?;
+            let admitted = result.map_err(DiscoveryError::Row)?;
+            let (id, row_id, origins, output) = admitted?;
             parent
                 .record_row(id, Some(row_id), Some(origins))
                 .map_err(DiscoveryError::Store)?;
