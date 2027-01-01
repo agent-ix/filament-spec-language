@@ -30,7 +30,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
         &[
             Clause {
                 activation: "on origin",
-                formula: "always (holds(c.value = 0) or holds(c.value = 1))",
+                formula: "holds(c.value = 0) and eventually[1,1] holds(c.value = 1)",
             },
             Clause {
                 activation: "on origin",
@@ -137,6 +137,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 )
                 .unwrap();
             assert_eq!(initial.len(), 1);
+            let root_cells = cells.clone();
             let parent_id = NativeParentOrdinal(0);
             let parent = relation.context(parent_id, loan.row())?;
             let mut successor = TlSuccessor {
@@ -146,6 +147,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 parent_id,
                 state: &initial[0].state,
                 limits: execution_limits,
+                root_cells: &root_cells,
                 cells: &mut cells,
                 advanced: false,
             };
@@ -205,6 +207,7 @@ struct TlSuccessor<'r, 'a, 's, 'm> {
     parent_id: NativeParentOrdinal,
     state: &'r TemporalState,
     limits: TemporalLimits,
+    root_cells: &'r [AtomCell],
     cells: &'r mut Vec<AtomCell>,
     advanced: bool,
 }
@@ -239,22 +242,25 @@ impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
             self.cells.as_slice(),
             [AtomCell::Known(true), AtomCell::Known(false)]
         );
-        let next = self
-            .adapter
-            .program()
-            .advance(
-                self.state,
-                TemporalObservation {
-                    position: 1,
-                    progressed: true,
-                    counted_edge: true,
-                    active: false,
-                    closure: TemporalClosure::Open,
-                    atoms: self.cells,
-                },
-                self.limits,
-            )
-            .unwrap();
+        let advance = |atoms| {
+            self.adapter
+                .program()
+                .advance(
+                    self.state,
+                    TemporalObservation {
+                        position: 1,
+                        progressed: true,
+                        counted_edge: true,
+                        active: false,
+                        closure: TemporalClosure::Open,
+                        atoms,
+                    },
+                    self.limits,
+                )
+                .unwrap()
+        };
+        assert!(advance(self.root_cells).is_empty());
+        let next = advance(self.cells);
         assert_eq!(next.len(), 1);
         self.advanced = true;
         Ok(())
