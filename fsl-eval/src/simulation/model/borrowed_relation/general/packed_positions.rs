@@ -687,7 +687,7 @@ mod tests {
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
                  post Move using v on M::Jugs::move {{ self.x = destination }}
                  post ConvertMove using v on M::Jugs::convertMove {{
-                    self.x = convert<Int[0, 3]>(convert<Integer>(destination))
+                    self.x = convert<M::Small>(convert<Integer>(destination))
                  }}"
             ),
             initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}, "fixed": {"integer": "0"}}),
