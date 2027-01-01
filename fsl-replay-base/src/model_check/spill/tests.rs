@@ -400,11 +400,11 @@ fn spilled_seen_membership_keeps_nonordinal_handles_across_resize() {
 fn c2_seen_backend_write_failure_leaves_the_handle_unpublished() {
     let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
     inject_failure_once("seen-set", "write");
-    assert_eq!(
+    assert!(matches!(
         backend.insert(b"candidate".to_vec(), 0),
         Err(ExactKeyAccessError::Storage(error))
             if error.store == "seen-set" && error.operation == "write"
-    );
+    ));
     assert_eq!(backend.len(), 0);
     assert_eq!(backend.lookup(&b"candidate"[..]).unwrap(), None);
     backend.close().unwrap();

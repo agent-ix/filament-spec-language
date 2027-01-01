@@ -178,7 +178,6 @@ use smallvec::SmallVec;
 
 mod lanes;
 mod ordered_discovery;
-mod ordered_frontier;
 mod ordered_witness;
 mod product;
 use super::ample::{Atoms, Por};
@@ -635,6 +634,7 @@ pub(super) fn product_store_error(error: StoreError) -> ModelCheckRefusal {
         StoreErrorCode::Write => fault("product-store-write-failed"),
         StoreErrorCode::KeyMismatch => fault("product-store-key-mismatch"),
         StoreErrorCode::UnknownId => fault("product-store-id-not-owned"),
+        StoreErrorCode::Cancelled => fault("product-store-cancelled"),
     }
 }
 
@@ -1695,6 +1695,11 @@ fn check_safety<'a>(
             native_meter,
             retained,
             execution_class,
+            #[cfg(feature = "engine-probe")]
+            accounting
+                .as_deref()
+                .and_then(|accounting| accounting.as_ref().ok())
+                .map(ItemAccounting::request_index),
             ctx,
             || Run {
                 accounting,

@@ -5,10 +5,11 @@ use std::{cell::Cell, rc::Rc};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ExpansionEvent, ExpansionScratch, RowLayout, SuccessorSink,
 };
-use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
-use fsl_eval_kernel::exact_key_index::ExactKeyProbeError;
+use fsl_eval::simulation::{
+    test_route::with_ctx, ExpansionFailure, NativeParentOrdinal, TransitionSystem,
+};
 use ix_trace_rs::trace;
 
 use crate::counter::{self, CounterStarts as _};
@@ -17,6 +18,168 @@ use super::*;
 
 type Key = CompositeRowKey<Vec<u8>>;
 type MemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<'p, 'r, 's, 'm, MemoryBackend<Key>, Key>;
+
+#[test]
+#[trace("FR-1097-AC-27")]
+fn cancellation_during_root_retention_does_not_publish_c1_or_c2() {
+    let document = counter::document(false);
+    let source = format!(
+        "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+        counter::CONTRACT
+    );
+    let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("a", 0)])];
+    let subject = counter::subject(&package, &documents, initial, &["a"]);
+
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+        let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+        let relation = system
+            .borrowed_relation(&start, "Safe", ctx)
+            .unwrap()
+            .unwrap();
+        let mut store = ProductDiscoveryStore::new(&relation, 8);
+        let result = relation.with_admitted_root(&start, ctx, |root, ctx| {
+            Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
+                root,
+                ctx,
+                |_, ctx| {
+                    ctx.bounds()
+                        .cancel()
+                        .cancel(filament_exact::CancelCause::Requested);
+                    Ok::<_, ()>(())
+                },
+            ))
+        }).unwrap();
+        assert!(matches!(
+            result,
+            Err(DiscoveryError::Cancelled(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
+        assert_eq!(store.store().len(), 0);
+        assert!(store.rows.arenas.lock().unwrap().is_empty());
+        assert!(store.row_ids.is_empty());
+        assert!(store.origins.is_empty());
+    });
+}
+
+#[test]
+#[trace("FR-1097-AC-8")]
+fn empty_composite_remainder_uses_the_same_exact_row_bytes() {
+    let schema = RowSchema::try_new(1, 8).unwrap();
+    let mut arena = ModelRowArena::new();
+    arena
+        .intern(RowRef::try_from_bytes(&[0], schema).unwrap())
+        .unwrap();
+    let row = arena
+        .intern(RowRef::try_from_bytes(&[1], schema).unwrap())
+        .unwrap();
+    assert_ne!(row.offset(), 0);
+
+    let key = CompositeRowKey::new(row, []);
+    let bytes = key.as_ref();
+    assert_eq!(bytes.len(), 16);
+    assert_eq!(bytes[..8], row.owner_id().to_le_bytes());
+    assert_eq!(bytes[8..], row.offset().to_le_bytes());
+    assert_eq!(key.exact_len().unwrap(), bytes.len() as u64);
+    let mut visited = Vec::new();
+    key.visit_chunks(&mut |chunk| {
+        visited.extend_from_slice(chunk);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(visited.as_slice(), bytes);
+}
+
+#[test]
+#[trace("FR-1097-AC-7")]
+fn packed_row_lookup_and_retention_require_layout_issuance() {
+    let document = counter::document(false);
+    let source = format!(
+        "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+        counter::CONTRACT
+    );
+    let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("a", 0)])];
+    let subject = counter::subject(&package, &documents, initial, &["a"]);
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+        let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+        let relation = system
+            .borrowed_relation(&start, "Safe", ctx)
+            .unwrap()
+            .unwrap();
+        let layout = relation.packed_layout();
+        let rows = ProductRows::new(layout.clone());
+
+        relation
+            .with_admitted_root(&start, ctx, |root, _| {
+                let original = root.row();
+                assert_eq!(original.payload_count(), 0);
+                let raw = RowRef::try_from_bytes(original.bytes(), layout.row_schema()).unwrap();
+                assert!(!raw.issued_by_layout());
+                assert_eq!(rows.lookup(raw), Err(ModelRowError::InvalidSchema));
+                let denied: Result<Result<(), ()>, _> = rows.reserve_admitted(raw, |_| {
+                    panic!("an unissued row cannot enter the retention callback")
+                });
+                assert_eq!(denied, Err(ModelRowError::InvalidSchema));
+                assert!(rows.row_arenas.lock().unwrap().is_empty());
+                assert!(rows.arenas.lock().unwrap().is_empty());
+
+                let issued = layout.validate(raw.bytes()).unwrap();
+                assert!(issued.issued_by_layout());
+                assert!(std::ptr::eq(issued.bytes(), raw.bytes()));
+                assert_eq!(rows.lookup(issued), Ok(None));
+                let id = rows.intern_admitted(issued).unwrap();
+                assert_eq!(rows.lookup(issued), Ok(Some(id)));
+                assert_eq!(rows.lookup(raw), Err(ModelRowError::InvalidSchema));
+                rows.with_row(id, |retained| {
+                    assert!(retained.issued_by_layout());
+                    assert_eq!(retained.bytes(), issued.bytes());
+                })
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+    });
+}
+
+struct RejectWrongVisit<'a, 'p, 'r, 's, 'm> {
+    publisher: &'a mut MemoryPublisher<'p, 'r, 's, 'm>,
+    rejected: bool,
+}
+
+impl SuccessorSink for RejectWrongVisit<'_, '_, '_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        let step = match event {
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+            _ => return Ok(()),
+        };
+        assert!(step.is_successor_of(
+            self.publisher.relation,
+            self.publisher.parent_row,
+            NativeParentOrdinal(self.publisher.parent.index() as u128),
+        ));
+        let result = self
+            .publisher
+            .with_product_step::<(), ()>(step, ctx, |_, _| {
+                panic!("a step from another visit cannot lend a product publisher")
+            });
+        assert!(
+            matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::UnknownId)
+        );
+        self.rejected = true;
+        Ok(())
+    }
+}
 
 struct CheckAdmission<'a, 'p, 'r, 's, 'm> {
     publisher: &'a mut MemoryPublisher<'p, 'r, 's, 'm>,
@@ -96,10 +259,18 @@ impl SuccessorSink for CheckAdmission<'_, '_, '_, '_, '_> {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum FailurePoint {
+    #[default]
+    None,
+    Reserve,
+    Insert,
+}
+
 #[derive(Default)]
 struct FailingInsert {
     keys: MemoryBackend<Key>,
-    refuse: Rc<Cell<bool>>,
+    failure: Rc<Cell<FailurePoint>>,
 }
 
 impl ExactKeyBackend<Key> for FailingInsert {
@@ -118,16 +289,23 @@ impl ExactKeyBackend<Key> for FailingInsert {
         &self,
         fingerprint: u64,
         equals_retained: impl FnMut(usize) -> Result<bool, E>,
-    ) -> Result<Option<usize>, ExactKeyProbeError<E>> {
-        ExactKeyBackend::lookup_by(&self.keys, fingerprint, equals_retained)
+    ) -> Result<Option<usize>, fsl_eval_kernel::exact_key_index::ExactKeyProbeError<E>> {
+        <MemoryBackend<Key> as ExactKeyBackend<Key>>::lookup_by::<E>(
+            &self.keys,
+            fingerprint,
+            equals_retained,
+        )
     }
 
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
+        if matches!(self.failure.get(), FailurePoint::Reserve) {
+            return Err(ExactKeyAccessError::Allocation { requested_bytes: 1 });
+        }
         self.keys.reserve_insert(additional)
     }
 
     fn insert(&mut self, key: Key, id: usize) -> Result<(), ExactKeyAccessError> {
-        if self.refuse.get() {
+        if matches!(self.failure.get(), FailurePoint::Insert) {
             return Err(ExactKeyAccessError::Write);
         }
         self.keys.insert(key, id)
@@ -137,12 +315,17 @@ impl ExactKeyBackend<Key> for FailingInsert {
         &mut self,
         key: Key,
         fingerprint: u64,
-        id: usize,
-    ) -> Result<(), ExactKeyAccessError> {
-        if self.refuse.get() {
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError>
+    where
+        Key: ExactKeyFingerprint,
+    {
+        if matches!(self.failure.get(), FailurePoint::Insert) {
             return Err(ExactKeyAccessError::Write);
         }
-        ExactKeyBackend::insert_by_fingerprint(&mut self.keys, key, fingerprint, id)
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.keys, fingerprint, handle)?;
+        drop(key);
+        Ok(())
     }
 
     fn visit_key<V>(&self, id: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
@@ -159,6 +342,8 @@ impl ExactKeyBackend<Key> for FailingInsert {
 
 struct CheckFailedPublication<'a, 'p, 'r, 's, 'm> {
     publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm, FailingInsert, Key>,
+    code: StoreErrorCode,
+    expect_retention: bool,
     refused: bool,
 }
 
@@ -173,14 +358,17 @@ impl SuccessorSink for CheckFailedPublication<'_, '_, '_, '_, '_> {
         let ExpansionEvent::Enabled(step) = event else {
             return Ok(());
         };
+        let mut retained = false;
         let result = self
             .publisher
             .with_product_step(step, ctx, |mut publisher, ctx| {
-                publisher.discover(&[0], ctx, |_| Ok::<_, ()>((vec![0], ())))
+                publisher.discover(&[0], ctx, |_| {
+                    retained = true;
+                    Ok::<_, ()>((vec![0], ()))
+                })
             });
-        assert!(
-            matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Write)
-        );
+        assert!(matches!(result, Err(DiscoveryError::Store(error)) if error.code == self.code));
+        assert_eq!(retained, self.expect_retention);
         self.refused = true;
         assert_eq!(self.publisher.store.backend_len(), 1);
         assert_eq!(self.publisher.row_ids.len(), 1);
@@ -191,31 +379,41 @@ impl SuccessorSink for CheckFailedPublication<'_, '_, '_, '_, '_> {
     }
 }
 
+#[trace("FR-1097-AC-8", "FR-203-AC-14")]
 fn failed_insert_keeps_custody_unchanged(
     relation: &BorrowedRelation<'_, '_>,
     start: &ModelSimState,
     ctx: &mut EvalContext<'_>,
 ) {
     let backend = FailingInsert::default();
-    let refuse = Rc::clone(&backend.refuse);
+    let failure = Rc::clone(&backend.failure);
     let mut store = ProductDiscoveryStore::with_backend(relation, 4, backend, None);
 
-    refuse.set(true);
-    let result = relation
-        .with_admitted_root(start, ctx, |root, ctx| {
-            Ok(store.discover_product_root(root, &[0], ctx, |_, _| Ok::<_, ()>((vec![0], ()))))
-        })
-        .unwrap();
-    assert!(
-        matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Write)
-    );
-    assert_eq!(store.store().backend_len(), 0);
-    assert!(store.row_ids.is_empty());
-    assert!(store.origins.is_empty());
-    assert!(store.rows.row_arenas.lock().unwrap().is_empty());
-    assert!(store.rows.arenas.lock().unwrap().is_empty());
+    let failures = [
+        (FailurePoint::Reserve, StoreErrorCode::Allocation, false),
+        (FailurePoint::Insert, StoreErrorCode::Write, true),
+    ];
+    for (at, code, expect_retention) in failures {
+        failure.set(at);
+        let mut retained = false;
+        let result = relation
+            .with_admitted_root(start, ctx, |root, ctx| {
+                Ok(store.discover_product_root(root, &[0], ctx, |_, _| {
+                    retained = true;
+                    Ok::<_, ()>((vec![0], ()))
+                }))
+            })
+            .unwrap();
+        assert!(matches!(result, Err(DiscoveryError::Store(error)) if error.code == code));
+        assert_eq!(retained, expect_retention);
+        assert_eq!(store.store().backend_len(), 0);
+        assert!(store.row_ids.is_empty());
+        assert!(store.origins.is_empty());
+        assert!(store.rows.row_arenas.lock().unwrap().is_empty());
+        assert!(store.rows.arenas.lock().unwrap().is_empty());
+    }
 
-    refuse.set(false);
+    failure.set(FailurePoint::None);
     let root = relation
         .with_admitted_root(start, ctx, |root, ctx| {
             Ok(store
@@ -226,24 +424,116 @@ fn failed_insert_keeps_custody_unchanged(
     let CheckedStepDiscovery::New(root, ()) = root else {
         panic!("root published after refusal")
     };
-    refuse.set(true);
-    store
-        .with_parent(root, |row, context, publisher| {
-            let mut sink = CheckFailedPublication {
-                publisher,
-                refused: false,
-            };
-            relation.expand(
-                row,
-                &context,
-                ctx,
-                &mut ExpansionScratch::new(&mut []),
-                &mut sink,
-            )?;
-            assert!(sink.refused);
-            Ok::<_, ExpansionFailure>(())
+    for (at, code, expect_retention) in failures {
+        failure.set(at);
+        store
+            .with_parent(root, |row, context, publisher| {
+                let mut sink = CheckFailedPublication {
+                    publisher,
+                    code,
+                    expect_retention,
+                    refused: false,
+                };
+                relation.expand(
+                    row,
+                    &context,
+                    ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )?;
+                assert!(sink.refused);
+                Ok::<_, ExpansionFailure>(())
+            })
+            .unwrap();
+    }
+}
+
+struct CheckOrdinaryCeiling<'a, 'p, 'r, 's, 'm> {
+    publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+    refused: bool,
+}
+
+impl SuccessorSink for CheckOrdinaryCeiling<'_, '_, '_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    #[trace("FR-203-AC-14")]
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        let ExpansionEvent::Enabled(step) = event else {
+            return Ok(());
+        };
+        let denied: Result<CheckedStepDiscovery<()>, DiscoveryError<()>> =
+            self.publisher.discover_checked_step(step, ctx, |_, _| {
+                panic!("a full store cannot retain a post")
+            });
+        assert!(
+            matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound)
+        );
+        self.refused = true;
+        Ok(())
+    }
+}
+
+#[trace("FR-203-AC-14")]
+fn ordinary_ceiling_refuses_before_c1_allocation(
+    relation: &BorrowedRelation<'_, '_>,
+    start: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+) {
+    let mut empty = ProductDiscoveryStore::new(relation, 0);
+    relation.with_admitted_root(start, ctx, |root, ctx| {
+        let denied: Result<CheckedStepDiscovery<()>, DiscoveryError<()>> = empty
+            .discover_root(root, ctx, |_, _| panic!("a full store cannot retain a root"));
+        assert!(matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound));
+        Ok(())
+    }).unwrap();
+    assert_eq!(empty.rows.arenas.lock().unwrap().capacity(), 0);
+    assert_eq!(empty.rows.row_arenas.lock().unwrap().capacity(), 0);
+    assert_eq!(empty.rows.segment_arenas.lock().unwrap().capacity(), 0);
+
+    let mut full = ProductDiscoveryStore::new(relation, 1);
+    let root = relation
+        .with_admitted_root(start, ctx, |root, ctx| {
+            Ok(full
+                .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                .unwrap())
         })
         .unwrap();
+    let CheckedStepDiscovery::New(root, ()) = root else {
+        panic!("the first root occupies the only C2 slot");
+    };
+    {
+        // A write for a new row while the only arena is pinned would need
+        // another arena and would grow this directory.
+        let mut arenas = full.rows.arenas.lock().unwrap();
+        let [owner] = arenas.as_slice() else {
+            panic!("the only root owns one C1 arena");
+        };
+        *arenas = vec![Arc::clone(owner)];
+        assert_eq!(arenas.capacity(), 1);
+    }
+    full.with_parent(root, |row, context, publisher| {
+        let mut sink = CheckOrdinaryCeiling {
+            publisher,
+            refused: false,
+        };
+        relation.expand(
+            row,
+            &context,
+            ctx,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )?;
+        assert!(sink.refused);
+        Ok::<_, ExpansionFailure>(())
+    })
+    .unwrap();
+    assert_eq!(full.rows.arenas.lock().unwrap().capacity(), 1);
+    assert_eq!(full.rows.row_arenas.lock().unwrap().len(), 1);
+    assert_eq!(full.store().backend_len(), 1);
 }
 
 struct WrongFingerprint(Vec<u8>);
@@ -289,7 +579,7 @@ fn mismatched_fingerprint_retains_no_root(
 }
 
 #[test]
-#[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+#[trace("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
 fn composite_admission_gates_physical_row_publication() {
     let document = counter::document(false);
     let source = format!(
@@ -337,8 +627,35 @@ fn composite_admission_gates_physical_row_publication() {
             assert!(store
                 .with_retained_row(draw, |row| row.bytes() == root_bytes)
                 .unwrap());
+            let draw_ordinal = store.store().discovery_ordinal(draw).unwrap();
+            let draw_origins = store.origins[draw_ordinal].clone();
             store
                 .with_parent(draw, |row, context, publisher| {
+                    let wrong_visit = relation
+                        .context_with_origins(
+                            NativeParentOrdinal(draw_ordinal as u128),
+                            row,
+                            &draw_origins,
+                        )
+                        .expect("the same row and ordinal can issue a distinct visit");
+                    let mut wrong = RejectWrongVisit {
+                        publisher,
+                        rejected: false,
+                    };
+                    relation.expand(
+                        row,
+                        &wrong_visit,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut wrong,
+                    )?;
+                    assert!(wrong.rejected);
+                    let publisher = wrong.publisher;
+                    assert_eq!(publisher.store.backend_len(), 2);
+                    assert_eq!(publisher.row_ids.len(), 2);
+                    assert_eq!(publisher.origins.len(), 2);
+                    assert_eq!(publisher.rows.row_arenas.lock().unwrap().len(), 1);
+
                     let mut sink = CheckAdmission {
                         publisher,
                         parent: draw,
@@ -361,6 +678,7 @@ fn composite_admission_gates_physical_row_publication() {
             assert_eq!(store.rows.row_arenas.lock().unwrap().len(), physical_count);
         }
         failed_insert_keeps_custody_unchanged(&relation, &start, ctx);
+        ordinary_ceiling_refuses_before_c1_allocation(&relation, &start, ctx);
         mismatched_fingerprint_retains_no_root(&relation, &start, ctx);
     });
 }
