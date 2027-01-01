@@ -1206,13 +1206,16 @@ where
         mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
         on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
         retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<P, ExactStoreError<E>>,
+        mut before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
     ) -> Result<TypedRootDiscovery<P::Output>, ExactStoreError<E>>
     where
         K: ExactKeyFingerprint,
         P: PreparedProductCommit,
     {
         if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
-            on_existing(id)?.commit(id);
+            let prepared = on_existing(id)?;
+            before_commit()?;
+            prepared.commit(id);
             return Ok(TypedRootDiscovery::Existing(id));
         }
         let index = self.backend.typed_len();
@@ -1232,6 +1235,7 @@ where
             .map(|queue| queue.prepare(index))
             .transpose()?;
         let prepared = retain(id, ordinal)?;
+        before_commit()?;
         TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
             .map_err(exact_key_error_to_store)?;
         self.predecessors.push(PredecessorRecord::Root(ordinal));
@@ -1317,6 +1321,7 @@ where
         mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
         on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
         retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        mut before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
     ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
     where
         K: ExactKeyFingerprint,
@@ -1324,7 +1329,9 @@ where
     {
         let parent_index = self.checked_parent_index(parent, parent_row, step)?;
         if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
-            on_existing(id)?.commit(id);
+            let prepared = on_existing(id)?;
+            before_commit()?;
+            prepared.commit(id);
             return Ok(TypedDiscovery::Existing(id));
         }
         let index = self.backend.typed_len();
@@ -1347,6 +1354,7 @@ where
             .map(|queue| queue.prepare(index))
             .transpose()?;
         let prepared = retain(id)?;
+        before_commit()?;
         let predecessor = Predecessor {
             owner: self.owner,
             record: PredecessorRecord::Step {
@@ -1383,6 +1391,7 @@ where
         mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
         on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
         retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        mut before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
     ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
     where
         K: ExactKeyFingerprint,
@@ -1390,7 +1399,9 @@ where
     {
         let parent_index = self.validate_backend_id(parent)?;
         if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
-            on_existing(id)?.commit(id);
+            let prepared = on_existing(id)?;
+            before_commit()?;
+            prepared.commit(id);
             return Ok(TypedDiscovery::Existing(id));
         }
         let index = self.backend.typed_len();
@@ -1410,6 +1421,7 @@ where
             .map(|queue| queue.prepare(index))
             .transpose()?;
         let prepared = retain(id)?;
+        before_commit()?;
         TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
             .map_err(exact_key_error_to_store)?;
         self.predecessors.push(PredecessorRecord::Step {
@@ -2062,6 +2074,7 @@ impl<K, B: ExactKeyBackend<K>> DiscoveryFrontier for ExactStateStore<K, B> {
     }
 }
 
+
 #[implements("FR-1097-AC-8")]
 impl<K, B, Q> CandidateDiscovery<K, Q> for ExactStateStore<K, B>
 where
@@ -2202,6 +2215,7 @@ mod tests {
                     assert_eq!(ordinal, source_ordinal);
                     Ok(CommitProbe(Arc::clone(&commits)))
                 },
+                || Ok(()),
             )
             .unwrap()
         else {
@@ -2222,6 +2236,7 @@ mod tests {
                     assert_eq!(ordinal, source_ordinal);
                     Ok(CommitProbe(Arc::clone(&commits)))
                 },
+                || Ok(()),
             )
             .unwrap()
         else {

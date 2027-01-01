@@ -634,6 +634,7 @@ pub(super) fn product_store_error(error: StoreError) -> ModelCheckRefusal {
         StoreErrorCode::Write => fault("product-store-write-failed"),
         StoreErrorCode::KeyMismatch => fault("product-store-key-mismatch"),
         StoreErrorCode::UnknownId => fault("product-store-id-not-owned"),
+        StoreErrorCode::Cancelled => fault("product-store-cancelled"),
     }
 }
 

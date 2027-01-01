@@ -45,6 +45,8 @@ pub enum DiscoveryError<E> {
     Callback(E),
     /// The next distinct row would exceed the item's retained-state allowance.
     RetainedBytes { limit: u64 },
+    /// Publication was cancelled after staging and before the commit point.
+    Cancelled(fsl_foundation::stop_record::StopRecord),
 }
 
 /// One layout-bound owner for product rows. Row equality remains the C1
@@ -625,6 +627,7 @@ impl<B: ExactKeyBackend<K>, K> DiscoveryFrontier for ProductDiscoveryStore<'_, '
         self.store.finish_parent(parent)
     }
 }
+
 
 /// Publication capability bound to one pinned parent row and C3 visit.
 pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u8>> {

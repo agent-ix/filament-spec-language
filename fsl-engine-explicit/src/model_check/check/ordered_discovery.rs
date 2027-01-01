@@ -506,6 +506,9 @@ fn adapter_failure(error: DiscoveryError<DiscoveryFailure>, max_states: usize) -
             ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit, None),
         )
         .into(),
+        DiscoveryError::Cancelled(stop) => {
+            DiscoveryFailure::Publication(ExpansionFailure::Stopped(stop))
+        }
     }
 }
 

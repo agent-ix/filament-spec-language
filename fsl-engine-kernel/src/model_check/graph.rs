@@ -1061,6 +1061,7 @@ fn identity_store_failure(error: StoreError) -> SpillStorageError {
         StoreErrorCode::IdOverflow => ("publish", "id_overflow"),
         StoreErrorCode::KeyMismatch => ("verify", "key_mismatch"),
         StoreErrorCode::UnknownId => ("verify", "unknown_id"),
+        StoreErrorCode::Cancelled => ("cancel", "cancelled"),
     };
     SpillStorageError {
         store: "exact-state-store",

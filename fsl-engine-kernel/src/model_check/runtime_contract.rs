@@ -252,6 +252,8 @@ pub enum StoreErrorCode {
     KeyMismatch,
     /// The requested product state identifier does not exist.
     UnknownId,
+    /// Publication was cancelled after staging and before its visible commit.
+    Cancelled,
 }
 
 /// Typed discovery-store failure envelope.
