@@ -661,7 +661,11 @@ mod tests {
                 assert!(summary.enabled);
                 let mut expected: Vec<_> = (0..=maximum as u128).collect();
                 expected.sort_by_key(|rank| rank.to_string());
-                assert_eq!(take_opened_for_test() != 0, maximum == 194 && !deny_scratch);
+                assert_eq!(
+                    take_opened_for_test() != 0,
+                    maximum >= 32 && !deny_scratch,
+                    "byte bounds may require a run before the row-count tile fills",
+                );
                 for sequence in [captured.arguments, captured.choices] {
                     assert_eq!(
                         sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
