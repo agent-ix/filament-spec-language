@@ -13,7 +13,8 @@ use fsl_eval::simulation::{
         BorrowedRelation, ModelFinding, ModelSystem,
     },
     runtime_contract::{
-        ActionKernel, ExpansionEvent, ExpansionScratch, RowRef, RowUpdate, SuccessorSink,
+        ActionKernel, ExpansionEvent, ExpansionScratch, ObservationContext, RowRef, RowUpdate,
+        SuccessorSink,
     },
     ExpansionFailure,
 };
@@ -194,7 +195,9 @@ struct OrdinaryEdge {
 struct OrdinaryEdges<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
     parent: NativeParentOrdinal,
-    row: RowRef<'a>,
+    context: ObservationContext<'a>,
+    other_visit: ObservationContext<'a>,
+    observes_disabled: bool,
     edges: Vec<OrdinaryEdge>,
 }
 
@@ -202,7 +205,7 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
     type Error = ExpansionFailure;
 
     fn observes_disabled(&self) -> bool {
-        false
+        self.observes_disabled
     }
 
     fn observe(
@@ -213,9 +216,13 @@ impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
         let (step, self_loop) = match event {
             ExpansionEvent::Enabled(step) => (step, false),
             ExpansionEvent::EnabledSelfLoop(step) => (step, true),
+            ExpansionEvent::Disabled { .. } if self.observes_disabled => return Ok(()),
             other => panic!("unexpected emission {other:?}"),
         };
-        assert!(step.is_successor_of(self.relation.discovery_key(), self.row, self.parent));
+        assert!(step.is_successor_of_context(&self.context));
+        assert!(!step.is_successor_of_context(&self.other_visit));
+        let successor = self.relation.step_observation_context(self.parent, step)?;
+        assert!(!step.is_successor_of_context(&successor));
         step.post_state().check_publication().unwrap();
         let mut writes = Vec::new();
         step.visit_effects(|update| {
@@ -289,7 +296,8 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
         let world =
             fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
                 .unwrap();
-        let root = TestRoot::new();
+        let cancel = filament_exact::Cancel::new();
+        let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
         let mut eval = root.exec();
         let mut simulation = world.simulation();
         simulation.input = simulation
@@ -310,7 +318,14 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
             .unwrap();
 
         let mut captures = Vec::new();
-        for relation in [&exact, &prepared] {
+        for (relation, observes_disabled, execution) in [
+            (&exact, false, (false, false)),
+            (&prepared, false, (false, true)),
+            (&prepared, true, (true, true)),
+        ] {
+            if observes_disabled && (left, right) != (2, 2) {
+                continue;
+            }
             let (summary, edges) = relation
                 .with_admitted_root(initial, &mut eval, |root, eval| {
                     let row = root.row();
@@ -324,7 +339,9 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
                     let mut sink = OrdinaryEdges {
                         relation,
                         parent,
-                        row,
+                        context,
+                        other_visit: relation.context(parent, row)?,
+                        observes_disabled,
                         edges: Vec::new(),
                     };
                     let summary = relation.expand(
@@ -337,7 +354,15 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
                     Ok((summary, sink.edges))
                 })
                 .unwrap();
-            assert_eq!(summary.candidates, candidates);
+            assert_eq!(
+                relation.packed_action_execution(),
+                execution,
+                "initial jug ({left}, {right}), observes disabled {observes_disabled}",
+            );
+            assert_eq!(
+                summary.candidates, candidates,
+                "initial jug ({left}, {right}), observes disabled {observes_disabled}",
+            );
             assert_eq!(summary.enabled, expected.is_some());
             assert!(!summary.finding);
             match (expected, edges.as_slice()) {
@@ -353,9 +378,9 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
             }
             captures.push(edges);
         }
-        assert_eq!(exact.packed_action_execution(), (false, false));
-        assert_eq!(prepared.packed_action_execution(), (false, true));
-        assert_eq!(captures[0], captures[1], "initial jug ({left}, {right})");
+        for edges in &captures[1..] {
+            assert_eq!(&captures[0], edges, "initial jug ({left}, {right})");
+        }
     }
 }
 
