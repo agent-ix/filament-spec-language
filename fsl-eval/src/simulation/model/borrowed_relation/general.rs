@@ -1600,7 +1600,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 {
                     if let Distribution::Stage { order, .. } = &mut self.distribution {
                         if let Some(width) =
-                            order.stage_scalar_run(self.relation, &invocation, &frame, eval)?
+                            order.stage_unconditional(self.relation, &invocation, &frame, eval)?
                         {
                             self.charge_attempt_range(u128::from(width), eval)?;
                             self.summary.enabled = true;
@@ -1785,6 +1785,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     };
                     self.complete(
                         &invocation,
+                        &frame,
                         observations,
                         post,
                         effects,
@@ -1819,6 +1820,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     fn complete(
         &mut self,
         invocation: &Invocation<'_>,
+        frame: &Frame<'_>,
         observations: &RowObservations<'_>,
         post: RowRef<'_>,
         effects: FrameEffects<'_>,
@@ -1948,6 +1950,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     order.stage(
                         self.relation,
                         invocation,
+                        frame,
                         occurrence,
                         choice,
                         self.parent,

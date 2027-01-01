@@ -285,21 +285,27 @@ impl Effect {
 }
 
 impl StagedStep {
-    pub(super) fn capture_compact(
+    pub(super) fn capture_projected(
         occurrence: ActionOccurrence,
         binding: u128,
         choice: u128,
         arguments: Vec<(String, Value)>,
-        parent: RowRef<'_>,
         post: RowRef<'_>,
+        unchanged: bool,
+        result: Option<Value>,
         effects: impl ExactSizeIterator<Item = Result<Effect, ExpansionFailure>>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        let unchanged = parent.bytes() == post.bytes();
+        let row_bytes = if unchanged {
+            0
+        } else {
+            post.retention_bytes()
+                .ok_or_else(|| allocation::<RetainedRow>())?
+        };
         let bytes = std::mem::size_of::<Self>()
             .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
-            .saturating_add(post.bytes().len());
+            .saturating_add(row_bytes);
         let _lease = reserve(bytes, eval)?;
         let post = if unchanged {
             None
@@ -321,7 +327,7 @@ impl StagedStep {
             binding,
             choice,
             arguments,
-            result: None,
+            result,
             post,
             unchanged,
             limits: *eval.bounds().limits(),
