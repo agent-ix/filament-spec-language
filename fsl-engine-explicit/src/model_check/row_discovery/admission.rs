@@ -2,7 +2,6 @@
 //! Admit a full C2 identity before retaining its authoritative C1 row.
 
 use super::*;
-use fsl_foundation::stop_record::StopRecord;
 use filament_exact::Stop;
 use fsl_engine_kernel::model_check::runtime_contract::Insertion;
 use fsl_engine_kernel::model_check::store::{
@@ -193,7 +192,7 @@ where
                 |id| equals_retained(id, row_id),
                 |id| on_existing(id, row_id, self.ordinal).map_err(ExactStoreError::Projection),
                 |id, ordinal| {
-                    charge = check_row_retention(self.allowance, row, &mut retention_limit)?;
+                    charge = check_position_retention(self.allowance, &mut retention_limit)?;
                     self.row_ids.try_reserve(1).map_err(|_| {
                         ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
                             ModelRowId,
@@ -395,21 +394,17 @@ where
             )));
         }
         let row_id = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
-        // A typed alias has a new C2 identity while sharing the parent's C1
-        // row. Reserve its per-ID row/origin custody before publication so a
-        // successful insert can always be reopened by the FIFO or witness.
-        self.row_ids.try_reserve(1).map_err(|_| {
-            DiscoveryError::Store(StoreError::allocation(std::mem::size_of::<ModelRowId>()))
-        })?;
-        self.origins.try_reserve(1).map_err(|_| {
-            DiscoveryError::Store(StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>()))
-        })?;
-        let retained_origins = self.origins.get(ordinal).cloned().ok_or_else(key_mismatch)?;
+        let mut retained_origins = None;
+        let mut retained_limit = None;
+        let mut charge = 0;
         let parent = self.parent;
         let parent_row = self.parent_row;
         let parent_context = self.parent_context;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
+        let row_ids = &mut self.row_ids;
+        let origins = &mut self.origins;
+        let allowance = &self.allowance;
         let store = &mut *self.store;
         let result = store
             .discover_synthetic_step_prepared_by_fingerprint(
@@ -418,6 +413,22 @@ where
                 |id| equals_retained(id, row_id),
                 |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
                 |id| {
+                    charge = check_position_retention(allowance, &mut retained_limit)?;
+                    row_ids.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(
+                            std::mem::size_of::<ModelRowId>(),
+                        ))
+                    })?;
+                    origins.try_reserve(1).map_err(|_| {
+                        ExactStoreError::Store(StoreError::allocation(
+                            std::mem::size_of::<RetainedRowOrigins>(),
+                        ))
+                    })?;
+                    retained_origins = Some(
+                        origins.get(ordinal).cloned().ok_or_else(|| {
+                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                        })?,
+                    );
                     on_miss(id, row_id, parent_row, parent_context, ctx)
                         .map_err(ExactStoreError::Projection)
                 },
@@ -441,10 +452,16 @@ where
                     .expect("a poll refusal is a canonical stop"),
             ));
         }
+        if let Some(limit) = retained_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
         match result? {
             TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedDiscovery::New(id, output) => {
-                self.record_row(id, row_id, Some(retained_origins))?;
+                self.record_row(id, row_id, retained_origins)?;
+                if let Some(allowance) = self.allowance {
+                    allowance.used = allowance.used.saturating_add(charge);
+                }
                 Ok(CheckedStepDiscovery::New(id, output))
             }
         }
@@ -886,9 +903,9 @@ where
                 |id| equals_retained(id, row_id),
                 |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
                 |id| {
-                    // This branch reuses an admitted C1 row. A new product
-                    // remainder requires another origin sidecar, but not a
-                    // second charge for the physical row image.
+                    // This branch reuses an admitted C1 row. Charge its new
+                    // C2 position overhead without charging the row image again.
+                    charge = check_position_retention(&parent.allowance, &mut retention_limit)?;
                     parent.row_ids.try_reserve(1).map_err(|_| {
                         ExactStoreError::Store(StoreError::allocation(std::mem::size_of::<
                             ModelRowId,
@@ -1540,7 +1557,7 @@ mod typed_step_tests {
                             Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
                         },
                         ctx,
-                        |id, row| {
+                        |_id, _row| {
                             Ok(Commit {
                                 product,
                                 new_state: None,
@@ -1556,7 +1573,10 @@ mod typed_step_tests {
                     assert!(matches!(result, CheckedStepDiscovery::New(_, _)));
                     if index == 0 {
                         let allowance = publisher.parent.allowance.as_mut().unwrap();
-                        allowance.limit = allowance.used;
+                        allowance.limit = allowance
+                            .used
+                            .checked_add(super::super::super::check::EN1_STATE_OVERHEAD_BYTES)
+                            .unwrap();
                     } else {
                         let allowance = publisher.parent.allowance.as_ref().unwrap();
                         assert_eq!(allowance.used, allowance.limit);

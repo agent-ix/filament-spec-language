@@ -864,22 +864,40 @@ fn check_row_retention(
     row: RowRef<'_>,
     denied: &mut Option<u64>,
 ) -> Result<u64, StoreError> {
-    let Some(allowance) = allowance else {
-        return Ok(0);
-    };
     let row_bytes = row
         .retention_bytes()
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-    let charge = row_bytes
-        .checked_add(super::check::EN1_STATE_OVERHEAD_BYTES)
-        .filter(|charge| *charge <= allowance.limit - allowance.used);
-    match charge {
-        Some(charge) => Ok(charge),
-        None => {
-            *denied = Some(allowance.limit);
-            Err(StoreError::new(StoreErrorCode::Bound))
-        }
+    check_retained_charge(
+        allowance,
+        row_bytes
+            .checked_add(super::check::EN1_STATE_OVERHEAD_BYTES)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?,
+        denied,
+    )
+}
+
+/// Charge a new C2 position that reuses an already retained C1 row.
+fn check_position_retention(
+    allowance: &Option<RetainedAllowance>,
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    check_retained_charge(allowance, super::check::EN1_STATE_OVERHEAD_BYTES, denied)
+}
+
+fn check_retained_charge(
+    allowance: &Option<RetainedAllowance>,
+    charge: u64,
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    let Some(allowance) = allowance else {
+        return Ok(0);
+    };
+    if charge <= allowance.limit.saturating_sub(allowance.used) {
+        Ok(charge)
+    } else {
+        *denied = Some(allowance.limit);
+        Err(StoreError::new(StoreErrorCode::Bound))
     }
 }
 
