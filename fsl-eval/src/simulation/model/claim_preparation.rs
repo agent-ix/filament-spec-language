@@ -12,7 +12,8 @@ use filament_exact::{
 };
 use fsl_foundation::Code;
 use fsl_semantics::model::{
-    intake::{ModelNormalizationLimits, NormalizedModel},
+    accounting::ModelNormalizationLimits,
+    intake::NormalizedModel,
     observation::{AdmissionFailure, DocumentRef, ModelSelections, ObservationLimits},
     state::{StateModel, StatePopulation},
 };
