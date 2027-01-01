@@ -259,7 +259,7 @@ fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
     );
 }
 
-#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2", "FR-1074-AC-9")]
 #[test]
 fn guided_windows_keep_the_same_selected_native_pairs() {
     use std::num::NonZeroUsize;
@@ -340,6 +340,16 @@ fn guided_windows_keep_the_same_selected_native_pairs() {
     )
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
+    let selected_pairs = serial
+        .selected
+        .iter()
+        .flat_map(|case| case.steps.windows(2))
+        .map(|pair| fsl_eval::simulation::model::ConcreteModelPair {
+            first: pair[0].clone(),
+            second: pair[1].clone(),
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(serial.coverage.observed_pairs, selected_pairs);
     assert_eq!(run().selected, serial.selected);
     assert_uncached_window_ranking(&system, &profile, &serial, window.get());
 }

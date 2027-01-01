@@ -210,7 +210,7 @@ fn integer_of(value: &Value) -> i64 {
 }
 
 #[test]
-#[trace("FR-188-AC-4", "FR-193-AC-7")]
+#[trace("FR-188-AC-4", "FR-193-AC-7", "FR-1097-AC-12")]
 fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_choices() {
     use super::{ChoicePoint, ChoiceSource, DrawError, Numbers, StepAt};
     crate::simulation::test_route::with_ctx(|ctx| {
@@ -224,11 +224,14 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             trace: 2,
             step: 7,
         });
-        assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
         let selected = source.choose(&weights, ctx).unwrap();
+        assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
+        let reversed = [weights[1].clone(), weights[0].clone()];
+        let next = source.choose(&reversed, ctx).unwrap();
         let draws = source.finish().unwrap();
-        assert_eq!(draws.len(), 1);
+        assert_eq!(draws.len(), 2);
         assert_eq!(draws[0].choice, Some(0));
+        assert_eq!(draws[1].choice, Some(1));
         let at = ChoicePoint {
             seed: 5,
             trace: 2,
@@ -240,9 +243,20 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             let invalid = numbers.rational(&Integer::from(value)).unwrap();
             assert!(replay.choose(&[invalid], ctx).is_err());
         }
-        assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
         assert_eq!(replay.choose(&weights, ctx).unwrap(), selected);
+        assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
+        assert_eq!(replay.choose(&reversed, ctx).unwrap(), next);
         assert!(replay.finish().unwrap().is_empty());
+        let mut missing_second = ChoiceSource::recorded(at, &draws[..1]);
+        assert_eq!(missing_second.choose(&weights, ctx).unwrap(), selected);
+        assert_eq!(missing_second.choose(&weights[..1], ctx).unwrap(), 0);
+        assert!(matches!(
+            missing_second.choose(&reversed, ctx),
+            Err(DrawError::Parity(super::SampledDisagreement::Draw {
+                step: 7,
+                choice: Some(1)
+            }))
+        ));
         assert!(matches!(
             ChoiceSource::recorded(at, &draws).finish(),
             Err(DrawError::Parity(_))
@@ -421,11 +435,7 @@ fn weighted_link(weights: [u8; 3], third: bool) -> World {
 #[test]
 fn a_sample_beside_a_weight_zero_operation_replays() {
     let mut mismatches = Vec::new();
-    for (weights, third) in [
-        ([0, 1, 0], false),
-        ([1, 1, 0], true),
-        ([0, 0, 0], false),
-    ] {
+    for (weights, third) in [([0, 1, 0], false), ([1, 1, 0], true), ([0, 0, 0], false)] {
         let world = weighted_link(weights, third);
         for seed in 0..8 {
             let (result, _) = sample(&world, "Even", &sampler(), (seed, 0, 6), &Cancel::new());

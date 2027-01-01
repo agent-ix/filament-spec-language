@@ -63,10 +63,10 @@ fn world(claim: &str) -> World {
     world_with_weights(claim, 1, 1)
 }
 
-fn decide(world: &World, seed: u64) -> StatisticalVerdict {
+fn decide(world: &World, seed: u64, workers: usize) -> StatisticalVerdict {
     let outcome = check_statistical(
         StatisticalRequest {
-            workers: 1,
+            workers,
             subject: world.subject(),
             claim: world.claim("CoinGone"),
             method: StatisticalMethod::ClopperPearson,
@@ -116,11 +116,11 @@ fn completed_decision(world: &World, seed: u64, method: StatisticalMethod) -> St
 fn clopper_pearson_coverage() {
     let world = world(CLAIM);
     let true_probability = ratio(1, 2);
-    assert_eq!(decide(&world, 7), decide(&world, 7));
+    assert_eq!(decide(&world, 7, 1), decide(&world, 7, 1));
     let mut covered = 0_u64;
 
     for seed in 0..1_024 {
-        let verdict = decide(&world, seed);
+        let verdict = decide(&world, seed, 1);
         assert_eq!(verdict.basis.method, StatisticalMethod::ClopperPearson);
         assert_eq!(verdict.basis.samples, 38);
         let (lower, upper) = verdict.tests[0]
@@ -144,7 +144,7 @@ fn clopper_pearson_coverage() {
 #[test]
 fn clopper_pearson_witness_replays() {
     let world = world(CLAIM);
-    let verdict = decide(&world, 7);
+    let verdict = decide(&world, 7, 1);
     assert_eq!(verdict.basis.method, StatisticalMethod::ClopperPearson);
     assert!(!verdict.witnesses.is_empty(), "the sample has a witness");
     for witness in &verdict.witnesses {
@@ -157,6 +157,25 @@ fn clopper_pearson_witness_replays() {
             ),
             Ok(fsl_replay::statistical::SampledWitnessReplay::Reproduced)
         ));
+    }
+}
+
+#[trace("FR-1097-AC-12")]
+#[test]
+fn weighted_statistical_witnesses_preserve_order_and_exact_probability() {
+    let model = world_with_weights(CLAIM, 4, 1);
+    let serial = decide(&model, 7, 1);
+    assert_eq!(serial, decide(&model, 7, 4));
+    assert_eq!(serial.basis.samples, 38);
+    assert!(!serial.witnesses.is_empty());
+    assert!(serial
+        .witnesses
+        .windows(2)
+        .all(|pair| pair[0].trace < pair[1].trace));
+    for witness in &serial.witnesses {
+        // The kept witnesses violate CoinGone by drawing the zero outcome.
+        assert_eq!(witness.steps.len(), 1);
+        assert_eq!(witness.path_probability, ratio(1, 5));
     }
 }
 

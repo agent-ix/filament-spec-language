@@ -1154,12 +1154,8 @@ fn requires_bound_refuses_before_any_transition_system_call() {
     }
 
     let bounded = ValueType::Int(
-        IntegerInterval::construct(
-            Integer::from(0_i64),
-            Integer::from(9_i64),
-            &route::bounds(),
-        )
-        .expect("0..=9 is a valid interval"),
+        IntegerInterval::construct(Integer::from(0_i64), Integer::from(9_i64), &route::bounds())
+            .expect("0..=9 is a valid interval"),
     );
     let bounded_domains = [(node, &bounded)];
     let system = RecordingSystem::new();
@@ -1219,12 +1215,8 @@ fn exhaustive_small_graph_reports_exact_state_and_transition_counts() {
 fn bounded_domain_request_explores() {
     let node = crate::support::ids::node_key([9]);
     let bounded = ValueType::Int(
-        IntegerInterval::construct(
-            Integer::from(0_i64),
-            Integer::from(9_i64),
-            &route::bounds(),
-        )
-        .expect("0..=9 is a valid interval"),
+        IntegerInterval::construct(Integer::from(0_i64), Integer::from(9_i64), &route::bounds())
+            .expect("0..=9 is a valid interval"),
     );
     let domains = [(node, &bounded)];
     let system = EdgeGraph::new(vec!["0"], vec![]);
@@ -1804,6 +1796,38 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
             IdentityLimits::default(),
             &mut route::root(&route::bounds())
         ),
+        Err(ReplayError::MissingTransition {
+            step: 0,
+            transition: op("t"),
+        })
+    );
+}
+
+#[trace("FR-1097-AC-12")]
+#[test]
+fn equal_label_and_target_keep_both_replay_ordinals() {
+    let system = EdgeGraph::new(vec!["a"], vec![("a", op("t"), "a"), ("a", op("t"), "a")]);
+    let check = |ordinal| {
+        replay(
+            &system,
+            &Trace {
+                initial: key("a"),
+                steps: vec![fsl_eval::simulation::SimulationTraceStep {
+                    transition: op("t"),
+                    ordinal,
+                    key: key("a"),
+                }],
+                findings: vec![],
+                provenance: None,
+            },
+            IdentityLimits::default(),
+            &mut route::root(&route::bounds()),
+        )
+    };
+    assert_eq!(check(0), Ok(()));
+    assert_eq!(check(1), Ok(()));
+    assert_eq!(
+        check(2),
         Err(ReplayError::MissingTransition {
             step: 0,
             transition: op("t"),
