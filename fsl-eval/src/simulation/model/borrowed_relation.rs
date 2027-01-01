@@ -4,7 +4,9 @@
 
 mod atoms;
 mod bind;
-pub use atoms::{BorrowedPredicateError, BorrowedPredicateReader};
+pub use atoms::{
+    BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
+};
 mod canonical;
 pub use canonical::CanonicalKeyProjection;
 pub mod compiled_rows;
