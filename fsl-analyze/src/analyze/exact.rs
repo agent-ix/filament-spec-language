@@ -3368,17 +3368,18 @@ fn run_timed_mean<'a>(
             exec,
         );
     }
-    let ordinary_holding = !exec.evidence_mode().is_checked()
-        && !fair
-        && !workload
-        && !region
-        && holds;
+    let ordinary_holding = !exec.evidence_mode().is_checked() && !fair && !region && holds;
     let ordinary_complete = ordinary_holding
         && lower_product.is_none()
         && single_initial(&product.initial).is_some()
         && !fsl_semantics::check::claim_reads_clock(claim.claim())
-        && crate::exact_probabilistic::every_delay_free(&system, claim)
-        && solved.values.len() == product.states.len();
+        && solved.values.len() == product.states.len()
+        && if workload {
+            // The declared delays and workload weights resolve the race.
+            crate::exact_probabilistic::every_delay_given(&system, claim)
+        } else {
+            crate::exact_probabilistic::every_delay_free(&system, claim)
+        };
     if ordinary_complete && infinite && matches!(bound, Bound::AtLeast(_)) {
         // The exact minimum is infinite only when no scheduler reaches
         // the target almost surely. The complete product includes the
@@ -3386,6 +3387,7 @@ fn run_timed_mean<'a>(
         return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
     }
     let finite_holding = ordinary_holding
+        && !workload
         && starts.iter().all(|start| {
             matches!(
                 solved.values.get(start.index()),

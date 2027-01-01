@@ -914,9 +914,31 @@ fn workload_infinite_mean_time_is_certified() {
 /// document claims an infinity the checker's workload graph denies.
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
+#[trace("FR-203-AC-42")]
 #[test]
 fn a_workload_alone_makes_a_mean_time_infinite() {
+    let ordinary = |world| {
+        let mut request = request(world, "MeanTime");
+        request.limits.document.bytes = 1;
+        settle_in_mode(request, EvidenceMode::Off)
+    };
     let tie = race(1);
+    let record = ordinary(&tie);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            })
+        ),
+        "{record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
     let doc = is_certified_infinite(&tie, "MeanTime");
     assert_eq!(
         doc["objective"]["targets"]
@@ -933,11 +955,12 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
         check(&sure, "MeanTime", &doc),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
-    let record = settle(&sure, "MeanTime");
-    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
-        panic!("a finite workload expected time is not certified: {record:#?}");
-    };
-    assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    for record in [ordinary(&sure), settle(&sure, "MeanTime")] {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
+            panic!("expected the unsupported finite workload verdict: {record:#?}");
+        };
+        assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    }
 }
 
 /// The all-free infinity control remains independently checked. A digital
