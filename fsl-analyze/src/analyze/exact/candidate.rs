@@ -518,13 +518,20 @@ impl<'item, 'exec> CandidateBudget<'item, 'exec> {
 }
 
 #[implements("FR-203-AC-29", "FR-201-AC-44", "FSpec-FR-412-AC-45")]
-pub(super) fn values(
+pub(super) fn values_and_infinite(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
-) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
+    collect_infinite: bool,
+) -> Result<
+    (
+        ExactProbabilityCertificate,
+        Vec<fsl_replay::ProbabilityProductKey>,
+    ),
+    ProbabilityDocumentError,
+> {
     if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -534,17 +541,25 @@ pub(super) fn values(
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
     )?;
     let mut rows = Vec::with_capacity(values.len().saturating_mul(bindings.len().max(1)));
+    let mut infinite = Vec::new();
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
             budget.poll()?;
-            let ExtRational::Finite(value) = value else {
-                continue;
-            };
-            budget.reserve(rational_bytes(value))?;
-            rows.push(ExactProbabilityValue {
-                state: budget.key(None, &state.model)?,
-                value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
-            });
+            match value {
+                ExtRational::Finite(value) => {
+                    budget.reserve(rational_bytes(value))?;
+                    rows.push(ExactProbabilityValue {
+                        state: budget.key(None, &state.model)?,
+                        value: super::arithmetic::owned_copy(exec, value)
+                            .map_err(arithmetic_error)?,
+                    });
+                }
+                ExtRational::PlusInfinity if collect_infinite => {
+                    infinite.push(budget.key(None, &state.model)?)
+                }
+                ExtRational::PlusInfinity => {}
+                ExtRational::MinusInfinity => {}
+            }
         }
     } else {
         let mut root_positions = BTreeMap::<u32, usize>::new();
@@ -585,14 +600,21 @@ pub(super) fn values(
                 if !reached.contains(&index) {
                     continue;
                 }
-                let ExtRational::Finite(value) = value else {
-                    continue;
-                };
-                budget.reserve(rational_bytes(value))?;
-                rows.push(ExactProbabilityValue {
-                    state: budget.key(Some(&binding.reference), &state.model)?,
-                    value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
-                });
+                match value {
+                    ExtRational::Finite(value) => {
+                        budget.reserve(rational_bytes(value))?;
+                        rows.push(ExactProbabilityValue {
+                            state: budget.key(Some(&binding.reference), &state.model)?,
+                            value: super::arithmetic::owned_copy(exec, value)
+                                .map_err(arithmetic_error)?,
+                        });
+                    }
+                    ExtRational::PlusInfinity if collect_infinite => {
+                        infinite.push(budget.key(Some(&binding.reference), &state.model)?)
+                    }
+                    ExtRational::PlusInfinity => {}
+                    ExtRational::MinusInfinity => {}
+                }
             }
         }
     }
@@ -611,77 +633,29 @@ pub(super) fn values(
         }
         unique.push(row);
     }
-    Ok(ExactProbabilityCertificate { values: unique })
+    if !collect_infinite {
+        return Ok((ExactProbabilityCertificate { values: unique }, Vec::new()));
+    }
+    sort(&mut infinite, |key| key, exec)?;
+    let mut unique_infinite = Vec::with_capacity(infinite.len());
+    for key in infinite {
+        budget.poll()?;
+        if unique_infinite.last() != Some(&key) {
+            unique_infinite.push(key);
+        }
+    }
+    Ok((ExactProbabilityCertificate { values: unique }, unique_infinite))
 }
 
-/// Build the complete keys for all product states whose exact value is
-/// positive infinity, preserving each admitted binding's reachable graph.
-pub(super) fn positive_infinity_values(
+pub(super) fn values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
-) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
-    if product.states.len() != values.len() {
-        return Err(ProbabilityDocumentError::Malformed);
-    }
-    let mut keys = Vec::new();
-    if bindings.is_empty() {
-        for (state, value) in product.states.iter().zip(values) {
-            budget.poll()?;
-            if matches!(value, ExtRational::PlusInfinity) {
-                keys.push(budget.key(None, &state.model)?);
-            }
-        }
-    } else {
-        let mut root_positions = BTreeMap::<u32, usize>::new();
-        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
-        for (ordinal, _, initial) in &product.initial {
-            budget.poll()?;
-            let position = root_positions.entry(*ordinal).or_default();
-            let binding_index = *position;
-            *position += 1;
-            if binding_index < roots_by_binding.len() {
-                roots_by_binding[binding_index].push(*initial);
-            }
-        }
-        for (binding_index, binding) in bindings.iter().enumerate() {
-            budget.poll()?;
-            let mut reached = BTreeSet::new();
-            let mut pending = VecDeque::new();
-            for initial in &roots_by_binding[binding_index] {
-                budget.poll()?;
-                if reached.insert(initial.index()) {
-                    pending.push_back(*initial);
-                }
-            }
-            while let Some(state) = pending.pop_front() {
-                budget.poll()?;
-                for edge in product.outgoing(state) {
-                    budget.poll()?;
-                    if reached.insert(edge.to.index()) {
-                        pending.push_back(edge.to);
-                    }
-                }
-            }
-            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
-                budget.poll()?;
-                if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
-                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
-                }
-            }
-        }
-    }
-    sort(&mut keys, |key| key, exec)?;
-    let mut unique = Vec::with_capacity(keys.len());
-    for key in keys {
-        budget.poll()?;
-        if unique.last() != Some(&key) {
-            unique.push(key);
-        }
-    }
-    Ok(unique)
+) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
+    values_and_infinite(product, bindings, values, budget, exec, false)
+        .map(|(certificate, _)| certificate)
 }
 
 pub(super) fn values_for_reference(

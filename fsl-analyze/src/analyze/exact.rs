@@ -6542,6 +6542,7 @@ fn settle_certificate<'exec>(
         _ => None,
     };
     let budget = candidate_budget.as_mut();
+    let mut collected_positive_infinity_values = Vec::new();
     let certificate = match (bounded_formula, qualified.as_ref(), budget) {
         (Some(_), Some(monitor), budget) => bounded_certificate_of(
             product,
@@ -6559,7 +6560,15 @@ fn settle_certificate<'exec>(
             budget,
             exec,
         ),
-        (None, _, Some(budget)) => candidate::values(product, bindings, values, budget, exec),
+        (None, _, Some(budget)) => match candidate::values_and_infinite(
+            product, bindings, values, budget, exec, true,
+        ) {
+            Ok((certificate, positive_infinity_values)) => {
+                collected_positive_infinity_values = positive_infinity_values;
+                Ok(certificate)
+            }
+            Err(error) => Err(error),
+        },
         (None, _, None) => certificate_of(
             product,
             reference,
@@ -6588,13 +6597,10 @@ fn settle_certificate<'exec>(
         tamper(&mut certificate);
     }
     let positive_infinity_values = if expected_reward {
-        let Some(budget) = candidate_budget.as_mut() else {
+        if candidate_budget.is_none() {
             return broken();
-        };
-        match candidate::positive_infinity_values(product, bindings, values, budget, exec) {
-            Ok(values) => values,
-            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         }
+        collected_positive_infinity_values
     } else {
         Vec::new()
     };

@@ -3058,6 +3058,36 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     }
 }
 
+/// When every activation root is already a true target, ordinary native
+/// settlement records the complete instance set at exact value one.
+#[test]
+fn on_each_root_decisive_proof_covers_every_instance() {
+    let source = unit(
+        "probabilistic AllTrue using inf on M under Even \
+         on each (k: M::Msg) when (k.delivered) \
+         { probability >= rational(1, 1) [ eventually holds(k.delivered) ] }",
+    );
+    let item = &run_from(
+        "on-each-root-decisive",
+        &source,
+        link_start(&[("m", true), ("n", true)]),
+        json!([{"claim": "AllTrue"}]),
+    )["items"][0];
+    assert_eq!(label(item), "proved", "{item}");
+    let entries = item["record"]["basis"]["entries"]
+        .as_array()
+        .expect("complete root entries");
+    assert_eq!(entries.len(), 2, "{item}");
+    for entry in entries {
+        assert_eq!(entry["value"]["type"], "exact", "{entry}");
+        assert_eq!(
+            entry["value"]["value"],
+            json!({"numerator": "1", "denominator": "1"}),
+            "{entry}"
+        );
+    }
+}
+
 /// The two-send Link model loses both sends with probability 1/25 under
 /// send_b and 1/100 under send_a, giving extrema 24/25 and 99/100.
 #[trace("TC-3211", "FR-875-AC-4")]

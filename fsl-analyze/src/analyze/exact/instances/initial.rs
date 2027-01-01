@@ -86,6 +86,13 @@ pub(super) fn settle(
     let mut initials = system
         .try_initial(&mut exec.ctx_mut())
         .map_err(|error| document(expansion(error)))?;
+    if !initials.is_empty() {
+        if let Some(report) = settle_all_roots(
+            system, claim, instance_type, &initials, limits, subject, exec,
+        )? {
+            return Ok(Some(report));
+        }
+    }
     if initials.len() != 1 {
         return Ok(None);
     }
@@ -231,6 +238,128 @@ pub(super) fn settle(
     Ok(Some(native_witness_output(
         witness.path,
         wire,
+        system,
+        exec,
+    )))
+}
+
+/// Settle the fully decisive multi-root case without building a product graph.
+/// Every expected initial × binding × activation instance must be represented,
+/// within the state budget, and have both its guard and target true.
+fn settle_all_roots(
+    system: &ModelSystem<'_>,
+    claim: ClaimRef<'_>,
+    instance_type: &ValueType,
+    initials: &[ModelSimState],
+    limits: &ExactProbLimits,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> Step<Option<EngineReport>> {
+    let document = |error| Box::new(failure(error, limits, subject, exec));
+    let ProbForm::Reach {
+        bound,
+        target: ReachTarget::Eventually(target),
+    } = claim.form()
+    else {
+        return Ok(None);
+    };
+    let bindings = match claim_subject::claim_bindings(system, claim, exec) {
+        Ok(bindings) => bindings
+            .into_iter()
+            .map(|binding| Some(binding.reference))
+            .collect::<Vec<_>>(),
+        Err(error) => return Err(document(super::super::reward_admission::claim_subject_error(error))),
+    };
+    let bindings = if claim.over().is_some() {
+        bindings
+    } else {
+        vec![None]
+    };
+    let ValueType::Reference(object) = instance_type else {
+        return Ok(None);
+    };
+    let instances = system
+        .instances(instance_type, exec.bounds(), exec.storage())
+        .map_err(not_simulated)
+        .map_err(document)?;
+    let mut references = Vec::with_capacity(instances.as_slice().len());
+    for instance in instances.as_slice() {
+        let reference = system
+            .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+            .map_err(|error| ProbabilityDocumentError::Stopped(Box::new(error)))?
+            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
+            .map_err(document)?;
+        references.push(reference);
+    }
+    let root_count = initials
+        .len()
+        .checked_mul(bindings.len())
+        .and_then(|count| count.checked_mul(references.len()));
+    let Some(root_count) = root_count else {
+        return Ok(None);
+    };
+    if root_count <= 1 || root_count > limits.model.limits.max_states {
+        return Ok(None);
+    }
+    let mut covered = Vec::with_capacity(root_count);
+    for (initial_index, initial) in initials.iter().enumerate() {
+        for binding in &bindings {
+            for instance in &references {
+                let read = |predicate| {
+                    read(system, initial, predicate, binding.as_ref(), instance, exec)
+                        .map_err(document)
+                };
+                let guard = match claim.activation().guard() {
+                    Some(guard) => read(guard)?,
+                    None => PredicateReading::True,
+                };
+                if !matches!(guard, PredicateReading::True)
+                    || !matches!(read(target)?, PredicateReading::True)
+                {
+                    return Ok(None);
+                }
+                covered.push((
+                    u32::try_from(initial_index).map_err(|_| document(broken()))?,
+                    binding.clone(),
+                    instance.clone(),
+                ));
+            }
+        }
+    }
+    if covered.len() != root_count {
+        return Ok(None);
+    }
+    if limits.max_rational_bits == 0 {
+        return stop(rational_bits_limit(limits, subject, exec));
+    }
+    let one = exec.one().map_err(|error| {
+        Box::new(match error {
+            Fail::Stopped(record) => stopped(&record),
+            Fail::Kernel(_) => broken(),
+        })
+    })?;
+    if !ordinary::holds(bound, &one, exec)? {
+        return Ok(None);
+    }
+    let one_rational = ordinary::rational(&one, exec)?;
+    let entries = covered
+        .into_iter()
+        .map(|(initial, binding, instance)| ExactEntry {
+            initial,
+            binding,
+            instance: Some(instance),
+            value: ExactOrBounds::Exact {
+                value: one_rational.clone(),
+            },
+            extremum: None,
+        })
+        .collect();
+    Ok(Some(ordinary::proof(
+        ProofBasis::ExactValue {
+            value: one_rational,
+            entries,
+            reductions: Vec::new(),
+        },
         system,
         exec,
     )))

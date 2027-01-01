@@ -5352,6 +5352,18 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             .collect::<Vec<_>>();
         assert_eq!(finite_roots.len(), 1);
         assert_eq!(infinite_roots.len(), 1);
+        assert!(document
+            .document()
+            .values
+            .windows(2)
+            .all(|pair| pair[0].state < pair[1].state));
+        assert!(document
+            .positive_infinity_values()
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]));
+        assert!(finite_roots
+            .iter()
+            .all(|root| !document.positive_infinity_values().contains(*root)));
 
         let subject = world.checker();
         let identity = claim_identity(world.claim("Lower")).expect("claim identity");
