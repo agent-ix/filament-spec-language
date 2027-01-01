@@ -2,7 +2,9 @@
 //! Admit a full C2 identity before retaining its authoritative C1 row.
 
 use fsl_engine_kernel::model_check::runtime_contract::Insertion;
-use fsl_engine_kernel::model_check::store::{exact_key_view_fingerprint, ExactKeyAccessError};
+use fsl_engine_kernel::model_check::store::{
+    exact_key_view_fingerprint, ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
+};
 use fsl_eval::simulation::NativeParentOrdinal;
 
 use super::*;

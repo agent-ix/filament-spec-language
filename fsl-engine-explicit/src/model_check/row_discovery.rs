@@ -516,6 +516,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     producer: relation,
                     parent,
                     parent_row,
+                    parent_context: context,
                 };
                 visit(parent_row, context, &mut publisher).map_err(DiscoveryError::Callback)
             })
@@ -600,6 +601,7 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
     parent_row: RowRef<'p>,
+    parent_context: ObservationContext<'p>,
 }
 
 impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
@@ -613,6 +615,11 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<T, E>,
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
         if self.producer.discovery_key() != self.relation {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        if !step.is_successor_of_context(&self.parent_context) {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
@@ -788,6 +795,46 @@ fn check_row_retention(
     }
 }
 
+/// Retained-key accounting remains for the unmoved composite C5 admission
+/// path. The ordinary one-row identity path no longer stores canonical keys.
+fn check_retention_bytes(
+    allowance: &Option<RetainedAllowance>,
+    row_bytes: u64,
+    key: &(impl fsl_engine_kernel::model_check::store::ExactKeyView + ?Sized),
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    let Some(allowance) = allowance else {
+        return Ok(0);
+    };
+    let key_bytes = key
+        .exact_len()
+        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
+    let charge = row_bytes
+        .checked_add(key_bytes)
+        .and_then(|bytes| bytes.checked_add(super::check::EN1_STATE_OVERHEAD_BYTES));
+    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
+        Some(charge) => Ok(charge),
+        None => {
+            *denied = Some(allowance.limit);
+            Err(StoreError::new(StoreErrorCode::Bound))
+        }
+    }
+}
+
+/// Exact retained-key validation for the unmoved composite C5 path.
+fn verify_retained_key(
+    key: &impl fsl_engine_kernel::model_check::store::ExactKeyView,
+    query: &(impl fsl_engine_kernel::model_check::store::ExactKeyView + ?Sized),
+) -> Result<(), StoreError> {
+    if fsl_engine_kernel::model_check::store::exact_key_views_equal(key, query)
+        .map_err(|_| StoreError::new(StoreErrorCode::Read))?
+    {
+        Ok(())
+    } else {
+        Err(StoreError::new(StoreErrorCode::KeyMismatch))
+    }
+}
+
 fn row_store_error(error: ModelRowError) -> StoreError {
     match error {
         ModelRowError::Allocation => StoreError::allocation(0),
@@ -812,6 +859,35 @@ mod tests {
         publisher: &'publisher mut ParentPublisher<'p, 'r, 's, 'm>,
         misses: usize,
         published: Vec<StoreProductStateId>,
+    }
+
+    struct RejectWrongVisit<'publisher, 'p, 'r, 's, 'm> {
+        publisher: &'publisher mut ParentPublisher<'p, 'r, 's, 'm>,
+        rejected: usize,
+        miss_calls: usize,
+    }
+
+    impl SuccessorSink for RejectWrongVisit<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                _ => return Ok(()),
+            };
+            let misses = &mut self.miss_calls;
+            let result = self.publisher.discover_checked_step(step, ctx, |_, _| {
+                *misses += 1;
+                Ok::<_, ()>(())
+            });
+            assert!(matches!(result, Err(DiscoveryError::Store(_))));
+            self.rejected += 1;
+            Ok(())
+        }
     }
 
     impl SuccessorSink for PublishDuplicates<'_, '_, '_, '_, '_> {
@@ -906,10 +982,34 @@ mod tests {
                 })
                 .expect("first root loan completes");
             assert_eq!(root_misses, 1);
+            let root_origins = store.origins[0].clone();
             let mut step_misses = 0;
             let mut step_ids = Vec::new();
             store
                 .with_parent(root_id, |row, context, publisher| {
+                    let other_visit = relation
+                        .context_with_origins(
+                            fsl_eval::simulation::NativeParentOrdinal(0),
+                            row,
+                            &root_origins,
+                        )
+                        .expect("same retained row can be reopened for another visit");
+                    let mut reject_wrong_visit = RejectWrongVisit {
+                        publisher,
+                        rejected: 0,
+                        miss_calls: 0,
+                    };
+                    relation.expand(
+                        row,
+                        &other_visit,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut reject_wrong_visit,
+                    )?;
+                    assert!(reject_wrong_visit.rejected > 0);
+                    assert_eq!(reject_wrong_visit.miss_calls, 0);
+                    let publisher = reject_wrong_visit.publisher;
+
                     let mut sink = PublishDuplicates {
                         publisher,
                         misses: 0,
