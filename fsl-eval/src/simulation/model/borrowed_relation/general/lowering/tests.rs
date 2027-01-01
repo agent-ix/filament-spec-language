@@ -1811,6 +1811,143 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
     assert!(sink.records.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn bounded_reselection_preserves_non_boolean_result_ranks() {
+    const ROWS: u64 = 4096;
+    let model = Model {
+        package: "test/bounded-integer-result-drain",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, ROWS as i64 - 1), ("Bit", 0, 1)],
+        fields: vec![("x", "ix://test/bounded-integer-result-drain/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "write",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::write { result = self.x mod 2 }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_queries(&model, &[("write", &model.ident("Bit"))]);
+    // One invocation, one frame attempt per row, and two integer result attempts per frame.
+    let system = fixture.system_within(1 + 3 * ROWS);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Edge {
+        key: Vec<u8>,
+        choice: u128,
+        value: i128,
+        result: i128,
+    }
+
+    struct Capture<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: ObservationContext<'a>,
+        edges: Vec<Edge>,
+    }
+
+    impl SuccessorSink for Capture<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("expected a single accepted integer result per row: {other:?}"),
+            };
+            assert!(step.is_successor_of_context(&self.parent));
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the original frame choice must be present");
+            };
+            assert_eq!(step.occurrence().ordinal().0, choice);
+            let Some(Value::Integer(result)) = step.exact_result else {
+                panic!("the selected result must remain an integer");
+            };
+            assert!(matches!(
+                step.result(),
+                Some(ValueRef::BoundedInteger { .. })
+            ));
+            let mut value = None;
+            step.visit_effects(|effect| {
+                let RowUpdate::Field {
+                    value: FieldValue::Present(Value::Integer(write)),
+                    ..
+                } = effect
+                else {
+                    panic!("expected one checked integer write");
+                };
+                assert!(value.replace(write.to_i128().unwrap()).is_none());
+                Ok(())
+            })?;
+            let value = value.unwrap();
+            assert_eq!(choice, value as u128);
+            let result = result.to_i128().unwrap();
+            assert_eq!(result, value % 2);
+            self.edges.push(Edge {
+                key: self
+                    .relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                choice,
+                value,
+                result,
+            });
+            Ok(())
+        }
+    }
+
+    let run = |budget| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, budget);
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let row = relation.root().row_view().unwrap();
+        let parent = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = Capture {
+            relation: &relation,
+            parent,
+            edges: Vec::new(),
+        };
+        let summary = relation
+            .expand(
+                row,
+                &parent,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("integer result drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, ROWS);
+        assert!(summary.enabled && !summary.finding);
+        assert_eq!(sink.edges.len(), ROWS as usize);
+        assert!(sink.edges.windows(2).all(|pair| pair[0].key < pair[1].key));
+        sink.edges
+    };
+    // Every consecutive frame changes the selected integer result. Even a 32-byte
+    // descriptor per change exceeds the small budget, which can hold a bounded page.
+    assert_eq!(run(96 * 1024), run(1024 * 1024));
+}
+
 fn fixture_object<'a>(
     document: &'a mut serde_json::Value,
     model: &Model,
