@@ -448,7 +448,7 @@ mod tests {
             assert!(next_root.admitted_by(&next.observation_owner));
             assert!(!first_root.admitted_by(&next.observation_owner));
 
-            let declared = first.populations()[0].member_types[0].clone();
+            let declared = &first.populations()[0].member_types[0];
             let parameter = first.model.type_identity(declared).unwrap();
             let over = filament_exact::ValueType::Reference(parameter);
             let bindings = |system: &ModelSystem<'_>| {
