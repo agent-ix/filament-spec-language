@@ -1392,6 +1392,11 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         .expect("the serial graph fits exactly");
     assert_eq!(serial.states.len(), 5);
     assert_eq!(serial.workers, 1);
+    assert!(serial
+        .states
+        .iter()
+        .flat_map(|state| &state.steps)
+        .any(|(step, _)| step.send_record().is_some()));
     for (index, state) in serial.states.iter().enumerate().skip(1) {
         let first_parent = serial.states[..index]
             .iter()
@@ -1417,6 +1422,10 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
             assert_eq!(actual.key, expected.key);
             assert_eq!(actual.steps, expected.steps);
             assert_eq!(actual.parent, expected.parent);
+            for ((actual, _), (expected, _)) in actual.steps.iter().zip(&expected.steps) {
+                assert_eq!(actual.send_record(), expected.send_record());
+                assert_eq!(actual.delivery(), expected.delivery());
+            }
         }
         assert_eq!(
             canonical.reachable(workers, 4, &|| root.exec()).err(),

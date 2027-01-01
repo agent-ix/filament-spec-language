@@ -718,8 +718,8 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings, settlement and any reported bounded frontier or tree leaves across supported worker and spill modes. | Demonstration |
 | FR-1097-AC-16 | Direct reachability retains ordered labelled edges and first parents at the exact state cap for one and multiple workers. A projected step view keeps both incoming edges to a shared terminal and refuses one below closure with the typed state limit. | Test |
 | FR-1097-AC-17 | Global conformance over source and strict package keeps the same pending-at-Finish witness and replay under memory and spill. An insufficient spill allowance returns the storage cut with no witness. | Test |
-| FR-1097-AC-18 | Two identical admitted roots double the play count of the corresponding one-root realizability fixture, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
-| FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration |
+| FR-1097-AC-18 | Two identical admitted roots exceed the least transition cap that admits the corresponding one-root realizability fixture. With sufficient budget, they double its play count, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
+| FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration and inspection |
 | FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
 
 ## Dependencies

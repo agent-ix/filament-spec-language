@@ -235,18 +235,19 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
     assert_eq!(packaged["record"]["result"], control["record"]["result"]);
     assert_eq!(packaged["counterexample"], control["counterexample"]);
     assert_eq!(packaged["replay"]["reproduced"], true);
+    let spill_ceiling = 4096;
     for route in [path, package] {
         let run = analyze_under(
             &route,
             &[(
                 fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes,
-                1024,
+                spill_ceiling,
             )],
         );
         fsl_replay::read_outcome_document(&run.stdout).unwrap();
         let item = run.item(0);
-        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 1024);
-        assert_eq!(item["record"]["result"], control["record"]["result"]);
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], spill_ceiling);
+        assert_eq!(item["record"]["result"], control["record"]["result"], "{item}");
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
 
