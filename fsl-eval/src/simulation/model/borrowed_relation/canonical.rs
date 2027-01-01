@@ -30,6 +30,17 @@ impl CanonicalKeyProjection {
         self.chunks.iter().flatten().copied()
     }
 
+    /// Allocated chunk storage, including spare capacity and the chunk table.
+    pub(super) fn retained_capacity_bytes(&self) -> usize {
+        let table_bytes = self
+            .chunks
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Vec<u8>>());
+        self.chunks.iter().fold(table_bytes, |bytes, chunk| {
+            bytes.saturating_add(chunk.capacity())
+        })
+    }
+
     /// Whether this projection was written by the named prepared relation.
     pub fn belongs_to(
         &self,

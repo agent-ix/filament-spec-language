@@ -1409,7 +1409,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         .map_err(super::canonical::expansion_failure)?;
                     window.insert(
                         transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
-                        &post,
+                        post,
                         ordinal,
                         eval,
                     )?;
@@ -1422,13 +1422,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } => {
                     let action_label = action_label(system, invocation);
                     let label: &dyn TransitionLabel = if let Some(expected) = expected {
-                        let matched = PackedLayout::match_canonical_key(&expected.post, |sink| {
-                            self.relation.write_canonical_key(post, eval, sink)
-                        })
-                        .map_err(super::canonical::expansion_failure)?;
+                        let replayed = self
+                            .relation
+                            .project_canonical_key(post, eval)
+                            .map_err(super::canonical::expansion_failure)?;
                         // The ordinal binds the original action and its exact
                         // argument ranks, so the scanned transition is reusable.
-                        if expected.ordinal != ordinal || !matched {
+                        if expected.ordinal != ordinal
+                            || !expected.post.bytes().eq(replayed.bytes())
+                        {
                             return Err(stop(BROKEN).into());
                         }
                         *expected

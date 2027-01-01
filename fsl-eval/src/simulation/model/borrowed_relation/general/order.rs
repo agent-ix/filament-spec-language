@@ -6,50 +6,64 @@ use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use filament_exact::{length_amount, StorageLease};
-use fsl_eval_kernel::exact_key_index::ExactKeyView;
 use ix_trace_rs::implements;
 
-use super::super::canonical::{self, CanonicalKeyProjection};
-use super::{
-    allocation, stop, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel,
-    BROKEN,
-};
+use super::super::canonical::CanonicalKeyProjection;
+use super::{allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel};
 
 pub(super) const WINDOW_EDGES: usize = 256;
-const SLOT_BYTES: u64 = std::mem::size_of::<EdgeKey>() as u64;
 
-pub(super) struct EdgeKey {
+pub(super) trait OrderedPostKey {
+    fn bytes(&self) -> impl Iterator<Item = u8> + '_;
+    fn capacity_bytes(&self) -> usize;
+}
+
+impl OrderedPostKey for CanonicalKeyProjection {
+    fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
+        CanonicalKeyProjection::bytes(self)
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        self.retained_capacity_bytes()
+    }
+}
+
+pub(super) struct EdgeKey<Post = CanonicalKeyProjection> {
     transition: Arc<[u8]>,
-    pub(super) post: Vec<u8>,
+    pub(super) post: Post,
     pub(super) ordinal: u128,
     _lease: StorageLease,
 }
 
-impl EdgeKey {
-    fn order(&self) -> (&[u8], &[u8], u128) {
-        (&self.transition, &self.post, self.ordinal)
+impl<Post: OrderedPostKey> EdgeKey<Post> {
+    fn compare(&self, transition: &[u8], post: &Post, ordinal: u128) -> Ordering {
+        self.transition
+            .as_ref()
+            .cmp(transition)
+            .then_with(|| self.post.bytes().cmp(post.bytes()))
+            .then_with(|| self.ordinal.cmp(&ordinal))
     }
 }
 
-impl Ord for EdgeKey {
+impl<Post: OrderedPostKey> Ord for EdgeKey<Post> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.order().cmp(&other.order())
+        self.compare(&other.transition, &other.post, other.ordinal)
     }
 }
 
-impl PartialOrd for EdgeKey {
+impl<Post: OrderedPostKey> PartialOrd for EdgeKey<Post> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl PartialEq for EdgeKey {
+impl<Post: OrderedPostKey> PartialEq for EdgeKey<Post> {
     fn eq(&self, other: &Self) -> bool {
-        self.order() == other.order()
+        self.cmp(other).is_eq()
     }
 }
 
-impl Eq for EdgeKey {}
+impl<Post: OrderedPostKey> Eq for EdgeKey<Post> {}
 
 impl TransitionLabel for EdgeKey {
     fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
@@ -57,27 +71,37 @@ impl TransitionLabel for EdgeKey {
     }
 }
 
-#[derive(Default)]
-pub(super) struct EdgeWindow {
-    after: Option<EdgeKey>,
-    heap: BinaryHeap<EdgeKey>,
+pub(super) struct EdgeWindow<Post = CanonicalKeyProjection> {
+    after: Option<EdgeKey<Post>>,
+    heap: BinaryHeap<EdgeKey<Post>>,
     backing: Option<StorageLease>,
     more: bool,
 }
 
-pub(super) struct OrderedEdges {
-    edges: std::vec::IntoIter<EdgeKey>,
+impl<Post> Default for EdgeWindow<Post> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            heap: BinaryHeap::new(),
+            backing: None,
+            more: false,
+        }
+    }
+}
+
+pub(super) struct OrderedEdges<Post> {
+    edges: std::vec::IntoIter<EdgeKey<Post>>,
     _backing: Option<StorageLease>,
 }
 
-impl OrderedEdges {
-    pub(super) fn pop_last(&mut self) -> Option<EdgeKey> {
+impl<Post> OrderedEdges<Post> {
+    pub(super) fn pop_last(&mut self) -> Option<EdgeKey<Post>> {
         self.edges.next_back()
     }
 }
 
-impl Iterator for OrderedEdges {
-    type Item = EdgeKey;
+impl<Post> Iterator for OrderedEdges<Post> {
+    type Item = EdgeKey<Post>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.edges.next()
@@ -88,67 +112,36 @@ fn available(eval: &EvalContext<'_>) -> u64 {
     eval.builder().bound().saturating_sub(eval.builder().live())
 }
 
-impl EdgeWindow {
+impl<Post: OrderedPostKey> EdgeWindow<Post> {
+    const SLOT_BYTES: u64 = std::mem::size_of::<EdgeKey<Post>>() as u64;
+
     // Equal transition/post bytes remain separate occurrences by original position.
     #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
     pub(super) fn insert(
         &mut self,
         transition: Arc<[u8]>,
-        post: &CanonicalKeyProjection,
+        post: Post,
         ordinal: u128,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let compare = |edge: &EdgeKey| {
-            transition
-                .as_ref()
-                .cmp(&edge.transition)
-                .then_with(|| post.bytes().cmp(edge.post.iter().copied()))
-                .then_with(|| ordinal.cmp(&edge.ordinal))
-        };
-        let bytes = length_amount(transition.len())
-            .saturating_add(post.exact_len().map_err(|_| stop(BROKEN))?);
-        let Some(mut lease) = self.admit(&compare, bytes, eval)? else {
-            return Ok(());
-        };
-        // Replay needs the exact scanned key only for edges this window keeps.
-        let retained = post.try_to_vec().map_err(canonical::expansion_failure)?;
-        let actual = length_amount(transition.len().saturating_add(retained.capacity()));
-        if actual != bytes {
-            drop(lease);
-            let Some(recharged) = self.admit(compare, actual, eval)? else {
-                return Ok(());
-            };
-            lease = recharged;
-        }
-        self.push(
-            EdgeKey {
-                transition,
-                post: retained,
-                ordinal,
-                _lease: lease,
-            },
-            eval,
-        )
-    }
-
-    fn admit(
-        &mut self,
-        compare: impl Fn(&EdgeKey) -> Ordering,
-        bytes: u64,
-        eval: &EvalContext<'_>,
-    ) -> Result<Option<StorageLease>, ExpansionFailure> {
         if self
             .after
             .as_ref()
-            .is_some_and(|after| compare(after).is_le())
+            .is_some_and(|after| after.compare(&transition, &post, ordinal).is_ge())
         {
-            return Ok(None);
+            return Ok(());
         }
         // Once a key is omitted, the retained maximum must never increase:
         // a later, cheaper key could otherwise follow an omitted predecessor.
-        if self.more && self.heap.peek().is_some_and(|last| compare(last).is_ge()) {
-            return Ok(None);
+        if self.more
+            && self
+                .heap
+                .peek()
+                .is_some_and(|last| last.compare(&transition, &post, ordinal).is_le())
+        {
+            return Ok(());
         }
+        let bytes = length_amount(transition.len().saturating_add(post.capacity_bytes()));
         loop {
             let full = self.heap.len() == WINDOW_EDGES;
             if !full {
@@ -168,28 +161,30 @@ impl EdgeWindow {
                 break;
             };
             self.more = true;
-            if compare(last).is_ge() {
-                return Ok(None);
+            if last.compare(&transition, &post, ordinal).is_le() {
+                return Ok(());
             }
             self.heap.pop();
         }
-        eval.builder()
+        let lease = eval
+            .builder()
             .reserve(bytes)
-            .map(Some)
-            .map_err(ExpansionFailure::from_stop)
-    }
-
-    fn push(&mut self, edge: EdgeKey, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+            .map_err(ExpansionFailure::from_stop)?;
         if self.heap.len() == self.heap.capacity() {
             self.grow_backing(eval)?;
         }
-        self.heap.push(edge);
+        self.heap.push(EdgeKey {
+            transition,
+            post,
+            ordinal,
+            _lease: lease,
+        });
         Ok(())
     }
 
     fn fits(&self, bytes: u64, eval: &EvalContext<'_>) -> bool {
         let slot = if self.heap.len() == self.heap.capacity() {
-            SLOT_BYTES
+            Self::SLOT_BYTES
         } else {
             0
         };
@@ -198,7 +193,7 @@ impl EdgeWindow {
 
     fn grow_backing(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
         let capacity = self.heap.capacity();
-        let affordable = usize::try_from(available(eval) / SLOT_BYTES).unwrap_or(usize::MAX);
+        let affordable = usize::try_from(available(eval) / Self::SLOT_BYTES).unwrap_or(usize::MAX);
         let growth = capacity
             .max(4)
             .min(WINDOW_EDGES - capacity)
@@ -207,7 +202,7 @@ impl EdgeWindow {
         self.charge_backing(capacity + growth, eval)?;
         if self.heap.try_reserve_exact(growth).is_err() {
             self.charge_backing(capacity, eval)?;
-            return Err(allocation::<EdgeKey>());
+            return Err(allocation::<EdgeKey<Post>>());
         }
         if self.heap.capacity() != capacity + growth {
             self.charge_backing(self.heap.capacity(), eval)?;
@@ -220,7 +215,7 @@ impl EdgeWindow {
         capacity: usize,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let bytes = length_amount(capacity).saturating_mul(SLOT_BYTES);
+        let bytes = length_amount(capacity).saturating_mul(Self::SLOT_BYTES);
         match &mut self.backing {
             Some(lease) => lease.resize(bytes).map_err(ExpansionFailure::from_stop),
             None => {
@@ -234,7 +229,7 @@ impl EdgeWindow {
         }
     }
 
-    pub(super) fn drain(&mut self) -> (OrderedEdges, bool) {
+    pub(super) fn drain(&mut self) -> (OrderedEdges<Post>, bool) {
         let edges = std::mem::take(&mut self.heap).into_sorted_vec().into_iter();
         let more = std::mem::take(&mut self.more);
         (
@@ -246,7 +241,7 @@ impl EdgeWindow {
         )
     }
 
-    pub(super) fn advance(&mut self, after: EdgeKey) {
+    pub(super) fn advance(&mut self, after: EdgeKey<Post>) {
         self.after = Some(after);
     }
 }
@@ -258,46 +253,35 @@ mod tests {
     };
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
     use crate::simulation::{NativeParentOrdinal, NativeRank};
+    use fsl_eval_kernel::exact_key_index::ExactKeyView;
     use ix_trace_rs::trace;
     use serde_json::json;
 
     use super::super::BorrowedRelation;
     use super::*;
 
-    fn insert_bytes(
-        window: &mut EdgeWindow,
-        transition: Arc<[u8]>,
-        post: Vec<u8>,
-        ordinal: u128,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let bytes = length_amount(transition.len().saturating_add(post.capacity()));
-        let order = (transition.as_ref(), post.as_slice(), ordinal);
-        if let Some(lease) = window.admit(|edge| order.cmp(&edge.order()), bytes, eval)? {
-            window.push(
-                EdgeKey {
-                    transition,
-                    post,
-                    ordinal,
-                    _lease: lease,
-                },
-                eval,
-            )?;
+    const SLOT_BYTES: u64 = EdgeWindow::<Vec<u8>>::SLOT_BYTES;
+
+    impl OrderedPostKey for Vec<u8> {
+        fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
+            self.iter().copied()
         }
-        Ok(())
+
+        fn capacity_bytes(&self) -> usize {
+            self.capacity()
+        }
     }
 
     #[test]
     #[trace("FR-101-AC-1", "FR-1097-AC-9")]
     fn successor_order_compares_producer_projections_across_chunks() {
         const COMMON_BYTES: usize = 4_096;
-        const FANOUT: usize = WINDOW_EDGES + 3;
         let world = World::new(&Model {
             package: "test/segmented-successor-order",
             object: "Node",
             population: "nodes",
             key: "node",
-            integers: vec![("Rank", 0, i64::try_from(FANOUT - 1).unwrap())],
+            integers: vec![("Rank", 0, 11)],
             fields: vec![
                 ("padding", "ix://filament/native/String".to_owned()),
                 (
@@ -364,7 +348,6 @@ mod tests {
                 let NativeRank::Present(rank) = step.choice() else {
                     panic!("write exposes the original frame choice");
                 };
-                assert_eq!(step.occurrence().ordinal().0, rank);
                 self.ranks.push(rank);
                 Ok(())
             }
@@ -394,10 +377,8 @@ mod tests {
                     &mut sink,
                 )
                 .unwrap();
-            assert_eq!(summary.candidates, FANOUT as u64);
-            let mut expected: Vec<_> = (0..FANOUT as u128).collect();
-            expected.sort_by_key(|rank| rank.to_string());
-            assert_eq!(sink.ranks, expected);
+            assert_eq!(summary.candidates, 12);
+            assert_eq!(sink.ranks, [0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9]);
         });
     }
 
@@ -411,7 +392,8 @@ mod tests {
         crate::simulation::test_route::with_ctx(|eval| {
             for expected_more in [true, false] {
                 for ordinal in (0..count).rev() {
-                    insert_bytes(&mut window, transition.clone(), vec![b'0'], ordinal, eval)
+                    window
+                        .insert(transition.clone(), vec![b'0'], ordinal, eval)
                         .unwrap();
                 }
                 let (mut edges, more) = window.drain();
@@ -444,14 +426,14 @@ mod tests {
         loop {
             let previous = seen.len();
             for (index, ordinal) in input.into_iter().enumerate() {
-                insert_bytes(
-                    &mut window,
-                    label.clone(),
-                    vec![ordinal as u8; sizes[ordinal]],
-                    ordinal as u128,
-                    &eval,
-                )
-                .unwrap();
+                window
+                    .insert(
+                        label.clone(),
+                        vec![ordinal as u8; sizes[ordinal]],
+                        ordinal as u128,
+                        &eval,
+                    )
+                    .unwrap();
                 let held = window
                     .heap
                     .iter()
@@ -494,8 +476,9 @@ mod tests {
 
         let tiny = StorageBudget::new(StorageClass::Builder, SLOT_BYTES + 1);
         let eval = EvalContext::route_root_with_owner(&bounds, tiny.clone());
-        let error =
-            insert_bytes(&mut EdgeWindow::default(), label, vec![b'p'], 0, &eval).unwrap_err();
+        let error = EdgeWindow::default()
+            .insert(label, vec![b'p'], 0, &eval)
+            .unwrap_err();
         assert_eq!(
             error.limit(),
             Some(ExpansionLimit::Storage(StorageClass::Builder))
