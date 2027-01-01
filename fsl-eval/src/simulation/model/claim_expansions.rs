@@ -48,6 +48,7 @@ pub(super) struct ClaimExpansions<'a> {
     /// `None` for a set handed to a certificate checker alone.
     engine: Option<Arc<ReaderExpansions>>,
     checker: Arc<ReaderExpansions>,
+    preparation: Option<Arc<super::claim_preparation::SubjectPreparation>>,
 }
 
 /// A request's expansions as its certificate checkers hold them: those of
@@ -148,6 +149,7 @@ impl<'a> ClaimExpansions<'a> {
             snapshots,
             engine: Some(Arc::default()),
             checker: Arc::default(),
+            preparation: Some(Arc::default()),
         }
     }
 
@@ -157,12 +159,25 @@ impl<'a> ClaimExpansions<'a> {
             ExpansionReader::CertificateChecker => Some(&self.checker),
         }
     }
+
+    pub(super) fn preparation(
+        &self,
+        request: &super::ModelSimulationRequest<'_>,
+    ) -> Option<&super::claim_preparation::SubjectPreparation> {
+        if std::ptr::eq(self.packages, request.packages)
+            && std::ptr::eq(self.snapshots, request.snapshots)
+        {
+            self.preparation.as_deref()
+        } else {
+            None
+        }
+    }
 }
 
 impl<'a> ModelCheckInput<'a> {
-    /// Let the systems built from this input and its clones over `packages` and
-    /// `snapshots` keep their expansions for each other: see
-    /// [`ModelSystem::sharing_expansions`].
+    /// Let systems built from this input and its clones over `packages` and
+    /// `snapshots` reuse compatible root admission and keep expansions for
+    /// each other. Checkers have their own admission and expansion custody.
     #[must_use]
     #[implements("FR-126-AC-36")]
     pub fn with_claim_expansions(
@@ -180,6 +195,7 @@ impl<'a> ModelCheckInput<'a> {
     pub fn checker_expansions(&self) -> CheckerExpansions<'a> {
         CheckerExpansions(self.claim_expansions.clone().map(|claims| ClaimExpansions {
             engine: None,
+            preparation: None,
             ..claims
         }))
     }
@@ -406,6 +422,127 @@ mod tests {
             })
             .collect();
         (generated.get(), keys)
+    }
+
+    #[test]
+    #[trace("FR-125-AC-9", "FR-940-AC-61", "FR-169-AC-20")]
+    fn root_admission_is_shared_only_within_the_original_request() {
+        fn check(plain: ModelSystem<'_>) {
+            use super::super::claim_preparation::{take_preparation_counts, PreparationCounts};
+
+            let _ = take_preparation_counts();
+            let mut request = plain.worker_request.clone();
+            request.input = request
+                .input
+                .with_claim_expansions(request.packages, request.snapshots);
+            let admit = |request| with_ctx(|ctx| ModelSystem::new(request, ctx));
+            let first = admit(request.clone()).unwrap();
+            let next = admit(request.clone()).unwrap();
+            let first_root = initial(&first);
+            let next_root = initial(&next);
+            let members = |state: &ModelSimState| {
+                state.state().populations.values().next().unwrap().clone()
+            };
+            assert!(Arc::ptr_eq(&members(&first_root), &members(&next_root)));
+            assert!(first_root.admitted_by(&first.observation_owner));
+            assert!(next_root.admitted_by(&next.observation_owner));
+            assert!(!first_root.admitted_by(&next.observation_owner));
+
+            with_ctx(|ctx| {
+                let layout = first.native_packed_layout(ctx).unwrap().unwrap();
+                let next_layout = next.native_packed_layout(ctx).unwrap().unwrap();
+                assert_ne!(layout, next_layout, "each layout has its own row authority");
+                let facts = next.prepared_model_facts.as_ref().unwrap();
+                let references = facts
+                    .layout_references(ctx.bounds(), ctx.builder(), || {
+                        panic!("the original packed reference catalog was retained")
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(references.values().map(Vec::len).sum::<usize>(), 1);
+            });
+
+            let declared = &first.populations()[0].member_types[0];
+            let parameter = first.model.type_identity(declared).unwrap();
+            let over = filament_exact::ValueType::Reference(parameter);
+            let bindings = |system: &ModelSystem<'_>| {
+                with_ctx(|ctx| system.instances(&over, ctx.bounds(), ctx.builder())).unwrap()
+            };
+            let original = bindings(&first);
+            assert_eq!(original.len(), 1);
+            assert_eq!(bindings(&next), original);
+            assert_eq!(
+                take_preparation_counts(),
+                PreparationCounts {
+                    root_sets_admitted: 1,
+                    root_sets_reused: 1,
+                    bindings_enumerated: 1,
+                    bindings_reused: 1,
+                }
+            );
+
+            let mut checker_request = request.clone();
+            checker_request.input = plain
+                .input()
+                .clone()
+                .with_checker_expansions(request.input.checker_expansions());
+            let checker = admit(checker_request).unwrap();
+            assert!(!Arc::ptr_eq(&members(&first_root), &members(&initial(&checker))));
+
+            request.limits.observation.document_bytes -= 1;
+            let other = admit(request.clone()).unwrap();
+            let other_hit = admit(request.clone()).unwrap();
+            let other_members = members(&initial(&other));
+            assert!(!Arc::ptr_eq(&members(&first_root), &other_members));
+            assert!(Arc::ptr_eq(&other_members, &members(&initial(&other_hit))));
+
+            request.limits.observation.document_bytes = 1;
+            assert!(admit(request).is_err());
+        }
+
+        let world = counter();
+        check(world.system());
+        world.with_package_system(check);
+    }
+
+    #[test]
+    #[trace("FR-125-AC-13", "FR-940-AC-61")]
+    fn suppressed_reference_admission_cannot_seed_a_later_claim() {
+        use super::super::claim_preparation::{AdmittedRoots, SubjectPreparation};
+
+        let world = counter();
+        let system = world.system();
+        let request = &system.worker_request;
+        let normalized = request.input.normalized_models().unwrap();
+        let preparation = SubjectPreparation::default();
+        let visits = Cell::new(0);
+        for reusable in [false, true, true] {
+            with_ctx(|ctx| {
+                preparation.get_or_admit(
+                    request,
+                    &request.input,
+                    normalized,
+                    &[],
+                    ctx.bounds(),
+                    ctx.builder(),
+                    || {
+                        visits.set(visits.get() + 1);
+                        Ok(AdmittedRoots {
+                            populations: Vec::new(),
+                            universes: BTreeMap::new(),
+                            initial: Vec::new(),
+                            admitted_types: BTreeMap::new(),
+                            split_identities: BTreeMap::new(),
+                            reference_bindings: Default::default(),
+                            facts: None,
+                            reusable,
+                        })
+                    },
+                )
+            })
+            .unwrap();
+        }
+        assert_eq!(visits.get(), 2);
     }
 
     /// FR-126-AC-36, FR-169-AC-20: a later claim's engine reads the expansion

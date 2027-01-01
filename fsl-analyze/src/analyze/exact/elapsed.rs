@@ -451,23 +451,16 @@ pub(super) fn run<'i>(
         Ok(scale) => scale,
         Err(refusal) => return build_refusal(refusal, subject, exec),
     };
+    let certificate_unit = timed.source().unit_node();
     let product_request = ProductRequest {
         subject: request.subject,
         claim,
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
-            &system,
-            claim.subject(),
-            &exec.ctx(),
-        ) {
-            Ok(timed) => timed,
-            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-        };
         match crate::exact_probabilistic::elapsed_region::build(
             &system,
-            build_timed,
+            timed,
             claim,
             &limits,
             region_route,
@@ -568,7 +561,7 @@ pub(super) fn run<'i>(
                 } else {
                     TimedProbabilityRoute::Digital
                 },
-                unit: timed.source().unit_node().clone(),
+                unit: certificate_unit.clone(),
                 scale: certificate_scale,
                 form: TimedProbabilityForm::ElapsedQuantile,
                 chain: None,
@@ -874,7 +867,7 @@ pub(super) fn run<'i>(
             } else {
                 TimedProbabilityRoute::Digital
             },
-            unit: timed.source().unit_node().clone(),
+            unit: certificate_unit.clone(),
             scale: certificate_scale,
             form: TimedProbabilityForm::ElapsedQuantile,
             chain: None,

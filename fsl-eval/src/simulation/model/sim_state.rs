@@ -156,6 +156,14 @@ impl ModelSimState {
         self.admission = Some(owner.clone());
     }
 
+    pub(super) fn copy_initial_admission(&self) -> Self {
+        debug_assert!(self.admission.is_none());
+        Self {
+            canonical_key: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn admitted_by(&self, owner: &Arc<()>) -> bool {
         self.admission
             .as_ref()

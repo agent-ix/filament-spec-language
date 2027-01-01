@@ -618,6 +618,35 @@ fn settle_package_run_inner(
     )?
 }
 
+#[implements("FR-620-AC-17", "FR-620-AC-22")]
+fn validate_package_invocation(
+    needs_invocation: bool,
+    invocation: Option<&filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> Result<(), PackageRunError> {
+    use super::super::AnalyzeRefusal;
+
+    if !needs_invocation {
+        return Ok(());
+    }
+    match invocation {
+        None => return Err(AnalyzeDocumentError::from(AnalyzeRefusal::InvocationRequired).into()),
+        Some(reference) if !reference.is_named() => {
+            return Err(AnalyzeDocumentError::from(AnalyzeRefusal::InvocationInvalid).into());
+        }
+        _ => {}
+    }
+    match source_observation {
+        None => Err(AnalyzeDocumentError::from(AnalyzeRefusal::SourceObservationRequired).into()),
+        Some(reference)
+            if reference.authority.trim().is_empty() || reference.identity.trim().is_empty() =>
+        {
+            Err(AnalyzeDocumentError::from(AnalyzeRefusal::SourceObservationInvalid).into())
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 /// Visit a package analyze operation after admission and negotiation, before execution.
 ///
 /// The registry lent to the callback is the one used by this package operation.
@@ -1238,47 +1267,17 @@ fn with_package_settlement<R>(
         other => crate::claim_family::kind_family(other),
     };
     let model_input = input.as_ref().map(PackageModelInput::input);
-    let needs_invocation = model_input.as_ref().is_some_and(|model| {
-        resolved.iter().any(|item| match item {
-            ResolvedItem::Claim(claim) => {
-                let item_kind = match claim.item.form.as_ref() {
-                    Some(ItemForm::Temporal(temporal)) => temporal.item_kind,
-                    _ => ItemKind::Formula,
-                };
-                super::super::claim_requires_function_invocation(
-                    model,
-                    &binding,
-                    &claim.item,
-                    family(item_kind, &claim.item.claim),
-                )
-            }
-            _ => false,
-        })
+    let claim_family = |item: &super::super::request::ClaimItem| {
+        family(item.temporal_kind(), &item.claim)
+    };
+    let invocation_facts = model_input.as_ref().map(|model| {
+        super::super::request::InvocationFacts::resolve(model, &binding, &resolved, claim_family)
     });
-    if needs_invocation
-        && invocation
-            .as_ref()
-            .is_none_or(|reference| !reference.is_named())
-    {
-        return Err(AnalyzeDocumentError::from(if invocation.is_some() {
-            super::super::AnalyzeRefusal::InvocationInvalid
-        } else {
-            super::super::AnalyzeRefusal::InvocationRequired
-        })
-        .into());
-    }
-    if needs_invocation
-        && source_observation.as_ref().is_none_or(|reference| {
-            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
-        })
-    {
-        return Err(AnalyzeDocumentError::from(if source_observation.is_some() {
-            super::super::AnalyzeRefusal::SourceObservationInvalid
-        } else {
-            super::super::AnalyzeRefusal::SourceObservationRequired
-        })
-        .into());
-    }
+    validate_package_invocation(
+        invocation_facts.as_ref().is_some_and(|facts| facts.requires_invocation()),
+        invocation.as_ref(),
+        source_observation.as_ref(),
+    )?;
     let is_invariant = |claim: &OccurrenceKey| state_clause::is_invariant(input.as_ref(), claim);
     limits
         .engines
@@ -1384,6 +1383,18 @@ fn with_package_settlement<R>(
     )?;
     let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
+        let needs_invocation = negotiated.iter().any(|negotiated| {
+            let item = &negotiated.item;
+            invocation_facts
+                .as_ref()
+                .and_then(|facts| facts.required_for(item))
+                .unwrap_or_else(|| super::super::claim_requires_function_invocation(
+                    model, &binding, item, claim_family(item),
+                ))
+        });
+        validate_package_invocation(
+            needs_invocation, invocation.as_ref(), source_observation.as_ref(),
+        )?;
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
         fsl_eval::simulation::model::ModelSystem::new(

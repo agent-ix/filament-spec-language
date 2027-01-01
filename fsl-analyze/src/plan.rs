@@ -1185,6 +1185,7 @@ impl Execution<'_> {
                 evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                 source_read: None,
                 source_catalog: None,
+                invocation_facts: None,
                 checkpoint: &|_| None,
             },
         ) {

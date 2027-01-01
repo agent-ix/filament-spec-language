@@ -21,15 +21,6 @@ use serde_json::value::RawValue;
 pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Result<Option<u64>> {
     type Members<'a> = BTreeMap<String, &'a RawValue>;
 
-    #[derive(serde::Deserialize)]
-    struct Envelope {
-        request: Option<Body>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Body {
-        #[serde(default, deserialize_with = "super::super::wire::deadline")]
-        deadline_ms: Option<u64>,
-    }
     // Skip other subtrees as raw JSON so the route's reader can report their
     // original defects, including the member of a deeply nested request.
     let document: &RawValue = serde_json::from_slice(bytes)?;
@@ -40,6 +31,24 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
     else {
         return Ok(None);
     };
+    request_milliseconds_from_members(bytes, &request)
+}
+
+/// Read the same deadline from a request-member view already held by Analyze.
+pub(super) fn request_milliseconds_from_members(
+    bytes: &[u8],
+    request: &BTreeMap<String, &RawValue>,
+) -> super::super::Result<Option<u64>> {
+    type Members<'a> = BTreeMap<String, &'a RawValue>;
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        request: Option<Body>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default, deserialize_with = "super::super::wire::deadline")]
+        deadline_ms: Option<u64>,
+    }
     let outer = if request.contains_key("deadline_ms") {
         let envelope: Envelope = serde_json::from_slice(bytes)?;
         envelope.request.and_then(|body| body.deadline_ms)

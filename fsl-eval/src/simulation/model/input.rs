@@ -1919,9 +1919,8 @@ impl<'p> PackageModelInput<'p> {
         self
     }
 
-    /// Let every input read from this owner share the expansions of a package
-    /// run over `packages` and `snapshots`: see
-    /// [`super::ModelSystem::sharing_expansions`].
+    /// Let inputs from this owner reuse compatible root admission and share
+    /// expansions within one package run over `packages` and `snapshots`.
     #[must_use]
     #[implements("FR-126-AC-36")]
     pub fn with_claim_expansions(

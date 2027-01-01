@@ -562,6 +562,65 @@ fn direct_package_milliseconds(unit: String) -> String {
     )
 }
 
+#[trace("FR-125-AC-9", "FR-632-AC-1", "FR-940-AC-61")]
+#[test]
+fn compatible_zone_clauses_reuse_admission_on_both_routes() {
+    use fsl_eval::simulation::model::take_preparation_counts;
+
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        &format!(
+            "{}{}",
+            settles("[0 ms, 3 ms]").replace("Settles", "Within"),
+            settles("[0 ms, 2 ms]").replace("Settles", "Early")
+        ),
+    ));
+    for package in [false, true] {
+        for checked in [false, true] {
+            let run = |claims: &[&str]| {
+                let ws =
+                    Workspace::new(&format!("zone-prepare-{package}-{checked}-{}", claims.len()));
+                let items: Vec<_> = claims.iter().map(|claim| json!({"claim": claim})).collect();
+                let mut members = json!({"items": items});
+                if checked {
+                    members["evidence"] = json!("checked");
+                }
+                let source = request_over(
+                    &ws,
+                    &unit,
+                    &crate::zone_search::rpc_document(),
+                    &[rpc_snapshot()],
+                    members,
+                );
+                let path = if package {
+                    let request: Value =
+                        serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
+                    let (members, _) = package_selection(&ws, &request["request"]);
+                    ws.write(
+                        "zone-package.json",
+                        &serde_json::to_vec(&json!({"format": "native-analyze/1", "request": members}))
+                            .unwrap(),
+                    )
+                } else {
+                    source
+                };
+                let _ = take_preparation_counts();
+                let outcome = analyze(&path);
+                let counts = take_preparation_counts();
+                (outcome, counts)
+            };
+            let (single, single_counts) = run(&["Within"]);
+            let (many, many_counts) = run(&["Within", "Early"]);
+            assert_eq!(label(&single.item(0)), "proved", "{}", single.document());
+            assert_eq!(many.item(0), single.item(0));
+            assert_eq!(label(&many.item(1)), "refuted", "{}", many.document());
+            assert_eq!(many.item(0)["record"]["backend"], "en-6");
+            eprintln!("zone package={package} checked={checked} single={single_counts:?} many={many_counts:?}");
+            assert!(many_counts.root_sets_reused > single_counts.root_sets_reused);
+        }
+    }
+}
+
 #[trace("FR-626-AC-3")]
 #[test]
 fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {

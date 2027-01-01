@@ -32,8 +32,8 @@ use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{
-    admission, settle_zone_item_with_claim, TimedEvidence, TimedItem, BROKEN,
-    CLAUSE_FAMILY, INVALID_VALUE,
+    admission, settle_zone_item_with_claim, TimedEvidence, TimedItem, BROKEN, CLAUSE_FAMILY,
+    INVALID_VALUE,
 };
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
@@ -206,7 +206,6 @@ fn run(
         invocation,
         source_observation: None,
     };
-    let reductions = form.reductions.clone();
     let bounds = zone_bounds(form, limits.engines);
     let evidence = if evidence_mode.is_checked() {
         let Some(subject) = fsl_replay::checked_subject(
@@ -241,26 +240,53 @@ fn run(
     } else {
         None
     };
-    let item = TimedItem {
-        value: limits.value,
-        exploration: replay_exploration,
-        request: ZoneCheckRequest {
-            subject: &timed,
-            item: ZoneCheckItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
-            },
-            obligation: ItemObligation {
-                subject: serde_json::Value::Null,
-                kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
-                reductions: ObligationReductions::default(),
-            },
-            limits: zone_limits(&bounds),
-            reductions: &reductions,
-        },
-        evidence,
-    };
+    let item = ZoneClause {
+        subject: &timed,
+        clause: node.clause(),
+        occurrence: fsl_replay::node_occurrence(node),
+        letters: &letters,
+        reductions: &form.reductions,
+    }
+    .item(limits.value, &bounds, evidence);
     settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
+}
+
+pub(super) struct ZoneClause<'a> {
+    pub subject: &'a TimedSystem<'a, 'a>,
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    pub occurrence: OccurrenceKey,
+    pub letters: &'a dyn fsl_eval::model_subject::ModelLetters,
+    pub reductions: &'a fsl_route::reductions::Reductions,
+}
+
+impl<'a> ZoneClause<'a> {
+    #[implements("FR-632-AC-1", "FR-1051-AC-4")]
+    pub(super) fn item(
+        self,
+        value: filament_exact::ValueLimits,
+        bounds: &EngineBounds,
+        evidence: Option<TimedEvidence<'a>>,
+    ) -> TimedItem<'a, serde_json::Value> {
+        TimedItem {
+            value,
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
+            request: ZoneCheckRequest {
+                subject: self.subject,
+                item: ZoneCheckItem::Clause {
+                    clause: self.clause,
+                    letters: self.letters,
+                },
+                obligation: ItemObligation {
+                    subject: serde_json::Value::Null,
+                    kind: ObligationKind::Authored(self.occurrence),
+                    reductions: ObligationReductions::default(),
+                },
+                limits: zone_limits(bounds),
+                reductions: self.reductions,
+            },
+            evidence,
+        }
+    }
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an

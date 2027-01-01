@@ -499,8 +499,7 @@ pub fn prepare_analyze(
                 limits.request_bytes,
                 &cancel,
                 |directory, bytes| {
-                    deadline.shorten(deadline::request_milliseconds(bytes)?);
-                    prepare_bytes(directory, bytes, limits, &cancel)
+                    prepare_bytes(directory, bytes, limits, &cancel, deadline)
                 },
             )
         },
@@ -512,15 +511,16 @@ fn prepare_bytes(
     bytes: &[u8],
     limits: RunLimits,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
 ) -> Result<PreparedAnalyze> {
     let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-    match read(
+    match read_analyze(
         directory,
         bytes,
         limits,
         &CommandLimits::analyze(),
-        super::request_shape::Family::Analyze,
         &route_exec(&bounds),
+        deadline,
     )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
@@ -1190,20 +1190,39 @@ mod package_intake_tests {
 /// The request document `bytes` hold: its shape, members and items, before any
 /// file it names is opened. The items are open from here on (FR-620).
 fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::AnalyzeRequest> {
+    let (_, members) = super::request_shape::admit_with_members(family, bytes)?;
+    decode_admitted_shape(bytes, family, members.as_ref())
+}
+
+fn decode_admitted_shape(
+    bytes: &[u8],
+    family: super::request_shape::Family,
+    members: Option<&std::collections::BTreeMap<String, &serde_json::value::RawValue>>,
+) -> Result<wire::AnalyzeRequest> {
     let format = match family {
         super::request_shape::Family::Prove => {
             fsl_foundation::wire_format::WireFormat::ProveRequest
         }
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
-    super::request_shape::admit(family, bytes)?;
     let malformed = |cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     };
-    validate_protocol_options(bytes).map_err(malformed)?;
+    let Object(envelope): Object<wire::Envelope<'_>> =
+        serde_json::from_slice(bytes).map_err(|error| malformed(error.into()))?;
+    let fallback;
+    let members = match members {
+        Some(members) => members,
+        None => {
+            fallback = serde_json::from_str(envelope.request.get())
+                .map_err(|error| malformed(error.into()))?;
+            &fallback
+        }
+    };
+    validate_protocol_options(members).map_err(malformed)?;
     let request: wire::AnalyzeRequest =
-        super::request_with_format(bytes, format).map_err(malformed)?;
+        super::request_from_envelope(envelope, format).map_err(malformed)?;
     validate_items(request.items.as_deref())?;
     Ok(request)
 }
@@ -1396,8 +1415,42 @@ fn read_with_capture<'d>(
     exec: &Exec<'_>,
     capture: Option<CaptureBudget>,
 ) -> Result<Readout<'d>> {
+    let request = decode(bytes, family)?;
+    read_decoded(directory, bytes, request, limits, caller, family, exec, capture)
+}
+
+fn read_analyze<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    caller: &CommandLimits,
+    exec: &Exec<'_>,
+    deadline: &deadline::RouteDeadline<'_>,
+) -> Result<Readout<'d>> {
+    let family = super::request_shape::Family::Analyze;
+    let request = match wire::RequestMembers::read(bytes)? {
+        Some(members) => {
+            deadline.shorten(deadline::request_milliseconds_from_members(bytes, &members.request)?);
+            super::request_shape::admit_member_view(family, bytes, &members)?;
+            decode_admitted_shape(bytes, family, Some(&members.request))?
+        }
+        None => decode(bytes, family)?,
+    };
+    read_decoded(directory, bytes, request, limits, caller, family, exec, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_decoded<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    mut request: wire::AnalyzeRequest,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    family: super::request_shape::Family,
+    exec: &Exec<'_>,
+    capture: Option<CaptureBudget>,
+) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
-    let mut request = decode(bytes, family)?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
             "engine_set",
@@ -1767,10 +1820,9 @@ pub(super) fn admit_generate_inputs(
 /// Validate the outer realizability carrier before typed item deserialization.
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
-fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
-    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
-        serde_json::from_str(envelope.request.get())?;
+fn validate_protocol_options(
+    request: &std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+) -> Result<()> {
     let Some(items) = request.get("items") else {
         return Ok(());
     };
@@ -1998,6 +2050,9 @@ fn settle_unadmitted_analyze(
     caller: &CommandLimits,
     cancel: &Cancel,
 ) -> Result<RunResult> {
+    if !is_interruption(&cause) {
+        return Err(cause);
+    }
     let Some(open) = OpenRequest::of_bytes(
         bytes,
         super::request_shape::Family::Analyze,
@@ -2135,16 +2190,15 @@ fn with_analyze_execution_or<R>(
                 |directory, bytes| {
                     let ledger = SettledLedger::default();
                     let run = || -> Result<R> {
-                        deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
                             route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let readout = read(
+                        let readout = read_analyze(
                             directory,
                             bytes,
                             limits,
                             caller,
-                            super::request_shape::Family::Analyze,
                             &route_exec(&bounds),
+                            deadline,
                         )?;
                         drop(intake);
                         let preparation = AnalyzePhase::Preparation.begin(phases);
@@ -2694,7 +2748,7 @@ pub(super) fn run_prove_bytes(
         )?
     };
     run().or_else(|cause| {
-        if observed {
+        if observed || !is_interruption(&cause) {
             return Err(cause);
         }
         let family = super::request_shape::Family::Prove;
@@ -2786,6 +2840,35 @@ fn request_provider_options(
 mod engine_selection_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-636-AC-10", "FR-636-AC-11")]
+    fn shared_raw_analyze_members_preserve_protocol_pointers_and_duplicate_errors() {
+        let family = super::super::request_shape::Family::Analyze;
+        let protocol = br#"{
+            "format": "native-analyze/1",
+            "request": {"program": {"source": "test.fsl"}, "items": [
+                {"claim": "Other"},
+                {"claim": "Protocol", "options": {"role_knowledge": false}}
+            ]}
+        }"#;
+        assert!(matches!(
+            decode(protocol, family),
+            Err(RunCause::AnalyzeRequest { member, .. })
+                if member == "/items/1/options/role_knowledge"
+        ));
+
+        let duplicate = br#"{
+            "format": "native-analyze/1",
+            "request": {"program": {"source": "test.fsl"}},
+            "request": {"program": {"source": "test.fsl"}}
+        }"#;
+        assert!(matches!(
+            decode(duplicate, family),
+            Err(RunCause::AnalyzeRequest { member, reason })
+                if member == "request" && reason.contains("duplicate field")
+        ));
+    }
 
     #[test]
     #[trace("FR-255-AC-83")]
@@ -3817,16 +3900,6 @@ fn with_settled_items<'u, R>(
         &protocol_ordinals,
         &mut route_ctx,
     );
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     for item in &mut resolved {
         if let ResolvedItem::Claim(claim) = item {
             if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
@@ -3840,34 +3913,6 @@ fn with_settled_items<'u, R>(
             }
         }
     }
-    let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
-    let requires_function_target = resolved.iter().any(|resolved| match resolved {
-        ResolvedItem::Claim(claim) => fsl_analyze::analyze::claim_requires_function_invocation(
-            &model,
-            &binding,
-            &claim.item,
-            fsl_analyze::analyze::claim_item_family(package, &claim.item),
-        ),
-        ResolvedItem::SelectionStopped(..)
-        | ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::SettledClaim { .. }
-        | ResolvedItem::Settled { .. } => false,
-    });
-    if requires_function_target && routed.invocation.is_none() {
-        return Err(invalid(
-            "invocation",
-            "a selected function-target replay requires the caller-selected invocation DocumentRef",
-        ));
-    }
-    if requires_function_target && routed.source_observation.is_none() {
-        return Err(invalid(
-            "source_observation",
-            "a selected function-target replay requires the caller-selected source observation identity",
-        ));
-    }
-    let root = routed.limits.route_root(settle.cancel);
-    let mut owner = root.exec();
     let certification = CertificationPolicy::for_profile_selected(
         routed.certification,
         package.checker_record().assurance_profile_selected(),
@@ -3885,6 +3930,20 @@ fn with_settled_items<'u, R>(
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
     };
+    let run = fsl_analyze::analyze::document::SourceRunAdmission::validate_command(run)
+        .map_err(|refusal| match refusal {
+            fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired => invalid(
+                "invocation",
+                "a selected function-target replay requires the caller-selected invocation DocumentRef",
+            ),
+            fsl_analyze::analyze::AnalyzeRefusal::SourceObservationRequired => invalid(
+                "source_observation",
+                "a selected function-target replay requires the caller-selected source observation identity",
+            ),
+            other => admission_cause(other),
+        })?;
+    let root = routed.limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     with_admitted_source_and_checkpoint_with_native_kernel_compiler(
         run,
         &registry,

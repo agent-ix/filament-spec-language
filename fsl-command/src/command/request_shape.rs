@@ -707,10 +707,42 @@ fn collect(
 /// defect, stays with the reader that owns it.
 #[implements("FR-287-AC-15")]
 pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
+    Ok(admit_with_members(family, bytes)?.0)
+}
+
+/// Lend the raw request members examined by shape admission to the typed
+/// reader. This is a lookup view. The strict reader still checks duplicates
+/// and diagnoses malformed envelopes and values in their original text.
+#[implements("FR-287-AC-15")]
+pub(super) fn admit_with_members(
+    family: Family,
+    bytes: &[u8],
+) -> Result<(Operation, Option<BTreeMap<String, &RawValue>>)> {
     let entry = family.operation();
     let Ok(document) = serde_json::from_slice::<BTreeMap<String, &RawValue>>(bytes) else {
-        return Ok(entry);
+        return Ok((entry, None));
     };
+    let request = document.get("request").and_then(|request| object(request));
+    let operation = admit_shape(family, bytes, &document, request.as_ref())?;
+    Ok((operation, request))
+}
+
+/// Validate a lookup view already read for the request's deadline.
+pub(super) fn admit_member_view(
+    family: Family,
+    bytes: &[u8],
+    members: &super::wire::RequestMembers<'_>,
+) -> Result<()> {
+    admit_shape(family, bytes, &members.envelope, Some(&members.request)).map(|_| ())
+}
+
+fn admit_shape(
+    family: Family,
+    bytes: &[u8],
+    document: &BTreeMap<String, &RawValue>,
+    request: Option<&BTreeMap<String, &RawValue>>,
+) -> Result<Operation> {
+    let entry = family.operation();
     // An `argv` document is an argument document (FR-561, FR-661), not a
     // request envelope.
     if document.contains_key("argv") {
@@ -721,7 +753,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
         if !document.contains_key("request") {
             absent.push(Missing::Member("/request".to_owned()));
         }
-        if envelope_defect(&document, bytes, false) {
+        if envelope_defect(document, bytes, false) {
             return Ok(entry);
         }
         return Err(missing_members(&absent, None));
@@ -745,27 +777,27 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
         format,
         WireFormat::RunRequest | WireFormat::ReplayRequest | WireFormat::GenerateRequest
     );
-    let Some(request) = document.get("request") else {
-        if envelope_defect(&document, bytes, whole_document) {
+    if !document.contains_key("request") {
+        if envelope_defect(document, bytes, whole_document) {
             return Ok(entry);
         }
         return Err(missing_members(
             &[Missing::Member("/request".to_owned())],
             None,
         ));
-    };
-    let Some(request) = object(request) else {
+    }
+    let Some(request) = request else {
         return Ok(entry);
     };
     let mut missing = Vec::new();
     collect(
-        shape(family, format, &request),
-        &request,
+        shape(family, format, request),
+        request,
         "/request",
         &mut missing,
     );
     if family == Family::Prove && format == WireFormat::ProveRequest {
-        validate_prove(&request)?;
+        validate_prove(request)?;
     }
     if missing.is_empty() {
         // Bind the route using the admitted members already in hand. No
@@ -808,8 +840,8 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
     });
     // An unknown, wrong-kind or repeated member is refused for that defect
     // by the reader that owns it, ahead of any missing member.
-    if envelope_defect(&document, bytes, whole_document)
-        || another_defect(family, format, &request, sentence.is_some())
+    if envelope_defect(document, bytes, whole_document)
+        || another_defect(family, format, request, sentence.is_some())
     {
         return Ok(entry);
     }
