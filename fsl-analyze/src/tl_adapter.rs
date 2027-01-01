@@ -3,6 +3,9 @@
 //! cross-evaluation live beside the analysis engines, while request decoding
 //! and result envelope composition remain at the command edge.
 
+mod row_adapter;
+pub use row_adapter::{TemporalRowAdapter, TemporalRowError};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tl_lowering_result::{
@@ -2048,8 +2051,8 @@ fn shared_verdicts<'graph>(
         active: true,
     };
     #[cfg(test)]
-    if let Some(control) = residual_parity::CONTROL.take() {
-        return Ok(residual_parity::evaluate(property, stream, anchors, control, &mut host));
+    if let Some(control) = temporal_program_parity::CONTROL.take() {
+        return Ok(temporal_program_parity::evaluate(property, stream, anchors, control, &mut host));
     }
     let mut state = host.start_state(property, stream, required_carry.max(minimum_past_carry))?;
     for (cursor, _) in owned_values.iter().enumerate() {
@@ -2223,7 +2226,7 @@ fn shared_verdicts<'graph>(
 }
 
 #[cfg(test)]
-mod residual_parity;
+mod temporal_program_parity;
 
 fn infinite_interval(
     interval: TemporalInterval,

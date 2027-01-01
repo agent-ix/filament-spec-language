@@ -93,6 +93,7 @@ mod resource_exhausted_exit;
 #[path = "../support/route.rs"]
 mod route;
 mod route_parity;
+mod temporal_row_adapter;
 mod shared_world_contract;
 mod stack_safe_analysis_request;
 mod stack_safe_operation_contract;

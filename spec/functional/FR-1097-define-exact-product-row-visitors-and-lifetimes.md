@@ -527,6 +527,16 @@ objective state, exact weights, rewards, zones and clock history. Specialists
 own their mathematics. TL consumes its own discrete input and imports no FSL.
 FR-127 owns C6 settlement and witness reconstruction.
 
+FSL SHALL derive the discrete TL program from the admitted checked clause.
+Preparation SHALL associate TL's atom read order with the original checked
+`holds` occurrences once. The adapter SHALL read the cells through C4 at the
+supplied checked observation in checked occurrence order and deliver them
+in TL's prepared order. It SHALL authenticate observations even for
+properties with no atom cells. True and false become known Boolean cells.
+An undefined or refused reading SHALL preserve its original witness or
+refusal. Semantic incompleteness and C4 execution failures SHALL propagate
+separately. A failed read SHALL publish no partial cell row to TL.
+
 Each `PreparedProduct` SHALL own its property-machine identity and issue every
 position handle. A product SHALL validate all ordered model-row owners and its
 property state before insertion. Product position identity SHALL not be

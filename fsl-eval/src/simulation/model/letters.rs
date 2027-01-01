@@ -218,6 +218,10 @@ impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
 }
 
 impl<'a> PreparedClauseLetters<'_, 'a> {
+    pub(super) fn matches_borrowed_model(&self, system: &ModelSystem<'_>) -> bool {
+        std::ptr::eq(self.system, system)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "The evaluator uses the original checked binding and row loan"
@@ -234,7 +238,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         field: &crate::value::RowFieldRead<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
-        if !std::ptr::eq(self.system, system)
+        if !self.matches_borrowed_model(system)
             || !matches!(
                 self.clause().formula().nodes().get(atom.index()),
                 Some(filament_checked::model::temporal::FormulaNode::Holds)

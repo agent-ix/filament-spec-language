@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Read the ordered TL cells of a checked clause through its C4 owner.
+
+use filament_checked::model::temporal::{
+    BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile,
+    UnaryTemporal,
+};
+use filament_exact::{Stop, Value};
+use filament_semantic_value::bound::TemporalUpper;
+use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::simulation::model::{
+    BorrowedPredicateError, BorrowedPredicateReader, ClauseOutcome, PredicateReading,
+    PreparedClauseLetters,
+};
+use fsl_eval::simulation::runtime_contract::ObservationContext;
+use ix_trace_rs::implements;
+use tl_mltl::discrete::{
+    AtomCell, ExecutionRegistryIdentity, PlanPreparationError, PreparationLimits, PreparedPlan,
+    TemporalCompileError, TemporalProgram,
+};
+use tl_syntax::formula::discrete::{
+    AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteInterval,
+    DiscreteNode, DiscreteNodeKind, DiscreteProfile, PreparedFormulaIdentity,
+    PreparedSubformulaIdentity, DISCRETE_GRAPH_V1,
+};
+
+use super::CrossEvaluationHost;
+
+/// A failure to bind or read a TL cell from an authenticated model position.
+#[derive(Debug, thiserror::Error)]
+pub enum TemporalRowError {
+    /// The property requires a specialized, nondiscrete observation route.
+    #[error("the TL row adapter cannot read this temporal profile: {0:?}")]
+    Profile(TemporalProfile),
+    /// An aggregate requires a history reader beyond the row atom interface.
+    #[error("the TL row adapter cannot read aggregate atom {0:?}")]
+    Aggregate(FormulaNodeId),
+    /// An operator requires an exact timed interval.
+    #[error("the TL row adapter cannot read an exact timed interval")]
+    TimedInterval,
+    /// An arena index or TL read index did not resolve.
+    #[error("the checked formula or TL slot index is out of range")]
+    Index,
+    /// The checked formula exceeds the caller's graph admission limits.
+    #[error("the checked formula exceeds the temporal graph limit of {limit} {kind}")]
+    GraphLimit {
+        /// Kind of bounded graph input.
+        kind: &'static str,
+        /// Original limit.
+        limit: u64,
+    },
+    /// TL rejected the prepared graph or its bounds.
+    #[error("cannot prepare the checked TL graph: {0:?}")]
+    Prepare(PlanPreparationError<()>),
+    /// Preparation stopped under the original caller's bounds or storage.
+    #[error("temporal graph preparation stopped: {0:?}")]
+    Stopped(Stop),
+    /// TL could not compile the prepared property.
+    #[error("cannot compile the prepared TL property: {0:?}")]
+    Compile(TemporalCompileError),
+    /// Storage for the ordered mapping or observation could not be obtained.
+    #[error("cannot allocate the ordered temporal atoms: {0}")]
+    Allocation(#[from] std::collections::TryReserveError),
+    /// An atom-free property still requires an authenticated position.
+    #[error("cannot authenticate the temporal position: {0}")]
+    Observation(BorrowedPredicateError),
+    /// C4 refused to read the authenticated position or checked expression.
+    #[error("cannot read checked temporal atom {atom:?}: {source}")]
+    Read {
+        /// Checked atom that could not be read.
+        atom: FormulaNodeId,
+        /// Original C4 failure.
+        source: BorrowedPredicateError,
+    },
+    /// C4 reported semantic incompleteness rather than a refusal or verdict.
+    #[error("checked temporal atom {atom:?} has an incomplete reading")]
+    Incomplete {
+        /// Checked atom with the incomplete reading.
+        atom: FormulaNodeId,
+        /// Original C4 outcome.
+        outcome: std::sync::Arc<ClauseOutcome>,
+    },
+    /// A valid C4 read produced an undefined or refused Boolean result.
+    #[error("checked temporal atom {atom:?} has no Boolean reading")]
+    NonBoolean {
+        /// Checked atom with the non-Boolean reading.
+        atom: FormulaNodeId,
+        /// Original typed reading, including its witness or refusal.
+        reading: PredicateReading,
+    },
+}
+
+/// One compiled TL property and its C4 atom mapping for a checked occurrence.
+pub struct TemporalRowAdapter<'a, 's, 'm> {
+    prepared: &'a PreparedClauseLetters<'s, 'm>,
+    program: TemporalProgram,
+    /// Checked-source order with the corresponding TL cell offset.
+    atoms: Vec<(FormulaNodeId, usize)>,
+}
+
+impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
+    /// Compile the checked occurrence into one TL property and bind its atom
+    /// slots. The product supplies the extent, registry and formula identity
+    /// for this occurrence and uses its existing preparation limits.
+    pub fn prepare(
+        prepared: &'a PreparedClauseLetters<'s, 'm>,
+        extent: DiscreteExtent,
+        registry: ExecutionRegistryIdentity,
+        identity: PreparedFormulaIdentity,
+        limits: PreparationLimits,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Self, TemporalRowError> {
+        eval.bounds().poll().map_err(TemporalRowError::Stopped)?;
+        let clause = prepared.clause();
+        let profile = match clause.profile() {
+            TemporalProfile::EventPositionFalseExtension
+            | TemporalProfile::FixedSampleFalseExtension => DiscreteProfile::MixedFiniteV1,
+            TemporalProfile::InfiniteTrace => DiscreteProfile::InfiniteTraceV1,
+            profile @ (TemporalProfile::TimestampedEventFiniteWindow | TemporalProfile::Timed) => {
+                return Err(TemporalRowError::Profile(profile));
+            }
+        };
+        let graph = RowFormula::project(clause.formula(), limits)?;
+        let mut host = CrossEvaluationHost::new(&[], eval);
+        let plan = PreparedPlan::prepare(
+            DiscreteGraphInput {
+                edition: DISCRETE_GRAPH_V1,
+                profile: profile.as_str(),
+                extent,
+                root: graph.root,
+                prepared_formula: identity,
+                nodes: &graph.nodes,
+                atom_slots: &graph.slots,
+            },
+            registry,
+            limits,
+            &mut host,
+        )
+        .map_err(|error| match host.stop.take() {
+            Some(stop) => TemporalRowError::Stopped(stop),
+            None => TemporalRowError::Prepare(error),
+        })?;
+        let mut atoms = Vec::new();
+        atoms.try_reserve_exact(plan.atom_read_order().len())?;
+        for (cell, &slot) in plan.atom_read_order().iter().enumerate() {
+            let index = usize::try_from(slot)
+                .ok()
+                .and_then(|index| graph.slots.get(index))
+                .and_then(|entry| usize::try_from(entry.identity().value()).ok())
+                .ok_or(TemporalRowError::Index)?;
+            atoms.push((FormulaNodeId::from_arena_index(index), cell));
+        }
+        atoms.sort_unstable();
+        let program =
+            TemporalProgram::compile(plan.property()).map_err(TemporalRowError::Compile)?;
+        host.context
+            .bounds()
+            .poll()
+            .map_err(TemporalRowError::Stopped)?;
+        Ok(Self {
+            prepared,
+            program,
+            atoms,
+        })
+    }
+
+    /// The compiled property for ordered TL initial and successor transitions.
+    pub fn program(&self) -> &TemporalProgram {
+        &self.program
+    }
+
+    /// Read one position through the relation that owns the loan. The
+    /// reusable output contains one cell per TL read slot on success and is
+    /// empty on failure. Reads follow checked order to preserve the first
+    /// witness when multiple atoms have no Boolean value.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_cells(
+        &self,
+        reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
+        instance: &ModelInstance,
+        captures: &[Value],
+        context: &ObservationContext<'_>,
+        cells: &mut Vec<AtomCell>,
+    ) -> Result<(), TemporalRowError> {
+        if self.atoms.is_empty() {
+            cells.clear();
+            return reader
+                .validate_observation(self.prepared, context)
+                .map_err(TemporalRowError::Observation);
+        }
+        read_ordered_cells(&self.atoms, cells, |atom| {
+            reader.read_holds(self.prepared, atom, instance, captures, context)
+        })
+    }
+}
+
+struct RowFormula {
+    nodes: Vec<DiscreteNode>,
+    slots: Vec<DiscreteAtomSlot>,
+    root: u64,
+}
+
+impl RowFormula {
+    fn project(
+        formula: &CheckedFormula,
+        limits: PreparationLimits,
+    ) -> Result<Self, TemporalRowError> {
+        let source = formula.nodes();
+        let node_count = u64::try_from(source.len()).map_err(|_| TemporalRowError::Index)?;
+        if node_count > limits.graph.max_nodes {
+            return Err(TemporalRowError::GraphLimit {
+                kind: "nodes",
+                limit: limits.graph.max_nodes,
+            });
+        }
+        let atom_count = source
+            .iter()
+            .filter(|node| matches!(node, FormulaNode::Holds))
+            .count();
+        if u64::try_from(atom_count).map_err(|_| TemporalRowError::Index)?
+            > limits.graph.max_atom_slots
+        {
+            return Err(TemporalRowError::GraphLimit {
+                kind: "atom slots",
+                limit: limits.graph.max_atom_slots,
+            });
+        }
+        // Checked arenas put operators before operands, while the TL graph
+        // puts operands first. Slot identities retain the checked arena index.
+        let last = node_count.checked_sub(1).ok_or(TemporalRowError::Index)?;
+        let row = |atom: FormulaNodeId| {
+            u64::try_from(atom.index())
+                .ok()
+                .and_then(|index| last.checked_sub(index))
+                .ok_or(TemporalRowError::Index)
+        };
+        let mut nodes = Vec::new();
+        let mut slots = Vec::new();
+        nodes.try_reserve_exact(source.len())?;
+        slots.try_reserve_exact(atom_count)?;
+        for (index, node) in source.iter().enumerate().rev() {
+            let atom = FormulaNodeId::from_arena_index(index);
+            let occurrence_index = row(atom)?;
+            let kind = project_node(node, atom, &row, &mut slots)?;
+            nodes.push(DiscreteNode {
+                occurrence_index,
+                subformula: PreparedSubformulaIdentity::new(occurrence_index),
+                kind,
+            });
+        }
+        Ok(Self {
+            nodes,
+            slots,
+            root: row(formula.root())?,
+        })
+    }
+}
+
+fn project_node(
+    node: &FormulaNode,
+    source: FormulaNodeId,
+    row: &impl Fn(FormulaNodeId) -> Result<u64, TemporalRowError>,
+    slots: &mut Vec<DiscreteAtomSlot>,
+) -> Result<DiscreteNodeKind, TemporalRowError> {
+    use DiscreteNodeKind as D;
+    Ok(match node {
+        FormulaNode::Constant(false) => D::False,
+        FormulaNode::Constant(true) => D::True,
+        FormulaNode::Holds => {
+            let atom = u64::try_from(source.index()).map_err(|_| TemporalRowError::Index)?;
+            let slot = u64::try_from(slots.len()).map_err(|_| TemporalRowError::Index)?;
+            slots.push(DiscreteAtomSlot::new(AtomSlotIdentity::new(atom)));
+            D::Atom { slot }
+        }
+        FormulaNode::Aggregate => return Err(TemporalRowError::Aggregate(source)),
+        FormulaNode::Not(operand) => D::Not {
+            operand: row(*operand)?,
+        },
+        FormulaNode::And(left, right) => D::And {
+            left: row(*left)?,
+            right: row(*right)?,
+        },
+        FormulaNode::Or(left, right) => D::Or {
+            left: row(*left)?,
+            right: row(*right)?,
+        },
+        FormulaNode::Implies(left, right) => D::Implies {
+            left: row(*left)?,
+            right: row(*right)?,
+        },
+        FormulaNode::Unary {
+            operator,
+            interval,
+            operand,
+        } => {
+            let interval = project_interval(interval.as_ref())?;
+            let operand = row(*operand)?;
+            match operator {
+                UnaryTemporal::Eventually => D::Future { interval, operand },
+                UnaryTemporal::Always => D::Globally { interval, operand },
+                UnaryTemporal::Once => D::Once { interval, operand },
+                UnaryTemporal::Historically => D::Historically { interval, operand },
+            }
+        }
+        FormulaNode::Binary {
+            operator,
+            interval,
+            left,
+            right,
+        } => {
+            let interval = project_interval(interval.as_ref())?;
+            let left = row(*left)?;
+            let right = row(*right)?;
+            match operator {
+                BinaryTemporal::Until => D::Until {
+                    interval,
+                    left,
+                    right,
+                },
+                BinaryTemporal::Release => D::Release {
+                    interval,
+                    left,
+                    right,
+                },
+                BinaryTemporal::Since => D::Since {
+                    interval,
+                    left,
+                    right,
+                },
+                BinaryTemporal::Triggered => D::Triggered {
+                    interval,
+                    left,
+                    right,
+                },
+            }
+        }
+    })
+}
+
+fn project_interval(
+    interval: Option<&CheckedInterval>,
+) -> Result<DiscreteInterval, TemporalRowError> {
+    Ok(match interval {
+        None => DiscreteInterval {
+            start: 0,
+            end: None,
+        },
+        Some(CheckedInterval::Steps(steps)) => DiscreteInterval {
+            start: steps.lower(),
+            end: match steps.upper() {
+                TemporalUpper::Finite(end) => Some(end),
+                TemporalUpper::Open => None,
+            },
+        },
+        Some(CheckedInterval::Timed(_)) => return Err(TemporalRowError::TimedInterval),
+    })
+}
+
+fn read_ordered_cells(
+    atoms: &[(FormulaNodeId, usize)],
+    cells: &mut Vec<AtomCell>,
+    mut read: impl FnMut(FormulaNodeId) -> Result<PredicateReading, BorrowedPredicateError>,
+) -> Result<(), TemporalRowError> {
+    cells.clear();
+    cells.try_reserve_exact(atoms.len())?;
+    cells.resize(atoms.len(), AtomCell::Known(false));
+    let result = (|| {
+        let mut first_undefined = None;
+        for &(atom, cell) in atoms {
+            match read(atom).map_err(|source| TemporalRowError::Read { atom, source })? {
+                PredicateReading::True => cells[cell] = AtomCell::Known(true),
+                PredicateReading::False => cells[cell] = AtomCell::Known(false),
+                reading @ PredicateReading::Undefined { .. } => {
+                    first_undefined.get_or_insert(TemporalRowError::NonBoolean { atom, reading });
+                }
+                PredicateReading::Refused(outcome)
+                    if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) =>
+                {
+                    return Err(TemporalRowError::Incomplete { atom, outcome });
+                }
+                reading @ PredicateReading::Refused(_) => {
+                    return Err(
+                        first_undefined.unwrap_or(TemporalRowError::NonBoolean { atom, reading })
+                    );
+                }
+            }
+        }
+        first_undefined.map_or(Ok(()), Err)
+    })();
+    if result.is_err() {
+        cells.clear();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Undefined;
+    use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_eval::temporal::UndefinedCause;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-10")]
+    fn temporal_cells_keep_the_first_checked_witness() {
+        let first = FormulaNodeId::from_arena_index(2);
+        let second = FormulaNodeId::from_arena_index(4);
+        let atoms = [(first, 1), (second, 0)];
+        let mut cells = vec![AtomCell::Known(true)];
+        let undefined = || PredicateReading::Undefined {
+            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+            location: None,
+        };
+        let outcome = read_ordered_cells(&atoms, &mut cells, |atom| {
+            Ok(if atom == first {
+                undefined()
+            } else {
+                PredicateReading::Refused(std::sync::Arc::new(ClauseOutcome::NotBoolean))
+            })
+        });
+        assert!(matches!(outcome, Err(TemporalRowError::NonBoolean {
+            atom,
+            reading: PredicateReading::Undefined {
+                cause: UndefinedCause::Kernel(Undefined::DivisionByZero), ..
+            }
+        }) if atom == first));
+        assert!(cells.is_empty());
+
+        let outcome = read_ordered_cells(&atoms, &mut cells, |atom| {
+            if atom == first {
+                Ok(undefined())
+            } else {
+                Err(BorrowedPredicateError::MissingClaim)
+            }
+        });
+        assert!(matches!(outcome, Err(TemporalRowError::Read {
+            atom, source: BorrowedPredicateError::MissingClaim
+        }) if atom == second));
+        assert!(cells.is_empty());
+
+        let incomplete = std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
+            fsl_eval::semantic_incomplete::snapshot(Box::new(
+                filament_semantic_value::incomplete::UnavailableObservation::new(7),
+            )),
+        )));
+        let outcome = read_ordered_cells(&atoms, &mut cells, |atom| {
+            Ok(if atom == first {
+                undefined()
+            } else {
+                PredicateReading::Refused(incomplete.clone())
+            })
+        });
+        assert!(
+            matches!(outcome, Err(TemporalRowError::Incomplete { atom, outcome })
+            if atom == second && std::sync::Arc::ptr_eq(&outcome, &incomplete))
+        );
+        assert!(cells.is_empty());
+    }
+}
