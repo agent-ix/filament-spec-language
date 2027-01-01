@@ -400,15 +400,18 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
 #[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn ordinary_mixed_packed_and_exact_positions_share_the_cursor() {
     let mut source = fsl_bench::mc::ring(1, 5, false, "");
+    source.integers.push(("Doubled".into(), 0, 8));
+    source.fields.push(("doubled".into(), source.int("Doubled")));
     source.objects[0].1[0].1 = 1;
+    source.objects[0].1.push(("doubled".into(), 0));
     source.operations.push(fsl_bench::world::Operation {
         name: "double".into(),
         parameters: Vec::new(),
-        modifies: vec!["v".into()],
+        modifies: vec!["doubled".into()],
     });
     source.body = concat!(
         "post Step using v on M::Cell::step { self.v = 3 }\n",
-        "post Double using v on M::Cell::double { self.v = 2 * pre(self.v) }\n",
+        "post Double using v on M::Cell::double { self.doubled = 2 * pre(self.v) }\n",
         "invariant Moved using v on M::Cell at current { self.v != 1 }\n",
     )
     .into();
@@ -446,14 +449,18 @@ fn ordinary_mixed_packed_and_exact_positions_share_the_cursor() {
     assert_eq!(edges.len(), 2);
     assert_ne!(edges[0].ordinal, edges[1].ordinal);
     assert_ne!(edges[0].transition, edges[1].transition);
-    for (operation, value) in [("Cell/step", 3), ("Cell/double", 2)] {
+    for (operation, field, value, violated) in [
+        ("Cell/step", "Cell/v", 3, false),
+        ("Cell/double", "Cell/doubled", 2, true),
+    ] {
         let operation = world.key(operation);
         let edge = edges
             .iter()
             .find(|edge| edge.operation == operation)
             .unwrap();
-        assert_eq!(edge.writes, [(world.key("Cell/v"), value)]);
-        assert!(!edge.self_loop && !edge.violated);
+        assert_eq!(edge.writes, [(world.key(field), value)]);
+        assert!(!edge.self_loop);
+        assert_eq!(edge.violated, violated);
     }
     assert_eq!(
         (summary, edges),
