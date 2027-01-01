@@ -111,30 +111,6 @@ impl SuccessorSink for Reject {
 #[test]
 #[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn checked_conservation_coalesces_the_saturated_boundary() {
-    #[derive(Default)]
-    struct Capture(Vec<(Arc<[u8]>, Vec<u8>)>);
-
-    impl SuccessorSink for Capture {
-        type Error = ExpansionFailure;
-
-        fn observe(
-            &mut self,
-            event: ExpansionEvent<'_>,
-            eval: &mut fsl_eval::context::EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            let ExpansionEvent::Enabled(step) = event else {
-                panic!("one non-identity conserved successor is required: {event:?}");
-            };
-            assert!(step.result().is_none());
-            assert!(step.arguments().is_empty());
-            self.0.push((
-                step.encode_transition(eval).unwrap(),
-                step.post_state().bytes().to_vec(),
-            ));
-            Ok(())
-        }
-    }
-
     for initial_right in [2, 3, 4] {
         let mut source = fsl_bench::mc::ring(1, 4, false, "");
         source.integers.push(("Right".into(), 0, 5));
@@ -178,28 +154,19 @@ fn checked_conservation_coalesces_the_saturated_boundary() {
                 .expect("the complete conserved assignment must prepare a fused plan");
             let root = fused.plan().root();
             assert_eq!(fused.plan().holds(root), Some(before));
-            let bytes = root.to_le_bytes();
-            let row = RowRef::try_from_bytes(&bytes, fused.schema()).unwrap();
-            let context = fused.context(NativeParentOrdinal(0), row).unwrap();
-            let mut sink = Capture::default();
-            let summary = fused
-                .expand(
-                    row,
-                    &context,
-                    &mut ctx,
-                    &mut ExpansionScratch::new(&mut []),
-                    &mut sink,
-                )
-                .unwrap();
-            assert!(summary.enabled);
-            assert_eq!(summary.candidates, 1);
-            assert_eq!(sink.0, [(expected_key.clone(), expected_row.clone())]);
-            assert_eq!(
-                fused.plan().holds(u64::from_le_bytes(
-                    expected_row.as_slice().try_into().unwrap()
-                )),
-                Some(!before),
-            );
+            let mut emitted = Vec::new();
+            let count = fused.plan().visit_positions(root, &mut |index, row| {
+                emitted.push((index, row));
+                true
+            }).unwrap();
+            assert_eq!(count, 1);
+            let [(index, Some(post))] = emitted.as_slice() else {
+                panic!("the conserved assignment must emit exactly one successor");
+            };
+            assert_ne!(*post, root);
+            assert_eq!(post.to_le_bytes().as_slice(), expected_row);
+            assert_eq!(fused.plan().action(*index).unwrap().key, expected_key);
+            assert_eq!(fused.plan().holds(*post), Some(!before));
         }
     }
 }
