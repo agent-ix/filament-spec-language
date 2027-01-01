@@ -3,7 +3,7 @@
 
 use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
-use super::model::ModelKeyExpansionError;
+use super::model::{FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::NativeRowOrdinal;
 use crate::context::EvalContext;
@@ -471,6 +471,7 @@ impl<'a> ObservationContext<'a> {
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
     pub(super) successor: RowBuffer,
+    pub(super) frame_arms: FrameArmWorkspace,
 }
 
 impl<'a> ExpansionScratch<'a> {
@@ -480,6 +481,7 @@ impl<'a> ExpansionScratch<'a> {
         Self {
             bytes,
             successor: RowBuffer::new(),
+            frame_arms: FrameArmWorkspace::default(),
         }
     }
 

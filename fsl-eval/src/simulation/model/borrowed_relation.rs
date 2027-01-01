@@ -10,7 +10,7 @@ pub use canonical::CanonicalKeyProjection;
 pub mod compiled_rows;
 mod conditions;
 mod general;
-pub(in crate::simulation) use general::StagedStep;
+pub(in crate::simulation) use general::{FrameArmWorkspace, StagedStep};
 mod membership;
 mod observation;
 mod origins;
@@ -439,7 +439,7 @@ impl BorrowedRelation<'_, '_> {
                 finding: false,
             });
         }
-        self.execute_streamed_choice(row, context, eval, &mut scratch.successor, sink, index)
+        self.execute_streamed_choice(row, context, eval, scratch, sink, index)
     }
 
     /// Resolve one retained transition without enumerating the source parent again.

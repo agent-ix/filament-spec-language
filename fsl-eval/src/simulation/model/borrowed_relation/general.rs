@@ -47,6 +47,59 @@ pub(in crate::simulation) use preflight::StagedStep;
 pub(super) struct PreparedActions<'s> {
     actions: Vec<ActionBinding<'s>>,
     frame_stride: u128,
+    has_frame_arms: bool,
+}
+
+/// Reusable worker storage for the prepared simultaneous frame solver.
+#[derive(Default)]
+pub(in crate::simulation) struct FrameArmWorkspace {
+    inner: lowering::FrameArmScratch,
+    owner: Option<filament_exact::StorageLease>,
+    relation: Option<u64>,
+}
+
+impl FrameArmWorkspace {
+    #[implements("FR-1097-AC-9")]
+    fn prepare(
+        &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if !relation.general.has_frame_arms || relation.root_limits != *eval.bounds().limits() {
+            if self.owner.is_some() {
+                *self = Self::default();
+            }
+            return Ok(());
+        }
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        // An empty lease tests the original storage ledger without relying on
+        // the address of an EvalContext that can be dropped or moved.
+        let owner = eval
+            .builder()
+            .reserve(0)
+            .map_err(ExpansionFailure::from_stop)?;
+        let new_owner = match &mut self.owner {
+            Some(previous) => previous.merge(owner).err(),
+            None => Some(owner),
+        };
+        if let Some(owner) = new_owner {
+            self.inner = lowering::FrameArmScratch::default();
+            self.owner = Some(owner);
+            self.relation = None;
+        }
+        if self.relation != Some(relation.binding) {
+            for arms in relation
+                .general
+                .actions
+                .iter()
+                .filter_map(|action| action.alternatives.as_ref())
+            {
+                self.inner.reserve(arms, eval)?;
+            }
+            self.relation = Some(relation.binding);
+        }
+        Ok(())
+    }
 }
 
 struct ActionBinding<'s> {
@@ -265,9 +318,11 @@ impl<'s> PreparedActions<'s> {
                 next = end;
             }
         }
+        let has_frame_arms = actions.iter().any(|action| action.alternatives.is_some());
         Ok(Some(Self {
             actions,
             frame_stride,
+            has_frame_arms,
         }))
     }
 
@@ -780,12 +835,14 @@ impl BorrowedRelation<'_, '_> {
         ) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let (_, _, _, parent) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        let mut scratch = ExpansionScratch::new(&mut []);
+        self.prepare_general_workspace(parent, context, eval, &mut scratch)?;
         let mut preflight = preflight::Preflight::default();
         self.traverse_general(
             parent,
             context,
             eval,
-            &mut RowBuffer::new(),
+            &mut scratch,
             Distribution::<NoSink>::Choices(&mut preflight),
         )?;
         preflight.publish_groups(&self.general, parent, eval, offer)
@@ -800,13 +857,13 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        let out = &mut scratch.successor;
+        self.prepare_general_workspace(parent, context, eval, scratch)?;
         let mut findings = preflight::Preflight::default();
         self.traverse_general(
             parent,
             context,
             eval,
-            out,
+            scratch,
             Distribution::<S>::Findings(&mut findings),
         )?;
         let finding = findings.publish_findings(eval, sink)?;
@@ -816,7 +873,7 @@ impl BorrowedRelation<'_, '_> {
             parent,
             context,
             eval,
-            out,
+            scratch,
             Distribution::Scan {
                 window: &mut window,
                 rejected: Some(&mut *sink),
@@ -827,9 +884,25 @@ impl BorrowedRelation<'_, '_> {
             let (mut edges, more) = window.drain();
             let Some(last) = edges.pop_last() else { break };
             for edge in edges {
-                self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
+                self.replay_candidate(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    sink,
+                    edge.ordinal,
+                    Some(&edge),
+                )?;
             }
-            self.replay_candidate(parent, context, eval, out, sink, last.ordinal, Some(&last))?;
+            self.replay_candidate(
+                parent,
+                context,
+                eval,
+                scratch,
+                sink,
+                last.ordinal,
+                Some(&last),
+            )?;
             if !more {
                 break;
             }
@@ -838,7 +911,7 @@ impl BorrowedRelation<'_, '_> {
                 parent,
                 context,
                 eval,
-                out,
+                scratch,
                 Distribution::Scan {
                     window: &mut window,
                     rejected: None,
@@ -854,13 +927,14 @@ impl BorrowedRelation<'_, '_> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
-        out: &mut RowBuffer,
+        scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
         ordinal: u128,
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
-        self.replay_candidate(parent, context, eval, out, sink, ordinal, None)
+        self.prepare_general_workspace(parent, context, eval, scratch)?;
+        self.replay_candidate(parent, context, eval, scratch, sink, ordinal, None)
     }
 
     fn replay_candidate<S: SuccessorSink>(
@@ -868,7 +942,7 @@ impl BorrowedRelation<'_, '_> {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         eval: &mut EvalContext<'_>,
-        out: &mut RowBuffer,
+        scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
         ordinal: u128,
         expected: Option<&order::EdgeKey>,
@@ -877,7 +951,7 @@ impl BorrowedRelation<'_, '_> {
             parent,
             context,
             eval,
-            out,
+            scratch,
             Distribution::Replay {
                 sink,
                 context,
@@ -891,15 +965,14 @@ impl BorrowedRelation<'_, '_> {
         Ok(summary)
     }
 
-    fn traverse_general<S: SuccessorSink>(
+    fn prepare_general_workspace(
         &self,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        out: &mut RowBuffer,
-        distribution: Distribution<'_, S>,
-    ) -> Result<ExpansionSummary, S::Error> {
-        let (binding, parent_id, visit, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        eval: &EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let (binding, _, _, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
         if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
             || !self
@@ -907,8 +980,22 @@ impl BorrowedRelation<'_, '_> {
                 .equivalent_rows(parent, &self.layout, expected)
                 .map_err(read_failure)?
         {
-            return Err(stop(BROKEN).into());
+            return Err(stop(BROKEN));
         }
+        scratch.frame_arms.prepare(self, eval)
+    }
+
+    fn traverse_general<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        distribution: Distribution<'_, S>,
+    ) -> Result<ExpansionSummary, S::Error> {
+        let (_, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        let out = &mut scratch.successor;
+        let frame_arms = &mut scratch.frame_arms.inner;
         let prepared = &self.general;
         if distribution.only_findings()
             && !prepared
@@ -990,7 +1077,7 @@ impl BorrowedRelation<'_, '_> {
                     arguments: &arguments,
                     observations: &observations,
                 };
-                traversal.invocation(invocation, &members, out, eval)?;
+                traversal.invocation(invocation, &members, out, frame_arms, eval)?;
                 if let Distribution::Choices(preflight) = &mut traversal.distribution {
                     preflight.event(
                         preflight::Event::CompleteGroup {
@@ -1164,6 +1251,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         invocation: Invocation<'_>,
         live: &[Member<'_>],
         out: &mut RowBuffer,
+        frame_arms: &mut lowering::FrameArmScratch,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
@@ -1278,6 +1366,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         self.parent,
                         &invocation,
                         &frame,
+                        frame_arms,
                         eval,
                     )?
                 } else {
