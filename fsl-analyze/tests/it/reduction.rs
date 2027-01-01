@@ -2018,6 +2018,18 @@ fn ordered_reduced_witness_and_transition_stop_survive_worker_and_spill_modes() 
         assert_eq!(serial.stats().product_states, expected_states);
         if reductions.partial_order {
             assert_eq!(serial.stats().product_edges, 6);
+            let (a, b, c) = path(&world, &serial)[2];
+            let mut levels = [a, b, c];
+            levels.sort();
+            // POR alone increments its first receiver twice. With symmetry,
+            // the first increment moves to the last canonical receiver and
+            // the next step increments a different concrete receiver.
+            let expected = if reductions.symmetry.is_empty() {
+                [0, 0, 2]
+            } else {
+                [0, 1, 1]
+            };
+            assert_eq!(levels, expected);
         }
         for workers in [1, 2, 4] {
             for spill in [None, Some(64 * 1024)] {

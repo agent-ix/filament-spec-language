@@ -731,13 +731,13 @@ Recheck the FR-156 revisit proviso against the shared store at the
 parent's publication turn, including states discovered by earlier parents
 at the same depth. If a prepared choice has become invalid, apply FR-156
 to the now-current discovered set, including full expansion when no
-proper ample set is valid. Worker-local
-freshness is provisional.
+proper ample set is valid. Worker-local freshness is provisional.
 
 Qualify public exact Commit n=12 and n=14 at 1, 2 and 4 workers. Require
 539,634 states and 4,844,412 transitions at n=12, and 4,815,738 states and
 49,702,544 transitions at n=14. Compare ordered planted witnesses with the
-serial result and record complete wall time and peak RSS.
+serial result. Record complete wall time, peak RSS and scaling relative
+to one worker.
 A qualification control SHALL observe actual concurrent execution at
 widths 2 and 4 on a broad level, independently of the requested setting.
 Exercise a delayed earliest parent with later staging full and an
