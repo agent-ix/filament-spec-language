@@ -23,7 +23,7 @@ use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
 use fsl_eval_kernel::row_view::{
     FieldId, PayloadIssuer, RowBuffer, RowBufferError, RowRef, RowReference, RowReferenceUniverse,
-    RowSchema,
+    RowSchema, ScratchRowError,
 };
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
@@ -113,6 +113,8 @@ impl EncodedPayload {
         Ok(())
     }
 }
+
+const CLOCK_PAYLOAD_TAG: u8 = 20;
 
 #[derive(Clone, Copy, Default)]
 struct ClockLoans<'a> {
@@ -2066,7 +2068,7 @@ impl PackedLayout {
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 encoded.clocks.push((0, value.universe().clone()));
                 check_text_bounds(bounds, value.text())?;
-                byte(&mut encoded.bytes, 20)?;
+                byte(&mut encoded.bytes, CLOCK_PAYLOAD_TAG)?;
                 node(&mut encoded.bytes, value.universe().root_type(), bounds)?;
                 sized(&mut encoded.bytes, value.text().as_bytes())?;
             }
@@ -2682,7 +2684,7 @@ impl PackedLayout {
                 }
                 Ok(ValueRef::JsonObject(json))
             }
-            (20, ValueType::ClockReference) => {
+            (CLOCK_PAYLOAD_TAG, ValueType::ClockReference) => {
                 let end = Self::node_end(body, 0).ok_or_else(fail)?;
                 let mut cursor = end;
                 let text = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
@@ -3172,9 +3174,55 @@ impl PackedLayout {
     pub(super) fn reopen_scratch_row<'a>(
         &self,
         fixed: &[u8],
-        payloads: impl IntoIterator<Item = (&'a [u8], &'a [(usize, filament_exact::UniverseId)])>,
-    ) -> Result<RowBuffer, RowBufferError> {
-        self.schema.payload_issuer.reopen_scratch_row(fixed, payloads)
+        payloads: impl IntoIterator<Item = (&'a [u8], &'a [usize])>,
+        eval: &crate::context::EvalContext<'_>,
+    ) -> Result<RowBuffer, ScratchRowError> {
+        type ClockWires<'a> = Vec<(usize, &'a str)>;
+        let mut checked = Vec::new();
+        let mut lease = eval.builder().reserve(0).map_err(ScratchRowError::Clock)?;
+        for (bytes, offsets) in payloads {
+            let held = core::mem::size_of::<(&[u8], ClockWires<'_>)>().saturating_add(
+                offsets
+                    .len()
+                    .saturating_mul(core::mem::size_of::<(usize, &str)>()),
+            );
+            lease
+                .resize(
+                    lease
+                        .bytes()
+                        .saturating_add(filament_exact::length_amount(held)),
+                )
+                .map_err(ScratchRowError::Clock)?;
+            let mut clocks = Vec::new();
+            clocks
+                .try_reserve_exact(offsets.len())
+                .map_err(|_| ScratchRowError::Row(RowBufferError::Allocation))?;
+            if !offsets.windows(2).all(|pair| pair[0] < pair[1]) {
+                return Err(ScratchRowError::Row(RowBufferError::WrongSchema));
+            }
+            for &offset in offsets {
+                let identity = bytes
+                    .get(offset..)
+                    .and_then(|payload| payload.get(4..))
+                    .and_then(|payload| payload.strip_prefix(&[CLOCK_PAYLOAD_TAG]))
+                    .and_then(|payload| Self::read_sized(payload, &mut 0))
+                    .and_then(|identity| std::str::from_utf8(identity).ok())
+                    .ok_or(ScratchRowError::Row(RowBufferError::WrongSchema))?;
+                clocks.push((offset, identity));
+            }
+            checked
+                .try_reserve_exact(1)
+                .map_err(|_| ScratchRowError::Row(RowBufferError::Allocation))?;
+            checked.push((bytes, clocks));
+        }
+        self.schema.payload_issuer.reopen_scratch_row(
+            fixed,
+            checked
+                .iter()
+                .map(|(bytes, clocks)| (*bytes, clocks.as_slice())),
+            eval.bounds(),
+            eval.builder(),
+        )
     }
 
     /// Whether this immutable checked layout contains reference-bearing
@@ -11921,7 +11969,26 @@ mod tests {
             let mut right = ModelRowArena::new();
             let copy = right.intern(buffer.try_row(schema).unwrap()).unwrap();
             assert!(left.structurally_eq(&id, &right, &copy).unwrap());
-            for row in [row, right.row(copy).unwrap()] {
+            let eval = crate::context::EvalContext::route_root_with_owner(bounds, storage.clone());
+            let payload = row.payload_at(0).unwrap();
+            let offsets: Vec<_> = row
+                .payload_clocks(0)
+                .unwrap()
+                .iter()
+                .map(|(offset, _)| *offset)
+                .collect();
+            let reopened = layout
+                .reopen_scratch_row(row.bytes(), [(payload, offsets.as_slice())], &eval)
+                .unwrap();
+            assert!(matches!(
+                layout.reopen_scratch_row(row.bytes(), [(payload, &[payload.len()][..])], &eval),
+                Err(ScratchRowError::Row(RowBufferError::WrongSchema)),
+            ));
+            for row in [
+                row,
+                right.row(copy).unwrap(),
+                reopened.try_row(schema).unwrap(),
+            ] {
                 let mut seen = Vec::new();
                 layout
                     .visit_children(row, &field, &[], |child| {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Spill the checked outputs of a single general C3 traversal.
 
-use fsl_eval_kernel::row_view::RowBufferError;
+use fsl_eval_kernel::row_view::{RowBufferError, ScratchRowError};
 use ix_trace_rs::implements;
 
 use super::super::super::super::{encode::bounded, ModelRestoreError};
@@ -9,26 +9,13 @@ use super::super::super::canonical;
 use super::super::super::ordered_runs::OrderedRuns;
 use super::*;
 
-const NO_CUSTODY: usize = usize::MAX;
-type Clocks = Vec<(usize, filament_exact::UniverseId)>;
-
-struct Custody {
-    origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-    clocks: Vec<(usize, Clocks)>,
-    _lease: StorageLease,
-}
-
 pub(super) struct StepRuns {
     runs: OrderedRuns,
-    custody: Vec<Option<Custody>>,
 }
 
 impl StepRuns {
     pub(super) fn new(runs: OrderedRuns) -> Self {
-        Self {
-            runs,
-            custody: Vec::new(),
-        }
+        Self { runs }
     }
 
     /// Commit the complete checked output to scratch before releasing its staging.
@@ -46,47 +33,18 @@ impl StepRuns {
         packet.wide_number(step.binding)?;
         packet.wide_number(step.choice)?;
         packet.push(&[u8::from(step.unchanged), u8::from(step.post.is_some())])?;
-        let mut clocks = Vec::new();
-        let mut custody_bytes = std::mem::size_of::<Option<Custody>>();
         if step.post.is_some() {
             packet.bytes(post.bytes())?;
             packet.number(post.payload_count())?;
             for ordinal in 0..post.payload_count() {
                 packet.bytes(post.payload_at(ordinal).map_err(|_| stop(BROKEN))?)?;
                 let payload_clocks = post.payload_clocks(ordinal).map_err(|_| stop(BROKEN))?;
-                if !payload_clocks.is_empty() {
-                    let clock_bytes = std::mem::size_of_val(payload_clocks);
-                    custody_bytes = custody_bytes
-                        .saturating_add(clock_bytes)
-                        .saturating_add(std::mem::size_of::<(usize, Clocks)>());
-                    clocks
-                        .try_reserve(1)
-                        .map_err(|_| allocation::<(usize, Clocks)>())?;
-                    let mut tokens = Vec::new();
-                    tokens
-                        .try_reserve_exact(payload_clocks.len())
-                        .map_err(|_| ExpansionFailure::allocation(clock_bytes))?;
-                    tokens.extend_from_slice(payload_clocks);
-                    clocks.push((ordinal, tokens));
+                packet.number(payload_clocks.len())?;
+                for (offset, _) in payload_clocks {
+                    packet.number(*offset)?;
                 }
             }
         }
-        let index = if clocks.is_empty() && step.origins.is_none() {
-            NO_CUSTODY
-        } else {
-            let lease = reserve(custody_bytes, eval)?;
-            self.custody
-                .try_reserve(1)
-                .map_err(|_| allocation::<Option<Custody>>())?;
-            let index = self.custody.len();
-            self.custody.push(Some(Custody {
-                origins: step.origins.clone(),
-                clocks,
-                _lease: lease,
-            }));
-            index
-        };
-        packet.number(index)?;
         packet.push(&[u8::from(step.result.is_some())])?;
         if let Some(result) = &step.result {
             packet.value(result, relation.system, eval)?;
@@ -107,7 +65,7 @@ impl StepRuns {
         )
     }
 
-    /// Lend only the next ordered, checked output and release its custody after emission.
+    /// Lend only the next ordered output with its producer-issued origins.
     #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
     pub(super) fn publish<S: SuccessorSink>(
         self,
@@ -117,11 +75,10 @@ impl StepRuns {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
-        let Self { runs, mut custody } = self;
         let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
-        runs.publish(eval, |position, payload, eval| {
+        self.runs.publish(eval, |position, payload, eval| {
             let occurrence = ActionOccurrence::general(binding, parent_id, visit, position);
-            let step = reopen(payload, &mut custody, relation, occurrence, eval)?;
+            let step = reopen(payload, relation, occurrence, context, eval)?;
             let step = TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
             StagedStep::publish(&step, relation, parent, context, eval, sink)
         })
@@ -330,9 +287,9 @@ fn fields_of<'a>(
 
 fn reopen(
     payload: &[u8],
-    custody: &mut [Option<Custody>],
     relation: &BorrowedRelation<'_, '_>,
     occurrence: ActionOccurrence,
+    context: &ObservationContext<'_>,
     eval: &EvalContext<'_>,
 ) -> Result<StagedStep, ExpansionFailure> {
     let _lease = reserve(payload.len(), eval)?;
@@ -347,43 +304,36 @@ fn reopen(
         let mut parts = Vec::new();
         parts
             .try_reserve_exact(count)
-            .map_err(|_| allocation::<&[u8]>())?;
+            .map_err(|_| allocation::<(&[u8], Vec<usize>)>())?;
         for _ in 0..count {
-            parts.push(record.bytes()?);
+            let bytes = record.bytes()?;
+            let count = record.number()?;
+            let mut clocks = Vec::new();
+            clocks
+                .try_reserve_exact(count)
+                .map_err(|_| allocation::<usize>())?;
+            for _ in 0..count {
+                clocks.push(record.number()?);
+            }
+            parts.push((bytes, clocks));
         }
         row = Some((fixed, parts));
     }
-    let index = record.number()?;
-    let tokens = if index == NO_CUSTODY {
-        None
-    } else {
-        Some(
-            custody
-                .get_mut(index)
-                .and_then(Option::take)
-                .ok_or_else(|| stop(BROKEN))?,
-        )
-    };
     let post = row
         .map(|(fixed, parts)| {
-            let clocks = tokens
-                .as_ref()
-                .map_or(&[][..], |tokens| tokens.clocks.as_slice());
-            let mut clocks = clocks.iter().peekable();
-            let payloads = parts.into_iter().enumerate().map(|(ordinal, bytes)| {
-                let held = match clocks.next_if(|(index, _)| *index == ordinal) {
-                    Some((_, clocks)) => clocks.as_slice(),
-                    None => &[],
-                };
-                (bytes, held)
-            });
+            let payloads = parts
+                .iter()
+                .map(|(bytes, clocks)| (*bytes, clocks.as_slice()));
             relation
                 .layout
-                .reopen_scratch_row(fixed, payloads)
+                .reopen_scratch_row(fixed, payloads, eval)
                 .map(StagedPost::Scratch)
                 .map_err(|error| match error {
-                    RowBufferError::Allocation => ExpansionFailure::allocation(payload.len()),
-                    _ => stop(BROKEN),
+                    ScratchRowError::Row(RowBufferError::Allocation) => {
+                        ExpansionFailure::allocation(payload.len())
+                    }
+                    ScratchRowError::Row(_) => stop(BROKEN),
+                    ScratchRowError::Clock(error) => ExpansionFailure::from_stop(error),
                 })
         })
         .transpose()?;
@@ -414,7 +364,12 @@ fn reopen(
     if !record.0.is_empty() {
         return Err(stop(BROKEN));
     }
-    let origins = tokens.and_then(|tokens| tokens.origins);
+    let origins = super::super::super::origins::successor_origins(
+        relation.system,
+        context.parent_origins,
+        effects.iter().map(Effect::view),
+        eval,
+    )?;
     Ok(StagedStep {
         occurrence,
         binding,
