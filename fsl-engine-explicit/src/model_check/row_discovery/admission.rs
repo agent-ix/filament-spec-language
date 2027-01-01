@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admit a full C2 identity before retaining its authoritative C1 row.
 
+use super::*;
 use fsl_engine_kernel::model_check::runtime_contract::Insertion;
 use fsl_engine_kernel::model_check::store::{
     exact_key_view_fingerprint, ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
 };
-use fsl_eval::simulation::NativeParentOrdinal;
-
-use super::*;
 
 /// A private membership representation pairing an issued C1 row with the
 /// consumer's full logical remainder. Its bytes are local to discovery.
@@ -216,7 +214,7 @@ impl<
 
     /// Lend the authenticated step and a publisher for zero or many logical
     /// successors. Physical and composite checks use the same retained owner.
-    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    #[implements("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn with_product_step<T, E>(
         &mut self,
         step: StepRef<'_>,
@@ -226,15 +224,9 @@ impl<
             &mut EvalContext<'_>,
         ) -> Result<T, DiscoveryError<E>>,
     ) -> Result<T, DiscoveryError<E>> {
-        let ordinal = self
-            .store
-            .discovery_ordinal(self.parent)
-            .map_err(DiscoveryError::Store)?;
-        if !step.is_successor_of(
-            self.relation,
-            self.parent_row,
-            NativeParentOrdinal(ordinal as u128),
-        ) {
+        if self.producer.discovery_key() != self.relation
+            || !step.is_successor_of_context(&self.parent_context)
+        {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
@@ -300,6 +292,20 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let parent_row = self.parent.parent_row;
         let mut charge = 0;
         let mut failure = None;
+        let retain_position = |row_id| {
+            let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
+            verify_remainder(&retained, remainder)?;
+            let origins = step
+                .retain_origins()
+                .map_err(|error| DiscoveryError::Projection(error.into()))?;
+            Ok((
+                CompositeRowKey {
+                    row: row_id,
+                    remainder: retained,
+                },
+                (row_id, origins, payload),
+            ))
+        };
         let result = if let Some(row_id) = self.physical {
             let query = CompositeRowKey {
                 row: row_id,
@@ -316,18 +322,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                             self.parent.row_ids,
                             self.parent.origins,
                         )?;
-                        let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
-                        verify_remainder(&retained, remainder)?;
-                        let origins = step
-                            .retain_origins()
-                            .map_err(|error| DiscoveryError::Projection(error.into()))?;
-                        Ok((
-                            CompositeRowKey {
-                                row: row_id,
-                                remainder: retained,
-                            },
-                            (row_id, origins, payload),
-                        ))
+                        retain_position(row_id)
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
                 })
@@ -341,11 +336,9 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 self.parent.row_ids,
                 self.parent.origins,
             )?;
-            let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
-            verify_remainder(&retained, remainder)?;
-            let origins = step
-                .retain_origins()
-                .map_err(|error| DiscoveryError::Projection(error.into()))?;
+            // The rollback reservation supplies a provisional row ID for the
+            // borrowed composite query. C2 admits the miss before retaining
+            // the remainder, origins or payload. C1 publishes on success.
             self.parent
                 .rows
                 .reserve_admitted(row, |row_id| {
@@ -357,13 +350,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         .parent
                         .store
                         .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
-                            Ok((
-                                CompositeRowKey {
-                                    row: row_id,
-                                    remainder: retained,
-                                },
-                                (row_id, origins, payload),
-                            ))
+                            retain_position(row_id).map_err(|error| capture(&mut failure, error))
                         })
                         .map_err(DiscoveryError::Store)?;
                     match result {
