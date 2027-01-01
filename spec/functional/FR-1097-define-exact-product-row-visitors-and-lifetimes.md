@@ -626,18 +626,22 @@ or witnesses. Store reuse does not merge repeated sample observations.
 
 Each migrated protocol caller SHALL use C3 for checked primitive transitions
 and C2 for admission, row retention and publication. Ordinary reachability,
-step-view discovery and the pending-delivery scan use the shared FIFO. At
-each caller cutover remove its displaced queue, admission, root handling and
-memory/spill implementations. Protocol message queues and weak-memory
+step-view discovery and the pending-delivery scan use the shared FIFO.
+Ordinary protocol checking publishes its roots and successors through the
+same ordered publisher, with its protocol product and settlement rules.
+At each caller cutover remove its displaced queue, admission, root handling
+and memory/spill implementations. Protocol message queues and weak-memory
 buffers are part of model state. The search FIFO carries pending work.
 
 Keep the caller's FR-205 identity policy. Concrete reachability retains
 delivery identity and the full state. A projected step view uses its checked
 cycle-key equivalence, including memory state and the observer's demanded
-distinctions. Each retained occurrence keeps its original transition,
-target and checked evidence, even on a hit. First discovery keeps the
-original parent and root provenance. Publish only the contiguous eligible
-prefix in canonical frontier order, even when workers finish out of order.
+distinctions. Keep the occurrence and target of each edge, even on a hit.
+Exact transitions carry their checked evidence. The projected view retains
+its labels and uses the existing independent lifting and replay rules.
+First discovery keeps the original parent and root provenance. Publish only
+the contiguous eligible prefix in canonical frontier order, even when
+workers finish out of order.
 Preserve reported bound frontiers and the typed precedence of findings,
 refusals and cuts. The step view refuses when closure is incomplete.
 
@@ -657,6 +661,15 @@ still group by the existing role-specific history equivalence. A distinct
 history that reaches the same row may require a distinct observation class.
 Keep the existing horizon, play bounds, first losing play and original
 evidence under FR-571 and FR-891.
+
+Protocol history diagnostics keep their own normalized configuration
+equivalence, including live controls, message and delivery distinctions,
+queue context and correlated producer evidence when required by the checked
+protocol. Use that normalized equivalence for visited membership in C2.
+Preserve the evidence that distinguishes a recurrent return, a pending
+obligation and terminal closure. A queue-local match with different
+observable message identities remains insufficient to certify a history
+recurrence.
 
 Qualify each public protocol caller with a receipt identifying the stepping
 and store route it executed. Where available, exercise serial and parallel
@@ -707,6 +720,7 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-17 | Global conformance over source and strict package keeps the same pending-at-Finish witness and replay under memory and spill. An insufficient spill allowance returns the storage cut with no witness. | Test |
 | FR-1097-AC-18 | Two identical admitted roots double the play count of the corresponding one-root realizability fixture, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
 | FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration |
+| FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
 
 ## Dependencies
 

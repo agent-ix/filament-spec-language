@@ -231,6 +231,10 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
             .len(),
         18
     );
+    let packaged = super::analyze(&package).item(0);
+    assert_eq!(packaged["record"]["result"], control["record"]["result"]);
+    assert_eq!(packaged["counterexample"], control["counterexample"]);
+    assert_eq!(packaged["replay"]["reproduced"], true);
     for route in [path, package] {
         let run = analyze_under(
             &route,
