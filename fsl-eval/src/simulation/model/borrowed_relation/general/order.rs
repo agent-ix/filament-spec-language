@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A bounded scan over the canonical successor tuples of one parent.
+//! Bounded delivery of checked occurrences in one parent's canonical order.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use filament_exact::{length_amount, StorageLease};
 use ix_trace_rs::implements;
 
+use super::StagedStep;
 use super::{allocation, EvalContext, ExpansionFailure, ModelKeyExpansionError, TransitionLabel};
 
 pub(super) const WINDOW_EDGES: usize = 256;
@@ -15,8 +16,9 @@ const SLOT_BYTES: u64 = std::mem::size_of::<EdgeKey>() as u64;
 
 pub(super) struct EdgeKey {
     transition: Arc<[u8]>,
-    pub(super) post: Vec<u8>,
-    pub(super) ordinal: u128,
+    post: Vec<u8>,
+    ordinal: u128,
+    pub(super) staged: Option<triomphe::Arc<StagedStep>>,
     _lease: StorageLease,
 }
 
@@ -84,14 +86,27 @@ fn available(eval: &EvalContext<'_>) -> u64 {
 }
 
 impl EdgeWindow {
-    // Equal transition/post bytes remain separate occurrences by original position.
-    #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+    #[cfg(test)]
     pub(super) fn insert(
         &mut self,
         transition: Arc<[u8]>,
         post: Vec<u8>,
         ordinal: u128,
         eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        self.insert_with(transition, post, ordinal, 0, eval, || Ok(None))
+    }
+
+    // Equal transition/post bytes remain separate occurrences by original position.
+    #[implements("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+    pub(super) fn insert_with(
+        &mut self,
+        transition: Arc<[u8]>,
+        post: Vec<u8>,
+        ordinal: u128,
+        staged_bytes: usize,
+        eval: &EvalContext<'_>,
+        stage: impl FnOnce() -> Result<Option<triomphe::Arc<StagedStep>>, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let order = (transition.as_ref(), post.as_slice(), ordinal);
         if self
@@ -107,16 +122,17 @@ impl EdgeWindow {
             return Ok(());
         }
         let bytes = length_amount(transition.len().saturating_add(post.capacity()));
+        let required = bytes.saturating_add(length_amount(staged_bytes));
         loop {
             let full = self.heap.len() == WINDOW_EDGES;
             if !full {
-                if self.fits(bytes, eval) {
+                if self.fits(required, eval) {
                     break;
                 }
                 if self.heap.capacity() > self.heap.len() + 1 {
                     self.heap.shrink_to(self.heap.len() + 1);
                     self.charge_backing(self.heap.capacity(), eval)?;
-                    if self.fits(bytes, eval) {
+                    if self.fits(required, eval) {
                         break;
                     }
                 }
@@ -135,6 +151,7 @@ impl EdgeWindow {
             .builder()
             .reserve(bytes)
             .map_err(ExpansionFailure::from_stop)?;
+        let staged = stage()?;
         if self.heap.len() == self.heap.capacity() {
             self.grow_backing(eval)?;
         }
@@ -142,6 +159,7 @@ impl EdgeWindow {
             transition,
             post,
             ordinal,
+            staged,
             _lease: lease,
         });
         Ok(())
@@ -206,7 +224,8 @@ impl EdgeWindow {
         )
     }
 
-    pub(super) fn advance(&mut self, after: EdgeKey) {
+    pub(super) fn advance(&mut self, mut after: EdgeKey) {
+        after.staged = None;
         self.after = Some(after);
     }
 }

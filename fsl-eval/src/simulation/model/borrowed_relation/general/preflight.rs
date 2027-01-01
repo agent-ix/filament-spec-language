@@ -239,6 +239,28 @@ impl Effect {
 }
 
 impl StagedStep {
+    pub(super) fn capture_bytes(
+        invocation: &Invocation<'_>,
+        parent: RowRef<'_>,
+        post: RowRef<'_>,
+        effects: &FrameEffects<'_>,
+    ) -> Result<usize, ExpansionFailure> {
+        let row_bytes = if std::ptr::eq(parent.bytes(), post.bytes()) {
+            0
+        } else {
+            post.retention_bytes()
+                .ok_or_else(|| allocation::<RetainedRow>())?
+        };
+        Ok(row_bytes
+            .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(
+                invocation
+                    .arguments
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(String, Value)>()),
+            ))
+    }
+
     pub(super) fn capture(
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
@@ -252,27 +274,12 @@ impl StagedStep {
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let retain = !std::ptr::eq(parent.bytes(), post.bytes());
-        let row_bytes = if retain {
-            post.retention_bytes()
-                .ok_or_else(|| allocation::<RetainedRow>())?
-        } else {
-            0
-        };
-        let _lease = reserve(
-            row_bytes
-                .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
-                .saturating_add(
-                    invocation
-                        .arguments
-                        .len()
-                        .saturating_mul(std::mem::size_of::<(String, Value)>()),
-                ),
-            eval,
-        )?;
+        let bytes = Self::capture_bytes(invocation, parent, post, &effects)?;
+        let _lease = reserve(bytes, eval)?;
         let post = retain
             .then(|| {
                 post.retain()
-                    .map_err(|_| ExpansionFailure::allocation(row_bytes))
+                    .map_err(|_| ExpansionFailure::allocation(bytes))
             })
             .transpose()?;
         let arguments = try_collect(invocation.arguments.iter().map(|(name, value)| {
@@ -309,6 +316,24 @@ impl StagedStep {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
+        let action = relation.general.action_at(staged.binding)?;
+        let label = ActionLabel {
+            system: relation.system,
+            action,
+            arguments: &staged.arguments,
+        };
+        Self::publish_labeled(staged, relation, parent, context, &label, eval, sink)
+    }
+
+    pub(super) fn publish_labeled<S: SuccessorSink>(
+        staged: &TicketArc<Self>,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        label: &dyn TransitionLabel,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
         let step = &**staged;
         let action = relation.general.action_at(step.binding)?;
         let post = step
@@ -334,11 +359,6 @@ impl StagedStep {
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;
-        let label = ActionLabel {
-            system: relation.system,
-            action,
-            arguments: &step.arguments,
-        };
         let loan = StepRef {
             parent,
             post_state,
@@ -357,7 +377,7 @@ impl StagedStep {
             origins: step.origins.as_ref(),
             history: context.history,
             clocks: context.clocks,
-            label: &label,
+            label,
         };
         sink.observe(
             if step.unchanged {
