@@ -133,7 +133,7 @@ fn compare_with_successors(
     );
 }
 
-#[trace("TC-1422", "FR-578-AC-8")]
+#[trace("TC-1422", "FR-578-AC-8", "FR-1097-AC-16")]
 #[test]
 fn projected_limits_count_distinct_classes_and_keep_parallel_successors() {
     let narrow = worked("exactly-once-premise", "", CANCELLED);
@@ -148,8 +148,12 @@ fn projected_limits_count_distinct_classes_and_keep_parallel_successors() {
             Err(StepViewRefusal::StateLimit { max_states }) if max_states == states - 1
         ));
         for show_pick in [false, true] {
+            let spare_capacity = graph(&fixture, show_pick, states + 1);
             let graph = graph(&fixture, show_pick, states);
             assert_eq!((graph.states(), graph.edges().len()), (states, edges));
+            assert_eq!(graph.initial(), spare_capacity.initial());
+            assert_eq!(graph.edges(), spare_capacity.edges());
+            assert_eq!(graph.final_states(), spare_capacity.final_states());
             compare_with_successors(&fixture, &graph, show_pick);
             assert_eq!(graph.final_states().len(), 1);
             assert_eq!(

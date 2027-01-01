@@ -622,6 +622,51 @@ test and trace order under FR-191 and FR-1073. Speculative work after the
 decision or retained stop cannot affect the committed prefix, estimates,
 or witnesses. Store reuse does not merge repeated sample observations.
 
+## Protocol exploration on the shared runtime
+
+Each migrated protocol caller SHALL use C3 for checked primitive transitions
+and C2 for admission, row retention and publication. Ordinary reachability,
+step-view discovery and the pending-delivery scan use the shared FIFO. At
+each caller cutover remove its displaced queue, admission, root handling and
+memory/spill implementations. Protocol message queues and weak-memory
+buffers are part of model state. The search FIFO carries pending work.
+
+Keep the caller's FR-205 identity policy. Concrete reachability retains
+delivery identity and the full state. A projected step view uses its checked
+cycle-key equivalence, including memory state and the observer's demanded
+distinctions. Each retained occurrence keeps its original transition,
+target and checked evidence, even on a hit. First discovery keeps the
+original parent and root provenance. Publish only the contiguous eligible
+prefix in canonical frontier order, even when workers finish out of order.
+Preserve reported bound frontiers and the typed precedence of findings,
+refusals and cuts. The step view refuses when closure is incomplete.
+
+The pending-delivery scan retains enough state and ancestry to return the
+first FIFO witness of an enabled Finish with an outstanding exactly-once
+obligation. Retain the original delivery and the path to its enabling
+state. Ordinary deadlock and clean closure keep their own criteria.
+FR-896 governs the join with the primary result. A cut or storage failure
+retains its cause, including when no witness was found in the admitted prefix.
+Independent witness replay remains separate from production discovery.
+
+Realizability retains its canonical depth-first play tree, root and
+successor ordinals, history observations and terminal leaves. Distinct plays
+can share a physical row. Retain their separate logical nodes and paths even
+when their current row and role observation are equal. Strategy decisions
+still group by the existing role-specific history equivalence. A distinct
+history that reaches the same row may require a distinct observation class.
+Keep the existing horizon, play bounds, first losing play and original
+evidence under FR-571 and FR-891.
+
+Qualify each public protocol caller with a receipt identifying the stepping
+and store route it executed. Where available, exercise serial and parallel
+workers, reverse completion on a competing frontier, and both in-memory and
+forced spill storage. Compare discovery and edge order, first provenance,
+reported frontier, conclusions and witness replay. For realizability compare
+the play leaves, observation classes and selected counterexample. Include
+a one-below closure limit and an early storage refusal as separate typed
+outcomes.
+
 ## Compatibility and fallback
 
 Implementations SHALL agree on values, errors, verdicts, findings, canonical
@@ -658,6 +703,10 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-13 | Equal-label, equal-target checked occurrences retain distinct choice ordinals. Identical untagged generic edges coalesce before seeded selection, preserving the distinct alternatives' ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
 | FR-1097-AC-14 | A weighted statistical fixture retains the same ordered verdict, sample count and witness probabilities across worker widths. | Test |
 | FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings, settlement and any reported bounded frontier or tree leaves across supported worker and spill modes. | Demonstration |
+| FR-1097-AC-16 | Direct reachability retains ordered labelled edges and first parents at the exact state cap for one and multiple workers. A projected step view keeps both incoming edges to a shared terminal and refuses one below closure with the typed state limit. | Test |
+| FR-1097-AC-17 | Global conformance over source and strict package keeps the same pending-at-Finish witness and replay under memory and spill. An insufficient spill allowance returns the storage cut with no witness. | Test |
+| FR-1097-AC-18 | Two identical admitted roots double the play count of the corresponding one-root realizability fixture, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
+| FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration |
 
 ## Dependencies
 

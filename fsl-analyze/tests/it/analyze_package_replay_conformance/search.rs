@@ -197,6 +197,7 @@ fn global_search_aggregates_unequal_instances_and_preserves_the_later_witness() 
     "FR-126-AC-34",
     "FR-896-AC-2",
     "FR-896-AC-15",
+    "FR-1097-AC-17",
     "FR-255-AC-49",
     "TC-3245"
 )]
@@ -241,7 +242,17 @@ fn pending_delivery_reconstructs_the_original_deep_prefix_without_a_finish_step(
         fsl_replay::read_outcome_document(&run.stdout).unwrap();
         let item = run.item(0);
         assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 1024);
+        assert_eq!(item["record"]["result"], control["record"]["result"]);
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
+
+        let refused = analyze_under(
+            &route,
+            &[(fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes, 1)],
+        )
+        .item(0);
+        assert_eq!(refused["record"]["result"], "incomplete", "{refused}");
+        assert_eq!(refused["record"]["cause"]["limit"], "spill_memory_bytes");
+        assert!(refused.get("counterexample").is_none(), "{refused}");
     }
 }
