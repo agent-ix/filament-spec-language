@@ -2,6 +2,7 @@
 //! Progress a TL product lane from authenticated C4 observations.
 
 use filament_exact::{Cancel, Value};
+use fsl_engine_kernel::model_check::runtime_contract::ProductEdgeSink;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{BorrowedPredicateReader, PreparedClauseLetters};
@@ -10,7 +11,7 @@ use ix_trace_rs::implements;
 use tl_mltl::discrete::{
     AtomCell, ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext,
     TemporalBindingIdentity, TemporalCancellation, TemporalClosure, TemporalError, TemporalLimits,
-    TemporalObservation, TemporalState, TemporalTransition,
+    TemporalMark, TemporalObservation, TemporalState, TemporalTransition,
 };
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
@@ -60,6 +61,14 @@ pub(crate) enum TemporalProductError {
     /// TL refused the observation under the lane's original limits.
     #[error("cannot advance the temporal product: {0:?}")]
     Temporal(TemporalError),
+}
+
+/// The TL marks and loop endpoint retained by a product edge.
+pub(crate) struct TemporalProductEdge {
+    /// Ordered acceptance and resolution marks from the original TL transition.
+    pub marks: Vec<TemporalMark>,
+    /// Earlier semantic state when the observation closes a checked loop.
+    pub loop_target: Option<TemporalState>,
 }
 
 struct CallerCancel<'a>(&'a Cancel);
@@ -149,6 +158,38 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
             ),
         }
         .map_err(TemporalProductError::Temporal)
+    }
+
+    /// Offer the TL successors of one authenticated C3 observation to C5.
+    /// The caller owns the observation's clock, activation and closure.
+    #[implements("FR-1097-AC-11")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The product consumes the caller's visit, reader, scratch and sink."
+    )]
+    pub(crate) fn advance<S, E>(
+        &self,
+        state: &TemporalState,
+        visit: TemporalProductVisit<'_>,
+        context: &ObservationContext<'_>,
+        reader: &mut BorrowedPredicateReader<'_, '_, 's, 'm>,
+        cells: &mut Vec<AtomCell>,
+        cancel: &Cancel,
+        sink: &mut S,
+    ) -> Result<(), E>
+    where
+        S: ProductEdgeSink<TemporalState, TemporalProductEdge, E>,
+        E: From<TemporalProductError>,
+    {
+        for TemporalTransition {
+            state,
+            marks,
+            loop_target,
+        } in self.visit(Some(state), visit, context, reader, cells, cancel)?
+        {
+            sink.emit(state, TemporalProductEdge { marks, loop_target })?;
+        }
+        Ok(())
     }
 }
 
@@ -502,5 +543,211 @@ mod tests {
                 })
                 .unwrap();
         }
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    enum ProgressFailure {
+        #[error(transparent)]
+        Expansion(#[from] ExpansionFailure),
+        #[error(transparent)]
+        Product(#[from] TemporalProductError),
+        #[error("the test edge sink refused publication")]
+        Sink,
+    }
+
+    struct CheckedSuccessor<'a, 'p, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        foreign: &'a BorrowedRelation<'s, 'm>,
+        product: &'a TemporalProduct<'p, 's, 'm>,
+        state: &'a TemporalState,
+        cancel: &'a Cancel,
+        published: usize,
+    }
+
+    impl SuccessorSink for CheckedSuccessor<'_, '_, '_, '_> {
+        type Error = ProgressFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            let context = self
+                .relation
+                .step_observation_context(NativeParentOrdinal(0), step)?;
+            let visit = || TemporalProductVisit {
+                position: 1,
+                counted_edge: true,
+                active: false,
+                closure: TemporalClosure::Finite,
+            };
+            let mut cells = Vec::new();
+            let error = self.product.advance(
+                self.state,
+                visit(),
+                &context,
+                &mut self.foreign.predicate_reader(eval),
+                &mut cells,
+                self.cancel,
+                &mut |_, _: TemporalProductEdge| -> Result<(), ProgressFailure> {
+                    panic!("a foreign relation cannot publish a C5 edge")
+                },
+            );
+            assert!(matches!(
+                error,
+                Err(ProgressFailure::Product(TemporalProductError::Read(
+                    TemporalRowError::Read { .. }
+                )))
+            ));
+            assert!(cells.is_empty());
+
+            let error = self.product.advance(
+                self.state,
+                visit(),
+                &context,
+                &mut self.relation.predicate_reader(eval),
+                &mut cells,
+                self.cancel,
+                &mut |_, _: TemporalProductEdge| Err(ProgressFailure::Sink),
+            );
+            assert!(matches!(error, Err(ProgressFailure::Sink)));
+
+            self.product.advance(
+                self.state,
+                visit(),
+                &context,
+                &mut self.relation.predicate_reader(eval),
+                &mut cells,
+                self.cancel,
+                &mut |_, edge: TemporalProductEdge| -> Result<(), ProgressFailure> {
+                    assert!(edge.loop_target.is_none());
+                    assert!(edge.marks.is_empty());
+                    self.published += 1;
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
+    fn tl_progression_publishes_typed_successor_and_preserves_the_first_error() {
+        let document = counter::document(false);
+        let package = counter::package_with_profiles(
+            &document,
+            "profile t = \"filament.temporal.event-position.false-extension/v1\";\n",
+            &format!(
+                "{}temporal NextOne using t over (c: M::Counter) clock \"model-steps\" \
+                 on origin {{ eventually[1,1] holds(c.value = 1) }}",
+                counter::CONTRACT,
+            ),
+        );
+        let mut documents = ModelDocuments::new(document);
+        let roots = vec![documents.start("next-one", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, roots, &["a"]);
+        let run = TestRoot::new();
+        let mut eval = run.exec();
+        let cancel = eval.bounds().cancel().clone();
+        let system = ModelSystem::new(subject.simulation, &mut eval).unwrap();
+        let initial = system.try_initial(&mut eval).unwrap().remove(0);
+        let relation = system
+            .borrowed_product_relation(&initial, &mut eval)
+            .unwrap()
+            .unwrap();
+        let foreign = system
+            .borrowed_product_relation(&initial, &mut eval)
+            .unwrap()
+            .unwrap();
+        let prepared = system
+            .prepare_plan_clause_letters(
+                ClauseSource::Source(&package.checked().temporal_clauses()[0]),
+                &mut eval,
+            )
+            .unwrap();
+        let instance = counter::instance("a");
+        let product = TemporalProduct::prepare(
+            &prepared,
+            ExecutionRegistryIdentity::new(1),
+            PreparedFormulaIdentity::new(1),
+            PreparationLimits {
+                graph: DiscreteGraphLimits {
+                    max_nodes: 16,
+                    max_atom_slots: 1,
+                    max_work: 64,
+                },
+                max_work: 64,
+                max_plan_bytes: 4096,
+            },
+            TemporalProductBinding {
+                instance: &instance,
+                captures: &[],
+                identity: TemporalBindingIdentity::new(1),
+                context: TemporalBindingContext {
+                    stream: ExecutionStream {
+                        extent: DiscreteExtent::Closed { last: 1 },
+                        origin: 0,
+                        cutoff: Some(1),
+                        active: true,
+                    },
+                    distance: DistanceMode::Position,
+                    activation: TemporalActivationMode::Origin,
+                },
+                limits: TemporalLimits {
+                    max_states: 16,
+                    max_marks: 16,
+                    max_work: 64,
+                    max_past_positions: 0,
+                },
+                negated: false,
+            },
+            &mut eval,
+        )
+        .unwrap();
+        relation
+            .with_admitted_root(&initial, &mut eval, |root, eval| {
+                let start = TemporalProductVisit {
+                    position: 0,
+                    counted_edge: true,
+                    active: true,
+                    closure: TemporalClosure::Open,
+                };
+                let states = product
+                    .visit(
+                        None,
+                        start,
+                        &root.observation_context(),
+                        &mut relation.predicate_reader(eval),
+                        &mut Vec::new(),
+                        &cancel,
+                    )
+                    .unwrap();
+                let [first] = states.as_slice() else {
+                    panic!("the root leaves exactly one pending next-position obligation");
+                };
+                let parent = relation.context(NativeParentOrdinal(0), root.row())?;
+                let mut sink = CheckedSuccessor {
+                    relation: &relation,
+                    foreign: &foreign,
+                    product: &product,
+                    state: &first.state,
+                    cancel: &cancel,
+                    published: 0,
+                };
+                relation
+                    .expand(
+                        root.row(),
+                        &parent,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert_eq!(sink.published, 1);
+                Ok(())
+            })
+            .unwrap();
     }
 }
