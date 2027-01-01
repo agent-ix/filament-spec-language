@@ -4952,7 +4952,12 @@ fn a_whole_plan_objective_keeps_converged_prefixes_distinct() {
         let world = native_plan_world(
             POLICY_DIAMOND_MODEL,
             &format!(
-                "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Counter domain Lengths +                 maximize Reach.steps.sum(s => if s.operation = M::Op::{preferred} then Reach.length else 0) +                 satisfies {{ forall(c in Reach.final.counters: c.number = 4) }};",
+                concat!(
+                    "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Counter domain Lengths ",
+                    "maximize Reach.steps.sum(s => if s.operation = M::Op::{preferred} then Reach.length else 0) ",
+                    "satisfies {{ forall(c in Reach.final.counters: c.number = 4) }};",
+                ),
+                preferred = preferred,
             ),
             &[("c", json!({"number": {"integer":"0"}}))],
         );
