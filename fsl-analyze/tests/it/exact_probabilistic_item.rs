@@ -155,13 +155,20 @@ fn settle_with_evidence(
     limits: ModelCheckLimits,
     mode: EvidenceMode,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_request_with_evidence(world.request(claim, limits), mode)
+}
+
+fn settle_request_with_evidence(
+    request: fsl_analyze::exact_probabilistic::ProductRequest<'_>,
+    mode: EvidenceMode,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
         RequestIndex::new(0),
-        world.request(claim, limits),
+        request,
         crate::route::value_limits(),
         mode,
     );
@@ -181,6 +188,96 @@ fn settle_with_evidence(
     };
     assert_eq!(records.len(), 1);
     records.remove(0)
+}
+
+#[trace(
+    "FR-203-AC-42",
+    "FR-875-AC-3",
+    "FR-875-AC-4",
+    "FR-875-AC-9",
+    "FR-875-AC-10"
+)]
+#[test]
+fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes() {
+    let world = World::new_with_mode(
+        &prob_world::link(
+            "function q using v(x: Integer): Integer pure { 1 div x }\n\
+             probabilistic Guard using inf on M under Even on each (k: M::Msg) \
+             when (q(k.attempts) > 0) { probability >= 0.9 [ eventually holds(k.delivered) ] }\n\
+             probabilistic Target using inf on M under every scheduler on each (k: M::Msg) \
+             when (not k.delivered) { probability >= 0.9 [ eventually holds(q(k.attempts) > 0) ] }\n\
+             probabilistic Miss using inf on M under Even on each (k: M::Msg) \
+             when (not k.delivered) { probability <= 0.9 [ eventually holds(not k.delivered) ] }\n\
+             probabilistic Holds using inf on M under every scheduler on each (k: M::Msg) \
+             when (not k.delivered) { probability >= 0.9 [ eventually holds(not k.delivered) ] }",
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let limits = ModelCheckLimits::default();
+    let ordinary = |name| {
+        let mut request = world.request(name, limits);
+        request.limits.document.bytes = 1;
+        settle_request_with_evidence(request, EvidenceMode::Off)
+    };
+    let checked = |name| settle(&world, name, limits);
+    let root = crate::route::TestRoot::new();
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let wire = |record: fsl_analyze::analyze::AnalyzeRecord| {
+        let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        serde_json::to_value(
+            record
+                .outcome_item(&world.package, &root.exec(), &mut output)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    for claim in ["Guard", "Target", "Miss"] {
+        let ordinary = ordinary(claim);
+        let checked = checked(claim);
+        assert!(matches!(
+            ordinary.terminal().unwrap().value(),
+            TerminalValue::Refuted
+        ));
+        assert!(!ordinary.probabilistic_replay_completed());
+        let native = ordinary
+            .native_probabilistic_witness()
+            .expect("initial finding");
+        let replay = &checked
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("independent replay");
+        let reproduced = replay.found.evidence();
+        assert_eq!(native.initial_key, reproduced.initial_key);
+        assert_eq!(native.instance, reproduced.instance);
+        assert!(matches!(native.paths.as_slice(), [path] if path.steps.is_empty()));
+        assert!(native.subsystem.is_none());
+        assert_eq!(wire(ordinary)["counterexample"], wire(checked)["counterexample"]);
+    }
+    let ordinary = ordinary("Holds");
+    let checked = checked("Holds");
+    let TerminalValue::Proved {
+        basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+        certification: Certification::Uncertified,
+    } = ordinary.terminal().unwrap().value().native_value()
+    else {
+        panic!("ordinary immediate target: {:?}", ordinary.terminal());
+    };
+    let TerminalValue::Proved {
+        basis: checked_basis,
+        certification: Certification::Certified,
+    } = checked.terminal().unwrap().value().native_value()
+    else {
+        panic!("checked immediate target: {:?}", checked.terminal());
+    };
+    assert_eq!(basis, checked_basis);
+    assert_eq!(value.value(), &ratio(1, 1));
+    assert!(
+        matches!(entries.as_slice(), [entry] if entry.initial == 0 && entry.instance.is_some())
+    );
+    assert!(ordinary.exact_probabilistic.is_none());
 }
 
 #[test]
@@ -228,6 +325,42 @@ fn ordinary_exact_probability_retains_value_and_finding_without_evidence() {
         wire(ordinary)["counterexample"],
         wire(checked)["counterexample"]
     );
+}
+
+#[trace("FR-203-AC-10", "FR-203-AC-12")]
+#[test]
+fn ordinary_step_quantiles_settle_vacuity_and_conditional_mass() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Vacuous using ev on M over (m: M::Msg) under Even on origin \
+         { quantile 0.5 of (steps from holds(false) until holds(m.delivered) within 2) <= 2 }\n\
+         probabilistic Active using ev on M over (m: M::Msg) under Even on origin \
+         { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 2) >= 0 }",
+    ));
+    for (claim, expected) in [("Vacuous", None), ("Active", Some(ratio(0, 1)))] {
+        let record = settle_with_evidence(
+            &world,
+            claim,
+            ModelCheckLimits::default(),
+            EvidenceMode::Off,
+        );
+        let terminal = record.terminal().expect("the quantile settles");
+        let TerminalValue::Proved {
+            basis,
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary quantile {claim}: {terminal:?}");
+        };
+        match (basis, expected) {
+            (ProofBasis::Exhaustive, None) => {}
+            (ProofBasis::ExactValue { value, entries, .. }, Some(expected)) => {
+                assert_eq!(value.value(), &expected);
+                assert_eq!(entries.len(), 1);
+            }
+            _ => panic!("unexpected basis for {claim}: {basis:?}"),
+        }
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 }
 
 /// A refuted exact item settles with its counterexample, and the package-owner
@@ -426,6 +559,236 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
         assert!(record.exact_probabilistic.is_none(), "{claim}");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[trace("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_reachability_keeps_the_rejecting_completion_lower_bound() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using inf on M over (m: M::Msg) under every scheduler on origin \
+         { probability >= 0.7 [ eventually holds(m.delivered) ] }",
+    ));
+    let record = settle_with_evidence(
+        &world,
+        "Partial",
+        ModelCheckLimits {
+            limits: ExplorationLimits::default().with_max_states(3),
+            ..ModelCheckLimits::default()
+        },
+        EvidenceMode::Off,
+    );
+    let terminal = record.terminal().expect("the partial claim settles");
+    let TerminalValue::Proved {
+        basis: ProofBasis::ValueBounds {
+            lower,
+            upper: fsl_replay::ExactBound::Finite(upper),
+            exploration: fsl_replay::BoundsExploration::Partial,
+            entries,
+            ..
+        },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value() else {
+        panic!("ordinary partial reachability: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(4, 5));
+    assert_eq!(upper.value(), &ratio(1, 1));
+    assert_eq!(entries.len(), 1);
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
+#[trace("FR-203-AC-8", "FR-203-AC-9", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_formula_uses_the_rejecting_completion_without_evidence() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n\
+         probabilistic NeedsStates using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }",
+    ));
+    let mut request = world.request("Partial", ModelCheckLimits::default());
+    request.limits.model.limits.max_states = 3;
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    let terminal = record.terminal().expect("the bounded lower proof settles");
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Finite(upper),
+                exploration: fsl_replay::BoundsExploration::Partial,
+                entries,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial formula: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(17, 20));
+    assert_eq!(upper.value(), &ratio(1, 1));
+    assert_eq!(entries.len(), 1);
+    assert!(terminal.exact_certificate_document().is_none());
+
+    let mut request = world.request("NeedsStates", ModelCheckLimits::default());
+    request.limits.model.limits.max_states = 3;
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    let terminal = record.terminal().expect("an inconclusive lower proof stops");
+    assert!(matches!(
+        terminal.value().incomplete_cause(),
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(3)
+    ));
+}
+
+#[trace("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_step_quantile_retains_shifted_bounds() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using ev on M over (m: M::Msg) under every scheduler on origin \
+         { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 4) <= 2 }",
+    ));
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(3),
+        ..ModelCheckLimits::default()
+    };
+    let native = settle_with_evidence(&world, "Partial", limits, EvidenceMode::Off);
+    let checked = settle(&world, "Partial", limits);
+    let terminal = native.terminal().expect("the partial quantile settles");
+    let TerminalValue::Proved {
+        basis:
+            basis @ ProofBasis::ValueBounds {
+                upper: fsl_replay::ExactBound::Finite(upper),
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial step quantile: {terminal:?}");
+    };
+    let TerminalValue::Proved {
+        basis: checked_basis,
+        certification: Certification::Certified,
+    } = checked
+        .terminal()
+        .expect("the checked quantile settles")
+        .value()
+        .native_value()
+    else {
+        panic!("checked partial step quantile: {:?}", checked.terminal());
+    };
+    assert_eq!(upper.value(), &ratio(1, 2));
+    assert_eq!(basis, checked_basis);
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
+#[trace("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_accumulating_reward_retains_checked_lower_bounds() {
+    let mut link = prob_world::link(
+        "probabilistic Event using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.7 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 2] }\n\
+         probabilistic Quantile using ev on M over (m: M::Msg) under every scheduler on origin \
+         { quantile 0.5 of (accumulate cost from holds(true) until holds(m.delivered) within 4) <= 2 }\n\
+         probabilistic TooCheap using ev on M over (m: M::Msg) under every scheduler on origin \
+         { probability >= 0.1 [accumulate cost from holds(true) until holds(m.delivered) within 4 <= 1] }",
+    );
+    link.body = link
+        .body
+        .replace("reward cost on Msg::send_a = 1;", "reward cost on Msg::send_a = 2;")
+        .replace("reward cost on Msg::send_b = 1;", "reward cost on Msg::send_b = 2;");
+    let world = World::new(&link);
+    let limits = ModelCheckLimits {
+        limits: ExplorationLimits::default().with_max_states(3),
+        ..ModelCheckLimits::default()
+    };
+    for (claim, expected_lower, expected_upper) in [
+        ("Event", ratio(17, 20), ratio(1, 1)),
+        ("Quantile", ratio(3, 10), ratio(1, 2)),
+    ] {
+        let mut request = world.request(claim, limits);
+        request.limits.document.bytes = 1;
+        let ordinary = settle_request_with_evidence(request, EvidenceMode::Off);
+        let checked = settle(&world, claim, limits);
+        let terminal = ordinary
+            .terminal()
+            .expect("the partial reward measure settles");
+        let TerminalValue::Proved {
+            basis:
+                basis @ ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary partial reward measure {claim}: {terminal:?}");
+        };
+        let checked = checked
+            .terminal()
+            .expect("the checked partial reward measure settles");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked.value().native_value()
+        else {
+            panic!("checked partial reward measure {claim}: {checked:?}");
+        };
+        assert_eq!(lower.value(), &expected_lower, "{claim}");
+        assert_eq!(upper.value(), &expected_upper, "{claim}");
+        assert_eq!(basis, checked_basis, "{claim}");
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+    for mode in [EvidenceMode::Off, EvidenceMode::Checked] {
+        let record = settle_with_evidence(&world, "TooCheap", limits, mode);
+        assert!(
+            matches!(
+                record.terminal().unwrap().value().native_value(),
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                        && stop.bound == Some(3)
+            ),
+            "the partial event cannot establish its bound: {record:?}"
+        );
+    }
+}
+
+#[trace("FR-1042-AC-11", "FR-1042-AC-25")]
+#[test]
+fn ordinary_partial_expected_reward_keeps_omitted_draw_cost() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Workload using inf on M over (m: M::Msg) under Even on origin \
+         { expected accumulate cost until holds(m.delivered) >= 1 }\n\
+         probabilistic Schedulers using inf on M over (m: M::Msg) under every scheduler on origin \
+         { expected accumulate cost until holds(m.delivered) >= 1 }",
+    ));
+    for claim in ["Workload", "Schedulers"] {
+        let limits = ModelCheckLimits {
+            limits: ExplorationLimits::default().with_max_states(1),
+            ..ModelCheckLimits::default()
+        };
+        let ordinary = settle_with_evidence(&world, claim, limits, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("the partial reward settles");
+        let TerminalValue::Proved {
+            basis:
+                ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Infinity,
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary partial expected reward {claim}: {terminal:?}");
+        };
+        assert_eq!(lower.value(), &ratio(1, 1));
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 }
 
 #[trace("TC-763", "FR-281-AC-6")]

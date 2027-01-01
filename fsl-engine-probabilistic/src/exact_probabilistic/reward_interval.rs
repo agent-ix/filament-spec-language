@@ -60,7 +60,7 @@ pub fn decide_expected_reward_threshold(
         .map(|target| target.then(|| zero.clone()))
         .collect::<Vec<_>>();
     let graph = Graph::with_terminals(product, &terminals, item)?;
-    let can_avoid = graph.can_avoid_target(target)?;
+    let can_avoid = graph.can_avoid_target(target, item)?;
     let almost_sure_reach = graph.almost_sure_reach(target, item)?;
     let infinite = match objective {
         UnboundedObjective::Max => can_avoid,

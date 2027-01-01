@@ -39,11 +39,48 @@ fn workload_long_run_dense_working_bytes_limit_settles_incomplete() {
 /// whose elimination stop is settled by the long-run adapter.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn workload_long_run_dense_elimination_cancellation_settles_incomplete() {
+fn workload_long_run_solve_cancellation_settles_incomplete() {
     let world = finite(true);
-    prob_world::assert_dense_elimination_cancelled(
+    prob_world::assert_exact_solve_cancelled(
         world.request("Fraction", ModelCheckLimits::default()),
     );
+}
+
+#[trace("FR-199-AC-3", "FR-203-AC-8")]
+#[test]
+fn ordinary_workload_long_run_uses_no_certificate_byte_budget() {
+    let world = finite(true);
+    let mut request = world.request("Fraction", ModelCheckLimits::default());
+    request.limits.document.bytes = 1;
+    let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
+        RequestIndex::new(0),
+        request,
+        crate::route::value_limits(),
+        fsl_foundation::evidence::EvidenceMode::Off,
+    );
+    let root = TestRoot::new();
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let records = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![item],
+        root.bounds().cancel(),
+        &root.exec(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut crate::analyze_cli_support::output_admission_for_limits(&output_limits),
+    )
+    .expect("the ordinary long-run item is admitted");
+    let terminal = records[0].terminal().expect("terminal long-run record");
+    let TerminalValue::Proved {
+        basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+        certification: fsl_replay::Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary long-run proof: {terminal:?}");
+    };
+    assert_eq!(value.value(), &ratio(1, 2));
+    assert!(terminal.exact_certificate_document().is_none());
 }
 
 /// The scheduler route settles the bound exceeded during policy evaluation.

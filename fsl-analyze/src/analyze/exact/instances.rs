@@ -1,32 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-875: an `on each` probabilistic claim settled one instance at a time.
 //!
-//! The producer's own `on each` settlement (`super::on_each`) writes the
-//! per-instance FR-201 `conditional` ratio certificate or the instance
-//! refutation witness; this adapter runs it under the item's limits and
-//! settles through the same checked-report and replayed-refutation path as
-//! every exact item, the checker reading each with its own code.
+//! Timed windows solve each activated continuation and its original reset
+//! process. Checked evidence and subsystem refutations use the FR-201
+//! certificate for that same result.
 
 use super::accounting;
 use crate::analyze::items::NOT_YET;
 use crate::exact_probabilistic::ItemExec;
+use filament_checked::model::probabilistic::{Bound, ProbForm, ProbScheduler};
 use filament_exact::Cancel;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{en5_admission, Admission, DelayClass, ModelSystem};
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
-    OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy,
-    OnEachWindowRoot, ProbabilisticCounterexample, ProbabilityDocumentLimits,
-    ProbabilityUndefinedWitness, ProbabilityWitnessReplay,
+    BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds, ExactProbBuildIssue,
+    ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
+    ProbabilisticCounterexample, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
+    ProbabilityWitnessReplay, ProofBasis,
 };
 
 use ix_trace_rs::implements;
 
 use super::{
     broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
-    graph_failure, settled, single_initial, EngineReport, ExactReport, ProductRefusal,
-    ProductRequest, Refusal, ReplayWitness,
+    graph_failure, ordinary, settled, single_initial, stop, EngineReport, ExactReport,
+    ProductRefusal, ProductRequest, Refusal, ReplayWitness, Step,
 };
+
+mod initial;
 
 #[implements(
     "FR-203-AC-29",
@@ -38,6 +40,8 @@ use super::{
 )]
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
+#[implements("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59")]
+#[implements("FR-875-AC-1", "FR-875-AC-3", "FR-875-AC-4")]
 #[implements("FR-621-AC-37")]
 pub(super) fn run<'a>(
     request: ProductRequest<'_>,
@@ -59,7 +63,6 @@ pub(super) fn run<'a>(
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject, exec),
     };
-    let checker = check_subject(&simulation, exec);
     let delay_window = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
         | filament_checked::model::probabilistic::ProbForm::Probability {
@@ -80,9 +83,9 @@ pub(super) fn run<'a>(
         _ => false,
     };
     let admitted = if delay_window {
-        crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
+        crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel)
     } else {
-        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::admission)
+        ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()).map_err(ProductRefusal::admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -123,12 +126,10 @@ pub(super) fn run<'a>(
             Err(error) => failure(error, &limits, subject, exec),
         };
     }
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::admission(failure), subject, exec);
-        }
-        None => return broken(),
+    let checker = || match check_subject(&simulation, exec) {
+        Some(Ok(checker)) => Ok(checker),
+        Some(Err(failure)) => stop(build_refusal(ProductRefusal::admission(failure), subject, exec)),
+        None => stop(broken()),
     };
     let Some(source_probabilistic) = source_probabilistic else {
         return broken();
@@ -143,23 +144,36 @@ pub(super) fn run<'a>(
                 failure(error, &limits, subject, exec)
             }
         };
-        let generated = match on_each_window_document(
+        let generated = match on_each_window_outcome(
             &system,
             claim,
             &item,
             accounting::timed_model(accounting, &limits),
-            accounting::document(accounting, document_limits),
+            document_limits,
             cancel,
             exec,
             accounting,
+            delay_window,
         ) {
-            Ok(document) => document,
+            Ok(WindowOutcome::Document(document)) => document,
+            Ok(WindowOutcome::Native(basis)) => return ordinary::proof(basis, &system, exec),
+            Ok(WindowOutcome::NoInitialState) => {
+                return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
+            }
+            Ok(WindowOutcome::NoInstance) => {
+                return EngineReport::Exact(Box::new(ExactReport::NoInstance));
+            }
+            Ok(WindowOutcome::Stopped(report)) => return *report,
             Err(WindowDocumentFailure::Product(refusal)) => {
                 return build_refusal(refusal, subject, exec);
             }
             Err(WindowDocumentFailure::Document(error)) => {
                 return window_failure(error);
             }
+        };
+        let checker = match checker() {
+            Ok(checker) => checker,
+            Err(report) => return *report,
         };
         let checked = checker.check_document_as(
             claims,
@@ -265,6 +279,17 @@ pub(super) fn run<'a>(
             exec,
         );
     }
+    if !exec.evidence_mode().is_checked() {
+        match initial::settle(&system, claim, &item, &limits, subject, exec) {
+            Ok(Some(report)) => return report,
+            Ok(None) => {}
+            Err(report) => return *report,
+        }
+    }
+    let checker = match checker() {
+        Ok(checker) => checker,
+        Err(report) => return *report,
+    };
     let outcome = match checker.on_each_outcome(
         claims,
         &item,
@@ -377,63 +402,65 @@ fn finish_undefined(
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
-                claim.form(),
-                exec.bounds(),
-                exec.storage(),
-            ) {
-                Ok(Some(bound)) => bound,
-                Ok(None) => {
-                    return super::not_yet(NOT_YET);
-                }
-                Err(stop) => {
-                    return failure(
-                        super::model_graph::kernel_stop(&exec.ctx(), cancel, stop),
-                        &limits,
-                        subject,
-                        exec,
-                    );
-                }
-            };
-            let Some(occurrence) = claim.claim().occurrence() else {
-                return broken();
-            };
-            let input = system.input();
-            let value_schema = fsl_replay::ProbabilisticValueSchema::new(
-                input.types,
-                input.variant_types,
-                input.enums,
-            );
-            let value_schema = match input.enum_members {
-                Some(enum_members) => value_schema.with_enum_members(enum_members),
-                None => value_schema,
-            };
-            let wire = fsl_replay::probabilistic_undefined_wire(
-                witness,
-                occurrence,
-                &bound,
-                &value_schema,
-                &|state| {
-                    system
-                        .state_key(
-                            state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &exec.ctx(),
-                        )
-                        .ok()
-                        .map(|(_, key)| key)
-                },
-                &[],
-            );
-            match wire {
-                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel, exec),
-                Err(_) => broken(),
+            match undefined_wire(system, claim, witness, limits, subject, exec) {
+                Ok(wire) => super::refuted_output(token, wire, system, cancel, exec),
+                Err(report) => *report,
             }
         }
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
         Err(error) => super::undefined::failure(error, subject, limits, None, exec),
+    }
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-940-AC-61")]
+fn undefined_wire(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    witness: &ProbabilityUndefinedWitness,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> Step<super::ProbabilityWire> {
+    let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+        claim.form(),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        Ok(Some(bound)) => bound,
+        Ok(None) => return stop(super::not_yet(NOT_YET)),
+        Err(error) => {
+            return stop(failure(
+                super::model_graph::kernel_stop(&exec.ctx(), exec.cancel(), error),
+                limits,
+                subject,
+                exec,
+            ));
+        }
+    };
+    let Some(occurrence) = claim.claim().occurrence() else {
+        return stop(broken());
+    };
+    match fsl_replay::probabilistic_undefined_wire(
+        witness,
+        occurrence,
+        &bound,
+        &super::claim_subject::value_schema(system.input()),
+        &|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec.ctx(),
+                )
+                .ok()
+                .map(|(_, key)| key)
+        },
+        &[],
+    ) {
+        Ok(wire) => Ok(Ok(wire)),
+        Err(_) => stop(broken()),
     }
 }
 
@@ -452,6 +479,21 @@ struct WindowWitnessRoot {
 struct WindowDocument {
     bytes: Vec<u8>,
     roots: Vec<WindowWitnessRoot>,
+}
+
+enum WindowOutcome {
+    Document(WindowDocument),
+    Native(ProofBasis),
+    NoInitialState,
+    NoInstance,
+    Stopped(Box<EngineReport>),
+}
+
+struct SolvedWindowRoot {
+    initial_index: u32,
+    witness: WindowWitnessRoot,
+    activations: Vec<(fsl_replay::ProbabilityProductKey, super::SolvedOnEachWindow)>,
+    reset: Option<SolvedWindowReset>,
 }
 
 type ActionGroups<'p> = Vec<(
@@ -538,17 +580,24 @@ struct WindowResetBoundary<'a> {
     )],
 }
 
+struct SolvedWindowReset {
+    product: crate::exact_probabilistic::ProbProduct,
+    terminal: Vec<Option<crate::exact_probabilistic::Q>>,
+    values: Vec<crate::exact_probabilistic::Q>,
+    choices: Vec<Option<usize>>,
+    value: filament_exact::Rational,
+}
+
 #[implements("FR-196-AC-16", "FR-204-AC-57")]
 #[implements("FR-621-AC-37")]
-fn reset_certificate(
-    system: &ModelSystem<'_>,
+#[implements("FR-203-AC-42")]
+fn solve_window_reset(
     boundary: WindowResetBoundary<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
-) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
+) -> Result<Option<SolvedWindowReset>, fsl_replay::ProbabilityDocumentError> {
     use crate::exact_probabilistic::UnboundedObjective;
     let Some((product, terminal)) = crate::exact_probabilistic::build_reset_process(
         boundary.prefix,
@@ -562,12 +611,7 @@ fn reset_certificate(
         _ => fsl_replay::ProbabilityDocumentError::Unsupported,
     })?
     else {
-        return Ok(OnEachWindowReset {
-            value: None,
-            values: Vec::new(),
-            policy: Vec::new(),
-            ranking: Vec::new(),
-        });
+        return Ok(None);
     };
     let objective = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::Probability { bound, .. }
@@ -608,6 +652,36 @@ fn reset_certificate(
                 }
             })
         })?;
+    Ok(Some(SolvedWindowReset {
+        product,
+        terminal,
+        values,
+        choices,
+        value,
+    }))
+}
+
+#[implements("FR-203-AC-42", "FR-204-AC-57", "FR-621-AC-37")]
+fn reset_certificate(
+    system: &ModelSystem<'_>,
+    solution: Option<SolvedWindowReset>,
+    cancel: &Cancel,
+    exec: &ItemExec<'_>,
+) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
+    let Some(SolvedWindowReset {
+        product,
+        terminal,
+        values,
+        choices,
+        value,
+    }) = solution else {
+        return Ok(OnEachWindowReset {
+            value: None,
+            values: Vec::new(),
+            policy: Vec::new(),
+            ranking: Vec::new(),
+        });
+    };
     let mut value_rows = product
         .states
         .iter()
@@ -685,12 +759,134 @@ fn reset_certificate(
     })
 }
 
+#[implements("FR-196-AC-16", "FR-203-AC-42", "FR-204-AC-57")]
+fn ordinary_window_basis(
+    roots: &[SolvedWindowRoot],
+    bound: &Bound,
+    exec: &ItemExec<'_>,
+) -> Step<Option<ProofBasis>> {
+    let mut entries = Vec::new();
+    let mut worst = None;
+    for root in roots {
+        if root
+            .activations
+            .iter()
+            .any(|(_, activation)| activation.post_upper.is_some())
+        {
+            return Ok(None);
+        }
+        let Some(reset) = &root.reset else {
+            if !root.activations.is_empty() {
+                return stop(broken());
+            }
+            continue;
+        };
+        let value = &reset.value;
+        if !ordinary::holds(bound, value, exec)? {
+            return Ok(None);
+        }
+        let replace = match worst {
+            Some(previous) => {
+                let order = ordinary::compare(exec, value, previous)?;
+                match bound {
+                    Bound::AtLeast(_) => order.is_lt(),
+                    Bound::AtMost(_) => order.is_gt(),
+                }
+            }
+            None => true,
+        };
+        if replace {
+            worst = Some(value);
+        }
+        if entries.try_reserve(1).is_err() {
+            return stop(EngineReport::Exact(Box::new(
+                ExactReport::ResourceExhausted,
+            )));
+        }
+        entries.push(ExactEntry {
+            initial: root.initial_index,
+            binding: root.witness.over.clone(),
+            instance: Some(root.witness.instance.clone()),
+            value: ExactOrBounds::Exact {
+                value: ordinary::rational(value, exec)?,
+            },
+            extremum: None,
+        });
+    }
+    Ok(Some(match worst {
+        None => ProofBasis::Exhaustive,
+        Some(value) => ProofBasis::ExactValue {
+            value: ordinary::rational(value, exec)?,
+            entries,
+            reductions: Vec::new(),
+        },
+    }))
+}
+
+/// The sole root already activates. Its entire conditioned payoff is the
+/// value of the inner window, with the same extrema and outward endpoints.
+#[implements(
+    "FR-197-AC-3",
+    "FR-197-AC-4",
+    "FR-203-AC-42",
+    "FR-204-AC-57",
+    "FR-204-AC-59"
+)]
+fn ordinary_initial_window_bounds(
+    solved: &super::SolvedOnEachWindow,
+    claim: fsl_replay::ClaimRef<'_>,
+    instance: &filament_exact::ObjectReference,
+    exec: &ItemExec<'_>,
+) -> Step<Option<ProofBasis>> {
+    let Some((upper, precision_bits)) = &solved.post_upper else {
+        return Ok(None);
+    };
+    let (ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. }) = claim.form()
+    else {
+        return stop(broken());
+    };
+    let upper = upper.rational(exec).map_err(|error| {
+        Box::new(match error {
+            crate::exact_probabilistic::FhError::Stopped(record) => super::stopped(&record.0),
+            _ => broken(),
+        })
+    })?;
+    let lower = &solved.post_value;
+    let adverse = match bound {
+        Bound::AtLeast(_) => lower,
+        Bound::AtMost(_) => &upper,
+    };
+    if !ordinary::holds(bound, adverse, exec)? {
+        return Ok(None);
+    }
+    Ok(Some(ProofBasis::ValueBounds {
+        lower: ordinary::rational(lower, exec)?,
+        upper: ExactBound::Finite(ordinary::rational(&upper, exec)?),
+        method: BoundsMethod::BackwardInduction {
+            precision_bits: *precision_bits,
+        },
+        exploration: BoundsExploration::Complete,
+        entries: vec![ExactEntry {
+            initial: 0,
+            binding: None,
+            instance: Some(instance.clone()),
+            value: ExactOrBounds::Bounds {
+                lower: ordinary::rational(lower, exec)?,
+                upper: ExactBound::Finite(ordinary::rational(&upper, exec)?),
+            },
+            extremum: None,
+        }],
+        reductions: Vec::new(),
+    }))
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
-fn on_each_window_document<'a>(
+#[implements("FR-197-AC-3", "FR-197-AC-4", "FR-203-AC-42", "FR-204-AC-59")]
+fn on_each_window_outcome<'a>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package_base::ObligationIdentity,
@@ -699,7 +895,8 @@ fn on_each_window_document<'a>(
     cancel: &Cancel,
     exec: &'a ItemExec<'a>,
     accounting: &mut accounting::Capture,
-) -> Result<WindowDocument, WindowDocumentFailure> {
+    delay_window: bool,
+) -> Result<WindowOutcome, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
         return Err(WindowDocumentFailure::Document(
             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -742,11 +939,35 @@ fn on_each_window_document<'a>(
             .map_err(|_| {
                 WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
             })?;
+    let ordinary = !exec.evidence_mode().is_checked()
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        && claim.fairness().is_empty();
+    // The reset solver can use exact digital duration payoffs from an
+    // all-given subject. The producer's route reading rejects strict and
+    // non-digital shapes before those payoffs can settle an ordinary result.
+    let ordinary = if ordinary && delay_window {
+        crate::exact_probabilistic::route::conditions(system, &timed, claim, exec)
+            .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::expansion(error)))?
+            .is_some_and(|conditions| {
+                conditions.delays == DelayClass::Given
+                    && matches!(en5_admission(conditions), Admission::Digital)
+            })
+    } else {
+        ordinary
+    };
     let mut roots = Vec::new();
+    let mut document_roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
         .initial(&mut exec.ctx_mut())
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::expansion(stop)))?;
+    if ordinary && initials.is_empty() {
+        return Ok(WindowOutcome::NoInitialState);
+    }
+    if ordinary && instances.is_empty() {
+        return Ok(WindowOutcome::NoInstance);
+    }
+    let single_delay_root = ordinary && delay_window && initials.len() == 1 && instances.len() == 1;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
@@ -797,14 +1018,17 @@ fn on_each_window_document<'a>(
                 .ok_or_else(|| {
                     WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
                 })?;
-            witness_roots.push(WindowWitnessRoot {
+            let witness = WindowWitnessRoot {
                 initial: initial.discrete().clone(),
                 initial_key: initial_key.clone(),
                 over: None,
                 instance: reference.clone(),
-            });
+            };
             let mut window_activations = Vec::with_capacity(activations.len());
+            let mut documents = Vec::new();
             let mut post_values = Vec::with_capacity(activations.len());
+            let immediate_activation = single_delay_root
+                && matches!(activations.as_slice(), [activation] if activation.id == *initial_id);
             for activation in activations {
                 let timed = fsl_eval::simulation::model::TimedSystem::new(
                     system,
@@ -816,26 +1040,25 @@ fn on_each_window_document<'a>(
                         fsl_replay::ProbabilityDocumentError::Unsupported,
                     )
                 })?;
-                let (document, window_initial, post_value) = super::on_each_window_document(
+                let solved = super::solve_on_each_window(
                     system,
                     timed,
                     claim,
-                    item,
                     limits,
-                    document_limits,
-                    cancel,
                     exec,
                     activation.state,
                     (instance.clone(), reference.clone()),
                     accounting,
                 )
                 .map_err(WindowDocumentFailure::Document)?;
-                window_activations.push(OnEachWindowActivation {
-                    key: activation.key,
-                    window_initial,
-                    document,
-                });
-                let post_value = exec.copy(&post_value).map_err(|fail| {
+                if immediate_activation {
+                    match ordinary_initial_window_bounds(&solved, claim, reference, exec) {
+                        Ok(Some(basis)) => return Ok(WindowOutcome::Native(basis)),
+                        Ok(None) => {}
+                        Err(report) => return Ok(WindowOutcome::Stopped(report)),
+                    }
+                }
+                let post_value = exec.copy(&solved.post_value).map_err(|fail| {
                     WindowDocumentFailure::Document(match fail {
                         crate::exact_probabilistic::Fail::Stopped(stop) => {
                             fsl_replay::ProbabilityDocumentError::Stopped(stop)
@@ -845,44 +1068,129 @@ fn on_each_window_document<'a>(
                         }
                     })
                 })?;
+                if ordinary {
+                    window_activations.push((activation.key, solved));
+                } else {
+                    let (document, window_initial) = super::on_each_window_document(
+                        solved,
+                        claim,
+                        item,
+                        document_limits,
+                        cancel,
+                        exec,
+                        accounting,
+                    )
+                    .map_err(WindowDocumentFailure::Document)?;
+                    documents.push(OnEachWindowActivation {
+                        key: activation.key,
+                        window_initial,
+                        document,
+                    });
+                }
                 post_values.push((activation.id, post_value));
             }
-            let reset = reset_certificate(
-                system,
+            let reset = solve_window_reset(
                 WindowResetBoundary {
                     prefix: &product,
                     post_values: &post_values,
                 },
                 claim,
                 limits,
+                exec,
+                accounting,
+            )
+            .map_err(WindowDocumentFailure::Document)?;
+            if ordinary {
+                roots.push(SolvedWindowRoot {
+                    initial_index,
+                    witness,
+                    activations: window_activations,
+                    reset,
+                });
+            } else {
+                let reset = reset_certificate(system, reset, cancel, exec)
+                    .map_err(WindowDocumentFailure::Document)?;
+                document_roots.push(window_root_document(
+                    initial_index, &witness, documents, reset,
+                ));
+                witness_roots.push(witness);
+            }
+        }
+    }
+    if ordinary {
+        let bound = match claim.form() {
+            ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+            _ => {
+                return Err(WindowDocumentFailure::Document(
+                    fsl_replay::ProbabilityDocumentError::Unsupported,
+                ));
+            }
+        };
+        match ordinary_window_basis(&roots, bound, exec) {
+            Ok(Some(basis)) => return Ok(WindowOutcome::Native(basis)),
+            Ok(None) => {}
+            Err(report) => return Ok(WindowOutcome::Stopped(report)),
+        }
+    }
+    for root in roots {
+        let mut activations = Vec::with_capacity(root.activations.len());
+        for (key, solved) in root.activations {
+            let (document, window_initial) = super::on_each_window_document(
+                solved,
+                claim,
+                item,
+                document_limits,
                 cancel,
                 exec,
                 accounting,
             )
             .map_err(WindowDocumentFailure::Document)?;
-            roots.push(OnEachWindowRoot {
-                initial_index,
-                initial: initial_key,
-                over: None,
-                instance: reference.clone(),
-                activations: window_activations,
-                reset,
+            activations.push(OnEachWindowActivation {
+                key,
+                window_initial,
+                document,
             });
         }
+        let reset = reset_certificate(system, root.reset, cancel, exec)
+            .map_err(WindowDocumentFailure::Document)?;
+        document_roots.push(window_root_document(
+            root.initial_index,
+            &root.witness,
+            activations,
+            reset,
+        ));
+        witness_roots.push(root.witness);
     }
     let bytes = fsl_replay::write_on_each_window_document(
         &OnEachWindowDocument {
             identity: item.clone(),
-            roots,
+            roots: document_roots,
         },
         accounting::document(accounting, document_limits),
         cancel,
     )
     .map_err(WindowDocumentFailure::Document)?;
-    Ok(WindowDocument {
+    Ok(WindowOutcome::Document(WindowDocument {
         bytes,
         roots: witness_roots,
-    })
+    }))
+}
+
+#[implements("FR-203-AC-42", "FR-204-AC-57")]
+fn window_root_document(
+    initial_index: u32,
+    root: &WindowWitnessRoot,
+    activations: Vec<OnEachWindowActivation>,
+    reset: OnEachWindowReset,
+) -> OnEachWindowRoot {
+    OnEachWindowRoot {
+        initial_index,
+        initial: root.initial_key.clone(),
+        over: root.over.clone(),
+        instance: root.instance.clone(),
+        activations,
+        reset,
+    }
 }
 
 /// An `on each` claim requested with statistical evidence: `no-instance`

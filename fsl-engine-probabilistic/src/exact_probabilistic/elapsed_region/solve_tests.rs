@@ -68,7 +68,7 @@ fn built<'i, 'model, S: Scenario<'model>>(
     (product, analysis, limits)
 }
 
-#[trace("FR-877-AC-14")]
+#[trace("FR-877-AC-14", "FR-198-AC-3")]
 #[test]
 #[cfg(test)]
 fn signed_transient_pair_preserves_both_exact_values() {
@@ -83,13 +83,28 @@ fn signed_transient_pair_preserves_both_exact_values() {
     // B exits to reward -1/2 or visits A, each with probability 1/2.
     // Thus A - B/2 = 1/4 and B - A/2 = -1/4.
     let r = |n, d| ratio(&item, n, d);
-    let rows = vec![
-        vec![r(1, 1), r(-1, 2), r(1, 4)],
-        vec![r(-1, 2), r(1, 1), r(-1, 4)],
+    let transient = |next, exit| Node {
+        members: Vec::new(),
+        options: vec![OptionRow {
+            edges: vec![(next, r(1, 2)), (exit, r(1, 2))],
+            origin: None,
+        }],
+        reward: None,
+    };
+    let absorbing = |reward| Node {
+        members: Vec::new(),
+        options: Vec::new(),
+        reward: Some(reward),
+    };
+    let nodes = [
+        transient(1, 2),
+        transient(0, 3),
+        absorbing(r(1, 2)),
+        absorbing(r(-1, 2)),
     ];
     assert_eq!(
-        matrix_solve(rows, &mut budget).expect("the transient chain has unique values"),
-        vec![r(1, 6), r(-1, 6)]
+        evaluate(&nodes, &[0; 4], &mut budget).expect("the transient chain has unique values"),
+        vec![r(1, 6), r(-1, 6), r(1, 2), r(-1, 2)]
     );
 }
 

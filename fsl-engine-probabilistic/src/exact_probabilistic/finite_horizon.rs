@@ -5,22 +5,23 @@ use crate::exact_probabilistic::Q;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{
-    Identifier, Integer, IntegerArithmetic, Rational, StorageBox, StorageLease, Value,
-};
+use filament_exact::{Integer, IntegerArithmetic, Rational, StorageBox, StorageLease};
 
 use super::item::{is_negative, is_positive, Fail, ItemExec};
 use super::rows::{Evaluation, RowsError};
 use super::unbounded::{
-    maximal_end_components_from, policy_iteration, Choice, Dense, Graph, PolicyBudget,
+    choice_value, maximal_end_components_from, policy_iteration, Choice, Dense, Graph, PolicyBudget,
     UnboundedError, UnboundedObjective,
 };
 use super::{
     ExactProbLimits, MonitorVerdict, ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind,
 };
 use filament_checked::model::probabilistic::Bound;
-use fsl_eval::probabilistic::MonitorState;
+use fsl_eval::probabilistic::{Accumulator, MonitorState};
 use ix_trace_rs::implements;
+
+mod stationary;
+pub use stationary::stationary_bounded_roots;
 
 /// The scheduler objective for a bounded claim over every scheduler.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -574,6 +575,7 @@ pub type ResetProcess = (ProbProduct, Vec<Option<Q>>);
 /// action. Activating states remain terminal copies, whose values are supplied
 /// by the independently solved post-activation products.
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
+#[implements("FR-198-AC-3", "FR-203-AC-28")]
 pub fn build_reset_process(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Q)],
@@ -596,6 +598,7 @@ pub fn build_reset_process(
     let mut reaches_activation = vec![false; count];
     let mut reverse = vec![Vec::new(); count];
     for edge in &prefix.edges {
+        item.poll().map_err(Fail::Stopped)?;
         if is_positive(&edge.probability) {
             reverse
                 .get_mut(edge.to.index())
@@ -610,6 +613,7 @@ pub fn build_reset_process(
             .ok_or(FhError::InvalidState)? = true;
     }
     while let Some(state) = pending.pop_front() {
+        item.poll().map_err(Fail::Stopped)?;
         for predecessor in reverse.get(state).ok_or(FhError::InvalidState)? {
             let reached = reaches_activation
                 .get_mut(*predecessor)
@@ -635,29 +639,30 @@ pub fn build_reset_process(
             reset_at.insert(state);
         }
     }
+    let reset_edge = |state| ProbEdge {
+        from: ProbStateId(state),
+        choice: ProductAction::Reset,
+        action: None,
+        draw: None,
+        to: *initial_id,
+        probability: one.clone(),
+        elapsed: zero.clone(),
+        rewards: no_rewards.clone(),
+    };
     let mut by_state = vec![Vec::new(); count];
-    for edge in &product.edges {
+    for edge in product.edges {
         if !reset_at.contains(&edge.from.index()) {
             by_state
                 .get_mut(edge.from.index())
                 .ok_or(FhError::InvalidState)?
-                .push(edge.clone());
+                .push(edge);
         }
     }
     for state in &reset_at {
         by_state
             .get_mut(*state)
             .ok_or(FhError::InvalidState)?
-            .push(ProbEdge {
-                from: ProbStateId(*state),
-                choice: ProductAction::Reset,
-                action: None,
-                draw: None,
-                to: *initial_id,
-                probability: one.clone(),
-                elapsed: zero.clone(),
-                rewards: no_rewards.clone(),
-            });
+            .push(reset_edge(*state));
     }
     product.edges = by_state.into_iter().flatten().collect();
     let waiting = (0..count)
@@ -665,35 +670,25 @@ pub fn build_reset_process(
         .collect::<BTreeSet<_>>();
     let graph = Graph::new(&product, item).map_err(policy_failure)?;
     let components = maximal_end_components_from(&graph, waiting, item).map_err(policy_failure)?;
-    for component in components {
-        for state in component {
-            if reset_at.contains(&state) {
-                continue;
-            }
-            by_state = vec![Vec::new(); count];
-            for edge in &product.edges {
-                by_state
-                    .get_mut(edge.from.index())
-                    .ok_or(FhError::InvalidState)?
-                    .push(edge.clone());
-            }
-            by_state
-                .get_mut(state)
-                .ok_or(FhError::InvalidState)?
-                .push(ProbEdge {
-                    from: ProbStateId(state),
-                    choice: ProductAction::Reset,
-                    action: None,
-                    draw: None,
-                    to: *initial_id,
-                    probability: one.clone(),
-                    elapsed: zero.clone(),
-                    rewards: no_rewards.clone(),
-                });
-            product.edges = by_state.into_iter().flatten().collect();
-            reset_at.insert(state);
-        }
+    let additional_resets = components
+        .into_iter()
+        .flatten()
+        .filter(|state| !reset_at.contains(state));
+    by_state = vec![Vec::new(); count];
+    for edge in product.edges {
+        by_state
+            .get_mut(edge.from.index())
+            .ok_or(FhError::InvalidState)?
+            .push(edge);
     }
+    for state in additional_resets {
+        item.poll().map_err(Fail::Stopped)?;
+        by_state
+            .get_mut(state)
+            .ok_or(FhError::InvalidState)?
+            .push(reset_edge(state));
+    }
+    product.edges = by_state.into_iter().flatten().collect();
     product.kind = ProductKind::Mdp;
     let mut terminal = vec![None; count];
     for (state, value) in active {
@@ -707,11 +702,10 @@ pub fn build_reset_process(
     Ok(Some((product, terminal)))
 }
 
-/// Optimize FR-196's reset process by one proper expected-reward policy.
-/// Every edge entering an activation state pays that state's independently
-/// checked post-window value. Maximization is reduced to minimizing the
-/// complementary payoff, preserving one shared waiting policy.
+/// Optimize FR-196's reset process over proper policies with the original
+/// exact post-activation values as terminal payoffs.
 #[implements("FR-196-AC-16", "FR-204-AC-39")]
+#[implements("FR-198-AC-2", "FR-198-AC-3", "FR-203-AC-28")]
 pub fn decide_reset_process(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -723,6 +717,7 @@ pub fn decide_reset_process(
         return Err(UnboundedError::InvalidState);
     }
     let one = item.one()?;
+    // Preserve the reset profile's scalar admission across all activations.
     let mut scale = Integer::one();
     for value in terminal.iter().flatten() {
         if is_negative(value) || item.gt(value, &one)? {
@@ -733,56 +728,15 @@ pub fn decide_reset_process(
             return Err(UnboundedError::MaxRationalBits);
         }
     }
-    let reward_name = item.kernel(Identifier::construct(
-        "qsl3680_reset_payoff".to_owned(),
-        item.bounds(),
-        item.storage(),
-    ))?;
-    let target = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
-    let mut reward_product = product.clone();
-    // The solve reads only the payoff reward, so each edge carries it alone.
-    for edge in &mut reward_product.edges {
-        let payoff = match terminal.get(edge.to.index()).and_then(Option::as_ref) {
-            Some(value) => {
-                let (factor, _) = item.floor_div_mod(&scale, value.denominator())?;
-                let scaled = item
-                    .integer_arithmetic(IntegerArithmetic::Multiply(value.numerator(), &factor))?;
-                if objective == UnboundedObjective::Max {
-                    item.integer_arithmetic(IntegerArithmetic::Subtract(&scale, &scaled))?
-                } else {
-                    scaled
-                }
-            }
-            None => Integer::zero(),
-        };
-        edge.rewards = item.boxed(vec![(reward_name.clone(), Value::Integer(payoff))])?;
-    }
-    let solved = super::decide_expected_reward(
-        &reward_product,
-        &target,
-        reward_name.as_str(),
-        UnboundedObjective::Min,
-        limits,
-        item,
-    )?;
-    let denominator = item.from_integer(&scale)?;
-    let mut values = Vec::with_capacity(solved.values.len());
-    for (index, result) in solved.values.iter().enumerate() {
-        if let Some(Some(post)) = terminal.get(index) {
-            values.push(post.clone());
-            continue;
-        }
-        let super::ExtRational::Finite(reward) = result else {
-            return Err(UnboundedError::InvalidState);
-        };
-        let scaled = item
-            .div(reward, &denominator)?
-            .ok_or(UnboundedError::InvalidState)?;
-        values.push(match objective {
-            UnboundedObjective::Min => scaled,
-            UnboundedObjective::Max => item.sub(&one, &scaled)?,
-        });
-    }
+    let solved = super::decide_proper_terminal(product, terminal, objective, limits, item)?;
+    let values = solved
+        .values
+        .into_iter()
+        .map(|value| match value {
+            super::ExtRational::Finite(value) => Ok(value),
+            super::ExtRational::PlusInfinity => Err(UnboundedError::InvalidState),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((values, solved.policy))
 }
 
@@ -1548,6 +1502,81 @@ pub fn decide_measure_exact(
     })
 }
 
+/// Search every attaining action's positive support from `initial`. When it
+/// reaches an activation, select the tight actions on that path for replay.
+/// Other states retain their exact maximizing choices.
+#[implements("FR-201-AC-5", "FR-203-AC-42", "FR-1043-AC-3")]
+pub fn select_tight_measure_activation(
+    product: &ProbProduct,
+    initial: ProbStateId,
+    terminal: &[Option<Q>],
+    values: &[Q],
+    policy: &mut [Option<usize>],
+    item: &ItemExec<'_>,
+) -> Result<bool, FhError> {
+    let count = product.states.len();
+    if terminal.len() != count
+        || values.len() != count
+        || policy.len() != count
+        || initial.index() >= count
+    {
+        return Err(FhError::InvalidState);
+    }
+    let _lease = reserve(
+        item,
+        count.saturating_mul(
+            std::mem::size_of::<Option<(ProbStateId, usize)>>() + std::mem::size_of::<ProbStateId>(),
+        ),
+    )?;
+    let mut parents = vec![None; count];
+    let mut pending = VecDeque::with_capacity(count);
+    parents[initial.index()] = Some((initial, 0));
+    pending.push_back(initial);
+    while let Some(mut state) = pending.pop_front() {
+        item.poll()?;
+        let index = state.index();
+        if matches!(
+            product.states[index].accumulator,
+            Some(
+                Accumulator::Steps {
+                    activated: true, ..
+                } | Accumulator::Reward {
+                    activated: true, ..
+                }
+            )
+        ) {
+            while state != initial {
+                item.poll()?;
+                let (source, choice) = parents[state.index()].ok_or(FhError::InvalidState)?;
+                policy[source.index()] = Some(choice);
+                state = source;
+            }
+            return Ok(true);
+        }
+        if terminal[index].is_some() {
+            continue;
+        }
+        for (action, edges) in grouped_actions(product, state, item)?.into_iter().enumerate() {
+            item.poll()?;
+            let choice = Choice { edges };
+            if choice_value(&choice, values, item).map_err(policy_failure)? != values[index] {
+                continue;
+            }
+            for edge in choice.edges {
+                item.poll()?;
+                let parent = parents
+                    .get_mut(edge.to.index())
+                    .ok_or(FhError::InvalidState)?;
+                if parent.is_none() && is_positive(&edge.probability) {
+                    *parent = Some((state, action));
+                    pending.push_back(edge.to);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[implements("FR-197-AC-4", "FR-203-AC-23", "FR-203-AC-42")]
 fn induction(
     product: &ProbProduct,
@@ -1880,7 +1909,23 @@ fn topological_order(
     Ok((order, lease))
 }
 
+#[implements("FR-197-AC-4")]
 fn action_groups<'p>(
+    product: &'p ProbProduct,
+    state: ProbStateId,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
+    let groups = grouped_actions(product, state, item)?;
+    if product.kind == ProductKind::Mdp {
+        for group in &groups {
+            validate_probability_mass(group, item)?;
+        }
+    }
+    Ok(groups)
+}
+
+#[implements("FR-197-AC-4", "FR-201-AC-5")]
+fn grouped_actions<'p>(
     product: &'p ProbProduct,
     state: ProbStateId,
     item: &ItemExec<'_>,
@@ -1904,7 +1949,7 @@ fn action_groups<'p>(
             Ok(vec![group])
         };
     }
-    let mut groups: Vec<(ProductAction, Vec<&ProbEdge>)> = Vec::new();
+    let mut groups: Vec<(&ProductAction, Vec<&ProbEdge>)> = Vec::new();
     for edge in edges {
         item.poll()?;
         if is_negative(&edge.probability) {
@@ -1920,11 +1965,8 @@ fn action_groups<'p>(
         }
         match matching.and_then(|index| groups.get_mut(index)) {
             Some((_, group)) => group.push(edge),
-            None => groups.push((edge.choice.clone(), vec![edge])),
+            None => groups.push((&edge.choice, vec![edge])),
         }
-    }
-    for (_, group) in &groups {
-        validate_probability_mass(group, item)?;
     }
     Ok(groups.into_iter().map(|(_, edges)| edges).collect())
 }
@@ -2369,6 +2411,68 @@ mod tests {
             panic!("small rational result should remain exact");
         };
         assert_eq!(values[0], kit.rational(1, 3));
+    }
+
+    #[trace("FR-197-AC-3")]
+    #[test]
+    fn stationary_bounded_roots_preserve_duplicate_mass_and_root_order() {
+        let kit = Kit::new();
+        let mut product = kit.product();
+        product.states.push(product.states[2].clone());
+        product.states[3].model = vec![3];
+        product.decided = vec![
+            (ProbStateId(2), MonitorVerdict::Accept),
+            (ProbStateId(3), MonitorVerdict::Reject),
+        ];
+        product.initial = vec![
+            (0, None, ProbStateId(0)),
+            (1, None, ProbStateId(1)),
+            (2, None, ProbStateId(0)),
+        ];
+        let edge = |from, to, numerator, denominator| {
+            kit.edge(
+                from,
+                ProductAction::TerminalStutter,
+                to,
+                kit.rational(numerator, denominator),
+                kit.rational(0, 1),
+            )
+        };
+        product.edges = vec![
+            edge(0, 1, 1, 4),
+            edge(0, 1, 1, 4),
+            edge(0, 3, 1, 2),
+            edge(1, 2, 1, 2),
+            edge(1, 3, 1, 2),
+        ];
+        let roots = stationary_bounded_roots(&product, 64, kit.item)
+            .expect("complete DTMC")
+            .expect("constant survival mass");
+        assert_eq!(
+            roots,
+            vec![kit.rational(1, 4), kit.rational(1, 2), kit.rational(1, 4)]
+        );
+        assert!(stationary_bounded_roots(&product, 2, kit.item)
+            .expect("ordinary induction can try its interval")
+            .is_none());
+
+        product.edges[3].probability = kit.rational(1, 3);
+        product.edges[4].probability = kit.rational(2, 3);
+        assert!(stationary_bounded_roots(&product, 64, kit.item)
+            .expect("mass is valid")
+            .is_none());
+        product.edges[4].probability = kit.rational(1, 3);
+        assert!(matches!(
+            stationary_bounded_roots(&product, 64, kit.item),
+            Err(FhError::InvalidProbability)
+        ));
+
+        product.edges = vec![edge(0, 1, 1, 1), edge(1, 2, 1, 1)];
+        let single_bit = fixture::shared_with(Cancel::new(), u64::MAX, 1);
+        let unit_roots = stationary_bounded_roots(&product, 1, single_bit)
+            .expect("unit mass needs no exponent value")
+            .expect("constant unit mass");
+        assert_eq!(unit_roots, vec![kit.rational(1, 1); 3]);
     }
 
     /// Trace: TC-632

@@ -2,6 +2,7 @@
 //! Conditional chain roles retain the whole original activation history.
 
 use super::*;
+use crate::exact_probabilistic::UnboundedResult;
 use fsl_engine_probabilistic::exact_probabilistic::item::Stopped;
 use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityObjective, TimedProbabilityForm,
@@ -10,22 +11,17 @@ use fsl_replay::{
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FR-204-AC-45")]
-fn denominator<'item: 'exec, 'exec>(
+fn solve_activation<'item: 'exec, 'exec>(
     part: &mut ConditionalPart,
-    identity: fsl_package_base::ObligationIdentity,
-    timed: &TimedSystem<'_, '_>,
-    grid: &kernel::Grid,
     limits: &ExactProbLimits,
     candidate: &mut CandidateBudget<'item, 'exec>,
     exec: &'item ItemExec<'exec>,
-) -> Result<ProbabilityCertificateDocument, Failure> {
+) -> Result<UnboundedResult, Failure> {
     let count = part.post.states.len();
     candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
     let mut terminal = std::iter::repeat_with(|| None)
         .take(count)
         .collect::<Vec<_>>();
-    let mut committed = filled_mask(count, false, candidate)?;
-    let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
         candidate.poll()?;
         let active = part.source.active(state(&part.source.product, original)?);
@@ -39,16 +35,6 @@ fn denominator<'item: 'exec, 'exec>(
                     return Err(Failure::Unavailable)
                 }
             });
-            committed[at] = true;
-        }
-        if active {
-            let key = part.post.states[at]
-                .certificate_state
-                .as_ref()
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate
-                .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
-            targets.push(key.clone());
         }
     }
     // Physical long-run payoff zero is not an activation failure. This view
@@ -61,13 +47,38 @@ fn denominator<'item: 'exec, 'exec>(
         limits,
         exec,
     );
-    let solved = match solved {
-        Ok(solved) => solved,
-        Err(error) => {
-            part.post.decided = decided;
-            return Err(error.into());
+    part.post.decided = decided;
+    solved.map_err(Failure::from)
+}
+
+#[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
+fn activation_document<'item: 'exec, 'exec>(
+    part: &mut ConditionalPart,
+    solved: &UnboundedResult,
+    identity: fsl_package_base::ObligationIdentity,
+    timed: &TimedSystem<'_, '_>,
+    grid: &kernel::Grid,
+    candidate: &mut CandidateBudget<'item, 'exec>,
+    exec: &'item ItemExec<'exec>,
+) -> Result<ProbabilityCertificateDocument, Failure> {
+    let count = part.post.states.len();
+    let mut committed = filled_mask(count, false, candidate)?;
+    let mut targets = Vec::new();
+    for (at, original) in part.original.iter().copied().enumerate() {
+        candidate.poll()?;
+        let active = part.source.active(state(&part.source.product, original)?);
+        committed[at] = active || !part.can_activate[original];
+        if active {
+            let key = part.post.states[at]
+                .certificate_state
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            candidate
+                .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
+            targets.push(key.clone());
         }
-    };
+    }
+    let decided = std::mem::take(&mut part.post.decided);
     let ranks = crate::analyze::exact::candidate::ranks_where(
         &part.post,
         &solved.policy,
@@ -134,6 +145,7 @@ fn denominator<'item: 'exec, 'exec>(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
 #[implements("FR-204-AC-45")]
+#[implements("FR-203-AC-42")]
 pub(super) fn prepare<'item: 'exec, 'exec>(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
@@ -145,22 +157,18 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
     candidate: &mut CandidateBudget<'item, 'exec>,
     exec: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+) -> Result<Prepared, Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
-    let objective = match &claim.form() {
-        ProbForm::LongRunFraction {
-            bound: Bound::AtLeast(_),
-            ..
-        } => UnboundedObjective::Min,
-        ProbForm::LongRunFraction {
-            bound: Bound::AtMost(_),
-            ..
-        } => UnboundedObjective::Max,
-        _ => return Err(Failure::Unavailable),
+    let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
+        return Err(Failure::Unavailable);
+    };
+    let objective = match bound {
+        Bound::AtLeast(_) => UnboundedObjective::Min,
+        Bound::AtMost(_) => UnboundedObjective::Max,
     };
     let mut parts = Vec::new();
-    let mut denominator_document: Option<ProbabilityCertificateDocument> = None;
+    let mut denominators = scalar_buffer(originals.len(), candidate)?;
     for (mut source, reference, activation) in originals {
         let solution = super::super::solve::original(
             &mut source,
@@ -193,30 +201,14 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             can_activate,
             resettable: Vec::new(),
         };
-        let mut exact = denominator(
-            &mut part,
-            identity.clone(),
-            timed,
-            grid,
-            limits,
-            candidate,
-            exec,
-        )?;
+        let activation_solution = solve_activation(&mut part, limits, candidate, exec)?;
         for (_, _, root) in &part.source.product.initial {
             candidate.poll()?;
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-            let key = part.post.states[original]
-                .certificate_state
-                .as_ref()
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let probability = exact
-                .values
-                .iter()
-                .find(|row| &row.state == key)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            if probability.value.is_zero() {
-                continue;
-            }
+            let Some(ExtRational::Finite(probability)) = activation_solution.values.get(original)
+            else {
+                return Err(ProbabilityDocumentError::Malformed.into());
+            };
             let ExtRational::Finite(numerator) = &part
                 .solution
                 .as_ref()
@@ -225,8 +217,18 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
+            if numerator.numerator().is_negative()
+                || probability.numerator().is_negative()
+                || exec.cmp(numerator, probability)?.is_gt()
+                || probability.is_zero() == part.can_activate[root.index()]
+            {
+                return Err(ProbabilityDocumentError::Malformed.into());
+            }
+            if probability.is_zero() {
+                continue;
+            }
             let quotient = exec
-                .div(numerator, &probability.value)?
+                .div(numerator, probability)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if quotient.max_part_bits() > limits.max_rational_bits {
                 return Err(UnboundedError::MaxRationalBits.into());
@@ -240,6 +242,27 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
                 crate::analyze::exact::arithmetic::owned_copy(exec, &quotient)?,
             ));
         }
+        denominators.push(activation_solution);
+        parts.push(part);
+    }
+    if !exec.evidence_mode().is_checked() && claim.fairness().is_empty() {
+        match ordinary_initial_values(&parts, bound, exec) {
+            Ok(Some(basis)) => return Ok(Prepared::Native(basis)),
+            Ok(None) => {}
+            Err(report) => return Ok(Prepared::Stopped(report)),
+        }
+    }
+    let mut denominator_document: Option<ProbabilityCertificateDocument> = None;
+    for (part, solution) in parts.iter_mut().zip(denominators) {
+        let mut exact = activation_document(
+            part,
+            &solution,
+            identity.clone(),
+            timed,
+            grid,
+            candidate,
+            exec,
+        )?;
         if let Some(merged) = &mut denominator_document {
             merged.targets.append(&mut exact.targets);
             merged.values.append(&mut exact.values);
@@ -247,7 +270,6 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         } else {
             denominator_document = Some(exact);
         }
-        parts.push(part);
     }
     let fairness = fairness_records::fair_records(system, claim, document_limits, exec)?;
     let subject = || document::Subject {
@@ -287,19 +309,11 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             )?);
         }
     }
-    sort(
-        &mut outer.certificate.predicate_states,
-        |key| key,
-        exec,
-    )?;
-    sort(
-        &mut outer.certificate.values,
-        |row| &row.state,
-        exec,
-    )?;
+    sort(&mut outer.certificate.predicate_states, |key| key, exec)?;
+    sort(&mut outer.certificate.values, |row| &row.state, exec)?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
-        return Ok((parts, outer));
+        return Ok(Prepared::Candidate(parts, Box::new(outer)));
     }
     let mut borrowed = scalar_buffer(parts.len(), candidate)?;
     for part in &parts {
@@ -344,5 +358,5 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
             exec.cancel(),
         )?,
     });
-    Ok((parts, outer))
+    Ok(Prepared::Candidate(parts, Box::new(outer)))
 }

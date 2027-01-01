@@ -16,12 +16,20 @@ relationships:
 
 ## Description
 
-EN-5 SHALL decide `Reach`, `ExpectedReward` and `MeanTime` forms (ADR-028 XF-4, XF-5) by
-qualitative precomputation, maximal end-component collapse, exact policy
-iteration with exact sparse linear solves while its values stay within
-`max_rational_bits`, and, when that solve passes the budget, interval
-iteration over dyadic intervals with outward rounding (UR-1 to UR-7). Plain value iteration with a
-convergence threshold SHALL never decide a verdict.
+EN-5 SHALL decide `Reach`, `ExpectedReward` and `MeanTime` forms (ADR-028 XF-4, XF-5)
+using exact methods selected from the admitted product's structure. It SHALL
+propagate deterministic chains and acyclic components directly, and SHALL use
+a stationary quotient only when it proves the quotient preserves the objective
+and its exact value. It SHALL apply sparse exact solving only to residual cyclic
+strongly connected components. For MDPs, it SHALL perform qualitative
+precomputation and maximal end-component analysis, then use exact policy
+iteration on unresolved components, with exact policy evaluation and action
+improvement, stopping at a policy no action improves or at
+`max_policy_iterations`. Exact values within `max_rational_bits` decide the
+claim, including equality with the threshold. When an exact route does not
+decide within that budget, the applicable fallback applies as specified below
+and in UR-1 to UR-7. Plain value
+iteration with a convergence threshold SHALL never decide a verdict.
 
 ## Use case
 
@@ -166,13 +174,18 @@ cause, never `Fairness` and never `Unsupported`.
 - Over every scheduler, for a maximum it SHALL decompose the remaining
   states into maximal end components and collapse each one with no target
   state into one state that keeps the actions leaving it.
-- It SHALL first run policy iteration in exact rationals: evaluate a
-  memoryless deterministic policy by fraction-free elimination (Bareiss),
-  improve it action by action, and stop at a policy no action improves, at
-  most `max_policy_iterations` times. Under a workload it SHALL run one
-  exact linear solve. A solve whose values all stay within
+- EN-5 SHALL resolve deterministic chains and acyclic components by direct
+  exact propagation, and SHALL reduce stationary equivalent states only when
+  it establishes that the quotient preserves the objective and exact value.
+  It SHALL solve only residual cyclic components with sparse exact arithmetic.
+  Over every scheduler, it SHALL use exact policy iteration on unresolved
+  components: evaluate a memoryless deterministic policy exactly, improve it
+  action by action, and stop at a policy no action improves, at most
+  `max_policy_iterations` times. Under a workload, it SHALL solve only the
+  residual cyclic components. A completed exact route whose values stay within
   `max_rational_bits` decides the claim, a value equal to the threshold
-  included.
+  included. The linear-solve algorithm is an implementation choice; Bareiss
+  elimination is not required by this criterion.
 - With no fairness set, when that solve passes `max_rational_bits`
   ("Rational budget"), it SHALL iterate the Bellman operator from 0 and from
   1 at once over dyadic intervals at `precision_bits`, rounding outward, and

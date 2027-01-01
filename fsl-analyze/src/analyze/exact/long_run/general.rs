@@ -278,6 +278,22 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
             reference,
         });
     }
+    if !route.evidence_mode().is_checked() {
+        let parts = parts.iter().map(|part| ordinary::ProductValues {
+            product: &part.source.product,
+            values: &part.solution.values,
+            reference: part.reference.as_ref(),
+        });
+        let extremum = match bound {
+            Bound::AtLeast(_) => Extremum::Min,
+            Bound::AtMost(_) => Extremum::Max,
+        };
+        match ordinary::product_parts_basis(parts, bound, Some(extremum), route) {
+            Ok(Some(basis)) => return ordinary::proof(basis, &system, route),
+            Ok(None) => {}
+            Err(report) => return *report,
+        }
+    }
     if let Err(error) = candidate.reserve(
         parts
             .len()
@@ -328,10 +344,9 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
             }
         }
     }
-    let checker = match check_subject(&simulation, route) {
-        Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
-        None => return broken(),
+    let checker = match optional_check_subject(&simulation, route) {
+        Ok(checker) => checker,
+        Err(report) => return *report,
     };
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
@@ -373,6 +388,9 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         if let Some(tamper) = tamper_witness {
             tamper(&mut witness);
         }
+        let Some(checker) = checker else {
+            return unchecked_probability_output(witness, claim, &system, &[], route);
+        };
         let replayed = checker.replay_witness(
             &identity,
             &witness,
@@ -393,6 +411,9 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
             route,
         );
     }
+    let Some(checker) = checker else {
+        return broken();
+    };
     let mut certificate = ExactProbabilityCertificate {
         values: std::mem::take(&mut document.certificate.values),
     };

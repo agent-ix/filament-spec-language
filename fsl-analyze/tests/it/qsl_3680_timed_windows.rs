@@ -8,6 +8,8 @@ use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_eval::model_subject::ModelSubject;
+use fsl_foundation::evidence::EvidenceMode;
+use fsl_replay::TerminalValue;
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_effective, fixture_object_reference, fixture_storage, fixture_universe,
     prelude::*,
@@ -77,11 +79,13 @@ fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed
     )
 }
 
+#[trace("FR-204-AC-57")]
 fn on_each_window_world(claim: &str) -> timed_world::World {
-    on_each_window_world_for(claim)
+    on_each_window_world_for(claim, "c.phase = 1")
 }
 
-fn on_each_window_world_for(claim: &str) -> timed_world::World {
+#[trace("FR-204-AC-57", "FR-204-AC-59")]
+fn on_each_window_world_for(claim: &str, guard: &str) -> timed_world::World {
     timed_world_with(
         &[("send", &["phase"]), ("reply", &["phase"])],
         &format!(
@@ -94,7 +98,7 @@ fn on_each_window_world_for(claim: &str) -> timed_world::World {
              reward cost on M::Call::send = 1;\n\
              reward cost on M::Call::reply = 3;\n\
              workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
-             probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+             probabilistic Probe using ev on M under Even on each (c: M::Call) when ({guard})\n\
                  with alpha 0.4, beta 0.4, indifference 0.05 {{ {claim} }}\n"
         ),
     )
@@ -167,14 +171,34 @@ fn on_each_fork_window_world() -> timed_world::World {
     )
 }
 
-fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
+#[trace("FR-203-AC-42", "FR-204-AC-57")]
+fn settle_with_evidence(
+    world: &timed_world::World,
+    mode: EvidenceMode,
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
+    settle_with_window_limits(
+        world,
+        mode,
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    )
+}
+
+#[trace("FR-203-AC-42", "FR-204-AC-57")]
+fn settle_with_window_limits(
+    world: &timed_world::World,
+    mode: EvidenceMode,
+    mut limits: fsl_analyze::exact_probabilistic::ExactProbLimits,
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
+    if !mode.is_checked() {
+        limits.document.bytes = 1;
+    }
     let request = fsl_analyze::exact_probabilistic::ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
         claim: crate::claims::claim_ref(world.package.checker_record(), "Probe"),
-        limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        limits,
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let analysis_request = request;
@@ -185,10 +209,11 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     );
     let record = fsl_analyze::analyze::analyze_items(
         &engines,
-        vec![fsl_analyze::analyze::exact_probabilistic_item(
+        vec![fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
             fsl_foundation::RequestIndex::new(0),
             analysis_request,
             crate::route::value_limits(),
+            mode,
         )],
         &Cancel::new(),
         &crate::route::TestRoot::new().exec(),
@@ -243,8 +268,12 @@ fn settled_record(
     if word != "proved" && word != "refuted" {
         panic!("{context}: unexpected exact result {word}: {record:#?}");
     }
-    let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
-        Some(evidence.value.fixture_copy())
+    let value = if let TerminalValue::Proved {
+        basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+        ..
+    } = terminal.value().native_value()
+    {
+        Some(value.value().fixture_copy())
     } else if let Some(value) = subsystem_value(record) {
         Some(value)
     } else {
@@ -256,8 +285,13 @@ fn settled_record(
     (word, value)
 }
 
-fn exact_settled(world: &timed_world::World, context: &str) -> (String, Option<Rational>) {
-    let (record, mut output_admission) = settle(world);
+#[trace("FR-203-AC-42", "FR-204-AC-57")]
+fn exact_settled(
+    world: &timed_world::World,
+    context: &str,
+    mode: EvidenceMode,
+) -> (String, Option<Rational>) {
+    let (record, mut output_admission) = settle_with_evidence(world, mode);
     settled_record(&record, context, &mut output_admission)
 }
 
@@ -270,14 +304,15 @@ fn refuted(value: Rational) -> (String, Option<Rational>) {
 }
 
 /// FR-204-AC-57: one shared workload free-delay action before
-/// two activation roots has conditional extrema 0 and 1. The waiting loop and
-/// reset action are improper; both extrema select a proper activation edge.
-#[trace("FR-204-AC-57")]
+/// two activation roots has conditional extrema 1/3 and 2/5. The waiting loop
+/// and reset action are improper; both extrema select a proper activation edge.
+#[trace("FR-196-AC-16", "FR-198-AC-3", "FR-203-AC-28", "FR-204-AC-57")]
 #[test]
 fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     use fsl_analyze::exact_probabilistic::{
         build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ItemExec,
-        ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
+        ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError,
+        UnboundedObjective,
     };
     use fsl_eval::simulation::model::ScheduledIdentity;
 
@@ -304,8 +339,8 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     assert_eq!(ids.len(), 4);
     let initial = ids[0];
     let row = ids[1];
-    let zero_root = ids[2];
-    let one_root = ids[3];
+    let lower_root = ids[2];
+    let upper_root = ids[3];
     prefix.initial = vec![(0, None, initial)];
     let identity = || ScheduledIdentity {
         operation: "fixture::choose".to_owned(),
@@ -339,7 +374,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
                 given: Vec::new(),
                 free: vec![(identity(), fsl_replay::FreeDelay::Tick(0))],
             }])),
-            zero_root,
+            lower_root,
         ),
         edge(
             row,
@@ -347,23 +382,23 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
                 given: Vec::new(),
                 free: vec![(identity(), fsl_replay::FreeDelay::Tick(1))],
             }])),
-            one_root,
+            upper_root,
         ),
-        edge(zero_root, ProductAction::TerminalStutter, zero_root),
-        edge(one_root, ProductAction::TerminalStutter, one_root),
+        edge(lower_root, ProductAction::TerminalStutter, lower_root),
+        edge(upper_root, ProductAction::TerminalStutter, upper_root),
     ];
+    let payoff = |numerator, denominator| {
+        item_value(item.ratio(&Integer::from(numerator), &Integer::from(denominator)))
+    };
     let (reset, terminal) = finite_horizon_value(build_reset_process_for_test(
         &prefix,
-        &[
-            (zero_root, item_value(item.integer(0))),
-            (one_root, item_value(item.integer(1))),
-        ],
+        &[(lower_root, payoff(1_u64, 3_u64)), (upper_root, payoff(2, 5))],
         &item,
     ))
     .expect("activation is reachable");
     for (objective, expected, choice) in [
-        (UnboundedObjective::Min, ratio(0, 1), 1),
-        (UnboundedObjective::Max, ratio(1, 1), 2),
+        (UnboundedObjective::Min, ratio(1, 3), 1),
+        (UnboundedObjective::Max, ratio(2, 5), 2),
     ] {
         let (values, policy) = unbounded_value(decide_reset_process_for_test(
             &reset, &terminal, objective, &limits, &item,
@@ -376,42 +411,177 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
             ProductAction::FreeDelays(_)
         ));
     }
+    let tight = fsl_analyze::exact_probabilistic::ExactProbLimits {
+        max_rational_bits: 3,
+        ..limits
+    };
+    assert!(matches!(
+        decide_reset_process_for_test(&reset, &terminal, UnboundedObjective::Min, &tight, &item),
+        Err(UnboundedError::MaxRationalBits)
+    ));
 }
 
-#[trace("TC-709", "FR-204-AC-57", "FR-875-AC-11")]
+#[trace("TC-709", "FR-203-AC-42", "FR-204-AC-57", "FR-875-AC-11")]
 #[test]
 fn exact_on_each_windows_reset_and_condition_on_activation() {
-    for (claim, expected) in [
+    for (claim, expected, mode) in [
         (
             "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25",
             refuted(ratio(1, 1)),
+            EvidenceMode::Checked,
         ),
         (
             "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]",
             proved(ratio(1, 1)),
+            EvidenceMode::Off,
         ),
         (
             "probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 3]",
             proved(ratio(1, 1)),
+            EvidenceMode::Off,
         ),
     ] {
         assert_eq!(
-            exact_settled(&on_each_window_world(claim), claim),
+            exact_settled(&on_each_window_world(claim), claim, mode),
             expected,
             "{claim}"
         );
     }
     assert_eq!(
-        exact_settled(&on_each_fork_window_world(), "Fork"),
+        exact_settled(&on_each_fork_window_world(), "Fork", EvidenceMode::Off),
         proved(ratio(1, 1)),
         "the non-activating half is excluded from the conditional value"
     );
 }
 
-#[trace("TC-709", "FR-204-AC-57")]
+#[trace("FR-203-AC-42", "FR-204-AC-57", "FR-204-AC-59")]
+#[test]
+fn ordinary_on_each_delay_weighted_windows_settle_without_certificate_bytes() {
+    // The window starts at activation after send. It reads phase 1 for
+    // reply's 10 ms delay and phase 2 for the last 2 ms.
+    for (claim, expected) in [
+        (
+            "mean of (fraction holds(c.phase = 1) over [0, 12 ms] weighted by delay) >= 0.8",
+            ratio(5, 6),
+        ),
+        (
+            "probability >= 0.8 [fraction holds(c.phase = 1) over [0, 12 ms] \
+             weighted by delay <= rational(5, 6)]",
+            ratio(1, 1),
+        ),
+    ] {
+        let world = on_each_window_world(claim);
+        let (ordinary, _) = settle_with_evidence(&world, EvidenceMode::Off);
+        let (checked, _) = settle_with_evidence(&world, EvidenceMode::Checked);
+        let TerminalValue::Proved {
+            basis: basis @ fsl_replay::ProofBasis::ExactValue { value, .. },
+            certification: fsl_replay::Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: ordinary settlement {ordinary:?}");
+        };
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: fsl_replay::Certification::Certified,
+        } = checked
+            .terminal()
+            .expect("checked terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: checked settlement {checked:?}");
+        };
+        assert_eq!(value.value(), &expected, "{claim}");
+        assert_eq!(basis, checked_basis, "{claim}");
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert!(checked.exact_probabilistic.is_some());
+    }
+}
+
+#[trace(
+    "FR-197-AC-3",
+    "FR-197-AC-4",
+    "FR-203-AC-42",
+    "FR-204-AC-57",
+    "FR-204-AC-59"
+)]
+#[test]
+fn ordinary_initial_delay_weighted_window_retains_both_rounded_bounds() {
+    use fsl_replay::{BoundsExploration, BoundsMethod, ExactBound, ExactOrBounds};
+
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits {
+        max_rational_bits: 1,
+        precision_bits: 4,
+        max_precision_bits: 4,
+        ..fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+    };
+    let world = |bound| {
+        let claim = format!(
+            "mean of (fraction holds(c.phase = 1) over [0, 3 ms] weighted by delay) {bound}"
+        );
+        on_each_window_world_for(&claim, "c.phase = 0")
+    };
+    // Immediate activation precedes send's 2 ms delay, so exactly 1 ms
+    // of the 3 ms window holds the predicate.
+    for bound in [">= 0.25", "<= 0.4"] {
+        let world = world(bound);
+        let (ordinary, _) = settle_with_window_limits(&world, EvidenceMode::Off, limits);
+        let TerminalValue::Proved {
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    lower,
+                    upper: ExactBound::Finite(upper),
+                    method: BoundsMethod::BackwardInduction { precision_bits: 4 },
+                    exploration: BoundsExploration::Complete,
+                    entries,
+                    ..
+                },
+            certification: fsl_replay::Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{bound}: ordinary settlement {ordinary:?}");
+        };
+        assert_eq!(lower.value(), &ratio(5, 16));
+        assert_eq!(upper.value(), &ratio(3, 8));
+        let [entry] = entries.as_slice() else {
+            panic!("{bound}: expected the one activated root");
+        };
+        assert_eq!(entry.initial, 0);
+        assert!(entry.instance.is_some());
+        assert!(matches!(
+            &entry.value,
+            ExactOrBounds::Bounds { lower: lo, upper: ExactBound::Finite(hi) }
+                if lo == lower && hi == upper
+        ));
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert_eq!(
+            exact_settled(&world, bound, EvidenceMode::Checked),
+            proved(ratio(1, 3))
+        );
+    }
+    let (straddling, _) =
+        settle_with_window_limits(&world("<= rational(1, 3)"), EvidenceMode::Off, limits);
+    assert!(!matches!(
+        straddling
+            .terminal()
+            .map(|terminal| terminal.value().native_value()),
+        Some(TerminalValue::Proved { .. })
+    ));
+}
+
+#[trace("TC-709", "FR-203-AC-42", "FR-204-AC-57")]
 #[test]
 fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
-    let (record, mut output_admission) = settle(&on_each_multi_instance_world());
+    let (record, mut output_admission) =
+        settle_with_evidence(&on_each_multi_instance_world(), EvidenceMode::Checked);
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
@@ -526,8 +696,9 @@ fn probability_document_has_no_verdict(error: &fsl_replay::ProbabilityDocumentEr
     }
 }
 
+#[trace("FR-203-AC-42", "FR-204-AC-57")]
 fn honest_window_document(world: &timed_world::World) -> Json {
-    let (record, _output_admission) = settle(world);
+    let (record, _output_admission) = settle_with_evidence(world, EvidenceMode::Checked);
     let terminal = record.terminal().expect("a terminal result");
     let bytes = terminal
         .exact_certificate_document()

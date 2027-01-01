@@ -170,6 +170,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
             .collect(),
         fairness: claim.fairness().to_vec(),
         partial: false,
+        unique_draw_successors: true,
         omitted: Vec::new(),
         key_lease: std::cell::RefCell::new(None),
     };

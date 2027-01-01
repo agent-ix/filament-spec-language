@@ -16,7 +16,7 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ItemExec, ProductRequest
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{evidence::EvidenceMode, RequestIndex};
 use fsl_replay::{
     CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
     IncompleteCause, InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus,
@@ -274,15 +274,19 @@ pub(crate) fn request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
 }
 
 pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+    settle_in_mode(request(world, claim), EvidenceMode::Checked)
+}
+
+fn settle_in_mode(analysis_request: ProductRequest<'_>, mode: EvidenceMode) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let analysis_request = request(world, claim);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(
+    let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
         RequestIndex::new(0),
         analysis_request,
         crate::route::value_limits(),
+        mode,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -910,9 +914,31 @@ fn workload_infinite_mean_time_is_certified() {
 /// document claims an infinity the checker's workload graph denies.
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
+#[trace("FR-203-AC-42")]
 #[test]
 fn a_workload_alone_makes_a_mean_time_infinite() {
+    let ordinary = |world| {
+        let mut request = request(world, "MeanTime");
+        request.limits.document.bytes = 1;
+        settle_in_mode(request, EvidenceMode::Off)
+    };
     let tie = race(1);
+    let record = ordinary(&tie);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            })
+        ),
+        "{record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
     let doc = is_certified_infinite(&tie, "MeanTime");
     assert_eq!(
         doc["objective"]["targets"]
@@ -929,11 +955,12 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
         check(&sure, "MeanTime", &doc),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
-    let record = settle(&sure, "MeanTime");
-    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
-        panic!("a finite workload expected time is not certified: {record:#?}");
-    };
-    assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    for record in [ordinary(&sure), settle(&sure, "MeanTime")] {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
+            panic!("expected the unsupported finite workload verdict: {record:#?}");
+        };
+        assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    }
 }
 
 /// The all-free infinity control remains independently checked. A digital
@@ -1201,6 +1228,185 @@ fn every_scheduler_infinite_mean_time_is_certified() {
     assert_eq!(rejected_item_rule(&tampered), CertificateRule::Malformed);
 }
 
+#[trace("TC-639", "FR-203-AC-24", "FR-203-AC-42", "FR-204-AC-2")]
+#[test]
+fn ordinary_complete_mean_time_retains_the_digital_extrema() {
+    let claims = format!(
+        "{}{}",
+        mean_claim("MeanLow", false, ">= 1 ms"),
+        mean_claim("MeanHigh", false, "<= 3 ms")
+    );
+    let world = retx(GUARD, true, "", &claims);
+    for (claim, expected, extremum) in [
+        ("MeanLow", ratio(10, 9), fsl_replay::Extremum::Min),
+        ("MeanHigh", ratio(20, 9), fsl_replay::Extremum::Max),
+    ] {
+        let mut request = request(&world, claim);
+        request.limits.document.bytes = 1;
+        let ordinary = settle_in_mode(request, EvidenceMode::Off);
+        let checked = settle(&world, claim);
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = ordinary
+            .terminal()
+            .expect("ordinary terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: ordinary settlement {ordinary:?}");
+        };
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked
+            .terminal()
+            .expect("checked terminal")
+            .value()
+            .native_value()
+        else {
+            panic!("{claim}: checked settlement {checked:?}");
+        };
+        assert_eq!(value.value(), &expected);
+        assert_eq!(basis, checked_basis);
+        assert!(matches!(
+            entries.as_slice(),
+            [entry] if entry.initial == 0 && entry.binding.is_some()
+                && entry.extremum == Some(extremum)
+        ));
+        assert_eq!(document(&checked)["objective"]["timed"]["route"], "digital");
+        assert!(ordinary.exact_probabilistic.is_none());
+    }
+}
+
+#[trace("TC-639", "FR-203-AC-8", "FR-203-AC-24", "FR-203-AC-42", "FR-204-AC-2")]
+#[test]
+fn ordinary_initial_mean_time_proves_zero_before_any_timed_race() {
+    let claims = format!(
+        "{}{}",
+        mean_claim("MeanMin", false, ">= 0 ms"),
+        mean_claim("MeanMax", false, "<= 1 ms")
+    );
+    let world = retx(GUARD, true, TWO_DELAYS, &claims)
+        .with_initial_states(&[(0, false, true, false)]);
+    for (claim, extremum) in [
+        ("MeanMin", fsl_replay::Extremum::Min),
+        ("MeanMax", fsl_replay::Extremum::Max),
+    ] {
+        let mut request = request(&world, claim);
+        request.limits.document.bytes = 1;
+        let ordinary = settle_in_mode(request, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("an ordinary elapsed proof");
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("{extremum:?}: {ordinary:#?}");
+        };
+        assert_eq!(value.value(), &ratio(0, 1));
+        assert!(matches!(
+            entries.as_slice(),
+            [entry] if entry.initial == 0 && entry.binding.is_some()
+                && entry.extremum == Some(extremum)
+        ));
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert!(terminal.exact_certificate_document().is_none());
+
+        let checked = settle(&world, claim);
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked
+            .terminal()
+            .unwrap_or_else(|| panic!("{extremum:?}: {checked:#?}"))
+            .value()
+            .native_value()
+        else {
+            panic!("{extremum:?}: {checked:#?}");
+        };
+        assert_eq!(basis, checked_basis);
+        assert_eq!(document(&checked)["objective"]["timed"]["route"], "digital");
+    }
+}
+
+/// The omitted clock successor retains the cost of reaching its horizon.
+#[trace("TC-639", "FR-1042-AC-11", "FR-201-AC-88")]
+#[test]
+fn ordinary_partial_mean_time_retains_the_elapsed_edge_cost() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) >= 1 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    let mut analysis_request = request(&world, "MeanTime");
+    analysis_request.limits.max_clock_cap = 2;
+    analysis_request.limits.model.limits = analysis_request.limits.model.limits.with_max_states(1);
+    analysis_request.limits.document.bytes = 1;
+    let record = settle_in_mode(analysis_request, EvidenceMode::Off);
+    let terminal = record
+        .terminal()
+        .expect("the partial elapsed claim settles");
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Infinity,
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial elapsed claim: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(1, 1));
+    assert!(terminal.exact_certificate_document().is_none());
+}
+
+#[trace("TC-639", "FR-203-AC-2", "FR-203-AC-42", "FR-1042-AC-11")]
+#[test]
+fn ordinary_partial_mean_elapsed_misses_preserve_the_state_limit() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanMin using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) >= 2 ms }}\n\
+             probabilistic MeanMax using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) <= 3 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    for claim in ["MeanMin", "MeanMax"] {
+        for mode in [EvidenceMode::Off, EvidenceMode::Checked] {
+            let mut analysis = request(&world, claim);
+            analysis.limits.max_clock_cap = 2;
+            analysis.limits.model.limits = analysis.limits.model.limits.with_max_states(1);
+            analysis.limits.document.bytes = 1;
+            let record = settle_in_mode(analysis, mode);
+            let terminal = record
+                .terminal()
+                .unwrap_or_else(|| panic!("{claim}, {mode:?}: {record:#?}"));
+            assert!(
+                matches!(
+                    terminal.value().native_value(),
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                            && stop.bound == Some(1)
+                ),
+                "{claim}, {mode:?}: {terminal:?}"
+            );
+            assert!(terminal.exact_certificate_document().is_none());
+            assert!(record.probabilistic_counterexample.is_none());
+        }
+    }
+}
+
 /// FR-204-AC-22 / FR-201-AC-81: a finite maximum-side Lower policy is
 /// replayed as the counterexample to the cap-2 no-operation oracle.
 #[trace("TC-639", "FR-201-AC-81", "FR-204-AC-22")]
@@ -1350,6 +1556,62 @@ fn a_quiescent_state_target_no_step_reaches_is_accepted_as_infinite() {
     assert_eq!(control["values"], json!([]));
     assert!(matches!(
         check(&never, "MeanTime", &control),
+        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
+    ));
+}
+
+#[trace("TC-639", "FR-203-AC-42", "FR-204-AC-25", "FR-921-AC-6")]
+#[test]
+fn ordinary_quiescent_mean_time_proves_infinite_minimum_without_certificate_bytes() {
+    let mut package: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "retried"])]))
+            .expect("a timed package");
+    package["types"][1]["operations"][0]["params"] =
+        json!([timed_world::boolean_parameter("send", "lost")]);
+    let world = timed_world::world(
+        &serde_json::to_vec(&package).expect("the package writes"),
+        PROFILES,
+        &format!(
+            "{}pre Send using v on M::Call::send {{ not self.retried and self.x >= 1 ms }}\n\
+             post Sent using v on M::Call::send {{ self.retried and self.late = not lost }}\n\
+             random M::Call::send(lost) ~ {{ true: 1, false: 1 }};\n{}",
+            timed_world::DENSE,
+            mean_claim("MeanTime", false, ">= 100 ms")
+        ),
+    );
+    // Send can reach late, but a loss runs into a quiescent continuation
+    // where the source has no new send. No scheduler reaches late a.s.
+    let mut request = request(&world, "MeanTime");
+    request.limits.document.bytes = 1;
+    let ordinary = settle_in_mode(request, EvidenceMode::Off);
+    assert!(
+        matches!(
+            ordinary.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            })
+        ),
+        "{ordinary:#?}"
+    );
+    assert!(ordinary.exact_probabilistic.is_none());
+    assert!(ordinary
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
+
+    let checked = settle(&world, "MeanTime");
+    let document = document(&checked);
+    assert_eq!(document["objective"]["timed"]["route"], "digital");
+    assert!(
+        !document["objective"]["targets"]
+            .as_array()
+            .expect("target rows")
+            .is_empty()
+    );
+    assert_eq!(document["values"], json!([]));
+    assert!(matches!(
+        check(&world, "MeanTime", &document),
         Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
     ));
 }
@@ -2430,14 +2692,14 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
 /// through the finite-horizon adapter.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn timed_deadline_dense_elimination_cancellation_settles_incomplete() {
+fn timed_deadline_solve_cancellation_settles_incomplete() {
     let world = retx(
         "",
         false,
         "",
         &deadline("Deadline", "under every scheduler", ">= 0.99"),
     );
-    crate::prob_world::assert_dense_elimination_cancelled(request(&world, "Deadline"));
+    crate::prob_world::assert_exact_solve_cancelled(request(&world, "Deadline"));
 }
 
 /// Expected elapsed time uses the unbounded solver fallback too, and must
@@ -2445,7 +2707,7 @@ fn timed_deadline_dense_elimination_cancellation_settles_incomplete() {
 /// engine failure.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
-fn timed_mean_dense_elimination_cancellation_settles_incomplete() {
+fn timed_mean_solve_cancellation_settles_incomplete() {
     let world = retx(
         STRICT,
         true,
@@ -2453,7 +2715,7 @@ fn timed_mean_dense_elimination_cancellation_settles_incomplete() {
         "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
          { expected elapsed until holds(c.late) <= 3 ms }\n",
     );
-    crate::prob_world::assert_dense_elimination_cancelled(request(&world, "MeanTime"));
+    crate::prob_world::assert_exact_solve_cancelled(request(&world, "MeanTime"));
 }
 
 /// FR-924-AC-5: a time-locked initial state is terminal.
@@ -2526,6 +2788,28 @@ fn quantiles() -> World {
         ]
         .concat(),
     )
+}
+
+#[trace("FR-877-AC-1", "FR-877-AC-3", "FR-203-AC-27")]
+#[test]
+fn ordinary_elapsed_quantiles_retain_signed_root_values_without_certificate_bytes() {
+    let world = quantiles();
+    for (claim, expected) in [("AtMostTwo", ratio(2, 5)), ("AtLeastOne", ratio(-1, 2))] {
+        let mut analysis_request = request(&world, claim);
+        analysis_request.limits.document.bytes = 1;
+        let record = settle_in_mode(analysis_request, EvidenceMode::Off);
+        let terminal = record.terminal().expect("the elapsed quantile settles");
+        let TerminalValue::Proved {
+            basis: ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary elapsed quantile {claim}: {terminal:?}");
+        };
+        assert_eq!(value.value(), &expected);
+        assert_eq!(entries.len(), 1);
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 }
 
 /// FR-877-AC-1: `<= 2 ms` is proved with the transform's minimum `2/5`.
@@ -2639,6 +2923,58 @@ fn elapsed_quantile_altered_transform_value_is_rejected() {
 fn elapsed_quantile_at_most_refutes() {
     let world = quantiles();
     assert!(is_refuted(&settle(&world, "AtMostOne")));
+}
+
+#[trace("FR-877-AC-2", "FR-877-AC-4", "FR-877-AC-9", "FR-203-AC-42")]
+#[test]
+fn ordinary_elapsed_quantile_finite_witnesses_refute_both_bound_directions() {
+    let world = quantiles();
+    for claim in ["AtMostOne", "Tight"] {
+        let mut analysis = request(&world, claim);
+        analysis.limits.document.bytes = 1;
+        let record = settle_in_mode(analysis, EvidenceMode::Off);
+        assert!(is_refuted(&record), "{claim}: {record:#?}");
+        assert!(record.terminal().unwrap().exact_certificate_document().is_none());
+    }
+}
+
+#[trace("FR-203-AC-42", "FR-877-AC-9", "FR-877-AC-20")]
+#[test]
+fn ordinary_given_elapsed_quantile_refutes_with_zero_steps() {
+    let world = retx(
+        GUARD,
+        true,
+        TWO_DELAYS,
+        "probabilistic Probe using ev on M over (c: M::Call) under every scheduler on origin \
+         { quantile 0.5 of (elapsed from holds(true) until holds(c.late) within 4 ms) >= 1 ms }",
+    )
+    .with_initial_states(&[(0, false, true, false)]);
+    let mut analysis = request(&world, "Probe");
+    analysis.limits.document.bytes = 1;
+    let ordinary = settle_in_mode(analysis, EvidenceMode::Off);
+    assert!(is_refuted(&ordinary), "{ordinary:#?}");
+    assert!(!ordinary.probabilistic_replay_completed());
+    let finding = ordinary
+        .native_probabilistic_witness()
+        .expect("the initial measurement refutes the claim");
+    assert!(matches!(finding.paths.as_slice(), [path] if path.steps.is_empty()));
+    assert!(finding.scheduler.is_empty());
+    assert!(finding.subsystem.is_none());
+    assert!(ordinary
+        .terminal()
+        .unwrap()
+        .exact_certificate_document()
+        .is_none());
+
+    let checked = settle(&world, "Probe");
+    assert!(is_refuted(&checked), "{checked:#?}");
+    let independent = checked
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("checked subsystem refutation");
+    assert_eq!(independent.evidence().initial_key, finding.initial_key);
+    assert_eq!(independent.evidence().binding, finding.binding);
+    assert!(independent.evidence().subsystem.is_some());
 }
 
 /// FR-877-AC-3: `>= 1 ms` is proved by a region `upper` document of `-1/2`.
