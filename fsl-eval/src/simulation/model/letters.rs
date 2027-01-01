@@ -206,6 +206,28 @@ enum Preparation<'s, 'a> {
     Borrowed(&'s PreparedClauseLetters<'s, 'a>),
 }
 
+pub(super) struct BorrowedPositionReceiver {
+    object: ObjectReference,
+    absent: Option<PopulationKey>,
+}
+
+pub(super) type BorrowedPopulation = Result<Option<filament_exact::Refusal>, AdmissionFailure>;
+
+pub(super) fn require_borrowed_population(
+    population: &BorrowedPopulation,
+) -> Result<(), super::BorrowedPredicateError> {
+    match population {
+        Ok(None) => Ok(()),
+        Ok(Some(refusal)) => {
+            Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(refusal.clone()))).into())
+        }
+        Err(AdmissionFailure::Stopped(stop)) => Err(AtomStop::from(stop.clone()).into()),
+        Err(AdmissionFailure::Recorded(record)) => Err(AtomStop::Stopped(record.clone()).into()),
+        Err(AdmissionFailure::Fault(fault)) => Err(AtomStop::Fault(fault.clone()).into()),
+        Err(failure) => Err(super::BorrowedPredicateError::Admission(failure.clone())),
+    }
+}
+
 impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
     type Target = PreparedClauseLetters<'s, 'a>;
 
@@ -222,7 +244,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         std::ptr::eq(self.system, system)
     }
 
-    fn check_borrowed_binding(
+    pub(super) fn check_borrowed_binding(
         &self,
         instance: &ModelInstance,
     ) -> Result<(), super::BorrowedPredicateError> {
@@ -253,22 +275,13 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     #[implements("FR-1097-AC-10")]
     pub(super) fn read_borrowed_activation(
         &self,
-        instance: &ModelInstance,
-        members: &[(&DeclarationKey, &ObjectReference)],
+        receiver: &BorrowedPositionReceiver,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         field: &crate::value::RowFieldRead<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, super::BorrowedPredicateError> {
-        self.check_borrowed_binding(instance)?;
-        self.check_borrowed_population(objects, ctx)?;
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let over = Value::Reference(match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        });
+        let over = Value::Reference(receiver.object.clone());
+        let absent = receiver.absent.as_ref();
         let evaluation = match self.node {
             ClauseSource::Source(node) => {
                 let package = self.system.source_package().ok_or_else(|| stop(BROKEN))?;
@@ -280,7 +293,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     package,
                     node.identity(),
                     over,
-                    absent.as_ref(),
+                    absent,
                     objects,
                     &self.reference_bindings,
                     ctx,
@@ -304,7 +317,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     package,
                     key,
                     over,
-                    absent.as_ref(),
+                    absent,
                     objects,
                     &self.reference_bindings,
                     ctx,
@@ -326,26 +339,15 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     pub(super) fn read_borrowed_captures(
         &self,
         instance: &ModelInstance,
-        members: &[(&DeclarationKey, &ObjectReference)],
+        receiver: &BorrowedPositionReceiver,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         field: &crate::value::RowFieldRead<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(CaptureReading, Vec<Value>), super::BorrowedPredicateError> {
-        self.check_borrowed_binding(instance)?;
-        self.check_borrowed_population(objects, ctx)?;
+        let object = &receiver.object;
+        let absent = receiver.absent.as_ref();
         let clause = self.clause();
-        if clause.captures().iter().next().is_none() {
-            return Ok((CaptureReading::Fixed, Vec::new()));
-        }
         let binders = 1 + usize::from(clause.trigger().is_some());
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let object = match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        };
         let mut values = Vec::new();
         for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.node {
@@ -357,7 +359,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         .map(|(body, slots)| (body.root(), *slots))
                         .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
                     let (arguments, absent) = capture_arguments(
-                        &object,
+                        object,
                         binders,
                         &values,
                         absent.is_some().then_some(instance),
@@ -391,7 +393,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         key,
                         index,
                         Value::Reference(object.clone()),
-                        absent.as_ref(),
+                        absent,
                         &values,
                         objects,
                         &self.reference_bindings,
@@ -414,52 +416,35 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok((CaptureReading::Fixed, values))
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The evaluator uses the original checked binding and row loan"
-    )]
     #[implements("FR-1097-AC-10")]
-    pub(super) fn read_borrowed_atom(
+    pub(super) fn borrowed_position_receiver<'r>(
         &self,
-        system: &ModelSystem<'_>,
-        atom: FormulaNodeId,
+        cached: &'r mut Option<BorrowedPositionReceiver>,
         instance: &ModelInstance,
-        captures: &[Value],
         members: &[(&DeclarationKey, &ObjectReference)],
-        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        field: &crate::value::RowFieldRead<'_>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
-        if !self.matches_borrowed_model(system)
-            || !matches!(
-                self.clause().formula().nodes().get(atom.index()),
-                Some(filament_checked::model::temporal::FormulaNode::Holds)
-            )
-            || !self.overlapping.contains(&&instance.population)
-            || !system
-                .universes
-                .get(&instance.population)
-                .is_some_and(|keys| keys.contains(&instance.key))
-        {
-            return Err(stop(BROKEN).into());
-        }
-        if matches!(
-            self.node,
-            ClauseSource::Package {
-                use_claim: None,
-                ..
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'r BorrowedPositionReceiver, super::BorrowedPredicateError> {
+        match cached {
+            Some(receiver) => Ok(receiver),
+            None => {
+                let bound = self.bound(members.iter().copied(), instance, ctx)?;
+                let absent = bound
+                    .is_none()
+                    .then(|| PopulationKey::from_declaration(&instance.population));
+                let object = match bound {
+                    Some(reference) => reference,
+                    None => self.key_reference(instance, ctx)?,
+                };
+                Ok(cached.insert(BorrowedPositionReceiver { object, absent }))
             }
-        ) {
-            return Err(super::BorrowedPredicateError::MissingClaim);
         }
-        if self.step_reads.reads_any() {
-            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
-        }
-        if let Some(refusal) = self.borrowed_population_refusal(objects, ctx)? {
-            return Ok(super::PredicateReading::Refused(Arc::new(
-                ClauseOutcome::KernelRefused(refusal),
-            )));
-        }
+    }
+
+    pub(super) fn validate_borrowed_captures(
+        &self,
+        captures: &[Value],
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), super::BorrowedPredicateError> {
         let declared = self.clause().captures();
         if captures.len() != declared.len() {
             return Err(super::BorrowedPredicateError::CaptureCount {
@@ -468,7 +453,8 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             });
         }
         for (index, ((_, value_type), value)) in declared.iter().zip(captures).enumerate() {
-            if !system
+            if !self
+                .system
                 .types
                 .admits(value_type, value, ctx.bounds(), ctx.builder())
                 .map_err(|error| match error {
@@ -486,14 +472,39 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                 return Err(super::BorrowedPredicateError::CaptureType { index });
             }
         }
-        let bound = self.bound(members.iter().copied(), instance, ctx)?;
-        let absent = bound
-            .is_none()
-            .then(|| PopulationKey::from_declaration(&instance.population));
-        let over = Value::Reference(match bound {
-            Some(reference) => reference,
-            None => self.key_reference(instance, ctx)?,
-        });
+        Ok(())
+    }
+
+    pub(super) fn check_borrowed_atom(
+        &self,
+        atom: FormulaNodeId,
+    ) -> Result<(), super::BorrowedPredicateError> {
+        if !matches!(
+            self.clause().formula().nodes().get(atom.index()),
+            Some(filament_checked::model::temporal::FormulaNode::Holds)
+        ) {
+            return Err(stop(BROKEN).into());
+        }
+        Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The evaluator uses the original checked binding and row loan"
+    )]
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn read_borrowed_atom(
+        &self,
+        atom: FormulaNodeId,
+        receiver: &BorrowedPositionReceiver,
+        captures: &[Value],
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        field: &crate::value::RowFieldRead<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
+        let over = Value::Reference(receiver.object.clone());
+        let absent = receiver.absent.as_ref();
+        let system = self.system;
         let evaluation = match self.node {
             ClauseSource::Source(node) => {
                 let package = system.source_package().ok_or_else(|| stop(BROKEN))?;
@@ -508,7 +519,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         position: atom.index(),
                     },
                     over,
-                    absent.as_ref(),
+                    absent,
                     captures,
                     objects,
                     &self.reference_bindings,
@@ -535,7 +546,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         position: atom.index(),
                     },
                     over,
-                    absent.as_ref(),
+                    absent,
                     captures,
                     objects,
                     &self.reference_bindings,
@@ -598,11 +609,11 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         )
     }
 
-    fn borrowed_population_refusal(
+    pub(super) fn borrowed_population_refusal(
         &self,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
+    ) -> BorrowedPopulation {
         let count_for = |model: &str, population: &str| {
             self.system.populations().iter().find_map(|candidate| {
                 (candidate.key.package == model && candidate.key.node == population).then(|| {
@@ -620,18 +631,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
         ctx: &EvalContext<'_>,
     ) -> Result<(), super::BorrowedPredicateError> {
-        let refusal = self
-            .borrowed_population_refusal(objects, ctx)
-            .map_err(|failure| match failure {
-                AdmissionFailure::Stopped(stop) => AtomStop::from(stop).into(),
-                AdmissionFailure::Recorded(record) => AtomStop::Stopped(record).into(),
-                AdmissionFailure::Fault(fault) => AtomStop::Fault(fault).into(),
-                failure => super::BorrowedPredicateError::Admission(failure),
-            })?;
-        if let Some(refusal) = refusal {
-            return Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(refusal))).into());
-        }
-        Ok(())
+        require_borrowed_population(&self.borrowed_population_refusal(objects, ctx))
     }
 
     fn population_refusal(

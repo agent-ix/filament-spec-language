@@ -92,6 +92,10 @@ unsupported disposition, unchanged.
   disagreement SHALL be a `correspondence-loss` fault naming the clause,
   position and both verdicts. The TL result SHALL NOT be used as evidence that
   the native checker agrees with itself.
+- Within one explicit comparison, identical observed atom tables SHALL reuse
+  their column mapping. A prepared TL plan SHALL be reused only for the same
+  profile, registry and trace extent. Each trace SHALL have its own evaluation
+  state and work and storage bounds.
 - The FSL-to-TL execution adapter SHALL prepare once from the authenticated
   package, clause occurrence, subject, profile, surrounding closure, clock and
   explicit slot-equivalence mapping. It SHALL feed each requested position
