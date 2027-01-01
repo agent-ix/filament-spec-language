@@ -18,8 +18,8 @@ pub enum ActionExecution {
     Mixed,
 }
 
-const INTERPRETED: u8 = 1;
-const COMPILED: u8 = 2;
+pub(super) const INTERPRETED: u8 = 1;
+pub(super) const COMPILED: u8 = 2;
 const BOTH: u8 = INTERPRETED | COMPILED;
 
 /// Installed specialization counts, separate from execution or search counts.
@@ -40,13 +40,6 @@ impl BorrowedRelation<'_, '_> {
             COMPILED => Some(ActionExecution::Compiled),
             BOTH => Some(ActionExecution::Mixed),
             _ => None,
-        }
-    }
-
-    pub(super) fn observe_action_execution(&self, compiled: bool) {
-        let route = if compiled { COMPILED } else { INTERPRETED };
-        if self.action_execution.load(Ordering::Relaxed) & route == 0 {
-            self.action_execution.fetch_or(route, Ordering::Relaxed);
         }
     }
 

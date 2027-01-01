@@ -99,6 +99,15 @@ impl<'s> PreparedActions<'s> {
             }) else {
                 return Ok(None);
             };
+            let effect = action.application.declaration.effect();
+            if !effect.creates.is_empty()
+                || !effect.deletes.is_empty()
+                || !effect.deletes_arguments.is_empty()
+                || effect.deletes_receiver
+                || action.application.declaration.result().is_some()
+            {
+                return Ok(None);
+            }
             let binding = action
                 .bindings
                 .start

@@ -25,8 +25,9 @@ struct Entry {
     saved: u32,
     source: u32,
     key: KeySlice,
-    compact: bool,
 }
+
+const COMPACT_BIT: u32 = 1 << 31;
 
 struct KeySlice {
     prefix: u32,
@@ -103,7 +104,7 @@ impl CheckedOrder {
             && post.bytes().len() <= 8
             && post.retention_bytes() == Some(post.bytes().len());
         let choice_word = u64::try_from(choice).ok().filter(|_| small);
-        let (saved, compact) = if let Some(choice) = choice_word {
+        let saved = if let Some(choice) = choice_word {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.fields.is_none() {
                 let mut fields = Scratch::default();
@@ -135,7 +136,7 @@ impl CheckedOrder {
             }
             let mut bytes = [0; 8];
             bytes[..post.bytes().len()].copy_from_slice(post.bytes());
-            let saved = index(self.compact.len())?;
+            let saved = saved_index(self.compact.len())?;
             self.compact.push(
                 CompactStep {
                     choice,
@@ -143,7 +144,7 @@ impl CheckedOrder {
                 },
                 eval,
             )?;
-            (saved, true)
+            saved | COMPACT_BIT
         } else {
             let unchanged = layout
                 .equivalent_rows(parent, layout, post)
@@ -152,12 +153,12 @@ impl CheckedOrder {
                 invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
                 eval,
             )?;
-            let saved = index(self.retained.len())?;
+            let saved = saved_index(self.retained.len())?;
             self.retained.push(
                 Some(TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?),
                 eval,
             )?;
-            (saved, false)
+            saved
         };
         let source = index(self.entries.len())?;
         self.entries.push(
@@ -166,7 +167,6 @@ impl CheckedOrder {
                 saved,
                 source,
                 key,
-                compact,
             },
             eval,
         )
@@ -276,8 +276,8 @@ impl CheckedOrder {
         for entry in self.entries.drain() {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let group = &groups[entry.group as usize];
-            let step = if entry.compact {
-                let saved = &self.compact[entry.saved as usize];
+            let step = if entry.saved & COMPACT_BIT != 0 {
+                let saved = &self.compact[(entry.saved & !COMPACT_BIT) as usize];
                 let choice = u128::from(saved.choice);
                 let ordinal = group
                     .binding
@@ -328,6 +328,14 @@ impl CheckedOrder {
 
 fn index(len: usize) -> Result<u32, ExpansionFailure> {
     u32::try_from(len).map_err(|_| ExpansionFailure::allocation(len))
+}
+
+fn saved_index(len: usize) -> Result<u32, ExpansionFailure> {
+    let slot = index(len)?;
+    if slot & COMPACT_BIT != 0 {
+        return Err(ExpansionFailure::allocation(len));
+    }
+    Ok(slot)
 }
 
 #[cfg(test)]

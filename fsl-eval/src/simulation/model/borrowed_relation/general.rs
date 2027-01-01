@@ -1033,7 +1033,10 @@ impl BorrowedRelation<'_, '_> {
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
-            packed_executed: false,
+            execution: ActionObservation {
+                reported: &self.action_execution,
+                entered: 0,
+            },
         };
         if matches!(traversal.distribution, Distribution::Direct { .. }) {
             let plan = prepared
@@ -1047,9 +1050,6 @@ impl BorrowedRelation<'_, '_> {
                 let position = plan.position(rank).ok_or_else(|| stop(BROKEN))?;
                 traversal.direct_position(plan, position, action, rank, &builder, eval)?;
             }
-            self.action_execution
-                .fetch_or(PACKED_DIRECT, std::sync::atomic::Ordering::Relaxed);
-            self.observe_action_execution(true);
             return Ok(traversal.summary);
         }
         let members = live_members(self.system, &self.layout, parent, eval)?;
@@ -1136,10 +1136,6 @@ impl BorrowedRelation<'_, '_> {
                     )?;
                 }
             }
-        }
-        if traversal.packed_executed {
-            self.action_execution
-                .fetch_or(PACKED_STAGED, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(traversal.summary)
     }
@@ -1302,11 +1298,25 @@ struct Traversal<'a, 's, 'm, 'output, S> {
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
-    packed_executed: bool,
+    execution: ActionObservation<'a>,
 }
 
 const PACKED_STAGED: u8 = 4;
 const PACKED_DIRECT: u8 = 8;
+
+struct ActionObservation<'a> {
+    reported: &'a std::sync::atomic::AtomicU8,
+    entered: u8,
+}
+
+impl Drop for ActionObservation<'_> {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.entered & !self.reported.load(Ordering::Relaxed) != 0 {
+            self.reported.fetch_or(self.entered, Ordering::Relaxed);
+        }
+    }
+}
 
 impl BorrowedRelation<'_, '_> {
     /// Whether a packed action actually ran in staged or direct delivery,
@@ -1477,14 +1487,29 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
             InvocationFrame::Interpreted(_) => (false, None),
             InvocationFrame::Compiled(_) => (true, invocation.action.alternatives.as_ref()),
         };
-        let verdict = evaluate(
-            self.relation,
-            &invocation,
-            invocation.observations,
-            true,
-            None,
-            eval,
-        )?;
+        let mut packed_post = [0_u8; 8];
+        let outcome = packed
+            .map(|(plan, position)| {
+                self.execute_packed_position(plan, position, &mut packed_post, start)
+            })
+            .transpose()?;
+        if outcome.is_some() {
+            if let Some(probe) = system.input().native_probe() {
+                probe.borrowed_operation(true);
+            }
+        }
+        let verdict = match outcome {
+            Some(NativeScalarPositionOutcome::PreconditionFalse) => Verdict::False,
+            Some(_) => Verdict::True,
+            None => evaluate(
+                self.relation,
+                &invocation,
+                invocation.observations,
+                true,
+                None,
+                eval,
+            )?,
+        };
         let occurrence = self.occurrence(start);
         match verdict {
             Verdict::True => {}
@@ -1499,9 +1524,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 return self.reject(occurrence, rejected, eval);
             }
         }
-        self.relation.observe_action_execution(compiled);
-        if let Some(probe) = system.input().native_probe() {
-            probe.borrowed_operation(compiled);
+        if outcome.is_none() {
+            self.execution.entered |= if compiled {
+                super::compiled_rows::COMPILED
+            } else {
+                super::compiled_rows::INTERPRETED
+            };
+            if let Some(probe) = system.input().native_probe() {
+                probe.borrowed_operation(compiled);
+            }
         }
         let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0_u128;
@@ -1562,11 +1593,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     narrowing.as_ref(),
                     eval,
                 )?;
-                let packed = packed.filter(|_| {
-                    membership.deletions.is_empty()
-                        && membership.creations.is_empty()
-                        && invocation.action.application.declaration.result().is_none()
-                });
                 let selected_frame = if let Some(choice) = selected {
                     let rank = choice - local;
                     let width = frame.width();
@@ -1579,7 +1605,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     None
                 };
                 let layout = &*self.relation.layout;
-                let arms = if let Some(alternatives) = alternatives {
+                let arms = if let Some(alternatives) = alternatives.filter(|_| outcome.is_none()) {
                     lowering::solve_arms(
                         alternatives,
                         system,
@@ -1593,11 +1619,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 } else {
                     None
                 };
-                let mut packed_post = [0_u8; 8];
                 let mut packed_choice = None;
                 let mut packed_range = None;
-                let selected_frame = if let Some((plan, position)) =
-                    packed.filter(|_| !self.distribution.observes_disabled())
+                let selected_frame = if let Some(((_, position), outcome)) = packed
+                    .zip(outcome)
+                    .filter(|_| !self.distribution.observes_disabled())
                 {
                     let width = frame.width();
                     if width == 0 {
@@ -1605,10 +1631,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     }
                     self.charge_disabled_range(1, eval)?;
                     let Some(rank) = self.resolve_packed_rank(
-                        plan,
                         position,
                         &frame,
-                        &mut packed_post,
+                        outcome,
+                        &packed_post,
                         &mut assignment,
                         start,
                         eval,
@@ -1653,45 +1679,46 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         }
                         continue;
                     }
-                    let prepared_post = if let Some((plan, position)) = packed {
-                        let malformed = NativeKernelProviderFailure::MalformedOutput;
-                        let rank = match packed_choice {
-                            Some(rank) => rank,
-                            None => {
-                                let rank = self.resolve_packed_rank(
-                                    plan,
-                                    position,
-                                    &frame,
-                                    &mut packed_post,
-                                    &mut assignment,
-                                    ordinal,
-                                    eval,
-                                )?;
-                                if rank.is_some_and(|rank| rank < choice) {
-                                    return Err(self.provider_failure(ordinal, malformed));
+                    let prepared_post =
+                        if let Some(((plan, position), outcome)) = packed.zip(outcome) {
+                            let malformed = NativeKernelProviderFailure::MalformedOutput;
+                            let rank = match packed_choice {
+                                Some(rank) => rank,
+                                None => {
+                                    let rank = self.resolve_packed_rank(
+                                        position,
+                                        &frame,
+                                        outcome,
+                                        &packed_post,
+                                        &mut assignment,
+                                        ordinal,
+                                        eval,
+                                    )?;
+                                    if rank.is_some_and(|rank| rank < choice) {
+                                        return Err(self.provider_failure(ordinal, malformed));
+                                    }
+                                    packed_choice = Some(rank);
+                                    rank
                                 }
-                                packed_choice = Some(rank);
-                                rank
+                            };
+                            if rank != Some(choice) {
+                                self.reject(self.occurrence(ordinal), None, eval)?;
+                                continue;
                             }
+                            if transition.is_none() {
+                                let label = plan
+                                    .label(position)
+                                    .ok_or_else(|| self.provider_failure(ordinal, malformed))?;
+                                transition = Some(label.key.clone());
+                            }
+                            let post = layout
+                                .validate(&packed_post)
+                                .map_err(|_| self.provider_failure(ordinal, malformed))?;
+                            Some(post)
+                        } else {
+                            frame.assign(choice_ranks, &mut assignment, eval)?;
+                            None
                         };
-                        if rank != Some(choice) {
-                            self.reject(self.occurrence(ordinal), None, eval)?;
-                            continue;
-                        }
-                        if transition.is_none() {
-                            let label = plan
-                                .label(position)
-                                .ok_or_else(|| self.provider_failure(ordinal, malformed))?;
-                            transition = Some(label.key.clone());
-                        }
-                        let post = layout
-                            .validate(&packed_post)
-                            .map_err(|_| self.provider_failure(ordinal, malformed))?;
-                        Some(post)
-                    } else {
-                        frame.assign(choice_ranks, &mut assignment, eval)?;
-                        None
-                    };
                     let effects = frame.effects(&removed, &created, &assignment);
                     let post = if let Some(post) = prepared_post {
                         post
@@ -1981,17 +2008,17 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
 
     fn resolve_packed_rank(
         &mut self,
-        plan: &PackedPositions<'_>,
         position: &packed_positions::Position<'_>,
         frame: &Frame<'_>,
-        packed_post: &mut [u8; 8],
+        outcome: NativeScalarPositionOutcome,
+        packed_post: &[u8; 8],
         assignment: &mut Scratch<FieldValue>,
         ordinal: u128,
         eval: &EvalContext<'_>,
     ) -> Result<Option<u128>, S::Error> {
         let layout = &*self.relation.layout;
         let malformed = NativeKernelProviderFailure::MalformedOutput;
-        match self.execute_packed_position(plan, position, packed_post, ordinal)? {
+        match outcome {
             NativeScalarPositionOutcome::PreconditionFalse => {
                 return Err(self.provider_failure(ordinal, malformed));
             }
@@ -2014,7 +2041,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         packed_post: &mut [u8; 8],
         ordinal: u128,
     ) -> Result<NativeScalarPositionOutcome, S::Error> {
-        self.packed_executed = true;
+        self.execution.entered |= super::compiled_rows::COMPILED
+            | if matches!(self.distribution, Distribution::Direct { .. }) {
+                PACKED_DIRECT
+            } else {
+                PACKED_STAGED
+            };
         plan.execute(position, self.parent, packed_post)
             .map_err(|failure| self.provider_failure(ordinal, failure))
     }
