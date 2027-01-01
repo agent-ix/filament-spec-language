@@ -8,6 +8,8 @@ use fsl_foundation::stop_record::{storage_setting, StopCause};
 use std::{cmp::Ordering, collections::BinaryHeap};
 use triomphe::Arc as TicketArc;
 
+mod rank;
+
 pub(super) fn builder_pressure(failure: &ExpansionFailure) -> bool {
     matches!(failure, ExpansionFailure::Stopped(record)
         if record.cause == StopCause::StorageLimit
@@ -100,6 +102,10 @@ pub(super) struct Reselection {
     key_only: bool,
     target: bool,
     capture_pressure: bool,
+    rank_only: bool,
+    rank_watermark: Option<u128>,
+    rank_request: Option<rank::Request>,
+    rank_reply: Option<rank::Reply>,
 }
 
 impl Reselection {
@@ -117,6 +123,10 @@ impl Reselection {
             key_only: false,
             target: false,
             capture_pressure: false,
+            rank_only: false,
+            rank_watermark: None,
+            rank_request: None,
+            rank_reply: None,
         }
     }
 
@@ -130,7 +140,17 @@ impl Reselection {
     }
 
     pub(super) fn downshift(&mut self) -> bool {
-        if (self.selected.is_empty() && !self.capture_pressure) || self.key_only || self.target {
+        if self.key_only || (self.selected.is_empty() && self.after.is_some()) {
+            self.rank_only = true;
+            if let Some((key, _, _)) = self.after.take() {
+                self.rank_watermark = Some(key.source);
+            }
+            self.target = false;
+            self.selected = BinaryHeap::new();
+            self.backing = None;
+            return true;
+        }
+        if (self.selected.is_empty() && !self.capture_pressure) || self.target {
             return false;
         }
         let slots = self.selected.len();
@@ -145,18 +165,96 @@ impl Reselection {
         if !self.key_only || self.selected.is_empty() {
             return false;
         }
-        self.after = None;
+        self.rank_watermark = self.after.take().map(|(key, _, _)| key.source);
         self.source_finding = 0;
         self.target = true;
         true
     }
 
     pub(super) fn finished_target(&self) -> bool {
-        self.target
-            && self
-                .selected
-                .peek()
-                .is_some_and(|item| !matches!(item.event, Event::KeyOnly))
+        self.rank_reply.is_some()
+            || self.target
+                && self
+                    .selected
+                    .peek()
+                    .is_some_and(|item| !matches!(item.event, Event::KeyOnly))
+    }
+
+    pub(super) fn rank_only(&self) -> bool {
+        self.rank_only
+    }
+
+    pub(super) fn selected_successor(&self) -> Option<u128> {
+        match (self.phase, self.rank_request) {
+            (
+                Phase::Successors,
+                Some(rank::Request::Fragment { source, .. } | rank::Request::Capture { source }),
+            ) => Some(source),
+            _ => None,
+        }
+    }
+
+    fn read_rank(
+        &mut self,
+        source: u128,
+        relation: &BorrowedRelation<'_, '_>,
+        label: Option<&ActionLabel<'_, '_>>,
+        post: Option<RowRef<'_>>,
+        clause: Option<&str>,
+        eval: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        match self.rank_request {
+            None => Ok(false),
+            Some(rank::Request::Capture { source: selected }) => Ok(source != selected),
+            Some(rank::Request::Next { after }) => {
+                if after.is_none_or(|after| source > after) {
+                    self.rank_reply = Some(rank::Reply::Position(source));
+                }
+                Ok(true)
+            }
+            Some(rank::Request::Fragment {
+                source: selected,
+                component,
+                offset,
+            }) => {
+                if source != selected {
+                    return Ok(true);
+                }
+                let mut fragment = rank::Fragment::new();
+                match component {
+                    rank::Component::Transition => {
+                        if let Some(label) = label {
+                            let transition = label.transition(eval).map_err(|error| {
+                                super::super::canonical::expansion_failure(error.into())
+                            })?;
+                            fragment.length = Some(relation.write_transition_key_fragment(
+                                &transition,
+                                eval,
+                                offset,
+                                &mut fragment.bytes,
+                            )?);
+                        }
+                    }
+                    rank::Component::Post => {
+                        if let Some(row) = post {
+                            fragment.length = Some(relation.write_canonical_key_fragment(
+                                row,
+                                eval,
+                                offset,
+                                &mut fragment.bytes,
+                            )?);
+                        }
+                    }
+                    rank::Component::Clause => {
+                        if let Some(clause) = clause {
+                            fragment.text(clause.as_bytes(), offset);
+                        }
+                    }
+                }
+                self.rank_reply = Some(rank::Reply::Fragment(fragment));
+                Ok(true)
+            }
+        }
     }
 
     fn target_matches(&self, source: u128) -> Option<bool> {
@@ -261,6 +359,18 @@ impl Reselection {
         }
     }
 
+    fn post_key(
+        &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        row: RowRef<'_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
+        relation.leased_canonical_key(row, eval).map_err(|failure| {
+            self.capture_pressure = builder_pressure(&failure);
+            failure
+        })
+    }
+
     fn offer(
         &mut self,
         key: Key,
@@ -291,10 +401,11 @@ impl Reselection {
         if !self.fit(&key, weight, pending, eval)? {
             return Ok(());
         }
-        let key_lease = eval
-            .builder()
-            .reserve(key_bytes)
-            .map_err(ExpansionFailure::from_stop)?;
+        let key_lease = eval.builder().reserve(key_bytes).map_err(|stop| {
+            let failure = ExpansionFailure::from_stop(stop);
+            self.capture_pressure = builder_pressure(&failure);
+            failure
+        })?;
         let retained = charge_event
             .then(|| eval.builder().reserve(event_bytes))
             .transpose()
@@ -334,13 +445,17 @@ impl Reselection {
         choice: u128,
         parent: RowRef<'_>,
         post: RowRef<'_>,
-        transition: Arc<[u8]>,
+        label: &ActionLabel<'_, '_>,
+        transition: &mut Option<Arc<[u8]>>,
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = occurrence.ordinal().0;
+        if self.read_rank(source, relation, Some(label), Some(post), None, eval)? {
+            return Ok(());
+        }
         let target = self.target_matches(source);
         if target == Some(false) {
             return Ok(());
@@ -354,7 +469,7 @@ impl Reselection {
             origins,
             eval,
         )?;
-        let capture = |_: &Key| {
+        let capture = || {
             let unchanged = relation
                 .layout
                 .equivalent_rows(parent, &relation.layout, post)
@@ -376,24 +491,37 @@ impl Reselection {
                 TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?,
             ))
         };
-        if target == Some(true) {
-            return self.capture_target(bytes, false, eval, capture);
+        if self.rank_request.is_some() {
+            self.rank_reply = Some(rank::Reply::Captured(capture()?, None));
+            return Ok(());
         }
-        let (post_key, post_lease) = relation.leased_canonical_key(post, eval)?;
+        if target == Some(true) {
+            return self.capture_target(bytes, false, eval, |_| capture());
+        }
+        let transition =
+            match transition {
+                Some(transition) => transition.clone(),
+                slot @ None => slot
+                    .insert(label.encode(eval).map_err(|error| {
+                        super::super::canonical::expansion_failure(error.into())
+                    })?)
+                    .clone(),
+            };
+        let (post_key, post_lease) = self.post_key(relation, post, eval)?;
         let key = Key {
             transition: Some(transition),
             post: Some(post_key),
             clause: None,
             source,
         };
-        self.offer(key, bytes, false, Some(post_lease), eval, capture)
+        self.offer(key, bytes, false, Some(post_lease), eval, |_| capture())
     }
 
     pub(super) fn finding(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         occurrence: ActionOccurrence,
-        label: &NativeScalarAction,
+        label: &ActionLabel<'_, '_>,
         candidate: Option<RowRef<'_>>,
         clause: String,
         reason: Arc<ClauseOutcome>,
@@ -401,13 +529,26 @@ impl Reselection {
     ) -> Result<(), ExpansionFailure> {
         let source = self.source_finding;
         self.source_finding = source.checked_add(1).ok_or_else(|| stop(BROKEN))?;
+        if self.read_rank(
+            source,
+            relation,
+            Some(label),
+            candidate,
+            Some(&clause),
+            eval,
+        )? {
+            return Ok(());
+        }
         let target = self.target_matches(source);
         if target == Some(false) {
             return Ok(());
         }
+        let transition = label
+            .transition(eval)
+            .map_err(|error| super::super::canonical::expansion_failure(error.into()))?;
         let (post, post_lease) = match candidate.filter(|_| target.is_none()) {
             Some(row) => {
-                let (bytes, lease) = relation.leased_canonical_key(row, eval)?;
+                let (bytes, lease) = self.post_key(relation, row, eval)?;
                 (Some(bytes), Some(lease))
             }
             None => (None, None),
@@ -419,16 +560,49 @@ impl Reselection {
                 .and_then(|item| item.key.post.as_deref()),
             _ => post.as_deref(),
         };
-        let bytes = label
-            .transition
+        let bytes = transition
             .retained_bytes()
             .saturating_add(candidate_bytes.map_or(0, state_key_bytes))
             .saturating_add(super::super::super::retained::arc_allocation(
                 reason.as_ref(),
             ))
             .saturating_add(clause.capacity());
+        if self.rank_request.is_some() {
+            let lease = eval
+                .builder()
+                .reserve(filament_exact::length_amount(bytes))
+                .map_err(ExpansionFailure::from_stop)?;
+            let candidate = post.map(crate::simulation::StateKey::from_canonical_bytes);
+            self.rank_reply = Some(rank::Reply::Captured(
+                Event::Finding {
+                    occurrence,
+                    finding: ModelFinding::ContractUndetermined {
+                        transition,
+                        candidate,
+                        clause,
+                        evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
+                    },
+                },
+                Some(lease),
+            ));
+            return Ok(());
+        }
+        let transition_key = if self.rank_request.is_none() && target.is_none() {
+            Some(
+                label
+                    .system
+                    .shared_transition_key(&transition)
+                    .map_err(|error| {
+                        super::super::canonical::expansion_failure(
+                            ModelKeyExpansionError::from(error).into(),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         let key = Key {
-            transition: Some(label.key.clone()),
+            transition: transition_key,
             post,
             clause: Some(clause.clone()),
             source,
@@ -455,7 +629,7 @@ impl Reselection {
             Ok(Event::Finding {
                 occurrence,
                 finding: ModelFinding::ContractUndetermined {
-                    transition: label.transition.clone(),
+                    transition,
                     candidate,
                     clause,
                     evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
@@ -474,11 +648,40 @@ impl Reselection {
         reason: Option<Arc<ClauseOutcome>>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        let source = occurrence.ordinal().0;
+        match self.rank_request {
+            Some(rank::Request::Next { after }) => {
+                if after.is_none_or(|after| source > after) {
+                    self.rank_reply = Some(rank::Reply::Position(source));
+                }
+                return Ok(());
+            }
+            Some(rank::Request::Capture { source: selected }) => {
+                if source == selected {
+                    let lease = reason
+                        .as_ref()
+                        .map(|value| {
+                            eval.builder().reserve(filament_exact::length_amount(
+                                super::super::super::retained::arc_allocation(value.as_ref()),
+                            ))
+                        })
+                        .transpose()
+                        .map_err(ExpansionFailure::from_stop)?;
+                    self.rank_reply = Some(rank::Reply::Captured(
+                        Event::Rejection { occurrence, reason },
+                        lease,
+                    ));
+                }
+                return Ok(());
+            }
+            Some(rank::Request::Fragment { .. }) => return Err(stop(BROKEN)),
+            None => {}
+        }
         let key = Key {
             transition: None,
             post: None,
             clause: None,
-            source: occurrence.ordinal().0,
+            source,
         };
         let bytes = reason.as_ref().map_or(0, |reason| {
             super::super::super::retained::arc_allocation(reason.as_ref())
@@ -502,35 +705,105 @@ impl Reselection {
         let mut finding = false;
         let items = std::mem::take(&mut self.selected).into_sorted_vec();
         for item in items {
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            match item.event {
-                Event::KeyOnly => return Err(stop(BROKEN).into()),
-                Event::Finding {
-                    occurrence,
-                    finding: ref event,
-                } => {
-                    sink.observe(
-                        ExpansionEvent::Finding {
-                            occurrence,
-                            finding: event,
-                        },
-                        eval,
-                    )?;
-                    finding = true;
-                }
-                Event::Rejection { occurrence, reason } => {
-                    observe_rejection(occurrence, reason.as_deref(), eval, sink)?
-                }
-                Event::Successor(ref step) => StagedStep::publish_labeled(
-                    step, relation, parent, context, &item.key, eval, sink,
-                )?,
-            }
+            finding |= publish_event(
+                &item.event,
+                Some(&item.key),
+                relation,
+                parent,
+                context,
+                eval,
+                sink,
+            )?;
             self.after = Some((item.key, item.key_lease, item.post_lease));
         }
         self.backing = None;
         self.target = false;
         Ok((self.more, finding))
     }
+
+    pub(super) fn drain_ranks<S: SuccessorSink>(
+        &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+        mut scan: impl FnMut(
+            &mut Self,
+            &mut EvalContext<'_>,
+        ) -> Result<ExpansionSummary, ExpansionFailure>,
+    ) -> Result<bool, S::Error> {
+        let mut finding = false;
+        loop {
+            let Some(source) = rank::choose(self.phase, self.rank_watermark, |request| {
+                self.scan_rank(request, eval, &mut scan)
+            })?
+            else {
+                return Ok(finding);
+            };
+            let Some(rank::Reply::Captured(event, _lease)) =
+                self.scan_rank(rank::Request::Capture { source }, eval, &mut scan)?
+            else {
+                return Err(stop(BROKEN).into());
+            };
+            finding |= publish_event(&event, None, relation, parent, context, eval, sink)?;
+            self.rank_watermark = Some(source);
+        }
+    }
+
+    fn scan_rank(
+        &mut self,
+        request: rank::Request,
+        eval: &mut EvalContext<'_>,
+        scan: &mut impl FnMut(
+            &mut Self,
+            &mut EvalContext<'_>,
+        ) -> Result<ExpansionSummary, ExpansionFailure>,
+    ) -> Result<Option<rank::Reply>, ExpansionFailure> {
+        self.rank_request = Some(request);
+        self.source_finding = 0;
+        scan(self, eval)?;
+        self.rank_request = None;
+        Ok(self.rank_reply.take())
+    }
+}
+
+fn publish_event<S: SuccessorSink>(
+    event: &Event,
+    key: Option<&Key>,
+    relation: &BorrowedRelation<'_, '_>,
+    parent: RowRef<'_>,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+    sink: &mut S,
+) -> Result<bool, S::Error> {
+    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+    match event {
+        Event::KeyOnly => return Err(stop(BROKEN).into()),
+        Event::Finding {
+            occurrence,
+            finding,
+        } => {
+            sink.observe(
+                ExpansionEvent::Finding {
+                    occurrence: *occurrence,
+                    finding,
+                },
+                eval,
+            )?;
+            return Ok(true);
+        }
+        Event::Rejection { occurrence, reason } => {
+            observe_rejection(*occurrence, reason.as_deref(), eval, sink)?;
+        }
+        Event::Successor(step) => match key {
+            Some(key) => {
+                StagedStep::publish_labeled(step, relation, parent, context, key, eval, sink)?
+            }
+            None => StagedStep::publish(step, relation, parent, context, eval, sink)?,
+        },
+    }
+    Ok(false)
 }
 
 fn selected_slots_bytes(slots: usize) -> u64 {

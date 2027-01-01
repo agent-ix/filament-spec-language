@@ -986,8 +986,8 @@ impl BorrowedRelation<'_, '_> {
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
                 loop {
-                    projection.start_page(eval);
-                    let mut scan = |projection: &mut reselection::Reselection| {
+                    let mut scan = |projection: &mut reselection::Reselection,
+                                    eval: &mut EvalContext<'_>| {
                         self.traverse_general(
                             parent,
                             context,
@@ -1001,7 +1001,13 @@ impl BorrowedRelation<'_, '_> {
                             &mut owner,
                         )
                     };
-                    match scan(&mut projection) {
+                    if projection.rank_only() {
+                        summary.finding |=
+                            projection.drain_ranks(self, parent, context, eval, sink, scan)?;
+                        break;
+                    }
+                    projection.start_page(eval);
+                    match scan(&mut projection, eval) {
                         Ok(_) => {}
                         Err(failure)
                             if reselection::builder_pressure(&failure)
@@ -1012,7 +1018,16 @@ impl BorrowedRelation<'_, '_> {
                         Err(failure) => return Err(failure.into()),
                     }
                     if projection.begin_target() {
-                        scan(&mut projection)?;
+                        match scan(&mut projection, eval) {
+                            Ok(_) => {}
+                            Err(failure)
+                                if reselection::builder_pressure(&failure)
+                                    && projection.downshift() =>
+                            {
+                                continue
+                            }
+                            Err(failure) => return Err(failure.into()),
+                        }
                         if !projection.finished_target() {
                             return Err(stop(BROKEN).into());
                         }
@@ -1542,6 +1557,7 @@ impl<S> Distribution<'_, S> {
     fn ordinal(&self) -> Option<u128> {
         match self {
             Self::Selected { ordinal, .. } => Some(*ordinal),
+            Self::Reselect { projection, .. } => projection.selected_successor(),
             _ => None,
         }
     }
@@ -2379,12 +2395,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 }
                 Distribution::Reselect { projection, .. } => {
                     if projection.phase == reselection::Phase::Successors {
-                        if transition.is_none() {
-                            *transition =
-                                Some(action_label(system, invocation).encode(eval).map_err(
-                                    |error| super::canonical::expansion_failure(error.into()),
-                                )?);
-                        }
                         projection.successor(
                             self.relation,
                             invocation,
@@ -2392,7 +2402,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             choice,
                             self.parent,
                             post,
-                            transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
+                            &action_label(system, invocation),
+                            transition,
                             selected_result,
                             effects,
                             observations.origins.as_ref(),
@@ -2559,8 +2570,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             Distribution::Reselect { .. } => {}
             Distribution::Selected { .. } | Distribution::Direct { .. } => return Ok(None),
         }
-        let label = action_label(self.relation.system, invocation)
-            .resolve(eval)
+        let action_label = action_label(self.relation.system, invocation);
+        let label = (!self.distribution.reselecting())
+            .then(|| action_label.resolve(eval))
+            .transpose()
             .map_err(|error| super::canonical::expansion_failure(error.into()))?;
         let state_key = if self.distribution.reselecting() {
             None
@@ -2579,7 +2592,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 Distribution::Choices(preflight) => {
                     preflight.finding_shared(
                         occurrence.disabled(),
-                        &label,
+                        label.as_ref().ok_or_else(|| stop(BROKEN))?,
                         state_key.as_ref(),
                         clause,
                         outcome.clone(),
@@ -2593,7 +2606,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     let before = eval.builder().live();
                     if let Err(failure) = preflight.finding_shared(
                         occurrence.disabled(),
-                        &label,
+                        label.as_ref().ok_or_else(|| stop(BROKEN))?,
                         state_key.as_ref(),
                         clause,
                         outcome.clone(),
@@ -2607,7 +2620,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     projection.finding(
                         self.relation,
                         occurrence.disabled(),
-                        &label,
+                        &action_label,
                         candidate,
                         clause,
                         outcome.clone(),
