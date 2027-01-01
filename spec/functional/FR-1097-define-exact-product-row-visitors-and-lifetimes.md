@@ -533,11 +533,28 @@ resolution SHALL NOT discard or renormalize other positions before the
 draw, substitute another position, or consume another draw on resumption.
 The profile's empty and singleton rules still govern whether a draw occurs.
 
+For each demanded draw occurrence the cursor SHALL lend one authenticated
+parent-scoped notification before resolving or delivering any of its posts.
+The notification is required when the checked post count is zero. The loan
+preserves the original action, scheduled and draw identities, the typed
+transition and original random values, the exact conditional rational mass,
+and the post count. Where the profile supplies rewards, elapsed values or a
+region identity, lend those original readings with the same draw.
+
+Every enabled `StepRef`, including duplicates and self-loops, SHALL be lent
+with its matching weighted loan. The consumer forms the full product key
+from these scoped loans and resolves the retained destination only after C2
+admits that key. A draw or pending-range handle SHALL NOT own an unadmitted
+post. Resume pending ranges through the issuing parent cursor with their
+original ranks, authenticated aliases and provenance. The consumer uses the
+existing checked product admission capability for retention.
+
 Exact enumeration can demand the weighted outcomes through the same grouped
-loan. It SHALL consume no draw and lend each resolved occurrence with its
-exact weight and original multiplicity. The weighted engine owns probability
-aggregation and scheduling. The shared cursor owns occurrence selection and
-resolution, and the parent finding barrier still precedes child publication.
+loan. It SHALL consume no random draw and lend each resolved occurrence with
+its exact weight and original multiplicity. The weighted engine owns
+probability aggregation and selected-workload scheduling. The shared cursor
+owns occurrence selection and checked post resolution, and the parent
+finding barrier still precedes child publication.
 
 Suspension for bounded delivery is distinct from completion or failure.
 Resume the unfinished cursor when output drains. Preserve already established
