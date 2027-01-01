@@ -1589,3 +1589,131 @@ fn checked_composite_pages_keep_equal_reference_write_origins() {
     ordinals.sort_unstable();
     assert_eq!(ordinals, (0..520).collect::<Vec<_>>());
 }
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let model = Model {
+        package: "test/checked-membership-pages",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", "ix://test/checked-membership-pages/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "advance",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        document["types"][0]["operations"][0]["frame"]["deletes"] = json!([model.ident("Cell")]);
+    });
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        keys: Vec<Vec<u8>>,
+        writes: Vec<u128>,
+        removed: Option<u128>,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("the unconditional membership frame is enabled: {other:?}"),
+            };
+            let ordinal = step.occurrence().ordinal().0;
+            assert_eq!(step.choice(), NativeRank::Present(ordinal));
+            self.keys.push(
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+            );
+            let mut count = 0;
+            step.visit_effects(|effect| {
+                match effect {
+                    RowUpdate::Remove { object, .. } => {
+                        assert_eq!(object.object().as_str(), "a");
+                        assert!(self.removed.replace(ordinal).is_none());
+                    }
+                    RowUpdate::Field {
+                        value: FieldValue::Present(Value::Integer(value)),
+                        ..
+                    } => {
+                        assert_eq!(value.to_i128(), Some(ordinal as i128));
+                        self.writes.push(ordinal);
+                    }
+                    _ => panic!("expected either a checked removal or one integer write"),
+                }
+                count += 1;
+                Ok(())
+            })?;
+            assert_eq!(count, 1);
+            Ok(())
+        }
+    }
+
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 10_000).unwrap();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        keys: Vec::new(),
+        writes: Vec::new(),
+        removed: None,
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, bound as u64 + 2);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
+    assert_eq!(sink.removed, Some(bound as u128 + 1));
+    assert_eq!(sink.keys.len(), bound as usize + 2);
+    assert!(sink.keys.windows(2).all(|keys| keys[0] < keys[1]));
+    sink.writes.sort_unstable();
+    assert_eq!(sink.writes, (0..=bound as u128).collect::<Vec<_>>());
+}
