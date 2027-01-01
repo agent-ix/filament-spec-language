@@ -457,19 +457,26 @@ impl Position<'_> {
         if !frame.full_domain {
             return Some(0);
         }
+        let word = <[u8; 8]>::try_from(row).ok().map(u64::from_le_bytes);
         self.writes.iter().try_fold(0_u128, |rank, write| {
             let field = write.native;
             let radix = radix(&field.domain)?;
             if field.bit_width == 0 {
                 return (radix == 1).then_some(rank);
             }
-            let mut digit = 0_u128;
-            for bit in 0..field.bit_width {
-                let absolute = field.bit_offset.checked_add(usize::from(bit))?;
-                if row.get(absolute / 8)? & (1 << (absolute % 8)) != 0 {
-                    digit |= 1_u128.checked_shl(u32::from(bit))?;
+            let digit = if let Some(word) = word {
+                let mask = field_bits(field)?;
+                u128::from((word & mask).checked_shr(u32::try_from(field.bit_offset).ok()?)?)
+            } else {
+                let mut digit = 0_u128;
+                for bit in 0..field.bit_width {
+                    let absolute = field.bit_offset.checked_add(usize::from(bit))?;
+                    if row.get(absolute / 8)? & (1 << (absolute % 8)) != 0 {
+                        digit |= 1_u128.checked_shl(u32::from(bit))?;
+                    }
                 }
-            }
+                digit
+            };
             (digit < radix).then_some(rank.checked_mul(radix)?.checked_add(digit)?)
         })
     }

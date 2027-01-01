@@ -76,6 +76,7 @@ pub(in crate::simulation) struct FixedStageWorkspace {
     rows: Scratch<u8>,
     occurrences: Scratch<(u128, u128)>,
     owner: Option<filament_exact::StorageLease>,
+    page_capacity: usize,
 }
 
 impl std::fmt::Debug for FixedStageWorkspace {
@@ -108,10 +109,51 @@ impl FixedStageWorkspace {
                 ..Self::default()
             };
         }
-        self.occurrences.clear();
-        self.occurrences.reserve(positions, eval)?;
-        let bytes = stride.checked_mul(positions).ok_or_else(allocation::<u8>)?;
-        self.rows.resize(bytes, 0, eval)
+        let retained = self
+            .rows
+            .retained_bytes()
+            .saturating_add(self.occurrences.retained_bytes());
+        let available = eval
+            .builder()
+            .bound()
+            .saturating_sub(eval.builder().live())
+            .saturating_add(retained);
+        let per_position = stride
+            .checked_add(std::mem::size_of::<(u128, u128)>())
+            .ok_or_else(allocation::<u8>)?;
+        // Allow for the spare row and geometric buffer growth while leaving
+        // room for discovery to reserve a newly admitted row.
+        let allowance = usize::try_from(available / 4).unwrap_or(usize::MAX);
+        let mut capacity = (allowance.saturating_sub(stride) / per_position)
+            .max(1)
+            .min(positions);
+        if retained > available / 2 {
+            self.rows = Scratch::default();
+            self.occurrences = Scratch::default();
+        }
+        loop {
+            self.occurrences.clear();
+            let bytes = capacity
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(stride))
+                .ok_or_else(allocation::<u8>)?;
+            let reserved = self
+                .occurrences
+                .reserve(capacity, eval)
+                .and_then(|()| self.rows.resize(bytes, 0, eval));
+            match reserved {
+                Ok(()) => {
+                    self.page_capacity = capacity;
+                    return Ok(());
+                }
+                Err(failure) if capacity > 1 && reselection::builder_pressure(&failure) => {
+                    self.rows = Scratch::default();
+                    self.occurrences = Scratch::default();
+                    capacity /= 2;
+                }
+                Err(failure) => return Err(failure),
+            }
+        }
     }
 }
 
@@ -963,26 +1005,19 @@ impl BorrowedRelation<'_, '_> {
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
             if plan.plan.fixed_root().is_some() {
                 let stage = &mut scratch.fixed_stage;
-                let result = stage.prepare(parent.bytes().len(), order.len(), eval);
-                match result {
-                    Ok(()) => {
-                        sink.preflight_complete(eval)?;
-                        return self.traverse_general(
-                            parent,
-                            context,
-                            eval,
-                            scratch,
-                            Distribution::Direct {
-                                sink,
-                                context,
-                                staged: true,
-                            },
-                            &mut owner,
-                        );
-                    }
-                    Err(failure) if reselection::builder_pressure(&failure) => {}
-                    Err(failure) => return Err(failure.into()),
-                }
+                stage.prepare(parent.bytes().len(), order.len(), eval)?;
+                return self.traverse_general(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    Distribution::Direct {
+                        sink,
+                        context,
+                        staged: true,
+                    },
+                    &mut owner,
+                );
             } else {
                 sink.preflight_complete(eval)?;
                 return self.traverse_general(
@@ -1824,7 +1859,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let mut bytes = [0_u8; 8];
         let Some((choice, tail)) =
-            self.check_prepared_position(plan, position, binding, &mut bytes, eval)?
+            self.check_prepared_position(plan, position, binding, &mut bytes, true, eval)?
         else {
             return Ok(());
         };
@@ -1844,22 +1879,68 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let stride = self.parent.bytes().len();
-        for &binding in order {
+        let mut resume = None;
+        for (index, &binding) in order.iter().enumerate() {
             let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
             let offset = stage.occurrences.len() * stride;
             let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
             if let Some((choice, tail)) =
-                self.check_prepared_position(plan, position, binding, post, eval)?
+                self.check_prepared_position(plan, position, binding, post, true, eval)?
             {
-                stage.occurrences.push((binding, choice), eval)?;
+                if stage.occurrences.len() == stage.page_capacity {
+                    resume.get_or_insert(index);
+                } else {
+                    stage.occurrences.push((binding, choice), eval)?;
+                }
                 self.charge_attempt_range(tail, eval)?;
             }
         }
+        let Distribution::Direct { sink, .. } = &mut self.distribution else {
+            return Err(stop(BROKEN).into());
+        };
+        sink.preflight_complete(eval)?;
+        self.publish_fixed_page(plan, stage, builder, eval)?;
+        if resume.is_some() {
+            if let Some(probe) = self.relation.system.input().native_probe() {
+                probe.borrowed_reselection();
+            }
+        }
+        // Overflow is exceptional. The first scan settled every position and
+        // charged it exactly once. Resume at the first output outside the
+        // retained page and reconstruct later rows with the same instructions.
+        while let Some(start) = resume.take() {
+            stage.occurrences.clear();
+            for (index, &binding) in order.iter().enumerate().skip(start) {
+                if stage.occurrences.len() == stage.page_capacity {
+                    resume = Some(index);
+                    break;
+                }
+                let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
+                let offset = stage.occurrences.len() * stride;
+                let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
+                if let Some((choice, _)) =
+                    self.check_prepared_position(plan, position, binding, post, false, eval)?
+                {
+                    stage.occurrences.push((binding, choice), eval)?;
+                }
+            }
+            self.publish_fixed_page(plan, stage, builder, eval)?;
+        }
+        Ok(())
+    }
+
+    fn publish_fixed_page(
+        &mut self,
+        plan: &PackedPositions<'_>,
+        stage: &FixedStageWorkspace,
+        builder: &filament_exact::StorageBudget,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), S::Error> {
         for ((binding, choice), row) in stage
             .occurrences
             .iter()
             .copied()
-            .zip(stage.rows.chunks_exact(stride))
+            .zip(stage.rows.chunks_exact(self.parent.bytes().len()))
         {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let action = self.relation.general.action_at(binding)?;
@@ -1880,30 +1961,41 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         position: &packed_positions::Position<'_>,
         binding: u128,
         bytes: &mut [u8],
+        charge: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<(u128, u128)>, S::Error> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let start = binding * self.stride;
         let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
-        self.charge_attempt(eval)?;
+        if charge {
+            self.charge_attempt(eval)?;
+        } else {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        }
         let outcome = self.execute_packed_position(plan, position, bytes, start)?;
         if let Some(probe) = self.relation.system.input().native_probe() {
             probe.borrowed_operation(true);
         }
         let choice = match outcome {
             NativeScalarPositionOutcome::PreconditionFalse => {
-                self.summary.candidates += 1;
+                if charge {
+                    self.summary.candidates += 1;
+                }
                 return Ok(None);
             }
             NativeScalarPositionOutcome::PostconditionFalse => {
-                self.charge_attempt_range(frame.width, eval)?;
+                if charge {
+                    self.charge_attempt_range(frame.width, eval)?;
+                }
                 return Ok(None);
             }
             NativeScalarPositionOutcome::Enabled => position
                 .direct_rank(frame, bytes)
                 .ok_or_else(|| self.provider_failure(start, malformed))?,
         };
-        self.charge_attempt_range(choice + 1, eval)?;
+        if charge {
+            self.charge_attempt_range(choice + 1, eval)?;
+        }
         if matches!(self.distribution, Distribution::Direct { staged: true, .. }) {
             self.relation
                 .layout
