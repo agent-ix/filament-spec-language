@@ -24,7 +24,8 @@ use sha2::{Digest, Sha256};
 
 type ProbeError = Box<dyn Error>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Mode {
     Wall,
     Heap,
@@ -161,6 +162,7 @@ struct ResultOutput {
     bytes: Vec<u8>,
     exit: u8,
     phases: Vec<Value>,
+    statistical_progress: Option<Vec<Value>>,
 }
 
 fn output(
@@ -225,7 +227,130 @@ fn output(
         bytes,
         exit,
         phases: phases.into_inner(),
+        statistical_progress: None,
     })
+}
+
+#[cfg(feature = "engine-probe")]
+fn statistical_basis(basis: &fsl_replay::statistical::StatisticalBasis) -> Value {
+    use fsl_replay::statistical::StatisticalMethod;
+
+    let (sample_unit, draw_unit) = match basis.method {
+        StatisticalMethod::Regenerative { .. } => ("cycles_closed", "steps"),
+        StatisticalMethod::Okamoto
+        | StatisticalMethod::Sprt
+        | StatisticalMethod::ClopperPearson => ("samples_counted", "samples_drawn"),
+    };
+    json!({
+        "method": format!("{:?}", basis.method),
+        "samples": basis.samples,
+        "sample_unit": sample_unit,
+        "draws": basis.draws,
+        "draw_unit": draw_unit,
+        "test_count": basis.tests,
+        "delay_grid_bits": basis.delay_grid_bits,
+        "confidence": {
+            "alpha": basis.confidence.alpha().to_string(),
+            "beta": basis.confidence.beta().to_string(),
+            "iota": basis.confidence.indifference().to_string(),
+            "alpha_per_test": basis.alpha_per_test.to_string(),
+            "beta_per_test": basis.beta_per_test.to_string(),
+            "coverage": format!("{:?}", basis.coverage),
+        },
+    })
+}
+
+#[cfg(feature = "engine-probe")]
+fn statistical_outcome(outcome: &fsl_replay::statistical::StatisticalOutcome) -> Value {
+    use fsl_replay::statistical::StatisticalOutcome;
+
+    let (mut progress, provenance) = match outcome {
+        StatisticalOutcome::Completed(verdict) => {
+            let tests: Vec<_> = verdict
+                .tests
+                .iter()
+                .map(|test| {
+                    json!({
+                        "index": test.index,
+                        "samples": test.samples,
+                        "draws": test.draws,
+                        "decision": format!("{:?}", test.decision),
+                        "estimate": test.estimate.as_ref().map(ToString::to_string),
+                    })
+                })
+                .collect();
+            (
+                json!({
+                    "status": "completed",
+                    "basis": statistical_basis(&verdict.basis),
+                    "decision": format!("{:?}", verdict.decision),
+                    "estimate": verdict.estimate.as_ref().map(ToString::to_string),
+                    "tests": tests,
+                }),
+                &verdict.provenance,
+            )
+        }
+        StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        } => (
+            json!({
+                "status": "stopped",
+                "basis": statistical_basis(partial),
+                "stop": format!("{stop:?}"),
+            }),
+            provenance,
+        ),
+        StatisticalOutcome::Unsupported { cause, provenance } => (
+            json!({"status": "unsupported", "cause": format!("{cause:?}")}),
+            provenance,
+        ),
+    };
+    let trace_ranges: Vec<_> = provenance
+        .tests
+        .iter()
+        .map(|test| {
+            json!({
+                "index": test.index,
+                "initial_state": test.initial,
+                "first_trace": test.traces.first,
+                "stride": test.traces.step,
+                "trace_count": test.traces.count,
+            })
+        })
+        .collect();
+    progress["seed"] = json!(provenance.seed);
+    progress["trace_ranges"] = json!(trace_ranges);
+    progress
+}
+
+fn run_with_measurement(
+    options: &Options,
+    run: impl FnOnce() -> Result<ResultOutput, ProbeError>,
+) -> Result<(ResultOutput, Value), ProbeError> {
+    if options.mode == Mode::Heap {
+        return heap_sample(run);
+    }
+    #[cfg(feature = "engine-probe")]
+    if options.mode == Mode::Phases {
+        use fsl_analyze::analyze::statistical_probe::with_statistical_outcome_observer;
+        use std::rc::Rc;
+
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let captured = Rc::clone(&observations);
+        let mut result = with_statistical_outcome_observer(
+            move |index, outcome| {
+                let mut value = statistical_outcome(outcome);
+                value["request_index"] = json!(index.get());
+                captured.borrow_mut().push(value);
+            },
+            run,
+        )?;
+        result.statistical_progress = Some(std::mem::take(&mut *observations.borrow_mut()));
+        return Ok((result, Value::Null));
+    }
+    Ok((run()?, Value::Null))
 }
 
 fn heap_sample(
@@ -256,42 +381,44 @@ fn item_summary(item: &Value) -> Value {
     let verdict = item
         .pointer("/record/verdict")
         .or_else(|| item.get("verdict"));
-    let simulation = item
-        .get("simulation")
-        .filter(|value| value.is_object())
-        .unwrap_or(item);
-    let trace_counts = simulation
-        .get("traces")
-        .and_then(Value::as_array)
-        .map(|traces| {
-            traces
-                .iter()
-                .map(|trace| {
-                    json!({
-                        "trace_index": trace.get("trace_index"),
-                        "seed": trace.get("seed"),
-                        "states": trace.get("states").and_then(Value::as_array).map(Vec::len),
-                        "steps": trace.get("steps").and_then(Value::as_array).map(Vec::len),
-                    })
+    let traces = item.get("traces").and_then(Value::as_array);
+    let trace_counts = traces.map(|traces| {
+        traces
+            .iter()
+            .map(|trace| {
+                json!({
+                    "trace_index": trace.get("trace_index"),
+                    "seed": trace.get("seed"),
+                    "states": trace.get("states").and_then(Value::as_array).map(Vec::len),
+                    "steps": trace.get("steps").and_then(Value::as_array).map(Vec::len),
                 })
-                .collect::<Vec<_>>()
-        });
+            })
+            .collect::<Vec<_>>()
+    });
+    let total = |field: &str| {
+        traces?.iter().try_fold(0_usize, |count, trace| {
+            count.checked_add(trace.get(field)?.as_array()?.len())
+        })
+    };
     let reported = |pointer: &str| verdict.and_then(|value| value.pointer(pointer));
     json!({
         "request_index": item.get("request_index"),
         "category": item.get("category"),
         "backend": item.pointer("/record/backend"),
         "result": item.pointer("/record/result"),
-        "stop": item.pointer("/record/cause/stop").or_else(|| item.pointer("/record/cause")).or_else(|| simulation.get("cause")),
+        "stop": item.pointer("/record/cause/stop").or_else(|| item.pointer("/record/cause")).or_else(|| item.get("cause")),
         "samples": reported("/basis/samples"),
         "draws": reported("/basis/draws"),
         "confidence": reported("/basis/confidence"),
         "decision": reported("/decision"),
         "estimate": reported("/estimate"),
         "tests": reported("/tests"),
+        "trace_count": traces.map(Vec::len),
+        "trace_state_count": total("states"),
+        "trace_step_count": total("steps"),
         "traces": trace_counts,
-        "findings": simulation.get("findings").and_then(Value::as_array).map(Vec::len),
-        "coverage": simulation.get("coverage"),
+        "findings": item.get("findings").and_then(Value::as_array).map(Vec::len),
+        "coverage": item.get("coverage"),
     })
 }
 
@@ -314,11 +441,7 @@ fn main() -> Result<(), ProbeError> {
     }
     let start = Instant::now();
     let run = || output(request, &options.output, &limits, options.mode);
-    let (result, heap) = if options.mode == Mode::Heap {
-        heap_sample(run)?
-    } else {
-        (run()?, Value::Null)
-    };
+    let (result, heap) = run_with_measurement(&options, run)?;
     let wall_ns = start.elapsed().as_nanos();
     let peak_rss_kib = fsl_bench::rss::peak_rss_kib();
     let document: Value = serde_json::from_slice(&result.bytes)?;
@@ -330,6 +453,7 @@ fn main() -> Result<(), ProbeError> {
         "{}",
         json!({
             "request": options.request,
+            "mode": options.mode,
             "requested_tank_traces": options.tank_traces,
             "deadline_override_ms": options.deadline,
             "exit": result.exit,
@@ -341,6 +465,7 @@ fn main() -> Result<(), ProbeError> {
             "output_sha256": format!("{:x}", Sha256::digest(&result.bytes)),
             "heap": heap,
             "phases": result.phases,
+            "statistical_progress": result.statistical_progress,
             "items": items,
         })
     );

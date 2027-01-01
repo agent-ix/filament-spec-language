@@ -1661,7 +1661,47 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
     let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, "0.01");
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    let repeat = || source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    #[cfg(not(feature = "engine-probe"))]
+    let repeated = repeat();
+    #[cfg(feature = "engine-probe")]
+    let repeated = {
+        use fsl_analyze::analyze::statistical_probe::with_statistical_outcome_observer;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let progress = Rc::new(Cell::new(None));
+        let observed = Rc::clone(&progress);
+        let item = with_statistical_outcome_observer(
+            move |index, outcome| {
+                let StatisticalOutcome::Completed(verdict) = outcome else {
+                    panic!("the measured request completes: {outcome:?}");
+                };
+                assert_eq!(index.get(), 0);
+                let counts = (verdict.basis.samples, verdict.basis.draws);
+                assert!(observed.replace(Some(counts)).is_none());
+            },
+            || {
+                let interrupted = std::panic::catch_unwind(|| {
+                    with_statistical_outcome_observer(
+                        |_, _| panic!("the inner observer escaped its scope"),
+                        || panic!("leave the inner scope"),
+                    );
+                });
+                assert!(interrupted.is_err());
+                repeat()
+            },
+        );
+        let basis = &item["verdict"]["basis"];
+        assert_eq!(
+            progress.get(),
+            Some((
+                basis["samples"].as_u64().expect("a sample count"),
+                basis["draws"].as_u64().expect("a draw count"),
+            ))
+        );
+        item
+    };
     let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, "0.01");
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
