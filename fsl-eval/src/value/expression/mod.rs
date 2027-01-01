@@ -12,7 +12,10 @@
 //! through its public accessors, never through a private field (US-009).
 
 pub(crate) use bare::evaluate_bare_history_update;
-pub(crate) use bare::evaluate_model_holds_for_use_with_rows;
+pub(crate) use bare::{
+    evaluate_model_capture_with_rows, evaluate_model_guard_for_use_with_rows,
+    evaluate_model_holds_for_use_with_rows,
+};
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::{NodeKind, Visit};
@@ -1580,6 +1583,32 @@ pub(crate) fn evaluate_model_guard_at_claim(
     ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
+    evaluate_model_guard_at_claim_with_rows(
+        package,
+        clause,
+        over,
+        absent_population,
+        objects,
+        reference_bindings,
+        ctx,
+        claim,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_model_guard_at_claim_with_rows(
+    package: &CheckedPackage,
+    clause: &NodeKey,
+    over: Value,
+    absent_population: Option<&PopulationKey>,
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    ctx: &mut EvalContext<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    row_field: Option<&RowFieldRead<'_>>,
+) -> Result<Evaluation, CallFailure> {
     let (guard, slots) = source_clause_for_use(package.checked(), clause, claim)?
         .guard()
         .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
@@ -1609,7 +1638,8 @@ pub(crate) fn evaluate_model_guard_at_claim(
         ctx,
         package.checked().dispatch_tables(),
     )
-    .with_reference_bindings(reference_bindings);
+    .with_reference_bindings(reference_bindings)
+    .with_row_field(row_field);
     if let Some((population, key)) = absent {
         for slot in [0, 1] {
             machine = machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
@@ -1843,6 +1873,30 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_capture_with_rows(
+        package,
+        capture,
+        current,
+        bindings,
+        absent,
+        reference_bindings,
+        ctx,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_capture_with_rows(
+    package: &CheckedPackage,
+    capture: &(impl filament_checked::model::state_graph::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bindings: Vec<Value>,
+    absent: Option<(Vec<usize>, String)>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    ctx: &mut EvalContext<'_>,
+    row_field: Option<&RowFieldRead<'_>>,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.checked().scope(),
@@ -1855,7 +1909,8 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
         },
         ctx,
         package.checked().dispatch_tables(),
-    );
+    )
+    .with_row_field(row_field);
     let machine = match reference_bindings {
         Some(bindings) => machine.with_reference_bindings(bindings),
         None => machine,

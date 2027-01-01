@@ -2,7 +2,7 @@
 //! Conservative storage admission for optional task-source expansion reuse.
 
 mod origins;
-pub(super) use origins::origin_custody;
+pub(super) use origins::{origin_custody, origin_delta_custody};
 
 use std::alloc::Layout;
 use std::mem::size_of;

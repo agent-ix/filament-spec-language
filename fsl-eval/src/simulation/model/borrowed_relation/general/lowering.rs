@@ -114,12 +114,12 @@ pub(super) struct FrameField<'s> {
 }
 
 enum FieldDomain {
-    Fixed(Domain),
+    Fixed(super::rank_domain::FixedDomain),
     Live,
 }
 
 pub(super) enum FrameDomain<'a> {
-    Fixed(&'a Domain),
+    Fixed(&'a super::rank_domain::FixedDomain),
     Selected(Domain),
 }
 
@@ -224,7 +224,9 @@ impl<'s> LoweredFrame<'s> {
                     {
                         FieldDomain::Live
                     }
-                    Some(domain) => FieldDomain::Fixed(domain),
+                    Some(domain) => {
+                        FieldDomain::Fixed(super::rank_domain::FixedDomain::new(domain, ctx)?)
+                    }
                 };
                 writes
                     .try_reserve(1)
@@ -537,11 +539,38 @@ pub(super) fn check_literal_roots(
     Ok(())
 }
 
-pub(super) struct ArmRanks(Vec<Vec<(usize, u128)>>);
+#[derive(Default)]
+pub(super) struct FrameArmScratch {
+    bindings: Scratch<BoundOperand>,
+    anchors: Scratch<Option<FrameScalar>>,
+    ranks: Scratch<(usize, u128)>,
+    arm_ends: Scratch<usize>,
+}
 
-impl ArmRanks {
+impl FrameArmScratch {
+    pub(super) fn reserve(
+        &mut self,
+        plan: &PreparedFrameArms<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        self.bindings.reserve(plan.max_operands, ctx)?;
+        self.anchors.reserve(plan.max_operands, ctx)?;
+        self.ranks.reserve(plan.max_ranks, ctx)?;
+        self.arm_ends.reserve(plan.arms.len(), ctx)
+    }
+}
+
+pub(super) struct ArmRanks<'a> {
+    ranks: &'a [(usize, u128)],
+    arm_ends: &'a [usize],
+}
+
+impl ArmRanks<'_> {
     pub(super) fn admits(&self, ranks: &FrameRanks<'_>) -> bool {
-        self.0.iter().any(|arm| {
+        let mut start = 0;
+        self.arm_ends.iter().any(|&end| {
+            let arm = &self.ranks[start..end];
+            start = end;
             arm.iter()
                 .all(|&(slot, expected)| ranks.digit(slot) == expected)
         })
@@ -554,20 +583,21 @@ enum BoundOperand {
     Write(usize),
 }
 
-impl BoundOperand {
-    fn value(self, assignments: &[Option<FrameScalar>]) -> Option<FrameScalar> {
-        match self {
-            Self::Frozen(value) => Some(value),
-            Self::Write(slot) => assignments[slot],
-        }
-    }
+pub(super) struct PreparedFrameArms<'s> {
+    arms: Vec<PreparedFrameArm<'s>>,
+    max_operands: usize,
+    max_ranks: usize,
 }
 
-pub(super) struct PreparedFrameArms<'s>(Vec<Vec<PreparedFrameTest<'s>>>);
+struct PreparedFrameArm<'s> {
+    operands: Vec<PreparedFrameOperand<'s>>,
+    components: Vec<usize>,
+    tests: Vec<PreparedFrameTest>,
+}
 
-struct PreparedFrameTest<'s> {
-    left: PreparedFrameOperand<'s>,
-    right: PreparedFrameOperand<'s>,
+struct PreparedFrameTest {
+    left: usize,
+    right: usize,
     comparison: FrameComparison,
 }
 
@@ -580,6 +610,24 @@ enum PreparedFrameOperand<'s> {
         post: bool,
     },
     Unresolved,
+}
+
+impl PreparedFrameOperand<'_> {
+    fn post_field(&self) -> Option<&StateField> {
+        match self {
+            Self::Field {
+                field, post: true, ..
+            } => Some(field),
+            _ => None,
+        }
+    }
+}
+
+fn component(parents: &[usize], mut operand: usize) -> usize {
+    while parents[operand] != operand {
+        operand = parents[operand];
+    }
+    operand
 }
 
 impl<'s> PreparedFrameArms<'s> {
@@ -616,25 +664,83 @@ impl<'s> PreparedFrameArms<'s> {
                 }
             }
         };
-        let mut arms = Vec::new();
-        arms.try_reserve_exact(alternatives.0.len())
-            .map_err(|_| allocation::<Vec<PreparedFrameTest<'_>>>())?;
+        let mut plan = Self {
+            arms: Vec::new(),
+            max_operands: 0,
+            max_ranks: 0,
+        };
+        plan.arms
+            .try_reserve_exact(alternatives.0.len())
+            .map_err(|_| allocation::<PreparedFrameArm<'_>>())?;
         for arm in &alternatives.0 {
-            let mut tests = Vec::new();
-            tests
+            let mut prepared = PreparedFrameArm {
+                operands: Vec::new(),
+                components: Vec::new(),
+                tests: Vec::new(),
+            };
+            prepared
+                .tests
                 .try_reserve_exact(arm.len())
-                .map_err(|_| allocation::<PreparedFrameTest<'_>>())?;
+                .map_err(|_| allocation::<PreparedFrameTest>())?;
             for test in arm {
                 ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                tests.push(PreparedFrameTest {
-                    left: bind_operand(&test.left),
-                    right: bind_operand(&test.right),
-                    comparison: test.comparison,
-                });
+                let left = prepared.add_operand(bind_operand(&test.left))?;
+                let right = prepared.add_operand(bind_operand(&test.right))?;
+                if matches!(test.comparison, FrameComparison::Equal(true)) {
+                    let left = component(&prepared.components, left);
+                    let right = component(&prepared.components, right);
+                    prepared.components[right] = left;
+                } else {
+                    prepared.tests.push(PreparedFrameTest {
+                        left,
+                        right,
+                        comparison: test.comparison,
+                    });
+                }
             }
-            arms.push(tests);
+            for operand in 0..prepared.components.len() {
+                prepared.components[operand] = component(&prepared.components, operand);
+            }
+            plan.max_operands = plan.max_operands.max(prepared.operands.len());
+            let writes = prepared
+                .operands
+                .iter()
+                .filter(|operand| operand.post_field().is_some())
+                .count();
+            plan.max_ranks = plan
+                .max_ranks
+                .checked_add(writes)
+                .ok_or_else(allocation::<(usize, u128)>)?;
+            plan.arms.push(prepared);
         }
-        Ok(Self(arms))
+        Ok(plan)
+    }
+}
+
+impl<'s> PreparedFrameArm<'s> {
+    fn add_operand(
+        &mut self,
+        operand: PreparedFrameOperand<'s>,
+    ) -> Result<usize, ExpansionFailure> {
+        if let Some(field) = operand.post_field() {
+            if let Some(index) = self.operands.iter().position(|existing| {
+                existing
+                    .post_field()
+                    .is_some_and(|existing| existing.key == field.key)
+            }) {
+                return Ok(index);
+            }
+        }
+        let index = self.operands.len();
+        self.operands
+            .try_reserve(1)
+            .map_err(|_| allocation::<PreparedFrameOperand<'_>>())?;
+        self.components
+            .try_reserve(1)
+            .map_err(|_| allocation::<usize>())?;
+        self.operands.push(operand);
+        self.components.push(index);
+        Ok(index)
     }
 }
 
@@ -642,15 +748,16 @@ impl<'s> PreparedFrameArms<'s> {
 // frame domains. An unsupported operand leaves the original frame intact.
 // A false arm contributes no ranks, and equal arms cannot duplicate a rank.
 #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
-pub(super) fn solve_arms(
+pub(super) fn solve_arms<'a>(
     alternatives: &PreparedFrameArms<'_>,
     system: &ModelSystem<'_>,
     layout: &PackedLayout,
     parent: RowRef<'_>,
     invocation: &Invocation<'_>,
     frame: &Frame<'_>,
+    scratch: &'a mut FrameArmScratch,
     ctx: &EvalContext<'_>,
-) -> Result<Option<ArmRanks>, ExpansionFailure> {
+) -> Result<Option<ArmRanks<'a>>, ExpansionFailure> {
     let action = invocation.action;
     let read_parent = |field: &fsl_eval_kernel::row_view::RowField| -> Result<_, ExpansionFailure> {
         Ok(match layout.read(parent, field).map_err(read_failure)? {
@@ -715,59 +822,49 @@ pub(super) fn solve_arms(
             }
         }
     }
-    let mut solved = Vec::new();
-    'arms: for arm in &alternatives.0 {
-        let mut tests = Vec::new();
-        tests
-            .try_reserve_exact(arm.len())
-            .map_err(|_| allocation::<(BoundOperand, BoundOperand, FrameComparison)>())?;
-        for test in arm {
+    scratch.reserve(alternatives, ctx)?;
+    scratch.arm_ends.clear();
+    let mut rank_end = 0;
+    'arms: for arm in &alternatives.arms {
+        scratch.bindings.clear();
+        for operand in &arm.operands {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let (Some(left), Some(right)) = (bind(&test.left)?, bind(&test.right)?) else {
+            let Some(value) = bind(operand)? else {
                 return Ok(None);
             };
-            tests.push((left, right, test.comparison));
+            scratch.bindings.push(value, ctx)?;
         }
-        let mut assignments = Vec::new();
-        assignments
-            .try_reserve_exact(frame.dimensions.len())
-            .map_err(|_| allocation::<Option<FrameScalar>>())?;
-        assignments.resize(frame.dimensions.len(), None);
-        // Propagate constants across simultaneous equalities. Components
-        // without an anchor remain exact residuals at the original ranks.
-        loop {
-            let mut changed = false;
-            for &(left, right, comparison) in &tests {
-                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                let assign = matches!(comparison, FrameComparison::Equal(true));
-                match (left.value(&assignments), right.value(&assignments)) {
-                    (Some(lhs), Some(rhs)) => match comparison.accepts(lhs, rhs) {
-                        Some(false) => continue 'arms,
-                        Some(true) => {}
-                        None => return Ok(None),
-                    },
-                    (Some(value), None) if assign => {
-                        if let BoundOperand::Write(slot) = right {
-                            assignments[slot] = Some(value);
-                            changed = true;
-                        }
-                    }
-                    (None, Some(value)) if assign => {
-                        if let BoundOperand::Write(slot) = left {
-                            assignments[slot] = Some(value);
-                            changed = true;
-                        }
-                    }
-                    _ => {}
+        scratch.anchors.resize(arm.operands.len(), None, ctx)?;
+        scratch.anchors.as_mut_slice().fill(None);
+        for (&operand, &component) in scratch.bindings.iter().zip(&arm.components) {
+            if let BoundOperand::Frozen(value) = operand {
+                let anchor = &mut scratch.anchors.as_mut_slice()[component];
+                if anchor.is_some_and(|existing| existing != value) {
+                    continue 'arms;
+                }
+                *anchor = Some(value);
+            }
+        }
+        // Unanchored components stay residual at their original ranks. The
+        // originating clauses still validate the complete selected frame.
+        for test in &arm.tests {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let left = scratch.anchors[arm.components[test.left]];
+            let right = scratch.anchors[arm.components[test.right]];
+            if let (Some(left), Some(right)) = (left, right) {
+                match test.comparison.accepts(left, right) {
+                    Some(false) => continue 'arms,
+                    Some(true) => {}
+                    None => return Ok(None),
                 }
             }
-            if !changed {
-                break;
-            }
         }
-        let mut ranks = Vec::new();
-        for (slot, value) in assignments.into_iter().enumerate() {
-            let Some(value) = value else { continue };
+        let mut arm_end = rank_end;
+        for (&operand, &component) in scratch.bindings.iter().zip(&arm.components) {
+            let (BoundOperand::Write(slot), Some(value)) = (operand, scratch.anchors[component])
+            else {
+                continue;
+            };
             let dimension = &frame.dimensions[slot];
             let domain_rank = match (&*dimension.values, value) {
                 (Domain::Boolean, FrameScalar::Boolean(value)) => u128::from(value),
@@ -816,17 +913,20 @@ pub(super) fn solve_arms(
             let Some(rank) = rank.filter(|rank| *rank < frame.radices[slot]) else {
                 continue 'arms;
             };
-            ranks
-                .try_reserve(1)
-                .map_err(|_| allocation::<(usize, u128)>())?;
-            ranks.push((slot, rank));
+            if arm_end == scratch.ranks.len() {
+                scratch.ranks.push((slot, rank), ctx)?;
+            } else {
+                scratch.ranks.as_mut_slice()[arm_end] = (slot, rank);
+            }
+            arm_end += 1;
         }
-        solved
-            .try_reserve(1)
-            .map_err(|_| allocation::<Vec<(usize, u128)>>())?;
-        solved.push(ranks);
+        scratch.arm_ends.push(arm_end, ctx)?;
+        rank_end = arm_end;
     }
-    Ok(Some(ArmRanks(solved)))
+    Ok(Some(ArmRanks {
+        ranks: &scratch.ranks[..rank_end],
+        arm_ends: &scratch.arm_ends,
+    }))
 }
 
 impl<'s> FrameType<'s> {

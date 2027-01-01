@@ -485,7 +485,7 @@ fn integer_frame_fixture(bound: i64, post: &str) -> World {
 
 #[test]
 #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
-fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
+fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choice() {
     let package = "test/lowered-edge-order";
     let digit = format!("ix://{package}/Digit");
     let fixture = World::new(&Model {
@@ -539,7 +539,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_replays_a_choice() {
                 return Ok(());
             }
             assert!(!self.replayed);
-            assert!(step.prepared.is_none());
+            assert!(step.prepared.is_some());
             let relation = self.capture.relation;
             let mut selected = RecordingSink {
                 relation,
@@ -724,12 +724,103 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
             &mut DenyFirst(false),
         )
         .unwrap_err();
-    assert!(matches!(
-        failure,
-        crate::simulation::model::RowKeyExpansionError::Expansion(
-            crate::simulation::model::RowExpansionFailure::Layout(error)
-        ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
-    ));
+    assert!(
+        matches!(
+            &failure,
+            crate::simulation::model::RowKeyExpansionError::Expansion(
+                crate::simulation::model::RowExpansionFailure::Layout(error)
+            ) if error.code == crate::simulation::runtime_contract::RowLayoutErrorCode::WrongSchema
+        ),
+        "the first enabled edge must reach the sink: {failure:?}"
+    );
+    assert_eq!(relation.completed_delivery(), None);
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_scalar_run_advances_across_pages_without_reentering_the_action() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let fixture = integer_frame_fixture(bound, "");
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, bound as u64 + 2).unwrap();
+    let root = initial(&system);
+    let (relation, foreign) = crate::simulation::test_route::with_ctx(|eval| {
+        let other = system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        (
+            system
+                .borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap(),
+            other.discovery_key(),
+        )
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = RecordingSink {
+        relation: &relation,
+        foreign,
+        parent: row,
+        context: std::ptr::from_ref(&eval).cast(),
+        preflight: false,
+        events: Vec::new(),
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert!(summary.enabled);
+    assert!(!summary.finding);
+    assert_eq!(summary.candidates, bound as u64 + 1);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
+    let mut choices = Vec::new();
+    for event in &sink.events {
+        let Recorded::Enabled {
+            ordinal,
+            choice: NativeRank::Present(choice),
+            effects,
+            ..
+        } = event
+        else {
+            panic!("only the unconditional frame's enabled rows are expected")
+        };
+        assert_eq!(ordinal.0, *choice);
+        assert_eq!(effects[0].1, *choice as i128);
+        choices.push(*choice);
+    }
+    assert!(sink
+        .events
+        .windows(2)
+        .all(|pair| pair[0].edge_key() < pair[1].edge_key()));
+    choices.sort_unstable();
+    assert_eq!(choices, (0..=bound as u128).collect::<Vec<_>>());
 }
 
 #[test]
@@ -1194,4 +1285,987 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
     };
     check(fixture.system());
     fixture.with_package_system(check);
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_frame_pages_preserve_conditional_results_across_bindings() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let model = Model {
+        package: "test/checked-pages-results",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![
+            ("x", "ix://test/checked-pages-results/Digit".to_owned()),
+            ("ready", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation {
+                name: "offer",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+            Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x", "ready"],
+            },
+        ],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::write { ",
+            "self.ready = pre(self.ready) and (if self.x = 0 then not result else result) }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": bound.to_string()}, "ready": {"boolean": false}}),
+    };
+    let fixture = World::with_queries(&model, &[("write", BOOLEAN)]);
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        keys: Vec<(Vec<u8>, Vec<u8>, u128)>,
+        writes: Vec<i128>,
+        offers: usize,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("total clauses yield only accepted rows here: {other:?}"),
+            };
+            self.keys.push((
+                step.encode_transition(eval).unwrap().to_vec(),
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                step.occurrence().ordinal().0,
+            ));
+            if step.operation().node.ends_with("/offer") {
+                assert!(step.result().is_none());
+                self.offers += 1;
+                return Ok(());
+            }
+            assert!(step.operation().node.ends_with("/write"));
+            let mut value = None;
+            let mut writes = 0;
+            step.visit_effects(|write| {
+                let RowUpdate::Field {
+                    value: FieldValue::Present(payload),
+                    ..
+                } = write
+                else {
+                    panic!("unexpected checked frame effect");
+                };
+                match payload {
+                    Value::Integer(integer) => value = Some(integer.to_i128().unwrap()),
+                    Value::Boolean(ready) => assert!(!ready),
+                    _ => panic!("unexpected frame payload"),
+                }
+                writes += 1;
+                Ok(())
+            })?;
+            assert_eq!(writes, 2);
+            let value = value.unwrap();
+            assert_eq!(step.result(), Some(ValueRef::Bool(value != 0)));
+            self.writes.push(value);
+            Ok(())
+        }
+    }
+
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 10_000).unwrap();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        keys: Vec::new(),
+        writes: Vec::new(),
+        offers: 0,
+    };
+    relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(probe.0.load(Ordering::Relaxed), 2);
+    assert_eq!(sink.offers, 1);
+    assert_eq!(sink.keys.len(), bound as usize + 2);
+    assert!(sink.keys.windows(2).all(|keys| keys[0] < keys[1]));
+    sink.writes.sort_unstable();
+    assert_eq!(sink.writes, (0..=i128::from(bound)).collect::<Vec<_>>());
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_composite_pages_keep_equal_reference_write_origins() {
+    use crate::simulation::model::RowKeyExpansionError;
+
+    let model = Model {
+        package: "test/checked-composite-pages",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 64)],
+        fields: vec![
+            ("x", "ix://test/checked-composite-pages/Digit".to_owned()),
+            ("history", BOOLEAN.to_owned()),
+            ("peer", "ix://test/checked-composite-pages/Cell".to_owned()),
+        ],
+        operations: vec![Operation {
+            name: "assign",
+            parameters: Vec::new(),
+            modifies: vec!["x", "history", "peer"],
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({
+            "x": {"integer": "0"}, "history": {"absent": {}},
+            "peer": {"reference": {"population": "ix://test/checked-composite-pages/cells", "key": "a"}},
+        }),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        let fields = fixture_object(document, &model)["fields"]
+            .as_array_mut()
+            .unwrap();
+        let history = fields
+            .iter_mut()
+            .find(|field| field["name"] == "history")
+            .unwrap();
+        history["presence"] = json!("optional");
+        history["multiplicity"] = json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+    });
+
+    struct Sink<F>(F);
+
+    impl<F> SuccessorSink for Sink<F>
+    where
+        F: FnMut(StepRef<'_>, &mut EvalContext<'_>) -> Result<(), RowKeyExpansionError>,
+    {
+        type Error = RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("the fixed frame has only enabled edges: {other:?}"),
+            };
+            (self.0)(step, eval)
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let admitted = relation
+        .with_admitted_root(&root, &mut eval, |root, _| Ok(root.retain_observation()?))
+        .unwrap();
+    let row = admitted.row().unwrap();
+    let context = relation
+        .retained_context(NativeParentOrdinal(0), &admitted)
+        .unwrap();
+    let (population, objects) = root.state().populations.iter().next().unwrap();
+    let fields = system
+        .reference_model()
+        .fields_shared(&objects["a"].type_identity, eval.bounds(), eval.builder())
+        .unwrap()
+        .unwrap();
+    let peer = fields.iter().find(|field| field.name == "peer").unwrap();
+    let peer = system.reference_model().field_identity(peer).unwrap();
+    let before = context.parent_origins.unwrap();
+    let population_node = before
+        .population_node_with_work(population, &mut |_| Ok::<_, std::convert::Infallible>(()))
+        .unwrap()
+        .unwrap();
+    assert!(before
+        .field_reference_origins(population_node, "a", &peer)
+        .unwrap()
+        .population()
+        .is_some());
+    let mut keys = Vec::new();
+    let mut ordinals = Vec::new();
+    let mut first_origins = None;
+    let mut sink = Sink(|step: StepRef<'_>, eval: &mut EvalContext<'_>| {
+        let after = step.origins.unwrap();
+        assert!(!after.shares_storage_with(before));
+        let first = first_origins.get_or_insert_with(|| after.clone());
+        assert!(after.shares_storage_with(first));
+        assert!(after
+            .field_reference_origins(population_node, "a", &peer)
+            .is_some_and(|origin| origin.is_empty()));
+        let mut writes = 0;
+        step.visit_effects(|effect| {
+            let RowUpdate::Field { field, value, .. } = effect else {
+                panic!("the frame has only field writes");
+            };
+            if field.node.ends_with("/peer") {
+                let FieldValue::Present(Value::Reference(reference)) = value else {
+                    panic!("the peer write retains its exact reference");
+                };
+                assert_eq!(reference.object().as_str(), "a");
+            }
+            writes += 1;
+            Ok(())
+        })?;
+        assert_eq!(writes, 3);
+        keys.push(relation.canonical_key_bytes(step.post_state(), eval)?);
+        ordinals.push(step.occurrence().ordinal().0);
+        Ok(())
+    });
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, 520);
+    assert_eq!(keys.len(), 520);
+    assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+    ordinals.sort_unstable();
+    assert_eq!(ordinals, (0..520).collect::<Vec<_>>());
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
+    use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Probe(AtomicUsize);
+
+    impl NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, _: bool) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let bound = (2 * super::super::order::WINDOW_EDGES) as i64;
+    let model = Model {
+        package: "test/checked-membership-pages",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", "ix://test/checked-membership-pages/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "advance",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: "invariant Live using v on M::Cell at current { true }".to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        fixture_object(document, &model)["operations"][0]["frame"]["deletes"] =
+            json!([model.ident("Cell")]);
+    });
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        keys: Vec<Vec<u8>>,
+        writes: Vec<u128>,
+        removed: Option<u128>,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("the unconditional membership frame is enabled: {other:?}"),
+            };
+            let ordinal = step.occurrence().ordinal().0;
+            assert_eq!(step.choice(), NativeRank::Present(ordinal));
+            self.keys.push(
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+            );
+            let mut count = 0;
+            step.visit_effects(|effect| {
+                match effect {
+                    RowUpdate::Remove { object, .. } => {
+                        assert_eq!(object.object().as_str(), "a");
+                        assert!(self.removed.replace(ordinal).is_none());
+                    }
+                    RowUpdate::Field {
+                        value: FieldValue::Present(Value::Integer(value)),
+                        ..
+                    } => {
+                        assert_eq!(value.to_i128(), Some(ordinal as i128));
+                        self.writes.push(ordinal);
+                    }
+                    _ => panic!("expected either a checked removal or one integer write"),
+                }
+                count += 1;
+                Ok(())
+            })?;
+            assert_eq!(count, 1);
+            Ok(())
+        }
+    }
+
+    let probe = Arc::new(Probe::default());
+    let input = ModelCheckInput::source(&fixture.package).with_native_probe(probe.clone());
+    let system = fixture.admit_input(input, 10_000).unwrap();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        keys: Vec::new(),
+        writes: Vec::new(),
+        removed: None,
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, bound as u64 + 2);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
+    assert_eq!(sink.removed, Some(bound as u128 + 1));
+    assert_eq!(sink.keys.len(), bound as usize + 2);
+    assert!(sink.keys.windows(2).all(|keys| keys[0] < keys[1]));
+    sink.writes.sort_unstable();
+    assert_eq!(sink.writes, (0..=bound as u128).collect::<Vec<_>>());
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn checked_pages_reopen_the_selected_reference_result_rank() {
+    let bound = super::super::order::WINDOW_EDGES as i64;
+    let model = Model {
+        package: "test/checked-result-rank",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, bound)],
+        fields: vec![("x", "ix://test/checked-result-rank/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "assign",
+            parameters: Vec::new(),
+            modifies: Vec::new(),
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::assign { result = M::Cell#\"b\" }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_population(&model, &[("b", model.initial.clone())], |document| {
+        let assign = &mut fixture_object(document, &model)["operations"][0];
+        assign["frame"]["modifies_receiver"] = json!([model.ident("Cell/x")]);
+        assign["returns"] = json!({
+            "typeRef": model.ident("Cell"), "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+        });
+    });
+
+    struct Sink<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        records: Vec<(Vec<u8>, Vec<u8>, u128)>,
+    }
+
+    impl SuccessorSink for Sink<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("one live result always satisfies the postcondition: {other:?}"),
+            };
+            let Some(Value::Reference(result)) = step.exact_result else {
+                panic!("the prepared result must be the selected reference");
+            };
+            assert_eq!(result.object().as_str(), "b");
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the original frame choice must be present");
+            };
+            let ordinal = step.occurrence().ordinal().0;
+            assert_eq!(choice, ordinal % self.relation.general.frame_stride);
+            self.records.push((
+                step.encode_transition(eval).unwrap().to_vec(),
+                self.relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                ordinal,
+            ));
+            Ok(())
+        }
+    }
+
+    let system = fixture.system();
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+    let bounds = crate::simulation::test_route::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 256 * 1024);
+    let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+    let row = relation.root().row_view().unwrap();
+    let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+    let mut sink = Sink {
+        relation: &relation,
+        records: Vec::new(),
+    };
+    let summary = relation
+        .expand(
+            row,
+            &context,
+            &mut eval,
+            &mut ExpansionScratch::new(&mut []),
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(summary.candidates, 2 * (bound as u64 + 1));
+    assert_eq!(sink.records.len(), 2 * (bound as usize + 1));
+    assert!(sink.records.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn bounded_reselection_preserves_non_boolean_result_ranks() {
+    const ROWS: u64 = 4096;
+    let model = Model {
+        package: "test/bounded-integer-result-drain",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, ROWS as i64 - 1), ("Bit", 0, 1)],
+        fields: vec![("x", "ix://test/bounded-integer-result-drain/Digit".to_owned())],
+        operations: vec![Operation {
+            name: "write",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "post Pick using v on M::Cell::write { result = self.x mod 2 }",
+        )
+        .to_owned(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_queries(&model, &[("write", &model.ident("Bit"))]);
+    // One invocation, one frame attempt per row, and two integer result attempts per frame.
+    let system = fixture.system_within(1 + 3 * ROWS);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Edge {
+        key: Vec<u8>,
+        choice: u128,
+        value: i128,
+        result: i128,
+    }
+
+    struct Capture<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: ObservationContext<'a>,
+        edges: Vec<Edge>,
+    }
+
+    impl SuccessorSink for Capture<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("expected a single accepted integer result per row: {other:?}"),
+            };
+            assert!(step.is_successor_of_context(&self.parent));
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the original frame choice must be present");
+            };
+            assert_eq!(step.occurrence().ordinal().0, choice);
+            let Some(Value::Integer(result)) = step.exact_result else {
+                panic!("the selected result must remain an integer");
+            };
+            assert!(matches!(
+                step.result(),
+                Some(ValueRef::BoundedInteger { .. })
+            ));
+            let mut value = None;
+            step.visit_effects(|effect| {
+                let RowUpdate::Field {
+                    value: FieldValue::Present(Value::Integer(write)),
+                    ..
+                } = effect
+                else {
+                    panic!("expected one checked integer write");
+                };
+                assert!(value.replace(write.to_i128().unwrap()).is_none());
+                Ok(())
+            })?;
+            let value = value.unwrap();
+            assert_eq!(choice, value as u128);
+            let result = result.to_i128().unwrap();
+            assert_eq!(result, value % 2);
+            self.edges.push(Edge {
+                key: self
+                    .relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                choice,
+                value,
+                result,
+            });
+            Ok(())
+        }
+    }
+
+    let run = |budget| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, budget);
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let row = relation.root().row_view().unwrap();
+        let parent = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = Capture {
+            relation: &relation,
+            parent,
+            edges: Vec::new(),
+        };
+        let summary = relation
+            .expand(
+                row,
+                &parent,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("integer result drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, ROWS);
+        assert!(summary.enabled && !summary.finding);
+        assert_eq!(sink.edges.len(), ROWS as usize);
+        assert!(sink.edges.windows(2).all(|pair| pair[0].key < pair[1].key));
+        sink.edges
+    };
+    // Every consecutive frame changes the selected integer result. Even a 32-byte
+    // descriptor per change exceeds the small budget, which can hold a bounded page.
+    assert_eq!(run(96 * 1024), run(1024 * 1024));
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn bounded_reselection_preserves_ordered_findings_and_rejections() {
+    use crate::simulation::model::ModelFinding;
+    use crate::temporal::UndefinedCause;
+
+    const ROWS: u64 = 128;
+    let model = Model {
+        package: "test/bounded-finding-drain",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, ROWS as i64 - 1)],
+        fields: vec![("x", "ix://test/bounded-finding-drain/Digit".into())],
+        operations: vec![Operation {
+            name: "write",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: concat!(
+            "invariant Live using vc on M::Cell at current { true }\n",
+            "post Zulu using vc on M::Cell::write { if self.x <= 1 then self.x = 0 ",
+            "else remainder(self.x - self.x) = 0 }\n",
+            "post Alpha using vc on M::Cell::write { if self.x <= 1 then self.x = 0 ",
+            "else remainder(self.x - self.x) = 0 }\n",
+            "function remainder using vc(x: Integer): Integer pure { 1 mod x }",
+        )
+        .into(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_check_mode(
+        &model,
+        &[("vc", "filament.value.complete/v1")],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let system = fixture.system_within(1 + ROWS);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Event {
+        Finding(Vec<u8>, String, NativeRowOrdinal, UndefinedCause),
+        Barrier,
+        Disabled(NativeRowOrdinal),
+        Undefined(NativeRowOrdinal, UndefinedCause),
+        Child(NativeRowOrdinal),
+    }
+
+    struct Capture(Vec<Event>);
+
+    impl SuccessorSink for Capture {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            self.0.push(Event::Barrier);
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let event = match event {
+                ExpansionEvent::Finding { occurrence, finding } => {
+                    let ModelFinding::ContractUndetermined {
+                        candidate: Some(candidate),
+                        ..
+                    } = finding
+                    else {
+                        panic!("expected a contract finding on the exact candidate");
+                    };
+                    let reading = finding.undefined_contract().unwrap();
+                    Event::Finding(
+                        candidate.as_bytes().to_vec(),
+                        reading.clause,
+                        occurrence.ordinal(),
+                        reading.cause,
+                    )
+                }
+                ExpansionEvent::Disabled { occurrence } => Event::Disabled(occurrence.ordinal()),
+                ExpansionEvent::Undefined { occurrence, cause } => {
+                    Event::Undefined(occurrence.ordinal(), cause.clone())
+                }
+                ExpansionEvent::EnabledSelfLoop(step) => Event::Child(step.occurrence().ordinal()),
+                other => panic!("unexpected diagnostic drain emission {other:?}"),
+            };
+            self.0.push(event);
+            Ok(())
+        }
+    }
+
+    let run = |budget| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, budget);
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let parent = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), parent).unwrap();
+        let mut sink = Capture(Vec::new());
+        let summary = relation
+            .expand(
+                parent,
+                &context,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("diagnostic drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, ROWS);
+        assert!(summary.finding && summary.enabled);
+        sink.0
+    };
+    // Two full diagnostics and one rejection per undefined rank exceed the tight builder.
+    let events = run(32 * 1024);
+    assert_eq!(events, run(512 * 1024));
+    let (findings, remaining) = events.split_at(2 * (ROWS as usize - 2));
+    let (boundary, rejections) = remaining.split_at(2);
+    assert_eq!(
+        boundary,
+        [Event::Barrier, Event::Disabled(NativeRowOrdinal(1))]
+    );
+    let (child, rejections) = rejections.split_last().unwrap();
+    assert_eq!(*child, Event::Child(NativeRowOrdinal(0)));
+    assert_eq!(rejections.len(), ROWS as usize - 2);
+    for (rank, rejection) in (2..u128::from(ROWS)).zip(rejections) {
+        assert!(
+            matches!(rejection, Event::Undefined(NativeRowOrdinal(ordinal), _) if *ordinal == rank)
+        );
+    }
+    let mut last = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for pair in findings.chunks_exact(2) {
+        let [Event::Finding(key, alpha, rank, first), Event::Finding(peer, zulu, other_rank, second)] =
+            pair
+        else {
+            panic!("expected two source findings for each rejected rank: {pair:?}");
+        };
+        assert_eq!((alpha.as_str(), zulu.as_str()), ("Alpha", "Zulu"));
+        assert_eq!((key, rank), (peer, other_rank));
+        assert!(last.replace(key).is_none_or(|previous| previous < key));
+        assert!(seen.insert(*rank));
+        assert!((2..u128::from(ROWS)).contains(&rank.0));
+        let Event::Undefined(_, rejection) = &rejections[rank.0 as usize - 2] else {
+            unreachable!();
+        };
+        assert!(rejection == first || rejection == second);
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
+    let model = Model {
+        package: "test/wide-order-keys",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, 3)],
+        fields: vec![
+            ("x", "ix://test/wide-order-keys/Digit".into()),
+            ("ready", BOOLEAN.into()),
+        ],
+        operations: ["first", "second"]
+            .into_iter()
+            .map(|name| Operation {
+                name,
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            })
+            .collect(),
+        body: concat!(
+            "invariant Live using v on M::Cell at current { true }\n",
+            "pre First using v on M::Cell::first { self.ready }\n",
+            "pre Second using v on M::Cell::second { self.ready }",
+        )
+        .into(),
+        initial: json!({"x": {"integer": "0"}, "ready": {"boolean": false}}),
+    };
+    let long_key = "z".repeat(16 * 1024);
+    let fixture = World::with_population(
+        &model,
+        &[(
+            &long_key,
+            json!({"x": {"integer": "0"}, "ready": {"boolean": true}}),
+        )],
+        |document| {
+            let operations = fixture_object(document, &model)["operations"]
+                .as_array_mut()
+                .unwrap();
+            for operation in operations {
+                operation["frame"]["modifies_receiver"] = json!([model.ident("Cell/x")]);
+            }
+        },
+    );
+    let system = fixture.system_within(12);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+    struct Edge {
+        transition: Vec<u8>,
+        post: Vec<u8>,
+        occurrence: NativeRowOrdinal,
+        choice: u128,
+    }
+
+    struct Capture<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        context: ObservationContext<'a>,
+        edges: Vec<Edge>,
+    }
+
+    impl SuccessorSink for Capture<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                other => panic!("unexpected wide-key edge: {other:?}"),
+            };
+            assert!(step.is_successor_of_context(&self.context));
+            assert!(step.post_state().bytes().len() <= 8);
+            let NativeRank::Present(choice) = step.choice() else {
+                panic!("the emitted edge must preserve its original rank");
+            };
+            self.edges.push(Edge {
+                transition: step.encode_transition(eval).unwrap().to_vec(),
+                post: self
+                    .relation
+                    .canonical_key_bytes(step.post_state(), eval)
+                    .unwrap(),
+                occurrence: step.occurrence().ordinal(),
+                choice,
+            });
+            Ok(())
+        }
+    }
+
+    let run = |budget: usize| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            budget as u64,
+        );
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let row = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+        let mut sink = Capture {
+            relation: &relation,
+            context,
+            edges: Vec::new(),
+        };
+        let summary = relation
+            .expand(
+                row,
+                &context,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("wide-key drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, 10);
+        assert!(summary.enabled && !summary.finding);
+        assert_eq!(sink.edges.len(), 8);
+        assert!(sink.edges.windows(2).all(|pair| pair[0] < pair[1]));
+        sink.edges
+    };
+    let roomy = run(1024 * 1024);
+    for group in roomy.chunks_exact(4) {
+        assert!(group.iter().all(|edge| edge.transition == group[0].transition));
+        let mut choices: Vec<_> = group.iter().map(|edge| edge.choice).collect();
+        choices.sort_unstable();
+        assert_eq!(choices, [0, 1, 2, 3]);
+    }
+    assert_ne!(roomy[0].transition, roomy[4].transition);
+    let (mut min_transition, mut min_post, mut max_key) = (usize::MAX, usize::MAX, 0);
+    for edge in &roomy {
+        min_transition = min_transition.min(edge.transition.len());
+        min_post = min_post.min(edge.post.len());
+        max_key = max_key.max(edge.transition.len() + edge.post.len());
+    }
+    let tight = max_key + 8 * 1024;
+    // Both transition groups exceed bulk staging's half-budget. One full key
+    // still fits with workspace, but the watermark plus a new post key cannot fit.
+    assert!(2 * min_transition > tight / 2);
+    assert!(min_transition + 2 * min_post > tight);
+    assert_eq!(run(tight), roomy);
+}
+
+fn fixture_object<'a>(
+    document: &'a mut serde_json::Value,
+    model: &Model,
+) -> &'a mut serde_json::Value {
+    let identity = model.ident(model.object);
+    document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|declaration| declaration["identity"] == identity)
+        .expect("the fixture contains its checked object declaration")
 }

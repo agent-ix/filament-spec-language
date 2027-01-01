@@ -69,6 +69,36 @@ pub(crate) fn evaluate_model_capture(
     ctx: &mut EvalContext<'_>,
     consuming: Option<&OccurrenceKey>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
+    evaluate_model_capture_with_rows(
+        package,
+        clause,
+        index,
+        over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        ctx,
+        consuming,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_model_capture_with_rows(
+    package: &BarePackage<'_>,
+    clause: &NodeKey,
+    index: usize,
+    over: Value,
+    absent_population: Option<&PopulationKey>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    ctx: &mut EvalContext<'_>,
+    consuming: Option<&OccurrenceKey>,
+    row_field: Option<&super::RowFieldRead<'_>>,
+) -> Result<Evaluation, super::TemporalUseFailure> {
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
@@ -95,14 +125,63 @@ pub(crate) fn evaluate_model_capture(
             .project_capture(clause, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(package, failure))?
     };
-    evaluate_model_term(
-        &world,
+    evaluate_model_term_in_world(
+        World::Bytes(&world),
         &term,
         &over,
         absent_population,
         captures,
         objects,
         reference_bindings,
+        row_field,
+        ctx,
+    )
+    .map_err(super::TemporalUseFailure::Call)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_model_guard_for_use_with_rows(
+    package: &BarePackage<'_>,
+    clause: &NodeKey,
+    over: Value,
+    absent_population: Option<&PopulationKey>,
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    ctx: &mut EvalContext<'_>,
+    claim: &OccurrenceKey,
+    row_field: Option<&super::RowFieldRead<'_>>,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    if clause != claim.node() {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "FR-940",
+            "consuming-claim-matches-clause",
+        ))
+        .into());
+    }
+    let world = package
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(|failure| refusal(package, failure))?;
+    let term = package
+        .project_guard_for_use(claim, ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure {
+            fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
+                super::TemporalUseFailure::Call(refusal(package, failure))
+            }
+            fsl_package_read::BareUseProjectionRefusal::Use(failure) => {
+                super::TemporalUseFailure::Use(failure)
+            }
+        })?
+        .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
+    evaluate_model_term_in_world(
+        World::Bytes(&world),
+        &term,
+        &over,
+        absent_population,
+        &[],
+        objects,
+        reference_bindings,
+        row_field,
         ctx,
     )
     .map_err(super::TemporalUseFailure::Call)
@@ -3269,40 +3348,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
-        if clause != claim.node() {
-            return Err(CallFailure::Fault(InternalFault::new(
-                "FR-940",
-                "consuming-claim-matches-clause",
-            ))
-            .into());
-        }
-        let world = self
-            .world(ctx.bounds(), ctx.builder())
-            .map_err(|failure| refusal(self, failure))?;
-        let term = self
-            .project_guard_for_use(claim, ctx.bounds(), ctx.builder())
-            .map_err(|failure| match failure {
-                fsl_package_read::BareUseProjectionRefusal::Selection(failure) => {
-                    super::TemporalUseFailure::Call(refusal(self, failure))
-                }
-                fsl_package_read::BareUseProjectionRefusal::Use(failure) => {
-                    super::TemporalUseFailure::Use(failure)
-                }
-            })?
-            .ok_or_else(|| {
-                CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
-            })?;
-        evaluate_model_term(
-            &world,
-            &term,
-            &over,
+        evaluate_model_guard_for_use_with_rows(
+            self,
+            clause,
+            over,
             absent_population,
-            &[],
             objects,
             reference_bindings,
             ctx,
+            claim,
+            None,
         )
-        .map_err(super::TemporalUseFailure::Call)
     }
 
     fn evaluate_hyper_holds(

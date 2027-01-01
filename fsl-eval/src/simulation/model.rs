@@ -60,15 +60,18 @@ pub use frames::CandidateValues;
 mod borrowed_relation;
 mod initial_domain;
 mod input;
-pub(super) use borrowed_relation::StagedStep;
+pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
-    CanonicalKeyProjection, NativeScalarRelation,
+    CanonicalKeyProjection, CompletedDelivery, NativeScalarRelation, SelectedInvariantFinding,
 };
 mod native_expansion;
 mod native_scalar;
 pub mod predicate_kernel;
-pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
+pub use native_scalar::{
+    FusedPrepareError, NativeScalarAction, NativeScalarPlan, NativeScalarPositionExecutor,
+    NativeScalarPositionOutcome,
+};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;
@@ -1782,6 +1785,17 @@ pub trait NativeSuccessorKernel: Send + Sync {
         &'a self,
         _system: &ModelSystem<'_>,
         _root: u64,
+        _invariant: &str,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+        Ok(None)
+    }
+
+    /// Specialize checked position execution for a fixed-stride byte row.
+    fn fixed_position_plan<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _root: &[u8],
         _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {

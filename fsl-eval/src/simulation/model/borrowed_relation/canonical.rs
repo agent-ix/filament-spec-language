@@ -13,6 +13,8 @@ use super::super::{
 use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
 use filament_canonical::{Error, Sink};
+use filament_exact::{length_amount, StorageLease};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
 
 /// Segmented canonical row-key output from one prepared borrowed relation.
@@ -139,6 +141,91 @@ impl BorrowedRelation<'_, '_> {
         bounded::row_key_bytes(self.system, &self.layout, &self.canonical_key, row, ctx)
     }
 
+    /// Retain the key of an exceptional ordering candidate under Builder custody.
+    pub(super) fn leased_canonical_key(
+        &self,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
+        let mut length = KeyLength(0);
+        bounded::write_row_key(
+            self.system,
+            &self.layout,
+            &self.canonical_key,
+            row,
+            ctx,
+            &mut length,
+        )
+        .map_err(expansion_failure)?;
+        let mut lease = ctx.builder().reserve(length_amount(length.0))?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(length.0)
+            .map_err(|_| ExpansionFailure::allocation(length.0))?;
+        lease.resize(length_amount(bytes.capacity()))?;
+
+        let mut output = KeyOutput {
+            bytes,
+            length: length.0,
+        };
+        bounded::write_row_key(
+            self.system,
+            &self.layout,
+            &self.canonical_key,
+            row,
+            ctx,
+            &mut output,
+        )
+        .map_err(expansion_failure)?;
+        if output.bytes.len() != length.0 {
+            return Err(stop(BROKEN));
+        }
+        Ok((output.bytes, lease))
+    }
+
+    /// Copy one range of canonical bytes into the cursor's fixed merge workspace.
+    pub(super) fn write_canonical_key_fragment(
+        &self,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+        start: usize,
+        bytes: &mut [u8],
+    ) -> Result<usize, ExpansionFailure> {
+        let mut output = KeyFragment {
+            bytes,
+            skip: start,
+            written: 0,
+        };
+        bounded::write_row_key(
+            self.system,
+            &self.layout,
+            &self.canonical_key,
+            row,
+            ctx,
+            &mut output,
+        )
+        .map_err(expansion_failure)?;
+        Ok(output.written)
+    }
+
+    /// Copy one range of a checked transition's canonical identity for ordering.
+    pub(super) fn write_transition_key_fragment(
+        &self,
+        transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
+        start: usize,
+        bytes: &mut [u8],
+    ) -> Result<usize, ExpansionFailure> {
+        let mut output = KeyFragment {
+            bytes,
+            skip: start,
+            written: 0,
+        };
+        bounded::write_transition_key(transition, self.system.identity_limits(), ctx, &mut output)
+            .map_err(|error| expansion_failure(error.into()))?;
+        Ok(output.written)
+    }
+
     /// Project a producer row into a segmented exact-key view for C2 lookup.
     /// The same canonical writer supplies every byte; no contiguous key is
     /// assembled until the exact store reports a miss.
@@ -192,6 +279,53 @@ impl BorrowedRelation<'_, '_> {
 
 struct Discard;
 
+struct KeyLength(usize);
+
+impl Sink for KeyLength {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.0 = self.0.checked_add(bytes.len()).ok_or(Error::Allocation {
+            requested: usize::MAX,
+        })?;
+        Ok(())
+    }
+}
+
+struct KeyOutput {
+    bytes: Vec<u8>,
+    length: usize,
+}
+
+struct KeyFragment<'a> {
+    bytes: &'a mut [u8],
+    skip: usize,
+    written: usize,
+}
+
+impl Sink for KeyFragment<'_> {
+    fn write_bytes(&mut self, input: &[u8]) -> Result<(), Error> {
+        let skip = self.skip.min(input.len());
+        self.skip -= skip;
+        let remaining = &input[skip..];
+        let copied = remaining.len().min(self.bytes.len() - self.written);
+        let end = self.written + copied;
+        self.bytes[self.written..end].copy_from_slice(&remaining[..copied]);
+        self.written = end;
+        Ok(())
+    }
+}
+
+impl Sink for KeyOutput {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() > self.length - self.bytes.len() {
+            return Err(Error::ReservationDenied {
+                requested: bytes.len(),
+            });
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
 impl Sink for Discard {
     fn write_bytes(&mut self, _: &[u8]) -> Result<(), Error> {
         Ok(())
@@ -201,9 +335,81 @@ impl Sink for Discard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::StateKey;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
     use ix_trace_rs::trace;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-126-AC-32")]
+    fn owned_state_key_reuses_its_canonical_buffer() {
+        let bytes = b"{\"value\":1}".to_vec();
+        let buffer = bytes.as_ptr();
+        let owned = StateKey::from_owned_canonical_bytes(bytes);
+        assert_eq!(owned.as_bytes().as_ptr(), buffer);
+        let shared = StateKey::from_canonical_bytes(owned.as_bytes().to_vec());
+        assert_eq!(owned, shared);
+        let hash = |key: &StateKey| {
+            let mut hasher = DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&owned), hash(&shared));
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn fixed_key_fragment_preserves_offset_across_writes() {
+        let mut bytes = [0; 4];
+        let mut fragment = KeyFragment {
+            bytes: &mut bytes,
+            skip: 5,
+            written: 0,
+        };
+        for chunk in [b"abc".as_slice(), b"de", b"f", b"ghij"] {
+            fragment.write_bytes(chunk).expect("fixed fragment");
+        }
+        assert_eq!(fragment.written, 4);
+        assert_eq!(&bytes, b"fghi");
+
+        let mut fragment = KeyFragment {
+            bytes: &mut bytes,
+            skip: 5,
+            written: 0,
+        };
+        fragment.write_bytes(b"123").expect("offset past key");
+        assert_eq!(fragment.written, 0);
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-101-AC-1")]
+    fn transition_key_fragments_match_shared_canonical_encoding() {
+        let identity = super::super::super::identity_limits();
+        let transition = ModelTransition::new(
+            r#"{"node":"step","package":"test"}"#.to_owned(),
+            Some(r#"{"id":"a","type":"Cell"}"#.to_owned()),
+            vec![r#"[1,{"value":"λ"}]"#.to_owned()],
+            filament_canonical::Limits::new(identity.input_bytes),
+        )
+        .expect("checked identity texts");
+        let expected = crate::simulation::key::canonical_bytes(&transition, identity)
+            .expect("canonical transition key");
+        crate::simulation::test_route::with_ctx(|eval| {
+            for start in (0..=expected.len()).step_by(7) {
+                let mut bytes = [0; 7];
+                let mut fragment = KeyFragment {
+                    bytes: &mut bytes,
+                    skip: start,
+                    written: 0,
+                };
+                bounded::write_transition_key(&transition, identity, eval, &mut fragment)
+                    .expect("bounded transition fragment");
+                let end = (start + bytes.len()).min(expected.len());
+                assert_eq!(&bytes[..end - start], &expected[start..end]);
+            }
+        });
+    }
 
     #[test]
     #[trace("FR-101-AC-11", "FR-1097-AC-9")]

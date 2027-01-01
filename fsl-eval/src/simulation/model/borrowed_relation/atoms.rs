@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! C4 access to authenticated temporal atoms on the shared C3 loans.
 
-use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Value;
+use filament_checked::{key::DeclarationKey, model::temporal::FormulaNodeId};
+use filament_exact::{ObjectReference, Value};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use super::super::{PredicateReading, PreparedClauseLetters};
-use super::{observation, BorrowedRelation, EvalContext, ExpansionFailure, ObservationContext};
-use crate::model_subject::ModelInstance;
-use crate::value::TemporalUseFailure;
+use super::{
+    observation, BorrowedRelation, EvalContext, ExpansionFailure, ObservationContext, RowRef,
+};
+use crate::model_subject::{AtomStop, ModelInstance};
+use crate::temporal::{AtomReading, CaptureReading};
+use crate::value::{RowFieldRead, TemporalUseFailure};
 
 /// A temporal atom's original evaluation or observation failure.
 #[derive(Debug, thiserror::Error)]
@@ -19,6 +23,9 @@ pub enum BorrowedPredicateError {
     /// The checked evaluator rejected the consuming occurrence or its call.
     #[error(transparent)]
     Evaluation(#[from] TemporalUseFailure),
+    /// The original typed activation or capture stop.
+    #[error("temporal predicate stopped: {0:?}")]
+    Atom(AtomStop),
     /// The original checked position or reference admission failed.
     #[error(transparent)]
     Admission(#[from] fsl_semantics::model::observation::AdmissionFailure),
@@ -50,6 +57,12 @@ impl From<ExpansionFailure> for BorrowedPredicateError {
     }
 }
 
+impl From<AtomStop> for BorrowedPredicateError {
+    fn from(error: AtomStop) -> Self {
+        Self::Atom(error)
+    }
+}
+
 /// Read C4 predicates with the relation and original evaluation owner.
 pub struct BorrowedPredicateReader<'r, 'bounds, 's, 'm> {
     relation: &'r BorrowedRelation<'s, 'm>,
@@ -70,18 +83,59 @@ impl<'s, 'm> BorrowedRelation<'s, 'm> {
 }
 
 impl BorrowedPredicateReader<'_, '_, '_, '_> {
-    /// Authenticate the row loan for a property with no predicate to read.
+    /// Authenticate and admit the row loan for a property with no predicate to read.
     #[implements("FR-1097-AC-10")]
     pub fn validate_observation(
         &self,
         prepared: &PreparedClauseLetters<'_, '_>,
         context: &ObservationContext<'_>,
     ) -> Result<(), BorrowedPredicateError> {
+        let row = self.checked_row(prepared, context)?;
+        let observations = observation::RowObservations::for_context(
+            self.relation.system,
+            &self.relation.layout,
+            row,
+            context,
+            self.eval,
+        )?;
+        prepared.check_borrowed_population(observations.current_environment(), self.eval)
+    }
+
+    fn checked_row<'row>(
+        &self,
+        prepared: &PreparedClauseLetters<'_, '_>,
+        context: &ObservationContext<'row>,
+    ) -> Result<RowRef<'row>, BorrowedPredicateError> {
         if !prepared.matches_borrowed_model(self.relation.system) {
             return Err(super::stop(super::BROKEN).into());
         }
-        self.relation.checked_observation_row(context)?;
-        Ok(())
+        Ok(self.relation.checked_observation_row(context)?)
+    }
+
+    /// Read the checked activation guard at the authenticated position.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_activation(
+        &mut self,
+        prepared: &PreparedClauseLetters<'_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+    ) -> Result<AtomReading, BorrowedPredicateError> {
+        self.with_observation(prepared, context, |members, objects, field, eval| {
+            prepared.read_borrowed_activation(instance, members, objects, field, eval)
+        })
+    }
+
+    /// Read capture initializers in checked declaration order at this position.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_captures(
+        &mut self,
+        prepared: &PreparedClauseLetters<'_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+    ) -> Result<(CaptureReading, Vec<Value>), BorrowedPredicateError> {
+        self.with_observation(prepared, context, |members, objects, field, eval| {
+            prepared.read_borrowed_captures(instance, members, objects, field, eval)
+        })
     }
 
     /// Read one authenticated temporal expression at the producer-issued position.
@@ -98,9 +152,28 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
         captures: &[Value],
         context: &ObservationContext<'_>,
     ) -> Result<PredicateReading, BorrowedPredicateError> {
+        let system = self.relation.system;
+        self.with_observation(prepared, context, |members, objects, field, eval| {
+            prepared.read_borrowed_atom(
+                system, atom, instance, captures, members, objects, field, eval,
+            )
+        })
+    }
+
+    fn with_observation<R>(
+        &mut self,
+        prepared: &PreparedClauseLetters<'_, '_>,
+        context: &ObservationContext<'_>,
+        visit: impl FnOnce(
+            &[(&DeclarationKey, &ObjectReference)],
+            &ObjectEnvironment,
+            &RowFieldRead<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<R, BorrowedPredicateError>,
+    ) -> Result<R, BorrowedPredicateError> {
         let relation = self.relation;
         let system = relation.system;
-        let row = relation.checked_observation_row(context)?;
+        let row = self.checked_row(prepared, context)?;
         let observations = observation::RowObservations::for_context(
             system,
             &relation.layout,
@@ -115,11 +188,7 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
                       eval: &EvalContext<'_>| {
             observations.read_observed_field(system, pre, reference, field, eval)
         };
-        prepared.read_borrowed_atom(
-            system,
-            atom,
-            instance,
-            captures,
+        visit(
             &members,
             observations.current_environment(),
             &fields,
@@ -169,8 +238,16 @@ mod tests {
             assert_eq!(context.phase(), ObservationPhase::Successor);
             assert!(context.pre_state().is_some());
             assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
+            let mut reader = self.relation.predicate_reader(eval);
+            assert_eq!(
+                reader.read_activation(self.prepared, self.instance, &context)?,
+                AtomReading::True,
+            );
+            let (reading, values) = reader.read_captures(self.prepared, self.instance, &context)?;
+            assert_eq!(reading, CaptureReading::Fixed);
+            assert!(matches!(values.as_slice(), [Value::Boolean(true)]));
             assert!(matches!(
-                self.relation.predicate_reader(eval).read_holds(
+                reader.read_holds(
                     self.prepared,
                     self.atom,
                     self.instance,
@@ -201,8 +278,10 @@ mod tests {
                 }],
                 body: "post Advance using v on M::Cell::advance { self.ready = true }\n\
                        temporal Progress using inf over (cell: M::Cell) clock \"model-steps\" \
-                       on origin { capture expected: Boolean = true; always holds(cell.ready = expected) }"
-                    .to_owned(),
+                       on each (picked: M::Cell) when (picked.ready) {
+                         capture expected: Boolean = cell.ready; always holds(cell.ready = expected)
+                       }"
+                .to_owned(),
                 initial: json!({"ready": {"boolean": false}}),
             },
             &[("inf", "filament.temporal.infinite-trace/v1")],
@@ -253,6 +332,14 @@ mod tests {
                         assert_eq!(root.phase(), ObservationPhase::Initial);
                         assert!(root.pre_state().is_none());
                         let mut reader = relation.predicate_reader(eval);
+                        assert_eq!(
+                            reader.read_activation(&prepared, &instance, &root).unwrap(),
+                            AtomReading::False,
+                        );
+                        let (reading, values) =
+                            reader.read_captures(&prepared, &instance, &root).unwrap();
+                        assert_eq!(reading, CaptureReading::Fixed);
+                        assert!(matches!(values.as_slice(), [Value::Boolean(false)]));
                         assert!(matches!(
                             reader.read_holds(&prepared, atom, &instance, &[], &root),
                             Err(BorrowedPredicateError::CaptureCount {
@@ -283,6 +370,15 @@ mod tests {
                                 .read_holds(&prepared, atom, &instance, &captures, &root,),
                             Err(BorrowedPredicateError::Expansion(_))
                         ));
+                        let mut foreign_reader = foreign.predicate_reader(eval);
+                        assert!(matches!(
+                            foreign_reader.read_activation(&prepared, &instance, &root),
+                            Err(BorrowedPredicateError::Expansion(_))
+                        ));
+                        assert!(matches!(
+                            foreign_reader.read_captures(&prepared, &instance, &root),
+                            Err(BorrowedPredicateError::Expansion(_))
+                        ));
                         let parent = relation.context(NativeParentOrdinal(0), loan.row())?;
                         assert_eq!(parent.phase(), ObservationPhase::Parent);
                         assert!(matches!(
@@ -309,6 +405,102 @@ mod tests {
                             )
                             .unwrap();
                         assert!(sink.seen);
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+        };
+        exercise(fixture.system());
+        fixture.with_package_system(exercise);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-10")]
+    fn borrowed_captures_preserve_the_prefix_before_an_unused_undefined_capture() {
+        let fixture = World::with_check_mode(
+            &Model {
+                package: "test/borrowed-unused-capture",
+                object: "Cell",
+                population: "cells",
+                key: "a",
+                integers: vec![("Digit", 0, 1)],
+                fields: vec![
+                    ("ready", BOOLEAN.to_owned()),
+                    ("divisor", "ix://test/borrowed-unused-capture/Digit".to_owned()),
+                ],
+                operations: Vec::new(),
+                body: concat!(
+                    "function quotient using v(n: Integer): Integer pure { 2 div n }\n",
+                    "temporal Progress using inf over (cell: M::Cell) clock \"model-steps\" on origin {\n",
+                    "  capture expected: Boolean = cell.ready;\n",
+                    "  capture copied: Boolean = expected;\n",
+                    "  capture unused: Integer = quotient(cell.divisor);\n",
+                    "  always holds(cell.ready = copied)\n",
+                    "}",
+                )
+                .to_owned(),
+                initial: json!({"ready": {"boolean": true}, "divisor": {"integer": "0"}}),
+            },
+            &[
+                ("inf", "filament.temporal.infinite-trace/v1"),
+                ("d", "filament.value.integer-division.truncating/v1"),
+            ],
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let node = &fixture.package.checked().temporal_clauses()[0];
+        let exercise = |system: ModelSystem<'_>| {
+            let initial = initial(&system);
+            crate::simulation::test_route::with_ctx(|eval| {
+                let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+                let package_form;
+                let source = if let Some(owner) = system.input().package_owner() {
+                    package_form = owner
+                        .temporal_clause(&claim, 100, eval.bounds(), eval.builder())
+                        .unwrap();
+                    ClauseSource::Package {
+                        clause: &package_form,
+                        key: claim.node(),
+                        use_claim: Some(&claim),
+                        parameter: Some(node.over()),
+                    }
+                } else {
+                    ClauseSource::Source(node)
+                };
+                let prepared = system.prepare_plan_clause_letters(source, eval).unwrap();
+                let instance = ModelInstance {
+                    population: system.populations()[0].key.clone(),
+                    key: "a".to_owned(),
+                };
+                let relation = system
+                    .borrowed_product_relation(&initial, eval)
+                    .unwrap()
+                    .unwrap();
+                relation
+                    .with_admitted_root(&initial, eval, |loan, eval| {
+                        let context = loan.observation_context();
+                        let mut reader = relation.predicate_reader(eval);
+                        if system.source_package().is_some() {
+                            assert!(matches!(
+                                reader.read_activation(&prepared, &instance, &context),
+                                Err(BorrowedPredicateError::Atom(AtomStop::Fault(_)))
+                            ));
+                        }
+                        let (reading, values) = reader
+                            .read_captures(&prepared, &instance, &context)
+                            .unwrap();
+                        assert!(matches!(
+                            values.as_slice(),
+                            [Value::Boolean(true), Value::Boolean(true)]
+                        ));
+                        assert_eq!(
+                            reading,
+                            CaptureReading::Undefined {
+                                capture: "unused".to_owned(),
+                                cause: crate::temporal::UndefinedCause::Kernel(
+                                    filament_exact::Undefined::DivisionByZero
+                                ),
+                            }
+                        );
                         Ok(())
                     })
                     .unwrap();

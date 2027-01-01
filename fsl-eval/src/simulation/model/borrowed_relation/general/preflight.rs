@@ -15,6 +15,52 @@ pub(super) struct Preflight {
     events: Vec<(Event, StorageLease)>,
 }
 
+/// Source-ordered disabled and partial events awaiting the parent barrier.
+#[derive(Default)]
+pub(super) struct RejectionWindow {
+    events: Scratch<StagedRejection>,
+}
+
+struct StagedRejection {
+    occurrence: ActionOccurrence,
+    reason: Option<Arc<ClauseOutcome>>,
+    _lease: Option<StorageLease>,
+}
+
+impl RejectionWindow {
+    pub(super) fn stage(
+        &mut self,
+        occurrence: ActionOccurrence,
+        reason: Option<Arc<ClauseOutcome>>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let lease = reason
+            .as_deref()
+            .map(|reason| reserve(retained::arc_allocation(reason), eval))
+            .transpose()?;
+        self.events.push(
+            StagedRejection {
+                occurrence,
+                reason,
+                _lease: lease,
+            },
+            eval,
+        )
+    }
+
+    pub(super) fn publish<S: SuccessorSink>(
+        &mut self,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        for event in self.events.drain() {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            observe_rejection(event.occurrence, event.reason.as_deref(), eval, sink)?;
+        }
+        Ok(())
+    }
+}
+
 struct StagedFinding {
     occurrence: ActionOccurrence,
     finding: ContractFinding,
@@ -31,32 +77,31 @@ pub(super) enum Event {
 }
 
 impl Preflight {
-    pub(super) fn finding(
+    pub(super) fn finding_shared(
         &mut self,
         occurrence: ActionOccurrence,
         label: &NativeScalarAction,
         candidate: Option<&crate::simulation::StateKey>,
         clause: String,
-        reason: ClauseOutcome,
+        outcome: Arc<ClauseOutcome>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Arc<ClauseOutcome>, ExpansionFailure> {
+    ) -> Result<(), ExpansionFailure> {
         let bytes = std::mem::size_of::<StagedFinding>()
             .saturating_add(label.key.len())
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(clause.len().saturating_mul(2))
-            .saturating_add(retained::arc_allocation(&reason));
+            .saturating_add(retained::arc_allocation(outcome.as_ref()));
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
         // The published finding and the rejection share this original
         // outcome through the existing retained-refusal API.
-        let outcome = Arc::new(reason);
         let finding = ModelFinding::ContractUndetermined {
             transition: label.transition.clone(),
             candidate: candidate.cloned(),
             clause: clause.clone(),
-            evaluation: SharedClauseOutcome::from_reading(Arc::clone(&outcome)),
+            evaluation: SharedClauseOutcome::from_reading(outcome),
         };
         self.findings.push(StagedFinding {
             occurrence,
@@ -70,7 +115,7 @@ impl Preflight {
             order: self.findings.len(),
             _lease: lease,
         });
-        Ok(outcome)
+        Ok(())
     }
 
     pub(super) fn event(
@@ -187,10 +232,21 @@ pub(in crate::simulation) struct StagedStep {
     _lease: StorageLease,
 }
 
-enum Effect {
+pub(super) enum Effect {
     Field(DeclarationKey, ObjectReference, DeclarationKey, FieldValue),
     Create(DeclarationKey, ObjectReference),
     Remove(DeclarationKey, ObjectReference),
+}
+
+fn value_payload(value: &Value, eval: &EvalContext<'_>) -> Result<usize, ExpansionFailure> {
+    let bytes = value
+        .checked_retained_bytes(eval.bounds())
+        .map_err(ExpansionFailure::from_stop)?;
+    Ok(bytes.saturating_sub(std::mem::size_of::<Value>()))
+}
+
+fn declaration_payload(key: &DeclarationKey) -> usize {
+    key.package.len().saturating_add(key.node.len())
 }
 
 impl Effect {
@@ -239,6 +295,132 @@ impl Effect {
 }
 
 impl StagedStep {
+    pub(super) fn capture_projected(
+        occurrence: ActionOccurrence,
+        binding: u128,
+        choice: u128,
+        arguments: Vec<(String, Value)>,
+        post: RowRef<'_>,
+        unchanged: bool,
+        result: Option<Value>,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        effects: impl Iterator<Item = Result<Effect, ExpansionFailure>>,
+        effect_count: usize,
+        eval: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let row_bytes = if unchanged {
+            0
+        } else {
+            post.retention_bytes()
+                .ok_or_else(|| allocation::<RetainedRow>())?
+        };
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(std::mem::size_of_val(arguments.as_slice()))
+            .saturating_add(row_bytes);
+        let _lease = reserve(bytes, eval)?;
+        let post = if unchanged {
+            None
+        } else {
+            Some(
+                post.retain()
+                    .map_err(|_| ExpansionFailure::allocation(bytes))?,
+            )
+        };
+        let mut copied = Vec::new();
+        copied
+            .try_reserve_exact(effect_count)
+            .map_err(|_| allocation::<Effect>())?;
+        for effect in effects {
+            copied.push(effect?);
+        }
+        Ok(Self {
+            occurrence,
+            binding,
+            choice,
+            arguments,
+            result,
+            post,
+            unchanged,
+            limits: *eval.bounds().limits(),
+            effects: copied,
+            origins: origins.cloned(),
+            _lease,
+        })
+    }
+
+    pub(super) fn capture_bytes(
+        invocation: &Invocation<'_>,
+        parent: RowRef<'_>,
+        post: RowRef<'_>,
+        effects: &FrameEffects<'_>,
+        result: Option<&Value>,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        eval: &EvalContext<'_>,
+    ) -> Result<usize, ExpansionFailure> {
+        let row_bytes = if std::ptr::eq(parent.bytes(), post.bytes()) {
+            0
+        } else {
+            post.retention_bytes()
+                .ok_or_else(|| allocation::<RetainedRow>())?
+        };
+        // TicketArc has a single strong-count word preceding the aligned payload.
+        let ticket = std::alloc::Layout::new::<std::sync::atomic::AtomicUsize>()
+            .extend(std::alloc::Layout::new::<Self>())
+            .map_err(|_| allocation::<Self>())?
+            .0
+            .pad_to_align()
+            .size();
+        let mut bytes = ticket
+            .saturating_add(row_bytes)
+            .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(std::mem::size_of_val(invocation.arguments));
+        if let Some(result) = result {
+            bytes = bytes.saturating_add(value_payload(result, eval)?);
+        }
+        for (name, value) in invocation.arguments {
+            bytes = bytes
+                .saturating_add(name.len())
+                .saturating_add(value_payload(value, eval)?);
+        }
+        for effect in effects.updates() {
+            let (population, object) = match effect {
+                RowUpdate::Field {
+                    population,
+                    object,
+                    field,
+                    value,
+                } => {
+                    bytes = bytes.saturating_add(declaration_payload(field));
+                    if let FieldValue::Present(value) = value {
+                        bytes = bytes.saturating_add(value_payload(value, eval)?);
+                    }
+                    (population, object)
+                }
+                RowUpdate::Create { population, object }
+                | RowUpdate::Remove { population, object } => (population, object),
+            };
+            let identity = retained::reference(object, eval.bounds(), eval.builder())
+                .map_err(ExpansionFailure::from_stop)?;
+            bytes = bytes
+                .saturating_add(declaration_payload(population))
+                .saturating_add(identity.saturating_sub(std::mem::size_of::<Value>()));
+        }
+        if let Some(origins) = origins.filter(|origins| {
+            invocation
+                .observations
+                .origins
+                .as_ref()
+                .is_none_or(|parent| !origins.shares_storage_with(parent))
+        }) {
+            let delta = retained::origin_delta_custody(origins, eval.bounds(), eval.builder())
+                .map_err(ExpansionFailure::from_stop)?
+                .ok_or_else(|| allocation::<StagedStep>())?;
+            bytes = bytes.saturating_add(delta);
+        }
+        Ok(bytes)
+    }
+
     pub(super) fn capture(
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
@@ -249,30 +431,27 @@ impl StagedStep {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        measured: Option<usize>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let retain = !std::ptr::eq(parent.bytes(), post.bytes());
-        let row_bytes = if retain {
-            post.retention_bytes()
-                .ok_or_else(|| allocation::<RetainedRow>())?
-        } else {
-            0
+        let bytes = match measured {
+            Some(bytes) => bytes,
+            None => Self::capture_bytes(
+                invocation,
+                parent,
+                post,
+                &effects,
+                result.as_ref(),
+                origins,
+                eval,
+            )?,
         };
-        let _lease = reserve(
-            row_bytes
-                .saturating_add(effects.len().saturating_mul(std::mem::size_of::<Effect>()))
-                .saturating_add(
-                    invocation
-                        .arguments
-                        .len()
-                        .saturating_mul(std::mem::size_of::<(String, Value)>()),
-                ),
-            eval,
-        )?;
+        let _lease = reserve(bytes, eval)?;
         let post = retain
             .then(|| {
                 post.retain()
-                    .map_err(|_| ExpansionFailure::allocation(row_bytes))
+                    .map_err(|_| ExpansionFailure::allocation(bytes))
             })
             .transpose()?;
         let arguments = try_collect(invocation.arguments.iter().map(|(name, value)| {
@@ -309,6 +488,25 @@ impl StagedStep {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
+        let action = relation.general.action_at(staged.binding)?;
+        let label = ActionLabel {
+            system: relation.system,
+            action,
+            arguments: &staged.arguments,
+        };
+        Self::publish_labeled(staged, relation, parent, context, &label, eval, sink)
+    }
+
+    pub(super) fn publish_labeled<S: SuccessorSink>(
+        staged: &TicketArc<Self>,
+        relation: &BorrowedRelation<'_, '_>,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        label: &dyn TransitionLabel,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let step = &**staged;
         let action = relation.general.action_at(step.binding)?;
         let post = step
@@ -334,11 +532,6 @@ impl StagedStep {
             .transpose()?;
         let ranks = action.ranks(step.binding);
         let effects = try_collect(step.effects.iter().map(Effect::view))?;
-        let label = ActionLabel {
-            system: relation.system,
-            action,
-            arguments: &step.arguments,
-        };
         let loan = StepRef {
             parent,
             post_state,
@@ -351,13 +544,13 @@ impl StagedStep {
             choice: NativeRank::Present(step.choice),
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
-            effects: &effects,
+            effects: StepEffects::Bound(&effects),
             prepared: Some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),
             history: context.history,
             clocks: context.clocks,
-            label: &label,
+            label,
         };
         sink.observe(
             if step.unchanged {
@@ -391,10 +584,227 @@ fn reserve(bytes: usize, ctx: &EvalContext<'_>) -> Result<StorageLease, Expansio
 mod tests {
     use super::*;
     use crate::simulation::runtime_contract::ActionKernel;
-    use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
     use crate::simulation::{StateKey, TransitionSystem};
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-120-AC-44")]
+    fn all_results_narrow_result_independent_writes_under_the_exact_candidate_bound() {
+        let model = Model {
+            package: "test/all-results-narrow",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: Vec::new(),
+            fields: vec![("flag", BOOLEAN.into())],
+            operations: vec![Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["flag"],
+            }],
+            body: "post Write using v on M::Cell::write { self.flag = true }".into(),
+            initial: json!({"flag": {"boolean": false}}),
+        };
+        let fixture = World::with_queries(&model, &[("write", BOOLEAN)]);
+
+        #[derive(Default)]
+        struct Capture(Vec<(NativeRowOrdinal, NativeRank, bool)>);
+
+        impl SuccessorSink for Capture {
+            type Error = ExpansionFailure;
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let ExpansionEvent::Enabled(step) = event else {
+                    panic!("the checked frame writes true: {event:?}");
+                };
+                let Some(Value::Boolean(value)) = step.exact_result else {
+                    panic!("expected a checked Boolean result");
+                };
+                self.0
+                    .push((step.occurrence().ordinal(), step.result_rank(), *value));
+                Ok(())
+            }
+        }
+
+        let run = |limit| {
+            let system = fixture.system_within(limit);
+            let initial = initial(&system);
+            crate::simulation::test_route::with_ctx(|eval| {
+                let prepared = system
+                    .borrowed_product_relation(&initial, eval)
+                    .unwrap()
+                    .unwrap();
+                let row = prepared.root().row_view().unwrap();
+                let context = prepared.context(NativeParentOrdinal(3), row).unwrap();
+                let mut sink = Capture::default();
+                let summary = prepared.expand_all_results(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                );
+                (summary, sink.0)
+            })
+        };
+
+        // One invocation, one solved frame and two result attempts.
+        let (summary, steps) = run(4);
+        assert_eq!(summary.unwrap().candidates, 1);
+        assert_eq!(
+            steps,
+            [
+                (NativeRowOrdinal(0), NativeRank::Present(0), false),
+                (NativeRowOrdinal(0), NativeRank::Present(1), true),
+            ]
+        );
+        let (limited, steps) = run(3);
+        assert_eq!(
+            limited.unwrap_err().limit(),
+            Some(crate::simulation::ExpansionLimit::MaxCandidates),
+        );
+        assert!(steps.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-101-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+    fn all_results_preserve_equal_rows_and_source_ranks_across_builder_pressure() {
+        use filament_exact::{StorageBudget, StorageClass};
+
+        const RESULTS: usize = 194;
+        let model = Model {
+            package: "test/all-results",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Bit", 0, 1), ("Return", 0, (RESULTS - 1) as i64)],
+            fields: vec![("x", "ix://test/all-results/Bit".into())],
+            operations: vec![Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            }],
+            body: concat!(
+                "invariant Live using v on M::Cell at current { true }\n",
+                "post Write using v on M::Cell::write { ",
+                "if result = 0 then self.x = 0 else self.x = 1 }",
+            )
+            .into(),
+            initial: json!({"x": {"integer": "0"}}),
+        };
+        let fixture = World::with_queries(&model, &[("write", &model.ident("Return"))]);
+        let system = fixture.system_within((3 + 2 * RESULTS) as u64);
+        let initial = initial(&system);
+        let prepared = crate::simulation::test_route::with_ctx(|eval| {
+            system
+                .borrowed_product_relation(&initial, eval)
+                .unwrap()
+                .unwrap()
+        });
+
+        struct Capture<'a, 's, 'm> {
+            relation: &'a BorrowedRelation<'s, 'm>,
+            parent: &'a ObservationContext<'a>,
+            barrier: bool,
+            steps: Vec<(NativeRowOrdinal, u128, i128, Vec<u8>, bool)>,
+        }
+
+        impl SuccessorSink for Capture<'_, '_, '_> {
+            type Error = ExpansionFailure;
+
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+
+            fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+                assert!(!std::mem::replace(&mut self.barrier, true));
+                Ok(())
+            }
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                assert!(self.barrier);
+                let (step, self_loop) = match event {
+                    ExpansionEvent::Enabled(step) => (step, false),
+                    ExpansionEvent::EnabledSelfLoop(step) => (step, true),
+                    other => panic!("unexpected all-results event {other:?}"),
+                };
+                assert!(step.is_successor_of_context(self.parent));
+                let post = self
+                    .relation
+                    .step_observation_context(NativeParentOrdinal(7), step)?;
+                assert!(!step.is_successor_of_context(&post));
+                let NativeRank::Present(rank) = step.result_rank() else {
+                    panic!("successful return must retain its original result rank");
+                };
+                let Some(Value::Integer(result)) = step.exact_result else {
+                    panic!("expected integer return");
+                };
+                self.steps.push((
+                    step.occurrence().ordinal(),
+                    rank,
+                    result.to_i128().unwrap(),
+                    step.post_state().bytes().to_vec(),
+                    self_loop,
+                ));
+                Ok(())
+            }
+        }
+
+        let run = |budget| {
+            let bounds = crate::simulation::test_route::bounds();
+            let storage = StorageBudget::new(StorageClass::Builder, budget);
+            let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+            let row = prepared.root().row_view().unwrap();
+            let parent = prepared.context(NativeParentOrdinal(7), row).unwrap();
+            let mut sink = Capture {
+                relation: &prepared,
+                parent: &parent,
+                barrier: false,
+                steps: Vec::new(),
+            };
+            let summary = prepared
+                .expand_all_results(
+                    row,
+                    &parent,
+                    &mut eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled && !summary.finding);
+            assert_eq!(summary.candidates, 2);
+            sink.steps
+        };
+
+        let steps = run(64 * 1024);
+        assert_eq!(steps, run(1024 * 1024));
+        assert_eq!(steps.len(), RESULTS);
+        let (unchanged, changed) = steps.split_first().unwrap();
+        assert_eq!(
+            (&unchanged.0, unchanged.1, unchanged.2, unchanged.4),
+            (&NativeRowOrdinal(0), 0, 0, true)
+        );
+        for (index, step) in changed.iter().enumerate() {
+            assert_eq!(
+                (step.0, step.1, step.4),
+                (NativeRowOrdinal(1), index as u128 + 1, false)
+            );
+            assert_eq!(step.3, changed[0].3);
+        }
+        let mut returned = changed.iter().map(|step| step.2).collect::<Vec<_>>();
+        returned.sort_unstable();
+        assert!(returned.into_iter().eq(1..RESULTS as i128));
+    }
 
     type Finding = (ModelTransition, Option<StateKey>, String);
 

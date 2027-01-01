@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked evaluator observations with field values read at their use site.
 
+use std::borrow::Cow;
+
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation as Instant;
 use filament_exact::{ObjectReference, Value};
@@ -109,7 +111,7 @@ pub(super) struct RowObservations<'a> {
     layout: &'a PackedLayout,
     parent: RowRef<'a>,
     post: Option<RowRef<'a>>,
-    pre_metadata: Observation,
+    pre_metadata: Cow<'a, Observation>,
     post_metadata: Option<Observation>,
     pub(super) origins: Option<ReferenceOriginIndices>,
 }
@@ -266,7 +268,7 @@ impl<'a> RowObservations<'a> {
             layout,
             parent,
             post: post.map(|(row, _)| row),
-            pre_metadata,
+            pre_metadata: Cow::Owned(pre_metadata),
             post_metadata,
             origins: post.and_then(|(_, origins)| origins.cloned()),
         })
@@ -302,23 +304,25 @@ impl<'a> RowObservations<'a> {
             layout: self.layout,
             parent: self.parent,
             post: Some(post),
-            pre_metadata: self.pre_metadata.clone(),
+            pre_metadata: Cow::Borrowed(self.pre_metadata.as_ref()),
             post_metadata: if !same_membership {
                 Some(install_origins(
                     metadata(system, self.layout, post, ctx)?,
                     origins.as_ref(),
                 ))
             } else {
-                origins
-                    .as_ref()
-                    .map(|origins| install_origins(self.pre_metadata.clone(), Some(origins)))
+                origins.as_ref().map(|origins| {
+                    install_origins(self.pre_metadata.as_ref().clone(), Some(origins))
+                })
             },
             origins,
         })
     }
 
     fn post_metadata(&self) -> &Observation {
-        self.post_metadata.as_ref().unwrap_or(&self.pre_metadata)
+        self.post_metadata
+            .as_ref()
+            .unwrap_or(self.pre_metadata.as_ref())
     }
 
     fn field(
@@ -375,7 +379,7 @@ impl<'a> RowObservations<'a> {
         parent: bool,
     ) -> Option<filament_exact::NodeKey> {
         let metadata = if parent {
-            &self.pre_metadata
+            self.pre_metadata.as_ref()
         } else {
             self.post_metadata()
         };
@@ -405,7 +409,7 @@ impl<'a> RowObservations<'a> {
             usage: Default::default(),
             clause: entry.identity.clone(),
             current: (instant == Instant::Current).then(|| self.post_metadata().clone()),
-            pre: (instant != Instant::Current).then(|| self.pre_metadata.clone()),
+            pre: (instant != Instant::Current).then(|| self.pre_metadata.as_ref().clone()),
             post: (instant == Instant::Post).then(|| self.post_metadata().clone()),
             self_object: receiver.clone(),
             self_population: self.self_population(receiver, instant != Instant::Current),
@@ -415,7 +419,7 @@ impl<'a> RowObservations<'a> {
             receiver_post: None,
             parameters: copy_arguments(args, ctx)?,
             value_origins: super::origins::value_origins(
-                &self.pre_metadata,
+                self.pre_metadata.as_ref(),
                 self.post_metadata(),
                 args,
                 result,
@@ -515,14 +519,14 @@ impl<'a> RowObservations<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, ExpansionFailure> {
         let observations = OperationContractObservations {
-            pre: &self.pre_metadata,
+            pre: self.pre_metadata.as_ref(),
             post: self.post_metadata(),
             self_reference: receiver.clone(),
             self_population: self.self_population(receiver, true),
             parameters: copy_arguments(args, ctx)?,
             result: copy_result(result, ctx)?,
             value_origins: super::origins::value_origins(
-                &self.pre_metadata,
+                self.pre_metadata.as_ref(),
                 self.post_metadata(),
                 args,
                 result,

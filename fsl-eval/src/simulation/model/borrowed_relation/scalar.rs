@@ -2,7 +2,11 @@
 //! Lend scalar emissions through the same checked occurrence and field views
 //! as every other C3 expansion. Only the provider enumerates the actions.
 
-use super::super::{NativeCandidateMeter, NativeScalarAction, NativeScalarPlan};
+use super::super::{
+    frames, native_scalar::supports_complete_scalar_plan, NativeCandidateMeter, NativeScalarAction,
+    NativeScalarPlan, SelectedAnchor, StateClauseEntry,
+};
+use super::conditions::RegisterRange;
 use super::{
     bind, issue_context, next_binding, stop, ActionKernel, ActionOccurrence, Arc, BorrowedRelation,
     EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
@@ -23,8 +27,10 @@ pub struct NativeScalarRelation<'a> {
     owner: &'a Arc<()>,
     binding: u64,
     layout: triomphe::Arc<super::PackedLayout>,
+    root_anchor: Option<SelectedAnchor>,
+    claim: &'a StateClauseEntry,
     limit: u64,
-    bound: bind::Plan,
+    bound: Option<bind::Plan>,
 }
 
 impl bind::Plan {
@@ -48,12 +54,34 @@ impl ModelSystem<'_> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
+        self.bind_scalar_relation(root, invariant, ctx, false)
+    }
+
+    pub(in crate::simulation::model) fn native_scalar_relation_ordered(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
+        self.bind_scalar_relation(root, invariant, ctx, true)
+    }
+
+    fn bind_scalar_relation(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        require_ordered: bool,
+    ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
         if !root.admitted_by(&self.observation_owner) {
             return Ok(None);
         }
-        let Some(plan) = self.native_scalar_plan(root, invariant, ctx)? else {
+        let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, require_ordered)? else {
             return Ok(None);
         };
+        if !supports_complete_scalar_plan(plan.as_ref(), ctx)? {
+            return Ok(None);
+        }
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
         // Bind row effects against the exact IR already owned by the installed
         // provider. That export admits no operation results.
@@ -63,34 +91,138 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?
             .model
             .as_ref();
-        let domains = super::super::native_export::ResultDomains::new();
-        let Some(mut bound) = bind::Plan::bind(model, &layout, &domains, ctx.bounds())? else {
-            return Ok(None);
+        let Some((_, claim)) = self.scalar_invariant(invariant) else {
+            return Err(stop(BROKEN).into());
         };
-        if bound
-            .actions
-            .iter()
-            .any(|action| action.membership.is_some())
-            || bound
-                .actions
-                .iter()
-                .any(|a| !a.arguments.is_empty() || a.signature.result.is_some())
+        if self
+            .native_scalar_invariant_index(model, invariant)
+            .is_none()
         {
-            return Ok(None);
-        }
-        // The physical receiver order need not match canonical transition order.
-        // Match once at preparation, retaining no second set of serialized keys.
-        let count = bound.actions.len();
-        if count != plan.action_count() as usize {
             return Err(stop(BROKEN).into());
         }
+        let word = plan.root().to_le_bytes();
+        let row = layout
+            .validate(&word)
+            .map_err(super::observation::read_failure)?;
+        let bound = if require_ordered {
+            if !model.homogeneous_scalar_receivers()
+                || !self.native_scalar_matches(model)
+                || model
+                    .operations
+                    .iter()
+                    .flat_map(|op| &op.frame)
+                    .any(|write| {
+                        !matches!(
+                            write,
+                            super::super::native_ir::NativeFrameAction::WriteField { .. }
+                        )
+                    })
+                || (plan.action_count() > 0 && plan.action_binding(0).is_none())
+            {
+                return Ok(None);
+            }
+            if u64::from(plan.action_count()) > self.native_candidate_meter().limit() {
+                return Ok(None);
+            }
+            verify_action_order(self, model, plan.as_ref(), ctx, false)?;
+            None
+        } else {
+            let domains = super::super::native_export::ResultDomains::new();
+            let Some(mut bound) = bind::Plan::bind(model, &layout, &domains, ctx.bounds())? else {
+                return Ok(None);
+            };
+            if bound.actions.iter().any(|action| {
+                action.membership.is_some()
+                    || !action.arguments.is_empty()
+                    || action.signature.result.is_some()
+            }) {
+                return Ok(None);
+            }
+            if bound.actions.len() != plan.action_count() as usize
+                || !bound.admits_all_live(model, row)
+            {
+                return Err(stop(BROKEN).into());
+            }
+            if plan.action_binding(0).is_some() {
+                verify_action_order(self, model, plan.as_ref(), ctx, true)?;
+                bind_action_order(plan.as_ref(), &mut bound.actions, ctx)?;
+            } else {
+                self.bind_legacy_scalar_order(model, plan.as_ref(), &mut bound.actions, ctx)?;
+            }
+            Some(bound)
+        };
+        Ok(Some(NativeScalarRelation {
+            binding: next_binding().ok_or_else(|| stop(BROKEN))?,
+            owner: &self.observation_owner,
+            model,
+            plan,
+            layout,
+            root_anchor: root.anchor().cloned(),
+            claim,
+            bound,
+            limit: self.native_candidate_meter().limit(),
+        }))
+    }
+
+    /// Build the original canonical transition for a frozen finite scalar
+    /// argument tuple. The plan owns the key; the model memo remains separate.
+    /// Ranks are in checked operation parameter order.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn native_scalar_bound_action(
+        &self,
+        model: &NativeModelIr,
+        operation: usize,
+        receiver: usize,
+        ranks: &[u128],
+        ctx: &EvalContext<'_>,
+    ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
+        let parameters = &model
+            .operations
+            .get(operation)
+            .ok_or_else(|| stop(BROKEN))?
+            .parameters;
+        if parameters.len() != ranks.len() {
+            return Err(stop(BROKEN).into());
+        }
+        let mut arguments = Vec::new();
+        arguments.try_reserve_exact(parameters.len()).map_err(|_| {
+            ExpansionFailure::allocation(
+                parameters
+                    .len()
+                    .saturating_mul(std::mem::size_of::<String>()),
+            )
+        })?;
+        for (parameter, rank) in parameters.iter().zip(ranks) {
+            arguments.push(scalar_argument_text(self, &parameter.domain, *rank, ctx)?);
+        }
+        let transition =
+            self.scalar_action_transition(model, operation, receiver, arguments, ctx)?;
+        #[cfg(feature = "engine-probe")]
+        self.record_work(super::super::probe::ModelWorkEvent::TransitionEncode, 1);
+        if let Some(probe) = self.input().native_probe() {
+            probe.transition_serialized();
+        }
+        let key =
+            crate::simulation::key::canonical_bytes(&transition, self.identity_limits())?.into();
+        Ok(NativeScalarAction { key, transition })
+    }
+
+    // Existing general C3 providers can supply only their original label keys.
+    fn bind_legacy_scalar_order(
+        &self,
+        model: &NativeModelIr,
+        plan: &dyn NativeScalarPlan,
+        actions: &mut Vec<bind::Action>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ModelKeyExpansionError> {
+        let count = actions.len();
         let mut ordered = Vec::new();
         ordered.try_reserve_exact(count).map_err(|_| {
             ExpansionFailure::allocation(
                 count.saturating_mul(std::mem::size_of::<(Arc<[u8]>, bind::Action)>()),
             )
         })?;
-        for action in bound.actions.drain(..) {
+        for action in actions.drain(..) {
             ctx.bounds().poll()?;
             let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
             ordered.push((label.key, action));
@@ -106,24 +238,147 @@ impl ModelSystem<'_> {
             {
                 return Err(stop(BROKEN).into());
             }
-            bound.actions.push(action);
+            actions.push(action);
         }
-        let schema = layout.row_schema();
-        let word = plan.root().to_le_bytes();
-        let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_all_live(model, row) {
+        Ok(())
+    }
+}
+
+fn bind_action_order(
+    plan: &dyn NativeScalarPlan,
+    actions: &mut [bind::Action],
+    ctx: &EvalContext<'_>,
+) -> Result<(), ModelKeyExpansionError> {
+    for index in 0..actions.len() {
+        ctx.bounds().poll()?;
+        let binding = plan
+            .action_binding(index as u32)
+            .ok_or_else(|| stop(BROKEN))?;
+        let offset = actions[index..]
+            .iter()
+            .position(|action| (action.operation, action.object, 0) == binding)
+            .ok_or_else(|| stop(BROKEN))?;
+        actions.swap(index, index + offset);
+    }
+    Ok(())
+}
+
+pub(super) fn verify_action_order(
+    system: &ModelSystem<'_>,
+    model: &NativeModelIr,
+    plan: &dyn NativeScalarPlan,
+    ctx: &EvalContext<'_>,
+    verify_encoded_keys: bool,
+) -> Result<(), ModelKeyExpansionError> {
+    let mut domains = Vec::new();
+    domains
+        .try_reserve_exact(model.operations.len())
+        .map_err(|_| {
+            ExpansionFailure::allocation(
+                model
+                    .operations
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+            )
+        })?;
+    let receivers = model.layout.objects.len();
+    let mut count = 0_usize;
+    for operation in &model.operations {
+        ctx.bounds().poll()?;
+        let width = operation
+            .parameters
+            .iter()
+            .try_fold(1_usize, |width, parameter| {
+                width.checked_mul(RegisterRange::bind(&parameter.domain)?.count()?)
+            })
+            .ok_or_else(|| stop(BROKEN))?;
+        domains.push((count, width));
+        count = width
+            .checked_mul(receivers)
+            .and_then(|block| count.checked_add(block))
+            .ok_or_else(|| stop(BROKEN))?;
+    }
+    if count != plan.action_count() as usize {
+        return Err(stop(BROKEN).into());
+    }
+    let mut receiver_texts = Vec::new();
+    receiver_texts.try_reserve_exact(receivers).map_err(|_| {
+        ExpansionFailure::allocation(receivers.saturating_mul(std::mem::size_of::<String>()))
+    })?;
+    for receiver in 0..receivers {
+        ctx.bounds().poll()?;
+        receiver_texts.push(system.scalar_receiver_text(model, receiver, ctx)?);
+    }
+    let mut seen = Vec::new();
+    seen.try_reserve_exact(count)
+        .map_err(|_| ExpansionFailure::allocation(count))?;
+    seen.resize(count, false);
+    let mut prior = None;
+    for index in 0..plan.action_count() {
+        ctx.bounds().poll()?;
+        let action = plan.action(index).ok_or_else(|| stop(BROKEN))?;
+        if prior.is_some_and(|previous: &NativeScalarAction| {
+            previous.key >= action.key || previous.transition >= action.transition
+        }) {
             return Err(stop(BROKEN).into());
         }
-        Ok(Some(NativeScalarRelation {
-            binding: next_binding().ok_or_else(|| stop(BROKEN))?,
-            owner: &self.observation_owner,
-            model,
-            plan,
-            layout,
-            bound,
-            limit: self.native_candidate_meter().limit(),
-        }))
+        prior = Some(action);
+        let (operation_index, receiver, tuple) =
+            plan.action_binding(index).ok_or_else(|| stop(BROKEN))?;
+        let (offset, width) = *domains.get(operation_index).ok_or_else(|| stop(BROKEN))?;
+        if receiver >= receivers || tuple >= width {
+            return Err(stop(BROKEN).into());
+        }
+        let seen = &mut seen[offset + receiver * width + tuple];
+        if std::mem::replace(seen, true) {
+            return Err(stop(BROKEN).into());
+        }
+        let operation = &model.operations[operation_index];
+        let arguments = action.transition.arguments();
+        if action.transition.operation() != operation.operation_text
+            || action.transition.receiver() != Some(receiver_texts[receiver].as_str())
+            || arguments.len() != operation.parameters.len()
+        {
+            return Err(stop(BROKEN).into());
+        }
+        let mut remaining = tuple;
+        for (argument, parameter) in arguments.iter().zip(&operation.parameters).rev() {
+            let radix = RegisterRange::bind(&parameter.domain)
+                .and_then(RegisterRange::count)
+                .ok_or_else(|| stop(BROKEN))?;
+            let expected =
+                scalar_argument_text(system, &parameter.domain, (remaining % radix) as u128, ctx)?;
+            if *argument != expected {
+                return Err(stop(BROKEN).into());
+            }
+            remaining /= radix;
+        }
+        if verify_encoded_keys {
+            let expected = crate::simulation::key::canonical_bytes(
+                &action.transition,
+                system.identity_limits(),
+            )?;
+            if expected.as_slice() != action.key.as_ref() {
+                return Err(stop(BROKEN).into());
+            }
+        }
     }
+    Ok(())
+}
+
+fn scalar_argument_text(
+    system: &ModelSystem<'_>,
+    domain: &super::super::native_ir::NativeValueDomain,
+    rank: u128,
+    ctx: &EvalContext<'_>,
+) -> Result<String, ModelKeyExpansionError> {
+    ctx.bounds().poll()?;
+    let range = RegisterRange::bind(domain).ok_or_else(|| stop(BROKEN))?;
+    let value = range.at(rank).ok_or_else(|| stop(BROKEN))?;
+    let filament_exact::FieldValue::Present(value) = range.field_value(value, domain)? else {
+        return Err(stop(BROKEN).into());
+    };
+    Ok(frames::text_of(&value, system.typing())?)
 }
 
 impl TransitionLabel for NativeScalarAction {
@@ -157,6 +412,16 @@ impl<'s> BorrowedRelation<'s, '_> {
 }
 
 impl NativeScalarRelation<'_> {
+    /// Original admitted initialization anchor carried by the prepared root.
+    pub fn root_anchor(&self) -> Option<&SelectedAnchor> {
+        self.root_anchor.as_ref()
+    }
+
+    /// Original checked declaration and consuming claim selected by this plan.
+    pub fn invariant_claim(&self) -> (&filament_exact::NodeKey, &filament_exact::Origin) {
+        (&self.claim.identity, &self.claim.claim)
+    }
+
     /// Authority for a store created for this exact relation.
     pub fn discovery_key(&self) -> BorrowedRelationKey {
         BorrowedRelationKey(self.binding)
@@ -172,6 +437,11 @@ impl NativeScalarRelation<'_> {
         self.plan.as_ref()
     }
 
+    /// Original per-parent bound on attempted action positions, including disabled ones.
+    pub fn candidate_limit(&self) -> u64 {
+        self.limit
+    }
+
     /// Check the prepared invariant on a successor issued by this provider.
     #[implements("FR-1070-AC-1", "FR-1097-AC-10")]
     pub fn step_holds(
@@ -182,7 +452,11 @@ impl NativeScalarRelation<'_> {
         if !step.is_successor_of(self.discovery_key(), step.parent, parent) {
             return Err(stop(BROKEN));
         }
-        let bytes = step.post_state().bytes().try_into().map_err(|_| stop(BROKEN))?;
+        let bytes = step
+            .post_state()
+            .bytes()
+            .try_into()
+            .map_err(|_| stop(BROKEN))?;
         let word = u64::from_le_bytes(bytes);
         self.plan.holds(word).ok_or_else(|| stop(BROKEN))
     }
@@ -193,8 +467,8 @@ impl NativeScalarRelation<'_> {
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if row.schema() != self.layout.row_schema() || !self.bound.admits_all_live(self.model, row)
-        {
+        let bound = self.bound.as_ref().ok_or_else(|| stop(BROKEN))?;
+        if row.schema() != self.layout.row_schema() || !bound.admits_all_live(self.model, row) {
             return Err(stop(BROKEN));
         }
         issue_context(self.owner, self.binding, parent, row, self.limit)
@@ -230,6 +504,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
+        let bound = self.bound.as_ref().ok_or_else(|| stop(BROKEN))?;
         let Some((binding, id, visit, expected)) = context.relation else {
             return Err(stop(BROKEN).into());
         };
@@ -264,14 +539,13 @@ impl ActionKernel for NativeScalarRelation<'_> {
                     eval,
                 );
             };
-            let action = self
-                .bound
+            let action = bound
                 .actions
                 .get(index as usize)
                 .ok_or_else(|| stop(BROKEN))?;
             // The admitted parent supplies every untouched field, tag and membership bit.
             // read_results below validates each written rank, including unchanged writes.
-            if (word ^ post) & !action.frame_mask(&self.bound).ok_or_else(|| stop(BROKEN))? != 0 {
+            if (word ^ post) & !action.frame_mask(bound).ok_or_else(|| stop(BROKEN))? != 0 {
                 return Err(stop(BROKEN).into());
             }
             let bytes = post.to_le_bytes();
@@ -279,7 +553,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 .layout
                 .validate(&bytes)
                 .map_err(super::observation::read_failure)?;
-            action.read_results(&self.bound, post_state, &mut effects.results)?;
+            action.read_results(bound, post_state, &mut effects.results)?;
             let updates =
                 action.field_updates(self.model, &effects.results, &mut effects.values)?;
             if eval.bounds().limits().integer_bits < 128 {
@@ -306,7 +580,9 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 choice: NativeRank::Absent,
                 result: None,
                 exact_result: None,
-                effects: updates.as_slice(),
+                effects: crate::simulation::runtime_contract::StepEffects::Bound(
+                    updates.as_slice(),
+                ),
                 prepared: None,
                 parent_origins: None,
                 origins: None,
@@ -341,5 +617,168 @@ impl ActionKernel for NativeScalarRelation<'_> {
             enabled,
             finding: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::model::FusedPrepareError;
+    use crate::simulation::sampled::world::{Model, Operation, World};
+    use crate::simulation::{
+        NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+        NativeKernelProviderFailure, NativeModelPreparationError,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    struct Actions(Vec<(usize, NativeScalarAction)>, Option<u64>);
+
+    impl NativeScalarPlan for Actions {
+        fn root(&self) -> u64 {
+            unreachable!()
+        }
+
+        fn key_bits(&self) -> u32 {
+            unreachable!()
+        }
+
+        fn scalar_key(&self, _: u64) -> u64 {
+            unreachable!()
+        }
+
+        fn action_count(&self) -> u32 {
+            self.0.len() as u32
+        }
+
+        fn visit_positions(
+            &self,
+            _: u64,
+            _: &mut dyn FnMut(u32, Option<u64>) -> bool,
+        ) -> Result<u32, NativeKernelProviderFailure> {
+            unreachable!()
+        }
+
+        fn holds(&self, _: u64) -> Option<bool> {
+            unreachable!()
+        }
+
+        fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+            self.0.get(index as usize).map(|(_, action)| action)
+        }
+
+        fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
+            self.0.get(index as usize).map(|(tuple, _)| (0, 0, *tuple))
+        }
+
+        fn retained_fused_bytes(&self) -> Option<u64> {
+            self.1
+        }
+    }
+
+    struct ByteCeiling(u64);
+
+    impl NativeKernelPreparationMeter for ByteCeiling {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.0 = self
+                .0
+                .checked_sub(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1070-AC-7", "FR-1097-AC-9")]
+    fn fused_order_requires_every_typed_argument_tuple_once() {
+        let digit = "ix://test/scalar-arguments/Digit".to_owned();
+        let fixture = World::new(&Model {
+            package: "test/scalar-arguments",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Digit", 0, 2)],
+            fields: vec![("value", digit.clone())],
+            operations: vec![Operation {
+                name: "place",
+                parameters: vec![("destination", digit)],
+                modifies: vec!["value"],
+            }],
+            body: "post Place using v on M::Cell::place { self.value = destination }\n\
+                   invariant Live using v on M::Cell at current { true }"
+                .to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        });
+        let system = fixture.system();
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let model = system
+                .native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+                .unwrap()
+                .unwrap();
+            let mut actions = (0..3)
+                .map(|tuple| {
+                    let action = system
+                        .native_scalar_bound_action(&model, 0, 0, &[tuple as u128], ctx)
+                        .unwrap();
+                    let [argument] = action.transition.arguments() else {
+                        panic!("one checked parameter must contribute one argument");
+                    };
+                    let argument: serde_json::Value = serde_json::from_str(argument).unwrap();
+                    assert_eq!(argument["value"].as_str(), Some(tuple.to_string().as_str()));
+                    (tuple, action)
+                })
+                .collect::<Vec<_>>();
+            assert!(system
+                .native_scalar_bound_action(&model, 0, 0, &[3], ctx)
+                .is_err());
+            actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
+            let mut plan = Actions(actions, None);
+            verify_action_order(&system, &model, &plan, ctx, false).unwrap();
+            assert!(!ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(0)).unwrap());
+            plan.1 = Some(128);
+            let mut bytes = 128;
+            for (_, action) in &plan.0 {
+                let header = std::mem::size_of::<[usize; 2]>();
+                let alignment = std::mem::align_of::<usize>();
+                bytes += (header + action.key.len()).next_multiple_of(alignment) as u64;
+            }
+            let mut exact = ByteCeiling(bytes);
+            assert!(ModelSystem::retain_fused_plan(&plan, &mut exact).unwrap());
+            assert_eq!(exact.0, 0);
+            assert!(matches!(
+                ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(bytes - 1)),
+                Err(FusedPrepareError::Preparation(
+                    NativeModelPreparationError::Compile(
+                        NativeKernelCompileError::PreparationStopped
+                    )
+                ))
+            ));
+            {
+                let cache = system.transition_keys.lock().unwrap();
+                assert!(plan
+                    .0
+                    .iter()
+                    .all(|(_, action)| !cache.entries.contains_key(&action.transition)));
+            }
+            verify_action_order(&system, &model, &plan, ctx, true).unwrap();
+            let canonical_key = std::mem::replace(&mut plan.0[0].1.key, Arc::from([]));
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_ok());
+            assert!(verify_action_order(&system, &model, &plan, ctx, true).is_err());
+            plan.0[0].1.key = canonical_key;
+            plan.0.swap(0, 1);
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
+            plan.0.swap(0, 1);
+            let (first, second) = plan.0.split_at_mut(1);
+            std::mem::swap(&mut first[0].0, &mut second[0].0);
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
+            let (first, second) = plan.0.split_at_mut(1);
+            std::mem::swap(&mut first[0].0, &mut second[0].0);
+            plan.0[1].0 = plan.0[0].0;
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
+        });
     }
 }

@@ -4,7 +4,7 @@
 use std::{ops::ControlFlow, sync::Arc};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
 use fsl_eval_kernel::row_view::{RowObject, RowRef};
 use ix_trace_rs::implements;
@@ -22,6 +22,7 @@ use super::super::super::{
 };
 use super::super::{
     observation::{read_failure, RowObservations},
+    root_loan::SelectedInvariantFinding,
     stop, BorrowedRelation, EvalContext, ExpansionFailure, NativeParentOrdinal, ObservationContext,
     StepRef, BROKEN,
 };
@@ -203,6 +204,15 @@ impl CurrentPredicates {
     }
 
     #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn has_compiled_preconditions(&self) -> bool {
+        self.preconditions.iter().flatten().any(|(_, predicate)| {
+            matches!(
+                predicate,
+                crate::simulation::runtime_contract::PreparedPredicate::Compiled(_)
+            )
+        })
+    }
+
     pub(in super::super) fn read_operation(
         &self,
         system: &ModelSystem<'_>,
@@ -212,6 +222,8 @@ impl CurrentPredicates {
         reference: &ObjectReference,
         rows: &RowObservations<'_>,
         pre: bool,
+        allow_provider: bool,
+        observe: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionFailure> {
         let clauses = if pre {
@@ -229,6 +241,14 @@ impl CurrentPredicates {
         }) else {
             return Ok(None);
         };
+        if !allow_provider
+            && matches!(
+                predicate,
+                crate::simulation::runtime_contract::PreparedPredicate::Compiled(_)
+            )
+        {
+            return Ok(None);
+        }
         let binding = &self.receivers[*receiver];
         let (parent, post) = rows.predicate_rows();
         if !pre
@@ -240,7 +260,19 @@ impl CurrentPredicates {
             return Ok(None);
         }
         let current = if pre { parent } else { post };
-        self.read(system, layout, predicate, parent, current, eval)
+        if observe {
+            self.read(system, layout, predicate, parent, current, eval)
+        } else {
+            Ok(
+                preparation::read(predicate, None, layout, parent, current, eval)?.map(|truth| {
+                    if truth {
+                        ClauseEvaluationVerdict::True
+                    } else {
+                        ClauseEvaluationVerdict::False
+                    }
+                }),
+            )
+        }
     }
 
     fn read(
@@ -609,6 +641,28 @@ impl BorrowedRelation<'_, '_> {
         emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let context = self.step_observation_context(parent, step)?;
+        let anchor = self.step_anchor(step)?;
+        self.visit_observed_findings(step.post_state(), &context, &anchor, eval, emit)
+    }
+
+    /// Read only this relation's selected claim on an issued successor.
+    #[implements("FR-1097-AC-10")]
+    pub fn selected_step_invariant_finding(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure> {
+        let context = self.step_observation_context(parent, step)?;
+        self.selected_observed_invariant_finding(
+            step.post_state(),
+            &context,
+            || self.step_anchor(step),
+            eval,
+        )
+    }
+
+    fn step_anchor(&self, step: StepRef<'_>) -> Result<SelectedAnchor, ExpansionFailure> {
         let receiver = step.receiver().ok_or_else(|| stop(BROKEN))?;
         let application = self
             .system
@@ -620,8 +674,47 @@ impl BorrowedRelation<'_, '_> {
                     .find(|action| &action.key == step.operation())
             })
             .ok_or_else(|| stop(BROKEN))?;
-        let anchor = super::super::super::handler_anchor(&application.text);
-        self.visit_observed_findings(step.post_state(), &context, &anchor, eval, emit)
+        Ok(super::super::super::handler_anchor(&application.text))
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn selected_observed_invariant_finding(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        anchor: impl FnOnce() -> Result<SelectedAnchor, ExpansionFailure>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure> {
+        let selected = self.predicates.selected.ok_or_else(|| stop(BROKEN))?;
+        let mut anchor = Some(anchor);
+        let mut first = None;
+        self.visit_current(
+            row,
+            context,
+            Some(selected),
+            eval,
+            |clause, observation, receiver, verdict, location| {
+                if let ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(record)) =
+                    &verdict
+                {
+                    if context.binding().is_some() {
+                        return Err(record.clone().into());
+                    }
+                }
+                if first.is_none() && !matches!(verdict, ClauseEvaluationVerdict::True) {
+                    let anchor = anchor.take().ok_or_else(|| stop(BROKEN))?;
+                    let finding = invariant_finding(clause, receiver, anchor()?, verdict)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    first = Some(SelectedInvariantFinding {
+                        finding,
+                        occurrence: observation.occurrence().clone(),
+                        location,
+                    });
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+        Ok(first)
     }
 
     pub(in super::super) fn visit_findings(
@@ -649,23 +742,11 @@ impl BorrowedRelation<'_, '_> {
             None,
             eval,
             |clause, _, receiver, verdict, _| {
-                let finding = match verdict {
-                    ClauseEvaluationVerdict::True => return Ok(ControlFlow::Continue(())),
-                    ClauseEvaluationVerdict::False => ModelFinding::InvariantViolated {
-                        clause: clause.name.clone(),
-                        self_object: receiver.clone(),
-                        anchor: anchor.clone(),
-                    },
-                    ClauseEvaluationVerdict::Undecided(evaluation) => {
-                        ModelFinding::InvariantUndetermined {
-                            clause: clause.name.clone(),
-                            self_object: receiver.clone(),
-                            anchor: anchor.clone(),
-                            evaluation: std::sync::Arc::new(evaluation),
-                        }
-                    }
-                };
-                emit(finding)?;
+                if !matches!(verdict, ClauseEvaluationVerdict::True) {
+                    let finding = invariant_finding(clause, receiver, anchor.clone(), verdict)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    emit(finding)?;
+                }
                 Ok(ControlFlow::Continue(()))
             },
         )
@@ -715,6 +796,8 @@ impl BorrowedRelation<'_, '_> {
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
         let mut exact = None;
+        let mut admitted_bindings = None;
+        let selected_claim = selected.is_some() && selected == self.predicates.selected;
         let indices = selected.map_or(0..self.predicates.clauses.len(), |index| index..index + 1);
         for index in indices {
             let bound = &self.predicates.clauses[index];
@@ -747,11 +830,14 @@ impl BorrowedRelation<'_, '_> {
                     choice: step.map(StepRef::choice),
                     phase: context.phase(),
                 };
-                // The ordinary clause checks bound values before evaluating
-                // even an expression that does not read those values.
-                let prepared = if step.is_none_or(|step| {
-                    step.exact_arguments.is_empty() && step.exact_result.is_none()
-                }) {
+                let admitted = *admitted_bindings.get_or_insert_with(|| {
+                    step.is_none_or(|step| {
+                        step.exact_result.is_none()
+                            && (step.exact_arguments.is_empty()
+                                || (selected_claim && inline_arguments_admitted(step, eval)))
+                    })
+                });
+                let prepared = if admitted {
                     self.predicates
                         .read(self.system, &self.layout, predicate, parent, row, eval)?
                 } else {
@@ -777,6 +863,45 @@ impl BorrowedRelation<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+// The exact clause admits every argument before evaluating even a state-only
+// expression. Inline scalars have no reference origins or retained payload
+// to copy. Their value admission uses the same Exact limits as checked_copy.
+// An unsupported value or failed admission keeps the original exact reading.
+fn inline_arguments_admitted(step: StepRef<'_>, eval: &EvalContext<'_>) -> bool {
+    step.exact_arguments.iter().all(|(_, value)| {
+        let inline = match value {
+            Value::Boolean(_) => true,
+            Value::Integer(integer) => integer.to_i128().is_some(),
+            _ => false,
+        };
+        inline && value.checked_retained_bytes(eval.bounds()).is_ok()
+    })
+}
+
+fn invariant_finding(
+    clause: &ClauseInfo,
+    receiver: &ObjectReference,
+    anchor: SelectedAnchor,
+    verdict: ClauseEvaluationVerdict,
+) -> Option<ModelFinding> {
+    match verdict {
+        ClauseEvaluationVerdict::True => None,
+        ClauseEvaluationVerdict::False => Some(ModelFinding::InvariantViolated {
+            clause: clause.name.clone(),
+            self_object: receiver.clone(),
+            anchor,
+        }),
+        ClauseEvaluationVerdict::Undecided(evaluation) => {
+            Some(ModelFinding::InvariantUndetermined {
+                clause: clause.name.clone(),
+                self_object: receiver.clone(),
+                anchor,
+                evaluation: Arc::new(evaluation),
+            })
+        }
     }
 }
 

@@ -815,20 +815,25 @@ fn lowered_action_executes_a_compiled_simultaneous_assignment_across_post_clause
         population: "cells",
         key: "a",
         integers: vec![("Digit", 0, 7)],
-        fields: vec![("left", digit.to_owned()), ("right", digit.to_owned())],
+        fields: vec![
+            ("left", digit.to_owned()),
+            ("middle", digit.to_owned()),
+            ("right", digit.to_owned()),
+        ],
         operations: vec![Operation {
             name: "exchange",
             parameters: Vec::new(),
-            modifies: vec!["left", "right"],
+            modifies: vec!["left", "middle", "right"],
         }],
         body: concat!(
             "invariant Live using v on M::Cell at current { true }\n",
             "pre Allows using v on M::Cell::exchange { self.left < self.right }\n",
-            "post Left using v on M::Cell::exchange { self.left = pre(self.right) }\n",
+            "post Left using v on M::Cell::exchange { (self.left = 0 and self.middle = 1) or self.left = pre(self.right) }\n",
+            "post Middle using v on M::Cell::exchange { self.middle = self.left }\n",
             "post Right using v on M::Cell::exchange { self.right = pre(self.left) }",
         )
         .to_owned(),
-        initial: json!({"left": {"integer": "3"}, "right": {"integer": "5"}}),
+        initial: json!({"left": {"integer": "3"}, "middle": {"integer": "2"}, "right": {"integer": "5"}}),
     });
 
     #[derive(Default)]
@@ -896,6 +901,7 @@ fn lowered_action_executes_a_compiled_simultaneous_assignment_across_post_clause
                 sink.writes,
                 [
                     ("ix://test/lowered-several-posts/Cell/left".to_owned(), 5),
+                    ("ix://test/lowered-several-posts/Cell/middle".to_owned(), 5),
                     ("ix://test/lowered-several-posts/Cell/right".to_owned(), 3)
                 ]
             );

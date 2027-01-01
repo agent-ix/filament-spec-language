@@ -3874,13 +3874,26 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
             .prepare_native_successors(&ctx, &mut PreparationMeter)
             .unwrap());
         let initial = &system.initial_states(&ctx).unwrap()[0];
-        assert!(
-            system
-                .native_scalar_plan(initial, "Safe", &mut ctx)
-                .unwrap()
-                .is_none(),
-            "{post}"
-        );
+        let safe = system.native_scalar_plan(initial, "Safe", &mut ctx).unwrap();
+        if other.is_empty() {
+            assert!(safe.is_none(), "{post}");
+            continue;
+        }
+        let safe = safe.expect("a separate claim does not invalidate a complete action");
+        let other = system
+            .native_scalar_plan(initial, "Other", &mut ctx)
+            .unwrap()
+            .expect("the other claim preserves its own checked predicate");
+        assert_eq!(safe.root(), other.root());
+        let mut successor = None;
+        assert_eq!(safe.visit_positions(safe.root(), &mut |_, row| {
+            assert!(successor.is_none());
+            successor = row;
+            true
+        }).unwrap(), 1);
+        let successor = successor.expect("the action writes 1");
+        assert_eq!(safe.holds(successor), Some(true));
+        assert_eq!(other.holds(successor), Some(false));
     }
 }
 

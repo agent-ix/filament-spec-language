@@ -3,8 +3,9 @@
 
 use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
-use super::model::ModelKeyExpansionError;
+use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
+use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
 use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
@@ -471,6 +472,8 @@ impl<'a> ObservationContext<'a> {
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
     pub(super) successor: RowBuffer,
+    pub(super) frame_arms: FrameArmWorkspace,
+    pub(super) fixed_stage: FixedStageWorkspace,
 }
 
 impl<'a> ExpansionScratch<'a> {
@@ -480,6 +483,8 @@ impl<'a> ExpansionScratch<'a> {
         Self {
             bytes,
             successor: RowBuffer::new(),
+            frame_arms: FrameArmWorkspace::default(),
+            fixed_stage: FixedStageWorkspace::default(),
         }
     }
 
@@ -530,8 +535,12 @@ enum OccurrenceSource {
         visit: u64,
         enabled: bool,
         ordinal: NativeRowOrdinal,
+        result_rank: u128,
     },
 }
+
+// A domain count fits in u128, so the maximum value cannot be a result index.
+const NO_RESULT_RANK: u128 = u128::MAX;
 
 impl ActionOccurrence {
     /// Compact the successful general occurrence when both original indices
@@ -543,6 +552,7 @@ impl ActionOccurrence {
             visit,
             enabled: true,
             ordinal,
+            result_rank: NO_RESULT_RANK,
         } = self.0
         else {
             return None;
@@ -586,7 +596,26 @@ impl ActionOccurrence {
             visit,
             enabled: true,
             ordinal,
+            result_rank: NO_RESULT_RANK,
         })
+    }
+
+    pub(super) fn with_result_rank(mut self, rank: u128) -> Self {
+        if let OccurrenceSource::General { result_rank, .. } = &mut self.0 {
+            *result_rank = rank;
+        }
+        self
+    }
+
+    /// Original result position in an all-results expansion.
+    /// Ordinary expansion and resultless actions have no result rank.
+    pub fn result_rank(self) -> NativeRank {
+        match self.0 {
+            OccurrenceSource::General { result_rank, .. } if result_rank != NO_RESULT_RANK => {
+                NativeRank::Present(result_rank)
+            }
+            _ => NativeRank::Absent,
+        }
     }
 
     pub(super) fn issued_for(self, session: u64) -> bool {
@@ -631,6 +660,19 @@ impl ActionOccurrence {
 pub(super) trait TransitionLabel {
     fn encode(&self, ctx: &EvalContext<'_>)
         -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError>;
+}
+
+pub(super) trait DeferredStepEffects {
+    fn visit<'a>(
+        &'a self,
+        visit: &mut dyn FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StepEffects<'a> {
+    Bound(&'a [RowUpdate<'a>]),
+    Deferred(&'a dyn DeferredStepEffects),
 }
 
 /// A selected deterministic choice, issued only for a legal successor.
@@ -812,7 +854,7 @@ pub struct StepRef<'a> {
     pub(super) choice: NativeRank,
     pub(super) result: Option<ValueRef<'a>>,
     pub(super) exact_result: Option<&'a Value>,
-    pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) effects: StepEffects<'a>,
     pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     pub(super) origins: Option<&'a ReferenceOriginIndices>,
@@ -831,8 +873,13 @@ impl std::fmt::Debug for StepRef<'_> {
 }
 
 impl<'a> StepRef<'a> {
-    /// Check that this emission came from the exact borrowed parent visit at
-    /// the store's checked publication ordinal.
+    /// Original rank of this checked result in an all-results expansion.
+    pub fn result_rank(self) -> NativeRank {
+        self.occurrence.result_rank()
+    }
+
+    /// Check the enabled emission's relation, borrowed parent row and ordinal.
+    /// Use `is_successor_of_context` to also authenticate its sealed parent visit.
     pub fn is_successor_of(
         self,
         owner: BorrowedRelationKey,
@@ -846,6 +893,18 @@ impl<'a> StepRef<'a> {
                 OccurrenceSource::General { relation, parent, enabled: true, .. }
                     if relation == owner.0 && parent == ordinal
             )
+    }
+
+    /// Authenticate this emission against the producer's exact parent visit.
+    #[implements("FR-1097-AC-9")]
+    pub fn is_successor_of_context(self, context: &ObservationContext<'_>) -> bool {
+        let Some((relation, parent, visit, row)) = context.relation else {
+            return false;
+        };
+        context.phase() == ObservationPhase::Parent
+            && self.occurrence.issued_for(visit)
+            && self.is_successor_of(BorrowedRelationKey(relation), row, parent)
+            && self.parent == row
     }
 
     /// Select this legal occurrence without exposing a constructor for arbitrary choices.
@@ -940,9 +999,12 @@ impl<'a> StepRef<'a> {
     /// Visit actual writes, including writes that leave a field unchanged.
     pub fn visit_effects(
         self,
-        visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+        mut visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        self.effects.iter().copied().try_for_each(visit)
+        match self.effects {
+            StepEffects::Bound(effects) => effects.iter().copied().try_for_each(visit),
+            StepEffects::Deferred(effects) => effects.visit(&mut visit),
+        }
     }
     /// Only a selected witness, retained edge or requested evidence needs a label.
     #[implements("FR-1097-AC-9")]
@@ -1005,9 +1067,35 @@ pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
 
+    /// Whether the consumer uses individual ordinary disabled positions.
+    /// A false answer permits a proved range of disabled positions to be
+    /// charged together. Typed findings and failures are still delivered.
+    fn observes_disabled(&self) -> bool {
+        true
+    }
+
     /// The producer finished the parent findings and can now lend candidates.
     fn preflight_complete(&mut self, _eval: &mut EvalContext<'_>) -> Result<(), Self::Error> {
         Ok(())
+    }
+
+    /// Project an operational native action failure through the sink's error channel.
+    fn native_provider_failure(&mut self, stop: NativeExpansionProviderStop) -> Self::Error {
+        let cause = match stop.failure {
+            NativeKernelProviderFailure::Allocation => "native-action-provider-allocation",
+            NativeKernelProviderFailure::ScratchBoundUnknown => {
+                "native-action-provider-scratch-bound"
+            }
+            NativeKernelProviderFailure::Backend => "native-action-provider-backend",
+            NativeKernelProviderFailure::MalformedOutput => {
+                "native-action-provider-malformed-output"
+            }
+        };
+        ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            cause,
+        ))
+        .into()
     }
 
     /// Observe one event from the current parent. Successful emissions are
