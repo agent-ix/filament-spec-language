@@ -10,24 +10,45 @@ use fsl_engine_kernel::model_check::store::{
 /// A private membership representation pairing an issued C1 row with the
 /// consumer's full logical remainder. Its bytes are local to discovery.
 pub struct CompositeRowKey<R> {
-    row: ModelRowId,
+    row_id_bytes: [u8; 16],
     remainder: R,
 }
 
+impl<R> CompositeRowKey<R> {
+    #[implements("FR-1097-AC-8")]
+    fn new(row: ModelRowId, remainder: R) -> Self {
+        let mut row_id_bytes = [0; 16];
+        row_id_bytes[..8].copy_from_slice(&row.owner_id().to_le_bytes());
+        row_id_bytes[8..].copy_from_slice(&row.offset().to_le_bytes());
+        Self {
+            row_id_bytes,
+            remainder,
+        }
+    }
+}
+
+impl AsRef<[u8]> for CompositeRowKey<[u8; 0]> {
+    #[implements("FR-1097-AC-8")]
+    fn as_ref(&self) -> &[u8] {
+        &self.row_id_bytes
+    }
+}
+
 impl<R: ExactKeyView> ExactKeyView for CompositeRowKey<R> {
+    #[implements("FR-1097-AC-8")]
     fn visit_chunks<V>(&self, visit: &mut V) -> Result<(), ExactKeyAccessError>
     where
         V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
     {
-        visit(&self.row.owner_id().to_le_bytes())?;
-        visit(&self.row.offset().to_le_bytes())?;
+        visit(&self.row_id_bytes)?;
         self.remainder.visit_chunks(visit)
     }
 
+    #[implements("FR-1097-AC-8")]
     fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
         self.remainder
             .exact_len()?
-            .checked_add(16)
+            .checked_add(self.row_id_bytes.len() as u64)
             .ok_or(ExactKeyAccessError::Read)
     }
 }
@@ -68,10 +89,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let mut custody = None;
         let mut failure = None;
         let result = if let Some(row_id) = physical {
-            let query = CompositeRowKey {
-                row: row_id,
-                remainder,
-            };
+            let query = CompositeRowKey::new(row_id, remainder);
             self.store
                 .discover_root_bytes(&query, || {
                     let prepare = || {
@@ -86,10 +104,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
                         verify_remainder(&key, remainder)?;
                         custody = Some((row_id, origins, charge, payload));
-                        Ok(CompositeRowKey {
-                            row: row_id,
-                            remainder: key,
-                        })
+                        Ok(CompositeRowKey::new(row_id, key))
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
                 })
@@ -106,10 +121,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             self.rows
                 .reserve_admitted(row, |slot| {
                     let row_id = slot.id();
-                    let query = CompositeRowKey {
-                        row: row_id,
-                        remainder,
-                    };
+                    let query = CompositeRowKey::new(row_id, remainder);
                     let mut reservation = None;
                     let result = self
                         .store
@@ -121,10 +133,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                                 verify_remainder(&key, remainder)?;
                                 reservation = Some(slot.stage().map_err(DiscoveryError::Row)?);
                                 custody = Some((row_id, origins, charge, payload));
-                                Ok(CompositeRowKey {
-                                    row: row_id,
-                                    remainder: key,
-                                })
+                                Ok(CompositeRowKey::new(row_id, key))
                             };
                             prepare().map_err(|error| capture(&mut failure, error))
                         })
@@ -163,7 +172,7 @@ impl<
 {
     /// Admit a new logical remainder on the parent's C1 row and its exact
     /// per-discovery origin custody.
-    #[implements("FR-1097-AC-11", "FR-203-AC-14")]
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn discover_alias<Q: ExactKeyView + ?Sized, T, E>(
         &mut self,
         remainder: &Q,
@@ -175,7 +184,7 @@ impl<
             .discovery_ordinal(self.parent)
             .map_err(DiscoveryError::Store)?;
         let row = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
-        let query = CompositeRowKey { row, remainder };
+        let query = CompositeRowKey::new(row, remainder);
         let mut failure = None;
         let mut charge = 0;
         let result = self
@@ -196,13 +205,7 @@ impl<
                         .ok_or_else(key_mismatch)?;
                     let (key, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
                     verify_remainder(&key, remainder)?;
-                    Ok((
-                        CompositeRowKey {
-                            row,
-                            remainder: key,
-                        },
-                        (origins, payload),
-                    ))
+                    Ok((CompositeRowKey::new(row, key), (origins, payload)))
                 };
                 prepare().map_err(|error| capture(&mut failure, error))
             });
@@ -278,7 +281,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             .map(|row| {
                 self.parent
                     .store
-                    .lookup_bytes(&CompositeRowKey { row, remainder })
+                    .lookup_bytes(&CompositeRowKey::new(row, remainder))
             })
             .transpose()
             .map(Option::flatten)
@@ -306,18 +309,12 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 .retain_origins()
                 .map_err(|error| DiscoveryError::Projection(error.into()))?;
             Ok((
-                CompositeRowKey {
-                    row: row_id,
-                    remainder: retained,
-                },
+                CompositeRowKey::new(row_id, retained),
                 (row_id, origins, payload),
             ))
         };
         let result = if let Some(row_id) = self.physical {
-            let query = CompositeRowKey {
-                row: row_id,
-                remainder,
-            };
+            let query = CompositeRowKey::new(row_id, remainder);
             self.parent
                 .store
                 .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
@@ -349,10 +346,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 .rows
                 .reserve_admitted(row, |slot| {
                     let row_id = slot.id();
-                    let query = CompositeRowKey {
-                        row: row_id,
-                        remainder,
-                    };
+                    let query = CompositeRowKey::new(row_id, remainder);
                     let result = self
                         .parent
                         .store
