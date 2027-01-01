@@ -7,24 +7,34 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
-pub(super) trait OrderedProducer {
+/// Producer operations driven by the shared ordered C2 frontier.
+pub trait OrderedProducer {
+    /// The producer's run-local C2 queue.
     type Frontier: DiscoveryFrontier;
+    /// Failure reported by the producer or its C2 store.
     type Error;
 
+    /// Admit the complete root prefix. A false result ends discovery.
     fn admit_roots(&mut self, eval: &mut EvalContext<'_>) -> Result<bool, Self::Error>;
+    /// Access the same C2 queue used for publication.
     fn frontier(&mut self) -> &mut Self::Frontier;
+    /// Publish one parent in order. Return true only when the FIFO may advance.
     fn publish_parent(
         &mut self,
         parent: StoreProductStateId,
         eval: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Error>;
+    /// Map a frontier error into the producer's error type.
     fn store_error(error: StoreError) -> Self::Error;
 }
 
 /// Admit the complete root prefix, then direct publication from the shared C2
 /// queue. Only a completed parent advances that queue.
+///
+/// # Errors
+/// Propagates failures from the producer or its C2 frontier.
 #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-pub(super) fn explore<P: OrderedProducer>(
+pub fn explore<P: OrderedProducer>(
     producer: &mut P,
     eval: &mut EvalContext<'_>,
 ) -> Result<(), P::Error> {

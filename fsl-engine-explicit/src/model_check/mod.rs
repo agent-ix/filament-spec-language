@@ -38,6 +38,8 @@ mod initial;
 mod liveness;
 pub mod manifest;
 mod native_prepare;
+#[path = "check/ordered_frontier.rs"]
+pub mod ordered_frontier;
 #[cfg(feature = "engine-probe")]
 mod probe;
 mod quotient;
@@ -122,7 +124,8 @@ pub use hyper::{read_closed_undefined, ClosedRead};
 pub use initial::keyed_initial_states;
 #[cfg(feature = "engine-probe")]
 pub use probe::{
-    probe_ordered_discovery, ModelCheckProbe, ModelCheckProbeSnapshot, OrderedDiscoveryCounts,
+    probe_ordered_discovery, with_generic_fixed_stride, ModelCheckProbe, ModelCheckProbeSnapshot,
+    OrderedDiscoveryCounts, OrderedDiscoveryProduct, OrderedDiscoveryStorage,
 };
 pub use product::{
     Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,

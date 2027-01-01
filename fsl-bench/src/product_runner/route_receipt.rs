@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read the Driver's passive Analyze route observation from stderr.
 
-use super::ProductExecutionClass;
+use super::{
+    ProductExecutionClass, ProductOrderedDelivery, ProductOrderedProduct, ProductOrderedStorage,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +35,42 @@ pub(super) struct DriverObservation {
     stage: Stage,
     refused: Option<bool>,
     execution_class: Option<ProductExecutionClass>,
+    #[serde(default)]
+    pub(super) ordered_discovery: Option<OrderedDiscoveryObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct OrderedDiscoveryObservation {
+    pub(super) scalar_specialized: Option<bool>,
+    pub(super) direct: Option<bool>,
+    pub(super) staged: Option<bool>,
+    pub(super) row_stride_bytes: Option<u64>,
+    pub(super) row_bits: Option<u64>,
+    pub(super) product: Option<ProductOrderedProduct>,
+    pub(super) storage: Option<ProductOrderedStorage>,
+    pub(super) workers: Option<u64>,
+    pub(super) states: Option<u64>,
+    pub(super) positions: Option<u64>,
+    pub(super) transitions: Option<u64>,
+}
+
+impl Default for OrderedDiscoveryObservation {
+    fn default() -> Self {
+        Self {
+            scalar_specialized: None,
+            direct: None,
+            staged: None,
+            row_stride_bytes: None,
+            row_bits: None,
+            product: None,
+            storage: None,
+            workers: None,
+            states: None,
+            positions: None,
+            transitions: None,
+        }
+    }
 }
 
 impl DriverObservation {
@@ -64,13 +102,18 @@ pub(super) fn read_terminal_routes(
         }
         if matches!(observation.stage, Stage::NativeReturned) {
             if observation.refused.is_none()
+                || (observation.refused == Some(true)
+                    && observation.ordered_discovery.is_some())
                 || routes
                     .insert(observation.request_index, observation)
                     .is_some()
             {
                 return None;
             }
-        } else if observation.refused.is_some() || observation.execution_class.is_some() {
+        } else if observation.refused.is_some()
+            || observation.execution_class.is_some()
+            || observation.ordered_discovery.is_some()
+        {
             return None;
         }
     }

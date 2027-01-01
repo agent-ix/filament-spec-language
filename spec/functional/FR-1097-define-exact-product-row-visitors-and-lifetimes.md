@@ -6,7 +6,6 @@ type: FR
 relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-101, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-120, type: depends_on }
-  - { target: ix://agent-ix/filament-spec-language/FR-1070, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-126, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-127, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-1071, type: depends_on }
@@ -44,6 +43,156 @@ The contract has four distinct objects:
   edge occurrences.
 * A **visitor** borrows these objects for one synchronous visit. It cannot
   retain a borrowed row, edge, or view after the call returns.
+
+## Shared stepping, publication, and ordinary breadth-first search
+
+The shared runtime SHALL provide one checked stepping interface, one exact
+state store, and one FIFO driver for ordinary breadth-first search. These are
+common plumbing, not a common search algorithm: each consumer retains its
+position identity, work selection, semantic limits, enabledness, settlement,
+and result interpretation. The common implementation belongs below its
+consumers and SHALL accept authenticated operations without depending on an
+engine, evaluator, or replay crate.
+
+### C1 and C3 rows and stepping
+
+The row view SHALL represent arbitrary fixed word stride and owner-checked
+indirect immutable segments. Equality SHALL compare complete semantic content
+across compatible owners and SHALL not use an allocator address or local
+segment index as identity. A checked delta, when present, SHALL be issued by
+the producer and bind the authenticated parent and post-state views to their
+actual dirty header and payload ranges. Applying a delta is an optimization;
+it SHALL produce the same complete row identity as the post-state view.
+
+One stepping interface SHALL serve direct, prepared, and interpreted
+operations. It SHALL preserve source-occurrence identity and candidate
+position independently from output order, including disabled positions,
+duplicate occurrences, self-loops, undefined and refused outcomes, and typed
+execution failures. Successful outputs SHALL follow FR-101 canonical order:
+unsigned JCS transition-identity bytes, then post-state key bytes, then the
+original occurrence to break identical transition/post-key ties. Findings
+retain their specified finding precedence and source occurrence. A bounded
+visit SHALL resume the same producer-owned continuation: completed work and
+findings are not repeated, a paused next position remains unexecuted and
+uncharged, and borrowed rows, scratch, or mutable evaluation context do not
+escape a suspension. All applicable findings for a parent SHALL be resolved
+before admitting its children. No caller may perform an unconditional scan
+and then replay the same parent to recover ordered results.
+
+A continuation SHALL be bound to its request owner and the same authenticated
+parent visit. Its only states are ready, paused, complete, and failed. Ready
+may resume; a bounded page may move ready to paused or complete, and a resumed
+paused continuation may remain paused or become complete. An execution or
+provider error moves ready or paused to failed. Complete and failed
+continuations cannot resume. A request, parent, visit, or occurrence mismatch
+is a typed stale or foreign-owner refusal and cannot execute work.
+Cancellation or dropping a paused continuation makes it nonresumable,
+discards its uncommitted page, and releases its candidate, staging, and merge
+reservations. Already committed pages remain valid, but cannot make children
+eligible until the parent visit completes.
+
+### C2 exact identity and transactional publication
+
+Each search domain SHALL use owner-scoped stable logical IDs that do not
+change when an index, row arena, or spill representation grows, compacts, or
+evicts physical storage. A model row ID identifies complete C1 row content; a
+product position ID identifies the complete ordered model-row tuple and
+typed product remainder. Model-only searches MAY elide the product-position
+table. Equal model rows with unequal observable product state SHALL remain
+distinct positions.
+
+In exact mode, the index MAY use fingerprint buckets to select candidates,
+but it SHALL compare complete typed content and prove closure over exact
+identity. Typed and byte-key domains SHALL remain distinct. In opt-in
+approximate fingerprint-identity mode, the fingerprint itself can merge
+distinct contents; a clean completion SHALL settle inconclusive under FR-126
+and SHALL NOT claim exact closure. Live row loans SHALL pin the content they
+read. Compression and fingerprint projection are optional physical policies
+behind the same loan and identity contract. Bit-state membership is not an
+exact mode. Spill and resident capacity accounting SHALL include
+reservations, pinned loans, retained predecessors and edges, frontier
+storage, resize overlap, and required merge workspace.
+
+The neutral shared C2 store, transaction, and ordinary FIFO SHALL live in
+`fsl-eval-kernel`. Producer loans and evaluator-specific row construction
+remain above it; the shared crate SHALL not depend on an evaluator, engine, or
+replay crate. One C2 publication transaction SHALL admit roots, checked
+successors, and authenticated synthetic or alias targets. A root is
+authorized by its producer-issued root loan and original root ordinal. A
+checked successor is authorized by its producer issuer, exact parent visit,
+observation context, and checked step occurrence. A synthetic target or
+alias is authorized only by its owning product/reduction issuer and the
+authenticated source position and context that define its identity and
+predecessor. Foreign issuers, parents, visits, contexts, and stale
+occurrences SHALL be refused before publication. The target identity SHALL
+be derived from that authorization and complete typed product remainder; the
+caller SHALL NOT pair an unrelated key with a row.
+
+The transaction first probes borrowed content. A successful hit reuses the
+existing logical ID and first predecessor. It appends a required product edge
+even when the destination already exists or the state capacity is full. If
+the hit-edge reservation or precommit cancellation poll fails, it appends no
+new edge and releases the temporary reservation; existing state and
+predecessor remain unchanged. On a miss, it checks state capacity before
+retaining target storage, reserves row custody, index, product payload, first
+predecessor, FIFO eligibility, and required edge capacity, and stages every
+fallible write before making any part visible. It polls cancellation before
+publication. Commit makes the staged state and predecessor visible together;
+dropping an unpublished transaction releases all reservations and leaves no
+partial row, ID, predecessor, edge, or FIFO entry. Allocation, storage,
+cancellation, and stale-owner failures remain typed.
+
+For concurrent ordered publication, a bounded parent batch commits only its
+contiguous ready prefix in parent and page order. Private pages carry their
+request, parent ticket, visit identity, and page ordinal, not a cached C2
+vacancy or a published ID. The publisher rechecks freshness against current
+committed state before publication and discards later speculative work after
+a stop. No page may publish before the full parent-finding preflight
+completes. Each committed page may publish its ordered state IDs and required
+edges without staging the entire parent. Those IDs are not eligible for FIFO
+expansion until every page for the parent and all required terminal/stutter
+edges have committed and the parent closes. An open edge range remains
+unreadable; only the completed close makes the whole range readable. If a
+later page fails or is cancelled, the earlier committed prefix remains valid,
+the search is incomplete, no children from that parent are released, and the
+open range stays unreadable. Serial publication is the inline execution of
+the same transaction; it does not require channels or a second insertion
+path.
+
+The ordinary FIFO consumes the original root stream in canonical source
+order, assigning one root ordinal per source root even when product expansion
+produces zero or multiple positions. It preserves first-discovery
+predecessors, a monotone head and level boundary, and discovery order across
+bounded publication. FR-101 owns ordinary horizon behavior: at the FIFO head,
+the coordinator checks empty-frontier and horizon conditions before starting
+the parent, and a depth-k state is left unstarted. The shared runtime SHALL
+not probe enabledness or execute a finding/step read at a depth boundary. Any
+consumer-specific edge-local horizon rule remains with that consumer. A child
+that reaches a finding barrier waits at its FIFO position so earlier parent
+findings can still win. Product-specific search schedules and charge points
+remain owned by their engines and use the same C2 transaction only when that
+caller is moved.
+
+### C4 and C5 product observations
+
+C4 reads SHALL be bound to the prepared relation and use the original
+evaluation context. Each read returns an owned typed predicate reading before
+C5 emits or C2 publishes a target; the reader's mutable evaluation borrow
+ends before another target is processed. C5 consumes authenticated model
+steps and emits zero or more complete typed product positions and ordered
+edge payloads. It establishes raw enabledness before product filtering or
+synthetic stutter, including steps that emit no product target. Product
+identity includes the full ordered model-row tuple and all observable typed
+remainder state.
+
+Product edges are an explicit retention policy. When retained, every ordered
+edge occurrence is recorded on both hits and misses. Absent, open, and closed
+edge ranges are distinct; consumers of completed graphs read only closed
+ranges. A range closes only after the parent's model expansion and all
+required terminal or stutter edges complete. Weights, time, inverse
+transforms, and reduction data are retained when the owning consumer needs
+them. C5 never creates C2 IDs or controls FIFO movement; reduction decisions
+that alter admission are settled before C2 publication.
 
 `ModelRow` SHALL expose its owning model/layout identity, canonical model
 key, and immutable typed or packed state view. `ProductRow` SHALL expose its
@@ -328,38 +477,29 @@ read failure SHALL be an error, never a missing key. Key and predecessor
 visitors SHALL lend from the store for the callback lifetime and preserve
 stable discovery order.
 
-The store owner SHALL support:
+The store SHALL expose a typed `lookup_by(fingerprint, equals_retained)`
+operation: the supplied fingerprint selects candidate IDs, while the
+fallible comparator decides each candidate by complete typed retained content.
+A fingerprint match alone is never a Hit. Lookup can therefore resolve
+collisions exactly without materializing a retained key. Store-owned
+publication methods SHALL accept an authenticated producer loan and an
+owner-bound miss callback; the callback runs only after exact lookup reports
+absence, and its retained key, stable ID, predecessor, and any required row
+custody are published atomically. Root and checked-step callbacks preserve
+their producer-issued root ordinal or parent/occurrence binding. Synthetic
+and alias callbacks require their product/reduction issuer and authenticated
+source context. No caller-supplied projection or unrelated key/row pair is a
+publication authority.
 
-```rust
-fn discover<Q>(
-    &mut self,
-    key: &Q,
-    retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
-) -> Result<Insertion, StoreError>;
-
-// Q is NativeKeyProjection only for a model-only store.
-// A product query also borrows the complete ordered product identity.
-fn lookup_projection<Q: ?Sized>(
-    &self,
-    key: &Q,
-) -> Result<Option<StoreProductStateId>, StoreError>;
-
-fn append_edge(&mut self, source: StoreProductStateId, target: StoreProductStateId, edge: E)
-    -> Result<(), StoreError>;
-
-fn visit_outgoing(
-    &self,
-    source: StoreProductStateId,
-    visit: impl FnMut(StoreProductStateId, &E) -> Result<(), StoreError>,
-) -> Result<(), StoreError>;
-```
-
-`discover` SHALL invoke `retain` only after exact lookup reports absence. It
-SHALL validate the predecessor against the same store and publish the key,
-first predecessor, and ID atomically. Edge append SHALL preserve duplicate
-occurrences, labels, and self-loops. The explorer's queue owner SHALL expose
-`next_parent` and `finish_parent`; only a completed parent may release its
-successor batch for ordered publication.
+Edge append SHALL preserve duplicate occurrences, labels, and self-loops.
+After the full parent-finding preflight, each contiguous ready page may
+publish its state IDs and required edges in parent/page order without waiting
+for the whole parent to be staged. A published page's children remain
+ineligible for FIFO expansion until all pages and required terminal/stutter
+edges commit and the parent closes. An open edge range remains unreadable
+until that close. A later page failure preserves the committed prefix but
+leaves the search incomplete, releases no children from the parent, and
+leaves its range unreadable.
 
 ### C3. Actions
 
@@ -886,6 +1026,10 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, AllResults, grouped and selected delivery. AllResults retains each accepted result rank at its candidate ordinal, including equal post rows, and authenticates that occurrence's pre-state and post-state. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
 | FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
+| FR-1097-AC-12 | For each migrated admitted ordinary invariant request profile, including requests whose prepared and interpreted sites are mixed, interface and call-graph inspection finds one checked stepping implementation, one C2 exact publication implementation, and one ordinary BFS FIFO. The migration removes that profile's displaced route in the same change. An unmoved specialist caller and an independent reference implementation retain their existing algorithms and are not counted as duplicate routes for the migrated profile. | Test and Inspection |
+| FR-1097-AC-13 | Under forced fingerprint collisions, equal complete typed targets return the same stable owner-scoped ID and unequal rows or product remainders remain distinct, including across growth, compaction, or spill. A successful duplicate hit preserves the first predecessor and appends each required edge occurrence, even at the state cap. If a hit-edge reservation fails or precommit cancellation fires, no new edge is appended, the first predecessor and prior graph remain unchanged, and temporary reservations are released. On a miss, inject failure or cancellation at each fallible reservation/staging point: no row, ID, predecessor, edge, or FIFO entry is exposed and all reservations are released. A later successful retry publishes exactly once. Submit synthetic and alias targets with a foreign or stale issuer, parent, or context and verify typed refusal before any ID, predecessor, edge, or FIFO change. | Test and Inspection |
+| FR-1097-AC-14 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable, and releases its uncommitted page and reservations. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable and release their uncommitted page, candidate, staging, and merge reservations. | Test |
+| FR-1097-AC-15 | With a variable-key parent whose output exceeds the total staging budget, candidate spill denied, and only a bounded page budget available, commit pages in parent/page order without staging the whole parent. First inject a parent finding during the full parent-finding preflight and verify that it settles before any child C2 publication, with zero child IDs published. In separate runs, inject a later-page storage refusal and cancellation. Each run preserves only the already committed prefix, does not release that parent's children to the FIFO, leaves its edge range unreadable, and releases all uncommitted staging/reservations; no completed result is reported. Resume a paused run under the same request and parent visit and verify no repeated evaluation or charge. | Test and Inspection |
 
 ## Dependencies
 
