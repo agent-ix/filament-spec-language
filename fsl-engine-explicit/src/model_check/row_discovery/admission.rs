@@ -172,7 +172,9 @@ where
         let mut retention_limit = None;
         let mut charge = 0;
         let result = if let Some(row_id) = physical {
-            if self.store.len() != self.row_ids.len() || self.row_ids.len() != self.origins.len() {
+            if self.store.backend_len() != self.row_ids.len()
+                || self.row_ids.len() != self.origins.len()
+            {
                 return Err(DiscoveryError::Store(StoreError::new(
                     StoreErrorCode::KeyMismatch,
                 )));
@@ -199,18 +201,18 @@ where
                 },
             )
         } else {
-            ensure_slot(self.store).map_err(DiscoveryError::Store)?;
+            ensure_slot(self.store)?;
             let rows = self.rows;
             let store = &mut *self.store;
             let row_ids = &mut *self.row_ids;
             let origins = &mut *self.origins;
             let allowance = &*self.allowance;
             let ordinal = self.ordinal;
-            let mut reservation = None;
             let mut row_failure = None;
             let mut callback_failure = None;
             let row_result = rows.reserve_admitted(row, |slot| {
-                if store.len() != row_ids.len() || row_ids.len() != origins.len() {
+                let mut reservation = None;
+                if store.backend_len() != row_ids.len() || row_ids.len() != origins.len() {
                     return Err(DiscoveryError::Store(StoreError::new(
                         StoreErrorCode::KeyMismatch,
                     )));
@@ -278,7 +280,7 @@ where
             }
             let admitted = row_result.map_err(DiscoveryError::Row)?;
             let (id, branch_ordinal, row_id, origins, output) = admitted?;
-            self.record_row(id, Some(row_id), Some(origins))
+            self.record_row(id, row_id, origins)
                 .map_err(DiscoveryError::Store)?;
             if let Some(allowance) = self.allowance {
                 allowance.used = allowance.used.saturating_add(charge);
@@ -298,7 +300,7 @@ where
                 let row_id = physical.ok_or_else(|| {
                     DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
                 })?;
-                self.record_row(id, Some(row_id), Some(origins))
+                self.record_row(id, row_id, origins)
                     .map_err(DiscoveryError::Store)?;
                 if let Some(allowance) = self.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
@@ -515,9 +517,9 @@ pub struct CheckedProductPublisher<'a, 'step, 'p, 'r, 's, 'm, B, R> {
 /// Reusable C2 publisher for every typed product target emitted by one
 /// authenticated physical step. It owns no alternate store or key bytes.
 pub struct PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K> {
-    parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, K>,
-    step: StepRef<'step>,
-    physical: Option<ModelRowId>,
+    pub(super) parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, K>,
+    pub(super) step: StepRef<'step>,
+    pub(super) physical: Option<ModelRowId>,
 }
 
 /// Scoped publisher for every product branch emitted by one source root.
@@ -693,7 +695,7 @@ where
         let mut projection_failure = None;
         let mut charge = 0;
         let discovered = if let Some(row_id) = physical {
-            if parent.store.len() != parent.row_ids.len()
+            if parent.store.backend_len() != parent.row_ids.len()
                 || parent.row_ids.len() != parent.origins.len()
             {
                 return Err(DiscoveryError::Store(StoreError::new(
@@ -731,7 +733,7 @@ where
                 },
             )
         } else {
-            ensure_slot(parent.store).map_err(DiscoveryError::Store)?;
+            ensure_slot(parent.store)?;
             let rows = &parent.rows;
             let row_ids = &mut parent.row_ids;
             let origins = &mut parent.origins;
@@ -739,11 +741,11 @@ where
             let store = &mut parent.store;
             let parent_id = parent.parent;
             let parent_row = parent.parent_row;
-            let mut row_reservation = None;
             let mut row_failure = None;
             let mut callback_failure = None;
             let result = rows.reserve_admitted(candidate_row, |slot| {
-                if store.len() != row_ids.len() || row_ids.len() != origins.len() {
+                let mut row_reservation = None;
+                if store.backend_len() != row_ids.len() || row_ids.len() != origins.len() {
                     return Err(DiscoveryError::Store(StoreError::new(
                         StoreErrorCode::KeyMismatch,
                     )));
@@ -820,9 +822,7 @@ where
             }
             let admitted = result.map_err(DiscoveryError::Row)?;
             let (id, row_id, origins, output) = admitted?;
-            parent
-                .record_row(id, Some(row_id), Some(origins))
-                .map_err(DiscoveryError::Store)?;
+            parent.record_row(id, row_id, Some(origins))?;
             if let Some(allowance) = parent.allowance {
                 allowance.used = allowance.used.saturating_add(charge);
             }
@@ -840,9 +840,10 @@ where
                 let origins = retained_origins.ok_or_else(|| {
                     DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
                 })?;
-                parent
-                    .record_row(id, physical, Some(origins))
-                    .map_err(DiscoveryError::Store)?;
+                let row_id = physical.ok_or_else(|| {
+                    DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                parent.record_row(id, row_id, Some(origins))?;
                 if let Some(allowance) = parent.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
                 }
