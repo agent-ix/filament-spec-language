@@ -329,7 +329,10 @@ impl Reselection {
                 // than the usual page allowance.
                 self.selected = BinaryHeap::new();
                 self.backing = None;
-                self.reserve_slots(1, eval)?;
+                if let Err(failure) = self.reserve_slots(1, eval) {
+                    self.capture_pressure = builder_pressure(&failure);
+                    return Err(failure);
+                }
                 return Ok(true);
             }
             let len = self.selected.len();
@@ -562,17 +565,29 @@ impl Reselection {
         };
         let bytes = transition
             .retained_bytes()
-            .saturating_add(candidate_bytes.map_or(0, state_key_bytes))
             .saturating_add(super::super::super::retained::arc_allocation(
                 reason.as_ref(),
             ))
             .saturating_add(clause.capacity());
         if self.rank_request.is_some() {
-            let lease = eval
-                .builder()
-                .reserve(filament_exact::length_amount(bytes))
-                .map_err(ExpansionFailure::from_stop)?;
-            let candidate = post.map(crate::simulation::StateKey::from_canonical_bytes);
+            let lease = match post_lease {
+                Some(mut lease) => {
+                    let owned = bytes.saturating_add(state_key_control_bytes());
+                    lease
+                        .resize(
+                            lease
+                                .bytes()
+                                .saturating_add(filament_exact::length_amount(owned)),
+                        )
+                        .map_err(ExpansionFailure::from_stop)?;
+                    lease
+                }
+                None => eval
+                    .builder()
+                    .reserve(filament_exact::length_amount(bytes))
+                    .map_err(ExpansionFailure::from_stop)?,
+            };
+            let candidate = post.map(crate::simulation::StateKey::from_owned_canonical_bytes);
             self.rank_reply = Some(rank::Reply::Captured(
                 Event::Finding {
                     occurrence,
@@ -587,6 +602,7 @@ impl Reselection {
             ));
             return Ok(());
         }
+        let bytes = bytes.saturating_add(candidate_bytes.map_or(0, state_key_bytes));
         let transition_key = if self.rank_request.is_none() && target.is_none() {
             Some(
                 label
@@ -811,11 +827,14 @@ fn selected_slots_bytes(slots: usize) -> u64 {
 }
 
 fn state_key_bytes(bytes: &[u8]) -> usize {
+    state_key_control_bytes().saturating_add(super::super::super::retained::arc_allocation(bytes))
+}
+
+fn state_key_control_bytes() -> usize {
     let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
-    let outer = header
+    header
         .extend(crate::simulation::StateKey::storage_layout())
-        .map_or(usize::MAX, |(layout, _)| layout.pad_to_align().size());
-    outer.saturating_add(super::super::super::retained::arc_allocation(bytes))
+        .map_or(usize::MAX, |(layout, _)| layout.pad_to_align().size())
 }
 
 #[derive(Clone, Copy)]
@@ -986,5 +1005,38 @@ mod tests {
         assert_eq!(projection.selected.len(), 1);
         assert_eq!(projection.selected.peek().unwrap().key.source, 1);
         assert_eq!(eval.builder().live(), 15 * slot);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    fn first_slot_pressure_with_a_wide_key_can_continue_by_rank() {
+        let slot = selected_slots_bytes(1);
+        let bounds = crate::simulation::test_route::bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, 2 * slot);
+        let eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let mut projection = Reselection::new(Phase::Successors);
+        for _ in 0..2 {
+            projection.start_page(&eval);
+            let key = eval.builder().reserve(2 * slot - slot / 2).unwrap();
+            let failure = projection
+                .offer(
+                    Key {
+                        transition: None,
+                        post: None,
+                        clause: None,
+                        source: 0,
+                    },
+                    0,
+                    false,
+                    Some(key),
+                    &eval,
+                    |_| panic!("the first slot cannot fit alongside the provisional key"),
+                )
+                .unwrap_err();
+            assert!(builder_pressure(&failure));
+            assert!(projection.downshift());
+        }
+        assert!(projection.rank_only());
+        assert_eq!(eval.builder().live(), 0);
     }
 }
