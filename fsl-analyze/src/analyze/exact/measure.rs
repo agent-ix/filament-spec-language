@@ -6,7 +6,7 @@ use super::measure_document::{
 use super::*;
 use crate::exact_probabilistic::{
     backward_induction, decide_measure_exact, select_tight_measure_activation, Dyadic, FhError,
-    FhObjective,
+    FhObjective, ProductAction, ProductKind,
 };
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::temporal::TemporalProfile;
@@ -198,6 +198,22 @@ pub(super) fn run<'item>(
             ..
         }
     );
+    let activation_unreachable = matches!(claim.form(), ProbForm::Quantile { .. })
+        && !product.states.iter().any(|state| {
+            matches!(
+                state.accumulator.as_ref(),
+                Some(
+                    crate::exact_probabilistic::Accumulator::Steps {
+                        activated: true,
+                        ..
+                    } | crate::exact_probabilistic::Accumulator::Reward {
+                        activated: true,
+                        ..
+                    }
+                )
+            )
+        });
+    let dtmc = product.kind == ProductKind::Dtmc;
     let ordinary_timed_window = if !exec.evidence_mode().is_checked()
         && steps_or_reward_quantile
         && crate::exact_probabilistic::is_window_quantile(claim)
@@ -206,7 +222,24 @@ pub(super) fn run<'item>(
         && !claim.activation().is_each()
         && lower_product.is_none()
         && single_initial(&product.initial).is_some()
-        && product.kind == crate::exact_probabilistic::ProductKind::Dtmc
+        // A residual choice to continue or enter the digital idle tail
+        // cannot change vacuity once the complete product has no activation.
+        && (dtmc
+            || (activation_unreachable
+                && product
+                    .edges
+                    .iter()
+                    .any(|edge| edge.choice == ProductAction::EnterIdleDelay)
+                && product.edges.iter().all(|edge| {
+                    matches!(
+                        edge.choice,
+                        ProductAction::Identity(_)
+                            | ProductAction::UnitDelay
+                            | ProductAction::EnterIdleDelay
+                            | ProductAction::IdleDelay
+                            | ProductAction::IdleObserve
+                    )
+                })))
     {
         match timed.as_ref().filter(|timed| !timed.carries_clocks()) {
             Some(timed) => match crate::exact_probabilistic::route::conditions(
@@ -223,22 +256,7 @@ pub(super) fn run<'item>(
     } else {
         false
     };
-    if matches!(claim.form(), ProbForm::Quantile { .. })
-        && !product.states.iter().any(|state| {
-            matches!(
-                state.accumulator.as_ref(),
-                Some(
-                    crate::exact_probabilistic::Accumulator::Steps {
-                        activated: true,
-                        ..
-                    } | crate::exact_probabilistic::Accumulator::Reward {
-                        activated: true,
-                        ..
-                    }
-                )
-            )
-        })
-    {
+    if activation_unreachable {
         if (ordinary_complete || ordinary_timed_window) && steps_or_reward_quantile {
             return ordinary::proof(fsl_replay::ProofBasis::Exhaustive, &system, exec);
         }
@@ -608,7 +626,7 @@ pub(super) fn run<'item>(
         }
     }
     let mut threshold_missed = false;
-    let timed_ratio = ordinary_timed_window && interval.is_none();
+    let timed_ratio = ordinary_timed_window && dtmc && interval.is_none();
     if (ordinary_exact || timed_ratio)
         && steps_or_reward_quantile
         && kind == MeasurePayoffKind::Satisfied

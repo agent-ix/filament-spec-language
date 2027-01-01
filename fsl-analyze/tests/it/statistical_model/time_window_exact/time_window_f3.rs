@@ -241,11 +241,17 @@ fn d2i_timed_lower_quantile_checker_rejects_censored_positive_mass() {
 fn ordinary_given_timed_quantiles_prove_unreachable_activation() {
     use fsl_replay::{Certification, ProofBasis};
 
-    // Neither operation reaches phase 3. Reply is due just after the
-    // inclusive window endpoint, so the window closes on a given race.
-    for (measure, bound) in [("steps", "<= 2"), ("accumulate cost", ">= 3")] {
+    // Neither operation reaches phase 3. At 11 ms the window closes on a
+    // given race. At 12 ms reply lands while the window is still open,
+    // leaving the source quiescent before the first cell beyond the endpoint.
+    for (horizon, measure, bound) in [
+        (11, "steps", "<= 2"),
+        (11, "accumulate cost", ">= 3"),
+        (12, "steps", "<= 2"),
+        (12, "accumulate cost", ">= 3"),
+    ] {
         let world = send(&format!(
-            "quantile 0.5 of ({measure} from holds(c.phase = 3) until holds(c.phase = 2) within 11 ms) {bound}"
+            "quantile 0.5 of ({measure} from holds(c.phase = 3) until holds(c.phase = 2) within {horizon} ms) {bound}"
         ));
         let mut ordinary_request = request(&world);
         ordinary_request.limits.document.bytes = 1;
@@ -265,7 +271,7 @@ fn ordinary_given_timed_quantiles_prove_unreachable_activation() {
                     certification: Certification::Uncertified,
                 }
             ),
-            "{measure}: {ordinary:#?}"
+            "{measure}, {horizon} ms: {ordinary:#?}"
         );
         assert!(ordinary.exact_probabilistic.is_none());
         assert!(ordinary_terminal.exact_certificate_document().is_none());
@@ -280,7 +286,7 @@ fn ordinary_given_timed_quantiles_prove_unreachable_activation() {
                     certification: Certification::Certified,
                 }
             ),
-            "{measure}: {checked:#?}"
+            "{measure}, {horizon} ms: {checked:#?}"
         );
         let document: Json = serde_json::from_slice(
             checked_terminal
