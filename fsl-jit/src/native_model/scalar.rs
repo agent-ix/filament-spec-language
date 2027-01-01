@@ -58,6 +58,83 @@ struct Action {
     predicates: Vec<BoundGuard>,
     write: Bits,
     copies: Vec<FieldCopy>,
+    arithmetic: Option<PreparedArithmeticEffect>,
+}
+
+// The arms share the action's checked binding and original label. Each arm
+// selects and computes a complete simultaneous write from the parent row.
+struct PreparedArithmeticEffect {
+    arms: Vec<PreparedArithmeticArm>,
+}
+
+struct PreparedArithmeticArm {
+    guards: Vec<PreparedArithmeticGuard>,
+    writes: Vec<PreparedArithmeticWrite>,
+}
+
+struct PreparedArithmeticGuard {
+    left: PreparedArithmeticExpr,
+    comparison: ArithmeticComparison,
+    right: PreparedArithmeticExpr,
+}
+
+enum ArithmeticComparison {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+enum PreparedArithmeticExpr {
+    Constant(i128),
+    ParentField(PackedArithmeticField),
+    Add(Box<Self>, Box<Self>),
+    Subtract(Box<Self>, Box<Self>),
+}
+
+struct PackedArithmeticField {
+    mask: u64,
+    shift: usize,
+    lower: i128,
+    upper: i128,
+}
+
+struct PreparedArithmeticWrite {
+    target: PackedArithmeticField,
+    value: PreparedArithmeticExpr,
+}
+
+impl PreparedArithmeticEffect {
+    fn add_retained_bytes(&self, bytes: &mut usize) -> Option<()> {
+        add_table_bytes(bytes, &self.arms)?;
+        for arm in &self.arms {
+            add_table_bytes(bytes, &arm.guards)?;
+            add_table_bytes(bytes, &arm.writes)?;
+            for guard in &arm.guards {
+                guard.left.add_child_bytes(bytes)?;
+                guard.right.add_child_bytes(bytes)?;
+            }
+            for write in &arm.writes {
+                write.value.add_child_bytes(bytes)?;
+            }
+        }
+        Some(())
+    }
+}
+
+impl PreparedArithmeticExpr {
+    fn add_child_bytes(&self, bytes: &mut usize) -> Option<()> {
+        match self {
+            Self::Constant(_) | Self::ParentField(_) => Some(()),
+            Self::Add(left, right) | Self::Subtract(left, right) => {
+                *bytes = bytes.checked_add(2 * std::mem::size_of::<Self>())?;
+                left.add_child_bytes(bytes)?;
+                right.add_child_bytes(bytes)
+            }
+        }
+    }
 }
 
 struct BoundGuard {
@@ -151,6 +228,9 @@ impl NativeScalarPlan for Plan<'_> {
         let mut bytes = std::mem::size_of_val(self);
         add_table_bytes(&mut bytes, &self.actions)?;
         for action in &self.actions {
+            if let Some(effect) = &action.arithmetic {
+                effect.add_retained_bytes(&mut bytes)?;
+            }
             add_table_bytes(&mut bytes, &action.copies)?;
             add_table_bytes(&mut bytes, &action.predicates)?;
             for predicate in &action.predicates {
