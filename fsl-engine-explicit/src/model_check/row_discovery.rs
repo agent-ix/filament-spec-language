@@ -2,8 +2,10 @@
 //! C1 row ownership at the C2 exact discovery boundary.
 
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, DiscoveryFrontier, StoreError, StoreErrorCode, StoreProductStateId,
+    CheckedStepDiscovery, DiscoveryFrontier, RootOrdinal, StoreError, StoreErrorCode,
+    StoreProductStateId,
 };
+pub use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_engine_kernel::model_check::store::{
     ExactKeyBackend, ExactStateStore, MemoryBackend, TypedDiscovery, TypedExactKeyBackend,
     TypedRootDiscovery,
@@ -356,6 +358,14 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             relation,
             producer,
         }
+    }
+
+    /// Reserve one producer-root ordinal for a zero-to-many root branch batch.
+    /// Every branch from the same authenticated `AdmittedRoot` must publish
+    /// with this ordinal so C2 predecessor history retains the source root,
+    /// rather than the number of product branches emitted from it.
+    pub fn begin_root_batch(&mut self) -> Result<RootOrdinal, StoreError> {
+        self.store.begin_root_batch()
     }
 
     /// Apply the per-item logical retained-state allowance to this empty store.
@@ -823,46 +833,6 @@ fn check_row_retention(
             *denied = Some(allowance.limit);
             Err(StoreError::new(StoreErrorCode::Bound))
         }
-    }
-}
-
-/// Retained-key accounting remains for the unmoved composite C5 admission
-/// path. The ordinary one-row identity path no longer stores canonical keys.
-fn check_retention_bytes(
-    allowance: &Option<RetainedAllowance>,
-    row_bytes: u64,
-    key: &(impl fsl_engine_kernel::model_check::store::ExactKeyView + ?Sized),
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    let Some(allowance) = allowance else {
-        return Ok(0);
-    };
-    let key_bytes = key
-        .exact_len()
-        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
-    let charge = row_bytes
-        .checked_add(key_bytes)
-        .and_then(|bytes| bytes.checked_add(super::check::EN1_STATE_OVERHEAD_BYTES));
-    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
-        Some(charge) => Ok(charge),
-        None => {
-            *denied = Some(allowance.limit);
-            Err(StoreError::new(StoreErrorCode::Bound))
-        }
-    }
-}
-
-/// Exact retained-key validation for the unmoved composite C5 path.
-fn verify_retained_key(
-    key: &impl fsl_engine_kernel::model_check::store::ExactKeyView,
-    query: &(impl fsl_engine_kernel::model_check::store::ExactKeyView + ?Sized),
-) -> Result<(), StoreError> {
-    if fsl_engine_kernel::model_check::store::exact_key_views_equal(key, query)
-        .map_err(|_| StoreError::new(StoreErrorCode::Read))?
-    {
-        Ok(())
-    } else {
-        Err(StoreError::new(StoreErrorCode::KeyMismatch))
     }
 }
 

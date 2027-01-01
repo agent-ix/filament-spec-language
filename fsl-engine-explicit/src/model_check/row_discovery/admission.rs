@@ -4,7 +4,8 @@
 use super::*;
 use fsl_engine_kernel::model_check::runtime_contract::Insertion;
 use fsl_engine_kernel::model_check::store::{
-    exact_key_view_fingerprint, ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView,
+    exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
+    ExactKeyView,
 };
 
 /// A private membership representation pairing an issued C1 row with the
@@ -379,6 +380,43 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 charge_retention(&mut self.parent.allowance, charge);
                 Ok(CheckedStepDiscovery::New(id, (row_id, payload)))
             }
+        }
+    }
+}
+
+/// Exact retained-key validation for the unmoved composite C5 path.
+fn verify_retained_key(
+    key: &impl ExactKeyView,
+    query: &(impl ExactKeyView + ?Sized),
+) -> Result<(), StoreError> {
+    if exact_key_views_equal(key, query).map_err(|_| StoreError::new(StoreErrorCode::Read))? {
+        Ok(())
+    } else {
+        Err(StoreError::new(StoreErrorCode::KeyMismatch))
+    }
+}
+
+/// Retained-key accounting remains local to the unmoved composite C5 path.
+fn check_retention_bytes(
+    allowance: &Option<RetainedAllowance>,
+    row_bytes: u64,
+    key: &(impl ExactKeyView + ?Sized),
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    let Some(allowance) = allowance else {
+        return Ok(0);
+    };
+    let key_bytes = key
+        .exact_len()
+        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
+    let charge = row_bytes
+        .checked_add(key_bytes)
+        .and_then(|bytes| bytes.checked_add(crate::model_check::check::EN1_STATE_OVERHEAD_BYTES));
+    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
+        Some(charge) => Ok(charge),
+        None => {
+            *denied = Some(allowance.limit);
+            Err(StoreError::new(StoreErrorCode::Bound))
         }
     }
 }
