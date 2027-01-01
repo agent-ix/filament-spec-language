@@ -405,9 +405,6 @@ impl CommandLimits {
         if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
-        if NativeExecutionLimit::SETTINGS.contains(&setting) {
-            return matches!(operation, LimitedOperation::Analyze | LimitedOperation::Monitor);
-        }
         if matches!(
             setting,
             Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
@@ -489,15 +486,6 @@ impl CommandLimits {
     /// [`SettingUnavailable`] naming the first such setting.
     pub fn require_no_routed_only(&self) -> Result<(), SettingUnavailable> {
         self.require_no_routed_only_with_target(false, false)
-    }
-
-    pub(super) fn require_no_native_execution_limits(&self) -> Result<(), SettingUnavailable> {
-        for setting in NativeExecutionLimit::SETTINGS {
-            if self.stage.contains_key(&setting) {
-                return Err(SettingUnavailable { operation: self.operation, setting });
-            }
-        }
-        Ok(())
     }
 
     /// As [`Self::require_no_routed_only`], permitting activation capacity
@@ -911,24 +899,19 @@ mod tests {
 
     #[test]
     #[trace("FR-255-AC-83")]
-    fn native_execution_limits_settings_are_available_only_for_native_analysis() {
+    fn native_execution_limits_settings_are_unavailable_to_current_commands() {
         use crate::command::{accepted_settings, RunRoute};
 
-        for (route, caller, supported) in [
-            (RunRoute::Analyze, CommandLimits::analyze(), true),
-            (RunRoute::Monitor, monitor(), true),
-            (RunRoute::Replay, CommandLimits::replay(), false),
+        for (route, caller) in [
+            (RunRoute::Analyze, CommandLimits::analyze()),
+            (RunRoute::Monitor, monitor()),
+            (RunRoute::Replay, CommandLimits::replay()),
         ] {
             let listed = accepted_settings(route);
             for setting in NativeExecutionLimit::SETTINGS {
                 let mut caller = caller.clone();
-                assert_eq!(listed.contains(&setting), supported);
-                let unavailable = if supported {
-                    caller.set(setting, 0).unwrap();
-                    caller.require_no_native_execution_limits().unwrap_err()
-                } else {
-                    caller.set(setting, 0).unwrap_err()
-                };
+                assert!(!listed.contains(&setting));
+                let unavailable = caller.set(setting, 0).unwrap_err();
                 assert_eq!(unavailable.operation, caller.operation);
                 assert_eq!(unavailable.setting, setting);
             }
@@ -937,17 +920,17 @@ mod tests {
 
     #[test]
     #[trace("FR-255-AC-83")]
-    fn native_execution_limits_are_forwarded_from_analysis_bounds() {
+    fn native_execution_limits_are_unavailable_to_direct_analysis_bounds_callers() {
         use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 
         let published = AnalyzeLimits::published(DeadlineSupply::Unbounded).engines;
+        let mut bounds = published;
         for setting in NativeExecutionLimit::SETTINGS {
-            let mut bounds = published;
-            assert!(bounds.set(setting, 0), "{setting}");
-            let mut expected = published.native_execution_limits();
-            assert!(expected.set_bound(setting, 0));
-            assert_eq!(bounds.native_execution_limits(), expected);
+            assert!(!bounds.set(setting, 0), "{setting}");
+            assert!(!bounds.set_bound(setting, 1), "{setting}");
+            assert_eq!(bounds.get(setting), None);
         }
+        assert_eq!(bounds, published);
     }
 
     #[test]

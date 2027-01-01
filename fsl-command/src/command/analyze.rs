@@ -1410,15 +1410,6 @@ fn read_with_capture<'d>(
         return Err(invalid("evidence", "evidence is an execution-only request member"));
     }
     let certification = read_certification_override(request.require_certified.take())?;
-    if request.package.is_some()
-        || engine_set == Some(EngineSet::Empty)
-        || certification == Some(CertificationPolicy::RequireCertified)
-        || evidence_mode.is_checked()
-    {
-        caller
-            .require_no_native_execution_limits()
-            .map_err(|error| invalid(error.setting.name(), error.to_string()))?;
-    }
     if capture.is_some() {
         require_protocol_capture(&request, engine_set)?;
     }
@@ -2896,11 +2887,6 @@ fn run_input_with<R>(
     // cannot register refuses the request before any stage runs.
     let effective_options = request_provider_options(input.engine_set, options);
     let options = &effective_options;
-    if options.engine_set == EngineSet::Empty {
-        caller
-            .require_no_native_execution_limits()
-            .map_err(|error| invalid(error.setting.name(), error.to_string()))?;
-    }
     let engines = engines_with(providers, options)?;
     let selected = AdmittedSourceInputs::read(&input.compile, intake, None)?;
     let context = SourceCheckContext::from_intake(intake);

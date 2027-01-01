@@ -117,15 +117,6 @@ impl Default for NativeExecutionLimitsV1 {
 }
 
 impl NativeExecutionLimitsV1 {
-    /// The first bound differing from its published default.
-    #[must_use]
-    pub fn configured(mut self) -> Option<Setting> {
-        NativeExecutionLimit::ALL.into_iter().find_map(|resource| {
-            let setting = resource.setting();
-            (Some(*resource.field(&mut self)) != setting.default_bound()).then_some(setting)
-        })
-    }
-
     fn admit(
         mut self,
         resource: NativeExecutionLimit,
@@ -291,7 +282,7 @@ mod tests {
 
     #[test]
     #[trace("TC-1169", "FR-1070-AC-14")]
-    fn combined_reservations_deny_in_declaration_order_and_release_on_drop() {
+    fn native_resident_reservations_deny_in_declaration_order_and_release_on_drop() {
         let mut limits = NativeExecutionLimitsV1::default();
         for setting in NativeExecutionLimit::SETTINGS {
             assert!(limits.set_bound(setting, 0));
