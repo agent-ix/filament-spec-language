@@ -3154,7 +3154,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 #[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
-#[implements("FR-203-AC-24", "FR-203-AC-42")]
+#[implements("FR-203-AC-8", "FR-203-AC-24", "FR-203-AC-42")]
 fn run_timed_mean<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
@@ -3399,23 +3399,42 @@ fn run_timed_mean<'a>(
     } else if lower_product.is_some() {
         matches!(bound, Bound::AtLeast(_))
     } else {
-        // The finite absorbing digital profile prices every admitted action
-        // until the target. An idle-tail action needs the separate TS-5
-        // continuation contract.
-        ordinary_complete
+        // A first hit at the admitted initial ends the priced computation
+        // before any delay, race or quiescent continuation.
+        let initial_hit = single_initial(&product.initial).is_some_and(|(_, _, start)| {
+            target[start.index()]
+                && matches!(
+                    solved.values.get(start.index()),
+                    Some(ExtRational::Finite(value)) if value.is_zero()
+                )
+        });
+        let native_initial_hit = initial_hit
+            && solved.values.len() == product.states.len()
             && solved
                 .values
                 .iter()
                 .all(|value| matches!(value, ExtRational::Finite(_)))
-            && !product.edges.iter().any(|edge| {
-                matches!(
-                    edge.choice,
-                    crate::exact_probabilistic::ProductAction::EnterIdleDelay
-                        | crate::exact_probabilistic::ProductAction::EnterIdleTail
-                        | crate::exact_probabilistic::ProductAction::IdleDelay
-                        | crate::exact_probabilistic::ProductAction::IdleObserve
-                ) && !target[edge.from.index()]
-            })
+            && !timed.carries_clocks()
+            && !fsl_semantics::check::claim_reads_clock(claim.claim())
+            && crate::exact_probabilistic::every_delay_given(&system, claim);
+        // The finite absorbing digital profile prices every admitted action
+        // until the target. An idle-tail action needs the separate TS-5
+        // continuation contract.
+        native_initial_hit
+            || (ordinary_complete
+                && solved
+                    .values
+                    .iter()
+                    .all(|value| matches!(value, ExtRational::Finite(_)))
+                && !product.edges.iter().any(|edge| {
+                    matches!(
+                        edge.choice,
+                        crate::exact_probabilistic::ProductAction::EnterIdleDelay
+                            | crate::exact_probabilistic::ProductAction::EnterIdleTail
+                            | crate::exact_probabilistic::ProductAction::IdleDelay
+                            | crate::exact_probabilistic::ProductAction::IdleObserve
+                    ) && !target[edge.from.index()]
+                }))
     };
     if native_holding {
         let binding = match claim_binding(&system, claim, exec) {
