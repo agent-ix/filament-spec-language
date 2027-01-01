@@ -195,7 +195,6 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                     read_ordered_cells(&self.atoms, cells, read)
                 })
             })
-            .flatten()
             .map_err(|source| TemporalRowError::Read {
                 atom: first,
                 source,

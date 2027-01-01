@@ -6,7 +6,10 @@ use filament_exact::{ObjectReference, Value};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
-use super::super::{letters::BorrowedPositionBinding, PredicateReading, PreparedClauseLetters};
+use super::super::{
+    letters::{require_borrowed_population, BorrowedPopulation, BorrowedPositionReceiver},
+    ClauseOutcome, PredicateReading, PreparedClauseLetters,
+};
 use super::{
     observation, BorrowedRelation, EvalContext, ExpansionFailure, ObservationContext, RowRef,
 };
@@ -77,7 +80,9 @@ pub type BoundAtomReader<'a> =
 pub struct BoundPredicateReader<'a, 's, 'm, 'bounds> {
     prepared: &'a PreparedClauseLetters<'s, 'm>,
     instance: &'a ModelInstance,
-    binding: BorrowedPositionBinding,
+    members: &'a [(&'a DeclarationKey, &'a ObjectReference)],
+    population: Option<BorrowedPopulation>,
+    receiver: Option<BorrowedPositionReceiver>,
     objects: &'a ObjectEnvironment,
     fields: &'a RowFieldRead<'a>,
     eval: &'a mut EvalContext<'bounds>,
@@ -90,8 +95,15 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
     /// Returns the original typed activation failure.
     #[implements("FR-1097-AC-10")]
     pub fn read_activation(&mut self) -> Result<AtomReading, BorrowedPredicateError> {
+        require_borrowed_population(self.population())?;
+        let receiver = self.prepared.borrowed_position_receiver(
+            &mut self.receiver,
+            self.instance,
+            self.members,
+            self.eval,
+        )?;
         self.prepared
-            .read_borrowed_activation(&self.binding, self.objects, self.fields, self.eval)
+            .read_borrowed_activation(receiver, self.objects, self.fields, self.eval)
     }
 
     /// Read the capture initializers in checked declaration order.
@@ -102,9 +114,19 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
     pub fn read_captures(
         &mut self,
     ) -> Result<(CaptureReading, Vec<Value>), BorrowedPredicateError> {
+        require_borrowed_population(self.population())?;
+        if self.prepared.clause().captures().iter().next().is_none() {
+            return Ok((CaptureReading::Fixed, Vec::new()));
+        }
+        let receiver = self.prepared.borrowed_position_receiver(
+            &mut self.receiver,
+            self.instance,
+            self.members,
+            self.eval,
+        )?;
         self.prepared.read_borrowed_captures(
             self.instance,
-            &self.binding,
+            receiver,
             self.objects,
             self.fields,
             self.eval,
@@ -113,29 +135,54 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
 
     /// Supply atom reads with one validated capture vector for this activation.
     ///
-    /// # Errors
-    /// Returns the original typed capture admission failure.
+    /// The first demanded atom validates the capture vector. Each atom read
+    /// returns its original typed admission or evaluation failure.
     #[implements("FR-1097-AC-10")]
     pub fn with_atoms<T>(
         &mut self,
         captures: &[Value],
         visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
-    ) -> Result<T, BorrowedPredicateError> {
-        if matches!(self.binding, BorrowedPositionBinding::Bound { .. }) {
-            self.prepared
-                .validate_borrowed_captures(captures, self.eval)?;
-        }
+    ) -> T {
+        let mut captures_validated = false;
         let mut read = |atom| {
+            self.prepared.check_borrowed_atom(atom)?;
+            match self.population() {
+                Ok(None) => {}
+                Ok(Some(refusal)) => {
+                    return Ok(PredicateReading::Refused(std::sync::Arc::new(
+                        ClauseOutcome::KernelRefused(refusal.clone()),
+                    )));
+                }
+                Err(failure) => return Err(BorrowedPredicateError::Admission(failure.clone())),
+            }
+            if !captures_validated {
+                self.prepared
+                    .validate_borrowed_captures(captures, self.eval)?;
+                captures_validated = true;
+            }
+            let receiver = self.prepared.borrowed_position_receiver(
+                &mut self.receiver,
+                self.instance,
+                self.members,
+                self.eval,
+            )?;
             self.prepared.read_borrowed_atom(
                 atom,
-                &self.binding,
+                receiver,
                 captures,
                 self.objects,
                 self.fields,
                 self.eval,
             )
         };
-        Ok(visit(&mut read))
+        visit(&mut read)
+    }
+
+    fn population(&mut self) -> &BorrowedPopulation {
+        self.population.get_or_insert_with(|| {
+            self.prepared
+                .borrowed_population_refusal(self.objects, self.eval)
+        })
     }
 }
 
@@ -182,10 +229,11 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
         Ok(self.relation.checked_observation_row(context)?)
     }
 
-    /// Bind the receiver and its absence at the producer-issued position.
+    /// Authenticate the producer-issued position for one checked instance.
     ///
     /// The visitor can read activation, captures and checked holds expressions
-    /// on the same position. A discrete model visit supplies its original pre
+    /// on the same position. The first read that needs the receiver resolves
+    /// its identity and absence for the rest of the visit. A discrete model visit supplies its original pre
     /// and post rows. Protocol step identities use a separate observation path.
     ///
     /// # Errors
@@ -199,11 +247,13 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
         visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
     ) -> Result<T, BorrowedPredicateError> {
         self.with_observation(prepared, context, |members, objects, field, eval| {
-            let binding = prepared.bind_borrowed_position(instance, members, objects, eval)?;
+            prepared.check_borrowed_binding(instance)?;
             Ok(visit(&mut BoundPredicateReader {
                 prepared,
                 instance,
-                binding,
+                members,
+                population: None,
+                receiver: None,
                 objects,
                 fields: field,
                 eval,
@@ -262,6 +312,36 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
+    fn assert_population_stop_types(
+        position: &mut BoundPredicateReader<'_, '_, '_, '_>,
+        atom: FormulaNodeId,
+        captures: &[Value],
+    ) {
+        use filament_exact::{CancelCause, Stop};
+        use fsl_foundation::stop_record::StopCause;
+        use fsl_semantics::model::observation::AdmissionFailure;
+
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        position.population = Some(Err(AdmissionFailure::Stopped(stop.clone())));
+        assert!(matches!(
+            position.read_activation(),
+            Err(BorrowedPredicateError::Atom(AtomStop::Stopped(record)))
+                if record.cause == StopCause::Deadline
+        ));
+        assert!(matches!(
+            position.read_captures(),
+            Err(BorrowedPredicateError::Atom(AtomStop::Stopped(record)))
+                if record.cause == StopCause::Deadline
+        ));
+        assert!(matches!(
+            position.with_atoms(captures, |read| read(atom)),
+            Err(BorrowedPredicateError::Admission(AdmissionFailure::Stopped(cause)))
+                if cause == stop
+        ));
+    }
+
     struct SuccessorAtoms<'r, 's, 'm, 'p> {
         relation: &'r BorrowedRelation<'s, 'm>,
         prepared: &'r PreparedClauseLetters<'p, 'm>,
@@ -299,7 +379,7 @@ mod tests {
                     assert_eq!(reading, CaptureReading::Fixed);
                     assert!(matches!(values.as_slice(), [Value::Boolean(true)]));
                     assert!(matches!(
-                        position.with_atoms(&values, |read| read(self.atom))??,
+                        position.with_atoms(&values, |read| read(self.atom))?,
                         PredicateReading::True
                     ));
                     Ok(())
@@ -383,12 +463,11 @@ mod tests {
                         relation
                             .predicate_reader(eval)
                             .with_position(&prepared, &instance, &root, |position| {
-                                assert_eq!(position.read_activation().unwrap(), AtomReading::False);
-                                let (reading, values) = position.read_captures().unwrap();
-                                assert_eq!(reading, CaptureReading::Fixed);
-                                assert!(matches!(values.as_slice(), [Value::Boolean(false)]));
+                                position.with_atoms(&[], |_| ());
+                                assert!(position.population.is_none());
+                                assert!(position.receiver.is_none());
                                 assert!(matches!(
-                                    position.with_atoms(&[], |_| ()),
+                                    position.with_atoms(&[], |read| read(atom)),
                                     Err(BorrowedPredicateError::CaptureCount {
                                         expected: 1,
                                         actual: 0
@@ -397,22 +476,20 @@ mod tests {
                                 assert!(matches!(
                                     position.with_atoms(
                                         &[Value::Integer(filament_exact::Integer::from(0_i64))],
-                                        |_| (),
+                                        |read| read(atom),
                                     ),
                                     Err(BorrowedPredicateError::CaptureType { index: 0 })
                                 ));
-                                position
-                                    .with_atoms(&captures, |read| {
-                                        assert!(matches!(
-                                            read(atom).unwrap(),
-                                            PredicateReading::False
-                                        ));
-                                        assert!(matches!(
-                                            read(atom).unwrap(),
-                                            PredicateReading::False
-                                        ));
-                                    })
-                                    .unwrap();
+                                assert!(position.receiver.is_none());
+                                assert_eq!(position.read_activation().unwrap(), AtomReading::False);
+                                let (reading, values) = position.read_captures().unwrap();
+                                assert_eq!(reading, CaptureReading::Fixed);
+                                assert!(matches!(values.as_slice(), [Value::Boolean(false)]));
+                                position.with_atoms(&captures, |read| {
+                                    assert!(matches!(read(atom).unwrap(), PredicateReading::False));
+                                    assert!(matches!(read(atom).unwrap(), PredicateReading::False));
+                                });
+                                assert_population_stop_types(position, atom, &captures);
                             })
                             .unwrap();
                         assert!(matches!(
@@ -430,7 +507,7 @@ mod tests {
                             relation
                                 .predicate_reader(eval)
                                 .with_position(&prepared, &instance, &parent, |position| {
-                                    position.with_atoms(&captures, |read| read(atom)).flatten()
+                                    position.with_atoms(&captures, |read| read(atom))
                                 })
                                 .flatten()
                                 .unwrap(),
