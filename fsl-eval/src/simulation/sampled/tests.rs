@@ -227,7 +227,10 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
         let selected = source.choose(&weights, ctx).unwrap();
         assert_eq!(selected, 1);
         assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
-        let reversed = [weights[1].clone(), weights[0].clone()];
+        let reversed = [
+            numbers.rational(&Integer::from(3_u64)).unwrap(),
+            numbers.rational(&Integer::one()).unwrap(),
+        ];
         let next = source.choose(&reversed, ctx).unwrap();
         let draws = source.finish().unwrap();
         assert_eq!(draws.len(), 2);
