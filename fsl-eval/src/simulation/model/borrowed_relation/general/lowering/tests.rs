@@ -1546,12 +1546,15 @@ fn checked_composite_pages_keep_equal_reference_write_origins() {
         .is_some());
     let mut keys = Vec::new();
     let mut ordinals = Vec::new();
+    let mut first_origins = None;
     let mut sink = Sink(|step: StepRef<'_>, eval: &mut EvalContext<'_>| {
         let after = step.origins.unwrap();
-        assert!(after.shares_storage_with(before));
+        assert!(!after.shares_storage_with(before));
+        let first = first_origins.get_or_insert_with(|| after.clone());
+        assert!(after.shares_storage_with(first));
         assert!(after
             .field_reference_origins(population_node, "a", &peer)
-            .is_none_or(|origin| origin.population().is_none()));
+            .is_some_and(|origin| origin.is_empty()));
         let mut writes = 0;
         step.visit_effects(|effect| {
             let RowUpdate::Field { field, value, .. } = effect else {
