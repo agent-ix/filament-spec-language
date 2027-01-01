@@ -1050,6 +1050,7 @@ impl BorrowedRelation<'_, '_> {
             rejections.publish(eval, sink)?;
             order.publish(self, parent, context, &mut scratch.successor, eval, sink)?;
         }
+        record_action_flags(&self.action_execution, COMPLETED_STAGED);
         Ok(summary)
     }
 
@@ -1159,6 +1160,7 @@ impl BorrowedRelation<'_, '_> {
                 let position = plan.position(rank).ok_or_else(|| stop(BROKEN))?;
                 traversal.direct_position(plan, position, action, rank, &builder, eval)?;
             }
+            traversal.execution.entered |= COMPLETED_DIRECT;
             return Ok(traversal.summary);
         }
         let members = live_members(self.system, &self.layout, parent, eval)?;
@@ -1654,6 +1656,21 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
 
 const PACKED_STAGED: u8 = 4;
 const PACKED_DIRECT: u8 = 8;
+const COMPLETED_STAGED: u8 = 16;
+const COMPLETED_DIRECT: u8 = 32;
+
+/// Delivery modes that finished an exhaustive parent expansion on this relation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CompletedDelivery {
+    /// A parent completed through direct delivery.
+    pub direct: bool,
+    /// A parent completed through staged delivery, including exact evaluation.
+    pub staged: bool,
+    /// Width in bytes of the fixed portion of each row in the relation.
+    pub row_stride_bytes: usize,
+    /// Logical bits in the fixed portion, excluding trailing padding.
+    pub row_bits: usize,
+}
 
 struct ActionObservation<'a> {
     reported: &'a std::sync::atomic::AtomicU8,
@@ -1662,14 +1679,36 @@ struct ActionObservation<'a> {
 
 impl Drop for ActionObservation<'_> {
     fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-        if self.entered & !self.reported.load(Ordering::Relaxed) != 0 {
-            self.reported.fetch_or(self.entered, Ordering::Relaxed);
-        }
+        record_action_flags(self.reported, self.entered);
+    }
+}
+
+fn record_action_flags(reported: &std::sync::atomic::AtomicU8, flags: u8) {
+    use std::sync::atomic::Ordering;
+    if flags != 0 && flags & !reported.load(Ordering::Relaxed) != 0 {
+        reported.fetch_or(flags, Ordering::Relaxed);
     }
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// Report completed exhaustive delivery and the prepared row dimensions.
+    /// A failed or interrupted parent contributes no completed delivery mode.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn completed_delivery(&self) -> Option<CompletedDelivery> {
+        let observed = self
+            .action_execution
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let direct = observed & COMPLETED_DIRECT != 0;
+        let staged = observed & COMPLETED_STAGED != 0;
+        let schema = self.layout.row_schema();
+        (direct || staged).then_some(CompletedDelivery {
+            direct,
+            staged,
+            row_stride_bytes: schema.byte_len(),
+            row_bits: schema.bit_len(),
+        })
+    }
+
     /// Whether a packed action actually ran in staged or direct delivery,
     /// respectively, during expansion of this relation.
     pub fn packed_action_execution(&self) -> (bool, bool) {

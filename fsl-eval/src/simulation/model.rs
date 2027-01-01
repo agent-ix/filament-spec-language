@@ -63,7 +63,7 @@ mod input;
 pub(super) use borrowed_relation::{FrameArmWorkspace, StagedStep};
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
-    CanonicalKeyProjection, NativeScalarRelation, SelectedInvariantFinding,
+    CanonicalKeyProjection, CompletedDelivery, NativeScalarRelation, SelectedInvariantFinding,
 };
 mod native_expansion;
 mod native_scalar;
