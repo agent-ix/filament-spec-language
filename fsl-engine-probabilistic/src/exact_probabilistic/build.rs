@@ -1186,11 +1186,22 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn target(&mut self, arrival: Arrival, model: &ModelSimState, pending: usize) -> Step<Target> {
+        self.target_owned(arrival, model.clone(), pending)
+    }
+
+    /// Admit a target while transferring a newly produced model state into
+    /// its prepared target record instead of cloning the state on every edge.
+    fn target_owned(
+        &mut self,
+        arrival: Arrival,
+        model: ModelSimState,
+        pending: usize,
+    ) -> Step<Target> {
         self.admit_edge(pending)?;
         let state = self.admit_partial_state(&arrival.key)?.then(|| {
             super::observe_target_construction();
             TargetState {
-                model: model.clone(),
+                model,
                 truths: arrival.truths,
                 resolution: None,
             }
@@ -1976,7 +1987,7 @@ impl Builder<'_, '_, '_, '_> {
                 probability: probability.clone(),
             };
             let arrival = self.advance(at, &step.post, &rewards, Some(&taken))?;
-            let target = self.target(arrival, &step.post, planned.len())?;
+            let target = self.target_owned(arrival, step.post, planned.len())?;
             target.observe_edge();
             planned.push(Planned {
                 choice: ProductAction::Identity(identity.clone()),
@@ -2080,7 +2091,7 @@ impl Builder<'_, '_, '_, '_> {
                         });
                         continue;
                     }
-                    let target = self.target(arrival, &post, planned.len())?;
+                    let target = self.target_owned(arrival, post, planned.len())?;
                     target.observe_edge();
                     planned.push(Planned {
                         choice: ProductAction::Identity(identity.clone()),
