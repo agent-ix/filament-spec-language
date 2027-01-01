@@ -4812,6 +4812,74 @@ fn imported_operation_contracts_preserve_diamond_witnesses_and_proof() {
     assert_policy_diamond(false);
 }
 
+#[trace("FR-1012-AC-25")]
+#[test]
+fn converged_plan_rows_keep_the_prefix_that_wins_the_objective_and_policy() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for (charged_operation, formula, expected_branch, expected_cost) in [
+        ("right", "always holds(c.number >= 0)", "left", 3),
+        ("left", "always holds(c.number >= 0)", "right", 3),
+        ("left", "eventually[0,3] holds(c.number = 2)", "left", 7),
+    ] {
+        let world = native_plan_world_with_clauses(
+            POLICY_DIAMOND_MODEL,
+            &format!(
+                "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Counter domain Lengths \
+                 minimize Reach.steps.sum(s => if s.operation = M::Op::{charged_operation} then 5 else 1) \
+                 satisfies {{ forall(c in Reach.final.counters: c.number = 4) }};",
+            ),
+            &[model_world::Clause { activation: "on origin", formula }],
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let policy = &world.package.checked().temporal_clauses()[0];
+        let mut rules = CheckedPlanReader::new(
+            &world.package,
+            &world.package.checker_record().syntheses()[0],
+            &system,
+            vec![policy],
+            leaked_exec(),
+        )
+        .unwrap();
+        let result = search_source_with(
+            &world,
+            &system,
+            &mut rules,
+            vec![policy],
+            PlanSearchRequest {
+                lengths: PlanLengths::new(3, 3).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.status, PlanStatus::Optimal);
+        assert_eq!(result.objective, Some(integer(expected_cost)));
+        assert_eq!(
+            result.certificate.as_ref().unwrap().outcome,
+            CertificateOutcome::Accepted
+        );
+        let plan = result.plan.expect("the winning concrete prefix");
+        let operations: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|step| rules.operation_name(step).unwrap())
+            .collect();
+        assert_eq!(operations, [expected_branch, "combine", "settle"]);
+        let numbers: Vec<_> = plan
+            .states
+            .iter()
+            .map(|state| world.extra.domain.integer(state, "c", "number"))
+            .collect();
+        assert_eq!(
+            numbers,
+            [0, if expected_branch == "left" { 2 } else { 1 }, 3, 4]
+        );
+    }
+}
+
 fn assert_policy_diamond(unit_contracts: bool) {
     use fsl_replay::plan_certificate::CheckedPlanReader;
     for (formula, expected) in [

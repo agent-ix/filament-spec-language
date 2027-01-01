@@ -382,6 +382,52 @@ fn digital_boundary_equal_capacity_completes() {
     );
 }
 
+#[trace("FR-204-AC-62", "FR-203-AC-14")]
+#[test]
+fn a_clock_only_successor_needs_a_novel_position_in_digital_and_region_products() {
+    for (guard, route) in [(GUARD, "digital"), (" and self.x > 1 ms", "region")] {
+        let world = every(guard, true);
+        let built = product(&world, "Deadline");
+        let root = built.initial[0].2;
+        let delay = built
+            .outgoing(root)
+            .iter()
+            .find(|edge| matches!(edge.choice, ProductAction::UnitDelay))
+            .expect("the clock can advance before send");
+        assert_ne!(delay.to, root);
+        assert!(!delay.elapsed.is_zero());
+        let source: serde_json::Value =
+            serde_json::from_slice(&built.states[root.index()].model).unwrap();
+        let target: serde_json::Value =
+            serde_json::from_slice(&built.states[delay.to.index()].model).unwrap();
+        let source = &source[4][1];
+        let target = &target[4][1];
+        assert_eq!(source[0], route);
+        assert_eq!(target[0], route);
+        assert!(!source[1].is_null());
+        assert_eq!(
+            source[1], target[1],
+            "the delay leaves the discrete row equal"
+        );
+        assert_ne!(source[4], target[4], "the clock remainder changes");
+
+        let mut limits = ExactProbLimits::default();
+        limits.model.limits.max_states = 1;
+        reset_product_construction_counts();
+        assert_construction_limit(
+            build_with_limits(&world, "Deadline", limits),
+            "exact_prob.max_states",
+            1,
+        );
+        let observed = product_construction_counts();
+        assert_eq!(
+            observed.targets, 1,
+            "only the root was constructed on {route}"
+        );
+        assert_eq!(observed.edges, 0, "no delay edge was retained on {route}");
+    }
+}
+
 fn product(world: &World, claim: &str) -> ProbProduct {
     product_or_stop(build(world, claim), claim)
 }
