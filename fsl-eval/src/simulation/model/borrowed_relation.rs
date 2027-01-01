@@ -385,7 +385,7 @@ impl BorrowedRelation<'_, '_> {
                 return Err(stop(BROKEN).into());
             }
             sink.preflight_complete(eval)?;
-            StagedStep::publish(&prepared, self, row, context, eval, sink)?;
+            StagedStep::publish(&prepared, self, row, context, true, eval, sink)?;
             return Ok(ExpansionSummary {
                 candidates: 1,
                 enabled: true,

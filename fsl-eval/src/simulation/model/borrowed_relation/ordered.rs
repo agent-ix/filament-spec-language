@@ -10,28 +10,8 @@ use ix_trace_rs::implements;
 use super::canonical::CanonicalKeyProjection;
 use super::{stop, EvalContext, ExpansionFailure, NativeRowOrdinal, BROKEN};
 
-const PREFERRED_MEMORY_BYTES: usize = 32 * 1024;
-
-#[cfg(test)]
-thread_local! {
-    static MEMORY_BOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(PREFERRED_MEMORY_BYTES) };
-}
-
-#[cfg(test)]
-pub(super) fn with_memory_bound_for_test<T>(bytes: usize, run: impl FnOnce() -> T) -> T {
-    struct Reset(usize);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            MEMORY_BOUND.set(self.0);
-        }
-    }
-    let _reset = Reset(MEMORY_BOUND.replace(bytes));
-    run()
-}
-
 pub(super) struct OrderedSuccessors<T> {
     entries: Vec<Successor<T>>,
-    resident_bytes: usize,
 }
 
 struct Successor<T> {
@@ -46,24 +26,16 @@ impl<T> OrderedSuccessors<T> {
     pub(super) fn new() -> Self {
         Self {
             entries: Vec::new(),
-            resident_bytes: 0,
         }
     }
 
     pub(super) fn needs_run(&self, next_payload: usize, eval: &EvalContext<'_>) -> bool {
-        #[cfg(test)]
-        let preferred = MEMORY_BOUND.get();
-        #[cfg(not(test))]
-        let preferred = PREFERRED_MEMORY_BYTES;
         let entry = std::mem::size_of::<Successor<T>>().saturating_add(next_payload);
-        let needed = entry.saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES) as u64;
+        let needed = filament_exact::length_amount(
+            entry.saturating_add(super::ordered_runs::OrderedRuns::WORKSPACE_BYTES),
+        );
         !self.entries.is_empty()
-            && (self.resident_bytes.saturating_add(entry) > preferred
-                || eval.builder().bound().saturating_sub(eval.builder().live()) < needed)
-    }
-
-    pub(super) fn account_payload(&mut self, bytes: usize) {
-        self.resident_bytes = self.resident_bytes.saturating_add(bytes);
+            && eval.builder().bound().saturating_sub(eval.builder().live()) < needed
     }
 
     pub(super) fn into_unsorted(self) -> impl Iterator<Item = (Arc<[u8]>, NativeRowOrdinal, T)> {
@@ -82,6 +54,7 @@ impl<T> OrderedSuccessors<T> {
     ) -> Result<(), ExpansionFailure> {
         let bytes = std::mem::size_of::<Successor<T>>()
             .checked_add(retained_bytes)
+            .and_then(|bytes| bytes.checked_add(transition.len()))
             .ok_or_else(|| ExpansionFailure::allocation(retained_bytes))?;
         let amount = u64::try_from(bytes).map_err(|_| ExpansionFailure::allocation(bytes))?;
         let lease = eval
@@ -98,7 +71,6 @@ impl<T> OrderedSuccessors<T> {
             data: prepare()?,
             _lease: lease,
         });
-        self.account_payload(bytes);
         Ok(())
     }
 

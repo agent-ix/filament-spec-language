@@ -770,7 +770,6 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN).into());
         }
         let prepared = &self.general;
-        }
         let mut traversal = Traversal {
             relation: self,
             parent,
@@ -1292,7 +1291,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 Verdict::True => {}
             }
             let layout = &*self.relation.layout;
-            let grouped = matches!(self.distribution, Distribution::Choices(_));
+            let grouped = matches!(&self.distribution, Distribution::Choices(_));
             match &mut self.distribution {
                 Distribution::Choices(preflight) | Distribution::Staged(preflight) => {
                     self.relation

@@ -80,7 +80,7 @@ impl StepRuns {
             let occurrence = ActionOccurrence::general(binding, parent_id, visit, position);
             let step = reopen(payload, relation, occurrence, context, eval)?;
             let step = TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
-            StagedStep::publish(&step, relation, parent, context, eval, sink)
+            StagedStep::publish(&step, relation, parent, context, false, eval, sink)
         })
     }
 }

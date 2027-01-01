@@ -183,7 +183,6 @@ impl Preflight {
         if let Some(runs) = &mut self.runs {
             runs.push(&step, &label, relation, parent, eval)
         } else {
-            successful.account_payload(held);
             successful.push(label, step.occurrence.ordinal(), 0, eval, || Ok(step))
         }
     }
@@ -215,7 +214,9 @@ impl Preflight {
                         .project_canonical_key(step.post_row(parent)?, eval)
                         .map_err(canonical::expansion_failure)
                 },
-                |step, _, eval| StagedStep::publish(&step, relation, parent, context, eval, sink),
+                |step, _, eval| {
+                    StagedStep::publish(&step, relation, parent, context, false, eval, sink)
+                },
             )?;
         }
         Ok(finding)
@@ -410,6 +411,7 @@ impl StagedStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        expose_prepared_choice: bool,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -446,7 +448,7 @@ impl StagedStep {
             result: result.as_ref().map(ValueLoan::view),
             exact_result: step.result.as_ref(),
             effects: &effects,
-            prepared: (!relation.has_lowered_actions()).then_some(staged),
+            prepared: expose_prepared_choice.then_some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),
             history: context.history,
@@ -605,48 +607,47 @@ mod tests {
         }
 
         crate::simulation::test_route::with_ctx(|ctx| {
+            use filament_exact::{StorageBudget, StorageClass};
+
             use super::super::super::ordered_runs::{
                 take_opened_for_test, with_scratch_denied_for_test,
             };
 
-            for (maximum, force_general, deny_scratch) in [
-                (10, false, true),
-                (10, true, true),
-                (32, false, false),
-                (194, false, false),
-                (194, true, false),
-                (194, false, true),
-                (194, true, true),
-            ] {
+            for (maximum, constrained_builder) in
+                [(10, false), (32, false), (194, false), (2_048, true)]
+            {
                 let fixture = fixture(maximum);
                 let system = fixture.system();
                 let root = initial(&system);
-                let mut relation = system
+                let relation = system
                     .borrowed_relation(&root, "Live", ctx)
                     .unwrap()
                     .unwrap();
-                if force_general {
-                    relation.prepare_general_for_test("Live", ctx).unwrap();
-                }
-                assert_eq!(relation.uses_general_for_test(), force_general);
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let mut captured = Capture::default();
+                let builder_bytes = if constrained_builder {
+                    256 * 1024
+                } else {
+                    crate::simulation::test_route::storage().builder_bytes
+                };
+                let storage = StorageBudget::new(StorageClass::Builder, builder_bytes);
+                let mut eval = EvalContext::route_root_with_owner(ctx.bounds(), storage);
                 take_opened_for_test();
-                let result = with_scratch_denied_for_test(deny_scratch, || {
+                let result = with_scratch_denied_for_test(true, || {
                     relation.expand(
                         row,
                         &context,
-                        ctx,
+                        &mut eval,
                         &mut ExpansionScratch::new(&mut []),
                         &mut captured,
                     )
                 });
-                if deny_scratch && maximum == 194 {
+                if constrained_builder {
                     assert_eq!(
                         result
                             .as_ref()
-                            .expect_err("the bounded tile requires scratch")
+                            .expect_err("the builder capacity requires scratch")
                             .catalog_code(),
                         fsl_foundation::diagnostic::CatalogCode::new(
                             "resource_exhausted",
@@ -661,11 +662,7 @@ mod tests {
                 assert!(summary.enabled);
                 let mut expected: Vec<_> = (0..=maximum as u128).collect();
                 expected.sort_by_key(|rank| rank.to_string());
-                assert_eq!(
-                    take_opened_for_test() != 0,
-                    maximum >= 32 && !deny_scratch,
-                    "byte bounds may require a run before the row-count tile fills",
-                );
+                assert_eq!(take_opened_for_test(), 0);
                 for sequence in [captured.arguments, captured.choices] {
                     assert_eq!(
                         sequence.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
