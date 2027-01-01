@@ -361,7 +361,10 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
         .with_native_model_compiler(Arc::new(fsl_jit::NativeModelCompiler));
     let request = |engines: &Engines| {
         let mut subject = world.subject();
-        subject.simulation.input = package.input().with_native_probe(observed.clone());
+        subject.simulation.input = package
+            .input()
+            .with_independent_evidence(false)
+            .with_native_probe(observed.clone());
         let mut request = ModelCheckRequest {
             subject,
             workers: 1,
@@ -387,7 +390,7 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
     )
     .expect("the public run settles the generated-code ceiling");
     let ModelCheckOutcome::Stopped { stop, stats } = limited else {
-        panic!("expected a preparation stop: {limited:?}");
+        panic!("expected a preparation stop");
     };
     assert_eq!(stop.cause, StopCause::StorageLimit);
     assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
@@ -446,7 +449,7 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
                 if stop.cause == StopCause::Cancelled
                     && stats.product_states == 0
                     && stats.product_edges == 0),
-            "cancellation during predicate compilation must precede discovery and code retention: {stopped:?}"
+            "cancellation during predicate compilation must precede discovery and code retention"
         );
     }
 
