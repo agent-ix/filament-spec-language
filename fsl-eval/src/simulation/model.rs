@@ -68,7 +68,7 @@ pub use borrowed_relation::{
 mod native_expansion;
 mod native_scalar;
 pub mod predicate_kernel;
-pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
+pub use native_scalar::{FusedPrepareError, NativeScalarAction, NativeScalarPlan};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;
