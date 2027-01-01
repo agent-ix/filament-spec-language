@@ -1386,16 +1386,21 @@ fn recorded_artifact(target: &Path, filename: &str) -> Result<PathBuf, String> {
     let executable = executable.canonicalize().map_err(|error| {
         format!("resolve recorded Cargo artifact {}: {error}", executable.display())
     })?;
-    let directory = executable
-        .parent()
-        .ok_or_else(|| format!("recorded Cargo artifact has no parent: {}", executable.display()))?;
-    let profile = if directory.ends_with("deps") {
-        directory.parent().unwrap_or(directory)
-    } else {
-        directory
-    };
-    let profile_matches = profile.strip_prefix(&target).is_ok_and(|relative| {
-        (1..=2).contains(&relative.components().count()) && relative.ends_with(BENCHMARK_PROFILE)
+    let profile_matches = executable.strip_prefix(&target).is_ok_and(|relative| {
+        let Some(directory) = relative.parent() else {
+            return false;
+        };
+        // Cargo can put test executables under benchmark/deps or the newer
+        // <target>/benchmark/build/<package>/... layout.
+        directory.ancestors().any(|profile| {
+            profile.ends_with(BENCHMARK_PROFILE)
+                && (1..=2).contains(&profile.components().count())
+                && directory.strip_prefix(profile).is_ok_and(|subdir| {
+                    subdir.as_os_str().is_empty()
+                        || subdir.starts_with("deps")
+                        || subdir.starts_with("build")
+                })
+        })
     });
     if !profile_matches {
         return Err(format!(
@@ -2421,15 +2426,24 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let marker = target.path().join("package-bench-executable");
         for (profile, accepted) in [("release", false), (BENCHMARK_PROFILE, true)] {
-            let deps = target.path().join(profile).join("deps");
-            std::fs::create_dir_all(&deps).unwrap();
-            let executable = deps.join("package-bench");
-            std::fs::write(&executable, b"artifact").unwrap();
-            std::fs::write(&marker, executable.to_str().unwrap()).unwrap();
-            assert_eq!(
-                recorded_artifact(target.path(), "package-bench-executable").is_ok(),
-                accepted,
-            );
+            let directories = [
+                target.path().join(profile).join("deps"),
+                target
+                    .path()
+                    .join("x86_64-unknown-linux-gnu")
+                    .join(profile)
+                    .join("build/fsl-bench-example/deps"),
+            ];
+            for deps in directories {
+                std::fs::create_dir_all(&deps).unwrap();
+                let executable = deps.join("package-bench");
+                std::fs::write(&executable, b"artifact").unwrap();
+                std::fs::write(&marker, executable.to_str().unwrap()).unwrap();
+                assert_eq!(
+                    recorded_artifact(target.path(), "package-bench-executable").is_ok(),
+                    accepted,
+                );
+            }
         }
     }
 
