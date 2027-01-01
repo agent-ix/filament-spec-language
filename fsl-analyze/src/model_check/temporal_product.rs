@@ -547,12 +547,18 @@ mod tests {
 
     #[derive(Debug, thiserror::Error)]
     enum ProgressFailure {
-        #[error(transparent)]
-        Expansion(#[from] ExpansionFailure),
+        #[error("{0}")]
+        Expansion(ExpansionFailure),
         #[error(transparent)]
         Product(#[from] TemporalProductError),
         #[error("the test edge sink refused publication")]
         Sink,
+    }
+
+    impl From<ExpansionFailure> for ProgressFailure {
+        fn from(failure: ExpansionFailure) -> Self {
+            Self::Expansion(failure)
+        }
     }
 
     struct CheckedSuccessor<'a, 'p, 's, 'm> {
