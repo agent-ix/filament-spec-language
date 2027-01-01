@@ -60,7 +60,7 @@ pub use frames::CandidateValues;
 mod borrowed_relation;
 mod initial_domain;
 mod input;
-pub(super) use borrowed_relation::{FrameArmWorkspace, StagedStep};
+pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
     CanonicalKeyProjection, CompletedDelivery, NativeScalarRelation, SelectedInvariantFinding,
