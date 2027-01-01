@@ -6,6 +6,7 @@
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
 //! No contract here can become undefined between discovery and FIFO dequeue.
 
+mod affine;
 mod borrowed;
 mod emit;
 pub(super) use borrowed::compile_predicates;
@@ -78,6 +79,7 @@ struct PreparedArithmeticGuard {
     right: PreparedArithmeticExpr,
 }
 
+#[derive(Clone, Copy)]
 enum ArithmeticComparison {
     Equal,
     NotEqual,
@@ -87,6 +89,7 @@ enum ArithmeticComparison {
     GreaterEqual,
 }
 
+#[derive(PartialEq, Eq)]
 enum PreparedArithmeticExpr {
     Constant(i128),
     ParentField(PackedArithmeticField),
@@ -94,6 +97,7 @@ enum PreparedArithmeticExpr {
     Subtract(Box<Self>, Box<Self>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct PackedArithmeticField {
     mask: u64,
     shift: usize,
@@ -317,7 +321,7 @@ fn encode(field: &NativeFieldLayout, value: i128) -> Option<Bits> {
     if field.optional
         || !(lower..=upper).contains(&value)
         || field.bit_width == 0
-        || field.bit_offset + usize::from(field.bit_width) > 64
+        || field.bit_offset.checked_add(usize::from(field.bit_width))? > 64
     {
         return None;
     }
@@ -579,7 +583,7 @@ struct Shape {
     largest: u64,
 }
 
-fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shape> {
+fn shape(model: &PreparedNativeModel, root: u64, property: &NativeClause) -> Option<Shape> {
     let ir = &model.ir;
     if !ir.homogeneous_scalar_receivers() {
         return None;
@@ -588,11 +592,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
     let [variant] = object.variants.as_slice() else {
         return None;
     };
-    let [property] = ir.invariants.as_slice() else {
-        return None;
-    };
-    if property.name != invariant
-        || !pure_predicate(property, NativeObservation::Current)
+    if !pure_predicate(property, NativeObservation::Current)
         || object.presence_bit != 0
         || object.variant_bit != 1
         || variant.effective.is_none()
@@ -691,13 +691,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
     })
 }
 
-fn lower_operation(
-    op: &fsl_eval::simulation::NativeOperation,
-    fields: &[NativeFieldLayout],
-    mut action: Action,
-    pending: &mut Vec<usize>,
-    ranks: &[u128],
-) -> Option<Action> {
+fn frame_mask(op: &NativeOperation, fields: &[NativeFieldLayout]) -> Option<u64> {
     let mut frame = 0;
     for item in &op.frame {
         let NativeFrameAction::WriteField {
@@ -715,6 +709,17 @@ fn lower_operation(
         }
         frame |= mask;
     }
+    Some(frame)
+}
+
+fn lower_operation(
+    op: &NativeOperation,
+    fields: &[NativeFieldLayout],
+    mut action: Action,
+    pending: &mut Vec<usize>,
+    ranks: &[u128],
+    frame: u64,
+) -> Option<Action> {
     for clause in &op.postconditions {
         if ranks.is_empty() {
             lower(&mut action, clause, fields, pending)?;
@@ -737,7 +742,446 @@ fn lower_operation(
     Some(action)
 }
 
-#[implements("FR-1070-AC-1")]
+const MAX_ARITHMETIC_ARMS: usize = 32;
+const MAX_ARITHMETIC_DEPTH: usize = 64;
+const MAX_ARITHMETIC_TERMS: usize = 256;
+
+// Expand only bounded, checked Boolean structure. Expression atoms stay in
+// source order, and every admitted atom must be total before becoming a guard.
+fn arithmetic_terms(
+    clause: &NativeClause,
+    index: usize,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<Option<Vec<Vec<usize>>>, ModelKeyExpansionError> {
+    let Some(next) = remaining.checked_sub(1) else {
+        return Ok(None);
+    };
+    if depth == MAX_ARITHMETIC_DEPTH {
+        return Ok(None);
+    }
+    *remaining = next;
+    let (left, right, and) = match clause.nodes[index].expression {
+        Expr::And(left, right) => (left, right, true),
+        Expr::Or(left, right) => (left, right, false),
+        _ => {
+            let mut arm = reserved(1)?;
+            arm.push(index);
+            let mut terms = reserved(1)?;
+            terms.push(arm);
+            return Ok(Some(terms));
+        }
+    };
+    if left >= index || right >= index {
+        return Ok(None);
+    }
+    let (Some(mut left), Some(right)) = (
+        arithmetic_terms(clause, left, depth + 1, remaining)?,
+        arithmetic_terms(clause, right, depth + 1, remaining)?,
+    ) else {
+        return Ok(None);
+    };
+    let combinations = if and {
+        left.len() * right.len()
+    } else {
+        left.len() + right.len()
+    };
+    if combinations > MAX_ARITHMETIC_ARMS {
+        return Ok(None);
+    }
+    if !and {
+        left.try_reserve_exact(right.len())
+            .map_err(|_| allocation(combinations * std::mem::size_of::<Vec<usize>>()))?;
+        left.extend(right);
+        return Ok(Some(left));
+    }
+    let mut result = reserved(combinations)?;
+    for a in &left {
+        for b in &right {
+            let count = a.len() + b.len();
+            if count > MAX_ARITHMETIC_TERMS {
+                return Ok(None);
+            }
+            let mut arm = reserved(count)?;
+            arm.extend_from_slice(a);
+            arm.extend_from_slice(b);
+            result.push(arm);
+        }
+    }
+    Ok(Some(result))
+}
+
+fn packed_arithmetic_field(field: &NativeFieldLayout) -> Option<PackedArithmeticField> {
+    if !matches!(field.domain, Domain::Integer { .. }) {
+        return None;
+    }
+    let (lower, upper) = interval(&field.domain)?;
+    Some(PackedArithmeticField {
+        mask: encode(field, upper)?.mask,
+        shift: field.bit_offset,
+        lower,
+        upper,
+    })
+}
+
+fn arithmetic_expr(
+    clause: &NativeClause,
+    index: usize,
+    fields: &[NativeFieldLayout],
+    arguments: BoundArguments<'_>,
+    force_pre: bool,
+    depth: usize,
+    remaining: &mut usize,
+) -> Option<PreparedArithmeticExpr> {
+    use PreparedArithmeticExpr as Arithmetic;
+    let node = clause.nodes.get(index)?;
+    if depth == MAX_ARITHMETIC_DEPTH || !matches!(node.domain, Domain::Integer { .. }) {
+        return None;
+    }
+    *remaining = remaining.checked_sub(1)?;
+    let mut child = |child, pre| {
+        (child < index)
+            .then(|| arithmetic_expr(clause, child, fields, arguments, pre, depth + 1, remaining))?
+    };
+    let expression = match node.expression {
+        Expr::Literal(NativeLiteral::Integer(rank)) => {
+            let (lower, upper) = interval(&node.domain)?;
+            let value = lower.checked_add(rank.into())?;
+            (value <= upper).then_some(Arithmetic::Constant(value))?
+        }
+        Expr::Local(slot) => Arithmetic::Constant(arguments.value(clause, slot)?),
+        Expr::Field { .. } => {
+            let (true, field) = field_operand(clause, (index, force_pre), fields)? else {
+                return None;
+            };
+            Arithmetic::ParentField(packed_arithmetic_field(field)?)
+        }
+        Expr::Pre(inner) => child(inner, true)?,
+        Expr::IntegerIdentity(inner) => child(inner, force_pre)?,
+        Expr::Coerce { value, .. } => {
+            let inner = child(value, force_pre)?;
+            let (min, max) = inner.bounds(&[])?;
+            let (lower, upper) = interval(&node.domain)?;
+            (lower <= min && max <= upper).then_some(inner)?
+        }
+        Expr::IntegerAdd(left, right) | Expr::IntegerSubtract(left, right, _) => {
+            let lhs = Box::new(child(left, force_pre)?);
+            let rhs = Box::new(child(right, force_pre)?);
+            if matches!(node.expression, Expr::IntegerAdd(..)) {
+                Arithmetic::Add(lhs, rhs)
+            } else {
+                Arithmetic::Subtract(lhs, rhs)
+            }
+        }
+        _ => return None,
+    };
+    expression.bounds(&[])?;
+    Some(expression)
+}
+
+impl ArithmeticComparison {
+    fn reversed(self) -> Self {
+        match self {
+            Self::Equal | Self::NotEqual => self,
+            Self::Less => Self::Greater,
+            Self::LessEqual => Self::GreaterEqual,
+            Self::Greater => Self::Less,
+            Self::GreaterEqual => Self::LessEqual,
+        }
+    }
+
+    fn ordering_mask(self) -> u8 {
+        match self {
+            Self::Less => 1,
+            Self::Equal => 2,
+            Self::Greater => 4,
+            Self::LessEqual => 3,
+            Self::NotEqual => 5,
+            Self::GreaterEqual => 6,
+        }
+    }
+
+    fn restrict(self, value: i128, (lo, hi): (i128, i128)) -> Option<(i128, i128)> {
+        let (lo, hi) = match self {
+            Self::Equal => (lo.max(value), hi.min(value)),
+            Self::NotEqual if value == lo => (lo.checked_add(1)?, hi),
+            Self::NotEqual if value == hi => (lo, hi.checked_sub(1)?),
+            Self::NotEqual => (lo, hi),
+            Self::Less => (lo, hi.min(value.checked_sub(1)?)),
+            Self::LessEqual => (lo, hi.min(value)),
+            Self::Greater => (lo.max(value.checked_add(1)?), hi),
+            Self::GreaterEqual => (lo.max(value), hi),
+        };
+        (lo <= hi).then_some((lo, hi))
+    }
+}
+
+impl PreparedArithmeticGuard {
+    fn restriction(&self) -> Option<(&PreparedArithmeticExpr, ArithmeticComparison, i128)> {
+        match (&self.left, &self.right) {
+            (expression, PreparedArithmeticExpr::Constant(value)) => {
+                Some((expression, self.comparison, *value))
+            }
+            (PreparedArithmeticExpr::Constant(value), expression) => {
+                Some((expression, self.comparison.reversed(), *value))
+            }
+            _ => None,
+        }
+    }
+
+    fn excludes(&self, other: &Self) -> bool {
+        let comparison = if self.left == other.left && self.right == other.right {
+            Some(other.comparison)
+        } else if self.left == other.right && self.right == other.left {
+            Some(other.comparison.reversed())
+        } else {
+            None
+        };
+        comparison.is_some_and(|comparison| {
+            self.comparison.ordering_mask() & comparison.ordering_mask() == 0
+        })
+    }
+}
+
+impl PreparedArithmeticExpr {
+    fn bounds(&self, guards: &[PreparedArithmeticGuard]) -> Option<(i128, i128)> {
+        self.bounds_using(guards.iter())
+    }
+
+    fn bounds_using<'a>(
+        &self,
+        mut guards: impl Iterator<Item = &'a PreparedArithmeticGuard> + Clone,
+    ) -> Option<(i128, i128)> {
+        let bounds = match self {
+            Self::Constant(value) => (*value, *value),
+            Self::ParentField(field) => (field.lower, field.upper),
+            Self::Add(lhs, rhs) => {
+                let (lo, hi) = lhs.bounds_using(guards.clone())?;
+                let (min, max) = rhs.bounds_using(guards.clone())?;
+                (lo.checked_add(min)?, hi.checked_add(max)?)
+            }
+            Self::Subtract(lhs, rhs) => {
+                let (lo, hi) = lhs.bounds_using(guards.clone())?;
+                let (min, max) = rhs.bounds_using(guards.clone())?;
+                (lo.checked_sub(max)?, hi.checked_sub(min)?)
+            }
+        };
+        guards.try_fold(bounds, |bounds, guard| {
+            if let Some((expression, comparison, value)) = guard.restriction() {
+                if expression == self {
+                    return comparison.restrict(value, bounds);
+                }
+            }
+            Some(bounds)
+        })
+    }
+}
+
+fn disjoint_arithmetic_arms(left: &PreparedArithmeticArm, right: &PreparedArithmeticArm) -> bool {
+    left.guards.iter().any(|guard| {
+        if right.guards.iter().any(|other| guard.excludes(other)) {
+            return true;
+        }
+        let Some((expression, _, _)) = guard.restriction() else {
+            return false;
+        };
+        match (
+            expression.bounds(&left.guards),
+            expression.bounds(&right.guards),
+        ) {
+            (Some((a, b)), Some((c, d))) => b < c || d < a,
+            _ => false,
+        }
+    })
+}
+
+fn arithmetic_comparison(expression: &Expr) -> Option<(usize, ArithmeticComparison, usize)> {
+    use ArithmeticComparison as Comparison;
+    Some(match *expression {
+        Expr::Equal(left, right) => (left, Comparison::Equal, right),
+        Expr::NotEqual(left, right) => (left, Comparison::NotEqual, right),
+        Expr::Less(left, right) => (left, Comparison::Less, right),
+        Expr::LessEqual(left, right) => (left, Comparison::LessEqual, right),
+        Expr::Greater(left, right) => (left, Comparison::Greater, right),
+        Expr::GreaterEqual(left, right) => (left, Comparison::GreaterEqual, right),
+        _ => return None,
+    })
+}
+
+fn bounded_arithmetic_expr(
+    clause: &NativeClause,
+    index: usize,
+    fields: &[NativeFieldLayout],
+    arguments: BoundArguments<'_>,
+) -> Option<PreparedArithmeticExpr> {
+    let mut remaining = MAX_ARITHMETIC_TERMS;
+    arithmetic_expr(clause, index, fields, arguments, false, 0, &mut remaining)
+}
+
+// The original checked preconditions still execute ahead of every arm.
+// Recognized conjuncts can prove assignment ranges without being evaluated a
+// second time. Unrecognized facts impose no compiler assumptions.
+fn arithmetic_precondition_facts(
+    fields: &[NativeFieldLayout],
+    arguments: BoundArguments<'_>,
+) -> Result<Vec<PreparedArithmeticGuard>, ModelKeyExpansionError> {
+    let mut facts = Vec::new();
+    for clause in &arguments.operation.preconditions {
+        if clause.root >= clause.nodes.len() {
+            continue;
+        }
+        let mut remaining = MAX_ARITHMETIC_TERMS;
+        let Some(terms) = arithmetic_terms(clause, clause.root, 0, &mut remaining)? else {
+            continue;
+        };
+        let [terms] = terms.as_slice() else {
+            continue;
+        };
+        facts.try_reserve(terms.len()).map_err(|_| {
+            allocation(terms.len() * std::mem::size_of::<PreparedArithmeticGuard>())
+        })?;
+        for &index in terms {
+            let Some((left, comparison, right)) =
+                arithmetic_comparison(&clause.nodes[index].expression)
+            else {
+                continue;
+            };
+            if let (Some(left), Some(right)) = (
+                bounded_arithmetic_expr(clause, left, fields, arguments),
+                bounded_arithmetic_expr(clause, right, fields, arguments),
+            ) {
+                facts.push(PreparedArithmeticGuard {
+                    left,
+                    comparison,
+                    right,
+                });
+            }
+        }
+    }
+    Ok(facts)
+}
+
+fn arithmetic_arm(
+    clause: &NativeClause,
+    terms: &[usize],
+    fields: &[NativeFieldLayout],
+    arguments: BoundArguments<'_>,
+    frame: u64,
+    facts: &[PreparedArithmeticGuard],
+) -> Result<Option<PreparedArithmeticArm>, ModelKeyExpansionError> {
+    let mut guards = reserved(terms.len())?;
+    let mut writes = reserved(terms.len())?;
+    let mut pending = reserved(terms.len())?;
+    let mut targets = 0;
+    let post = |index| {
+        let (pre, field) = field_operand(clause, operand(clause, index)?, fields)?;
+        if pre {
+            return None;
+        }
+        packed_arithmetic_field(field)
+    };
+    let expression = |index| bounded_arithmetic_expr(clause, index, fields, arguments);
+    for &index in terms {
+        let atom = &clause.nodes[index].expression;
+        if matches!(atom, Expr::Literal(NativeLiteral::Boolean(true))) {
+            continue;
+        }
+        let Some((left, comparison, right)) = arithmetic_comparison(atom) else {
+            return Ok(None);
+        };
+        if matches!(comparison, ArithmeticComparison::Equal) {
+            if let Some((target, value)) = post(left)
+                .map(|target| (target, right))
+                .or_else(|| post(right).map(|target| (target, left)))
+            {
+                let Some(value) = expression(value) else {
+                    pending.push((left, right));
+                    continue;
+                };
+                if targets & target.mask != 0 {
+                    return Ok(None);
+                }
+                targets |= target.mask;
+                writes.push(PreparedArithmeticWrite { target, value });
+                continue;
+            }
+        }
+        let (Some(left), Some(right)) = (expression(left), expression(right)) else {
+            if matches!(comparison, ArithmeticComparison::Equal) {
+                pending.push((left, right));
+                continue;
+            }
+            return Ok(None);
+        };
+        guards.push(PreparedArithmeticGuard {
+            left,
+            comparison,
+            right,
+        });
+    }
+    let mut arm = PreparedArithmeticArm { guards, writes };
+    if pending.is_empty() {
+        if targets != frame
+            || !arm.writes.iter().all(|write| {
+                write
+                    .value
+                    .bounds_using(facts.iter().chain(&arm.guards))
+                    .is_some_and(|(lower, upper)| {
+                        write.target.lower <= lower && upper <= write.target.upper
+                    })
+            })
+        {
+            return Ok(None);
+        }
+    } else if !affine::complete_arm(clause, &pending, fields, arguments, frame, &mut arm)? {
+        return Ok(None);
+    }
+    Ok(Some(arm))
+}
+
+#[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+fn lower_arithmetic_operation(
+    op: &NativeOperation,
+    fields: &[NativeFieldLayout],
+    ranks: &[u128],
+    frame: u64,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<PreparedArithmeticEffect>, ModelKeyExpansionError> {
+    let [clause] = op.postconditions.as_slice() else {
+        return Ok(None);
+    };
+    if clause.root >= clause.nodes.len() {
+        return Ok(None);
+    }
+    let mut remaining = MAX_ARITHMETIC_TERMS;
+    let Some(terms) = arithmetic_terms(clause, clause.root, 0, &mut remaining)? else {
+        return Ok(None);
+    };
+    let arguments = BoundArguments {
+        operation: op,
+        ranks,
+    };
+    let facts = arithmetic_precondition_facts(fields, arguments)?;
+    let mut arms = reserved(terms.len())?;
+    for terms in terms {
+        ctx.bounds().poll()?;
+        let Some(mut arm) = arithmetic_arm(clause, &terms, fields, arguments, frame, &facts)?
+        else {
+            return Ok(None);
+        };
+        if !arms
+            .iter()
+            .all(|previous| disjoint_arithmetic_arms(previous, &arm))
+            && !affine::coalesce_arm(&arms, &mut arm)?
+        {
+            return Ok(None);
+        }
+        arms.push(arm);
+    }
+    Ok(Some(PreparedArithmeticEffect { arms }))
+}
+
+#[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 pub(super) fn prepare<'a>(
     model: &'a PreparedNativeModel,
     system: &ModelSystem<'_>,
@@ -750,10 +1194,16 @@ pub(super) fn prepare<'a>(
     if system.identity_limits() != Default::default() {
         return Ok(None);
     }
-    let Some(shape) = shape(model, root, invariant) else {
+    let ir = &model.ir;
+    let Some(property_index) = system.native_scalar_invariant_index(ir, invariant) else {
         return Ok(None);
     };
-    let ir = &model.ir;
+    let Some(property) = ir.invariants.get(property_index) else {
+        return Ok(None);
+    };
+    let Some(shape) = shape(model, root, property) else {
+        return Ok(None);
+    };
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
     let binding_error = |error| -> ModelKeyExpansionError {
         match error {
@@ -804,6 +1254,9 @@ pub(super) fn prepare<'a>(
         let fields = &object.variants[0].fields;
         for (operation, (op, &width)) in ir.operations.iter().zip(&widths).enumerate() {
             ctx.bounds().poll()?;
+            let Some(frame) = frame_mask(op, fields) else {
+                return Ok(None);
+            };
             if !op.preconditions.iter().all(|clause| {
                 pure_predicate_with_operation(clause, NativeObservation::Pre, Some(op))
             }) {
@@ -831,10 +1284,22 @@ pub(super) fn prepare<'a>(
                     copies: reserved(fields.len())?,
                     ..Action::default()
                 };
-                let Some(mut action) = lower_operation(op, fields, action, &mut pending, &ranks)
-                else {
-                    return Ok(None);
-                };
+                let mut action =
+                    match lower_operation(op, fields, action, &mut pending, &ranks, frame) {
+                        Some(action) => action,
+                        None => {
+                            let Some(arithmetic) =
+                                lower_arithmetic_operation(op, fields, &ranks, frame, ctx)?
+                            else {
+                                return Ok(None);
+                            };
+                            Action {
+                                binding: (operation, receiver, tuple),
+                                arithmetic: Some(arithmetic),
+                                ..Action::default()
+                            }
+                        }
+                    };
                 action.predicates = reserved(entries.len())?;
                 for (&entry, clause) in entries.iter().zip(&op.preconditions) {
                     let receiver = receiver as u64;
@@ -876,14 +1341,13 @@ pub(super) fn prepare<'a>(
     let mut locals = reserved(ir.layout.objects.len())?;
     for receiver in 0..ir.layout.objects.len() {
         locals.push(
-            bind_clause_locals(&ir.invariants[0], None, &[], ir, receiver as u64)
-                .map_err(binding_error)?,
+            bind_clause_locals(property, None, &[], ir, receiver as u64).map_err(binding_error)?,
         );
     }
     let invariant = *model
         .clauses
         .invariant_indices()
-        .first()
+        .get(property_index)
         .ok_or_else(invalid)?;
     Ok(Some(Box::new(Plan {
         model,
