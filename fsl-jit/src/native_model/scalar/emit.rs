@@ -3,8 +3,15 @@
 
 use super::{Action, ArithmeticComparison, PackedArithmeticField, Plan, PreparedArithmeticEffect};
 use super::{PreparedArithmeticExpr, PreparedArithmeticGuard};
+use fsl_eval::simulation::model::NativeScalarPositionOutcome;
 use fsl_eval::simulation::NativeKernelProviderFailure;
 use ix_trace_rs::implements;
+
+enum Position {
+    PreconditionFalse,
+    PostconditionFalse,
+    Enabled(u64),
+}
 
 /// Lend each visited position in prepared order, including disabled positions.
 /// An enabled self-loop lends the predecessor word. Returning false from `emit`
@@ -18,7 +25,11 @@ pub(super) fn visit(
     let bytes = parent.to_le_bytes();
     for (index, action) in plan.actions.iter().enumerate() {
         let index = index as u32;
-        if !emit(index, successor(plan, action, parent, &bytes)?) {
+        let post = match successor(plan, action, parent, &bytes)? {
+            Position::Enabled(row) => Some(row),
+            Position::PreconditionFalse | Position::PostconditionFalse => None,
+        };
+        if !emit(index, post) {
             return Ok(index + 1);
         }
     }
@@ -30,7 +41,7 @@ pub(super) fn execute_position(
     index: u32,
     parent: &[u8],
     post: &mut [u8],
-) -> Result<bool, NativeKernelProviderFailure> {
+) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
     let action = plan
         .actions
         .get(index as usize)
@@ -41,11 +52,16 @@ pub(super) fn execute_position(
     let post: &mut [u8; 8] = post
         .try_into()
         .map_err(|_| NativeKernelProviderFailure::Backend)?;
-    let Some(row) = successor(plan, action, u64::from_le_bytes(*parent), parent)? else {
-        return Ok(false);
-    };
-    *post = row.to_le_bytes();
-    Ok(true)
+    Ok(
+        match successor(plan, action, u64::from_le_bytes(*parent), parent)? {
+            Position::PreconditionFalse => NativeScalarPositionOutcome::PreconditionFalse,
+            Position::PostconditionFalse => NativeScalarPositionOutcome::PostconditionFalse,
+            Position::Enabled(row) => {
+                *post = row.to_le_bytes();
+                NativeScalarPositionOutcome::Enabled
+            }
+        },
+    )
 }
 
 fn successor(
@@ -53,7 +69,7 @@ fn successor(
     action: &Action,
     parent: u64,
     bytes: &[u8; 8],
-) -> Result<Option<u64>, NativeKernelProviderFailure> {
+) -> Result<Position, NativeKernelProviderFailure> {
     for predicate in &action.predicates {
         if !plan
             .model
@@ -67,14 +83,15 @@ fn successor(
             )
             .map_err(|_| NativeKernelProviderFailure::Backend)?
         {
-            return Ok(None);
+            return Ok(Position::PreconditionFalse);
         }
     }
     if parent & action.guard.mask != action.guard.value {
-        return Ok(None);
+        return Ok(Position::PostconditionFalse);
     }
     if let Some(effect) = &action.arithmetic {
-        return arithmetic_successor(effect, parent);
+        return Ok(arithmetic_successor(effect, parent)?
+            .map_or(Position::PostconditionFalse, Position::Enabled));
     }
 
     let mut successor = (parent & !action.write.mask) | action.write.value;
@@ -83,7 +100,7 @@ fn successor(
         let rank = (parent & copy.source_mask) >> copy.source_shift;
         successor |= (rank + copy.bias) << copy.destination_shift;
     }
-    Ok(Some(successor))
+    Ok(Position::Enabled(successor))
 }
 
 fn arithmetic_successor(
@@ -160,20 +177,25 @@ fn arithmetic_bits(field: &PackedArithmeticField, value: i128) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Bits, PreparedArithmeticArm, PreparedArithmeticWrite};
+    use super::super::{Bits, BoundGuard, PreparedArithmeticArm, PreparedArithmeticWrite};
     use super::*;
     use crate::NativeModelCompiler;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
     use fsl_eval::simulation::model::{
         NativeKernelPreparationMeter, NativeKernelPreparationStopped,
     };
     use fsl_eval::simulation::{
-        NativeInitialStates, NativeModelIr, NativeScalarPlan, NativeStateLayout,
+        NativeClause, NativeExpression, NativeExpressionNode, NativeInitialStates,
+        NativeIrNodeIdentity, NativeLiteral, NativeModelIr, NativeScalarPlan, NativeSourceLocus,
+        NativeStateLayout, NativeValueDomain,
     };
+    use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
-    fn prepared_position_writes_only_the_selected_complete_row() {
+    fn prepared_position_reports_rejection_phase_and_writes_only_enabled_rows() {
         struct Meter;
 
         impl NativeKernelPreparationMeter for Meter {
@@ -186,6 +208,26 @@ mod tests {
             }
         }
 
+        let declaration = DeclarationKey {
+            package: "test/packed-position".into(),
+            node: "ix://test/packed-position/Reject".into(),
+        };
+        let bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 16);
+        let identity = NodeKey::construct(
+            declaration.package.clone(),
+            vec![PathSegment::Text("Reject".into())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let locus = NativeSourceLocus {
+            declaration,
+            node: NativeIrNodeIdentity::Clause(identity.clone()),
+            artifact_id: None,
+            coordinates: None,
+        };
         let model = NativeModelCompiler
             .prepare(
                 NativeModelIr {
@@ -196,7 +238,18 @@ mod tests {
                     },
                     initial: NativeInitialStates::ReferenceGenerator,
                     operations: vec![],
-                    invariants: vec![],
+                    invariants: vec![NativeClause {
+                        name: "Reject".into(),
+                        identity,
+                        locus: locus.clone(),
+                        parameters: vec![],
+                        nodes: vec![NativeExpressionNode {
+                            expression: NativeExpression::Literal(NativeLiteral::Boolean(false)),
+                            domain: NativeValueDomain::Boolean,
+                            locus,
+                        }],
+                        root: 0,
+                    }],
                 },
                 &mut Meter,
             )
@@ -207,6 +260,15 @@ mod tests {
             root: parent,
             actions: vec![
                 Action {
+                    predicates: vec![BoundGuard {
+                        entry: 0,
+                        receiver: 0,
+                        locals: vec![],
+                    }],
+                    guard: Bits { mask: 1, value: 0 },
+                    ..Action::default()
+                },
+                Action {
                     guard: Bits { mask: 1, value: 0 },
                     ..Action::default()
                 },
@@ -215,6 +277,10 @@ mod tests {
                     ..Action::default()
                 },
                 Action::default(),
+                Action {
+                    arithmetic: Some(PreparedArithmeticEffect { arms: vec![] }),
+                    ..Action::default()
+                },
             ],
             labels: vec![],
             invariant: 0,
@@ -226,14 +292,32 @@ mod tests {
         let parent = parent.to_le_bytes();
         let mut post = [0xff; 8];
 
-        assert!(!executor.execute_position(0, &parent, &mut post).unwrap());
+        use NativeScalarPositionOutcome::{Enabled, PostconditionFalse, PreconditionFalse};
+        assert_eq!(
+            executor.execute_position(0, &parent, &mut post),
+            Ok(PreconditionFalse)
+        );
+        assert_eq!(
+            executor.execute_position(1, &parent, &mut post),
+            Ok(PostconditionFalse)
+        );
+        assert_eq!(
+            executor.execute_position(4, &parent, &mut post),
+            Ok(PostconditionFalse)
+        );
         assert_eq!(post, [0xff; 8]);
-        assert!(executor.execute_position(1, &parent, &mut post).unwrap());
+        assert_eq!(
+            executor.execute_position(2, &parent, &mut post),
+            Ok(Enabled)
+        );
         assert_eq!(u64::from_le_bytes(post), (1_u64 << 63) | 2);
-        assert!(executor.execute_position(2, &parent, &mut post).unwrap());
-        assert_eq!(post, parent);
         assert_eq!(
             executor.execute_position(3, &parent, &mut post),
+            Ok(Enabled)
+        );
+        assert_eq!(post, parent);
+        assert_eq!(
+            executor.execute_position(5, &parent, &mut post),
             Err(NativeKernelProviderFailure::Backend)
         );
         assert_eq!(
@@ -245,6 +329,25 @@ mod tests {
             Err(NativeKernelProviderFailure::Backend)
         );
         assert_eq!(post, parent);
+
+        let mut positions = Vec::new();
+        assert_eq!(
+            plan.visit_positions(u64::from_le_bytes(parent), &mut |index, row| {
+                positions.push((index, row));
+                index < 3
+            })
+            .unwrap(),
+            4
+        );
+        assert_eq!(
+            positions,
+            [
+                (0, None),
+                (1, None),
+                (2, Some((1_u64 << 63) | 2)),
+                (3, Some(u64::from_le_bytes(parent)))
+            ]
+        );
     }
 
     fn left_field() -> PackedArithmeticField {

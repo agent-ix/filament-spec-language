@@ -15,6 +15,7 @@ use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, NativeScalarPositionExecutor,
+    NativeScalarPositionOutcome,
 };
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
@@ -266,7 +267,7 @@ impl NativeScalarPositionExecutor for Plan<'_> {
         index: u32,
         parent: &[u8],
         post: &mut [u8],
-    ) -> Result<bool, NativeKernelProviderFailure> {
+    ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
         emit::execute_position(self, index, parent, post)
     }
 }
