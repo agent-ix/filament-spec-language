@@ -88,7 +88,45 @@ unsupported result until such a consumer exists.
 
 ## Shared runtime
 
-Planning SHALL consume the ordered enabled choices and retain policy state, objective costs and concrete step identities. Its typed product position SHALL include the complete plan-relevant remainder over the owner-scoped model-row identity, including policy monitor state and prefix identity only where needed by the existing equivalence and dominance rules. Objective cost remains a consumer-owned value: it need not be part of shared position identity when the existing dominance rule compares it explicitly, and a strict improvement may replace the representative attached to the same admitted identity. Equal model rows SHALL NOT collapse when the consumer's existing equivalence says their remainders differ. Shared row admission controls identity and publication only; this consumer retains its objective ordering, dominance rules, policy evaluation and path provenance. A target plan position SHALL be admitted before its target representation is constructed or retained. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+The migrated public synthesis caller SHALL use the shared C3 stepping
+interface for checked invocations and C2 for root and successor admission.
+Replace its private node index and admission in the same change. The
+planner retains its existing step-count layers and chooses work within each
+layer by exact per-step sum and canonical representative prefix where
+applicable. Canonical successor and final plan order remain the rules of
+FSpec FR-801 and FR-804, including delay, operation order, typed arguments
+and outcome ordinal. Physical insertion order and worker completion order
+carry no plan preference.
+
+Bind a logical position to its owner-scoped model row or exact distribution
+and its complete plan-relevant remainder. Preserve depth, policy monitors
+and their observation histories, admitted clock and delay regions, and
+prefix identity when the goal, objective or policy can distinguish it.
+Keep the exact accumulated value in the key when the existing equivalence
+requires it. Where cost dominance applies, the planner compares exact
+accumulated values explicitly and may replace the representative of an
+already admitted position on strict improvement. Equal-cost hits keep the
+canonical representative. A row hit alone establishes neither equivalent
+plan positions nor cost dominance.
+
+A full position hit at the novel-position cap retains each ordered incoming
+step occurrence, including the checked invocation, delay and outcome
+identity. A novel target reserves its position and retained representation
+before publication. A representative replacement commits its new cost,
+concrete predecessor, prefix and any affected goal value together. A denied
+reservation or failed objective read leaves the previous representative and
+retained evidence intact. Preserve the defined semantic result and original
+source locus when an invocation, policy or objective refuses or is undefined.
+Use the retained concrete path for the selected plan under the existing
+settlement rules. Independent replay and certificate checking remain
+opt-in under FR-755 and FR-1081.
+
+Qualify the cutover through a bounded public synthesis request with a route
+receipt that identifies actual shared stepping and admission. Compare the
+verdict, exact objective, canonical tied plan, concrete prefix, findings
+and typed semantic limits against the existing fixture. Record preparation
+time, invocation wall time and peak RSS. Inspect the live route for deletion
+of its displaced admission and index.
 
 ## Acceptance Criteria
 
@@ -120,6 +158,9 @@ Planning SHALL consume the ordered enabled choices and retain policy state, obje
 | FR-1012-AC-24 | In an empty quiescent dense plan with `P` true, `always[1/2,1/2] not P` and `eventually[2,2] P` fail because some divergent continuations violate each. `always[0,1] P` and `eventually(3,*) P` hold on every divergent continuation, despite a Zeno run below time 3 that would violate the latter. The independent checker rejects each altered certificate answer. | Test |
 | FR-1012-AC-25 | For converging plan prefixes with different costs, changing which branch carries the higher cost changes the selected prefix accordingly. The returned plan has the exact minimum objective and an accepted policy result. | Test |
 | FR-1012-AC-26 | At the novel-position cap, a full plan-position hit retains every ordered incoming step occurrence and the representative selected by the existing dominance rule, while a denied novel target retains no plan representation, predecessor or queue entry. | Test (pending shared-admission cutover) |
+| FR-1012-AC-27 | At a two-position cap, equal one-step counter successors retain both original edges. Lower cost selects the later invocation as representative, and equal costs retain the canonical earlier invocation. A denied replacement leaves the original plan and cost. | Test |
+| FR-1012-AC-28 | Over the converging policy diamond, a whole-plan objective that reads the first operation selects either prefix when that operation is rewarded, despite equal final rows. The exact objective, concrete history and independently accepted closure certificate agree. | Test |
+| FR-1012-AC-29 | Bounded public synthesis reports the executed shared route and reproduces the selected plan, exact objective and typed outcomes. Route inspection confirms retirement of the caller's private index and admission. | Demonstration and inspection |
 
 ## Dependencies
 
