@@ -32,7 +32,10 @@ use fsl_replay_base::model_check::spill::{
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
+mod product;
 mod roots;
+
+pub use product::ProductGraph;
 
 /// C2 identity ownership for graph products that may spill to disk.
 pub type GraphIdentityStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
@@ -715,6 +718,10 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// `identity`, no `parent` edge and no `initial` list; the producer keeps
     /// whatever of those it needs in its own payload.
     pub fn store() -> Self {
+        Self::empty(next_store_owner())
+    }
+
+    fn empty(owner: u64) -> Self {
         Self {
             states: Vec::new(),
             edges: Vec::new(),
@@ -723,7 +730,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             initial: Vec::new(),
             fingerprint_key_inputs: 0,
             fingerprint_identity: false,
-            owner: next_store_owner(),
+            owner,
             identity_store: None,
         }
     }
@@ -2588,20 +2595,21 @@ mod frontier_payload_tests {
             let mut ctx = crate::test_route::root(&bounds);
             let system = Chain(Arc::new(AtomicUsize::new(0)));
             fsl_replay_base::model_check::spill::inject_failure_once("frontier", operation);
-            let error = retain_with_fingerprint(
+            let Err(error) = retain_with_fingerprint(
                 &system,
                 RetainConfig {
                     limits: ExplorationLimits::default(),
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1024),
+                    spill_memory_ceiling_bytes: admit_spill(Some(1024), None, None).unwrap(),
                 },
                 || false,
                 None,
                 &mut ctx,
-            )
-            .expect_err("successful exploration must report queue finalization failures");
+            ) else {
+                panic!("successful exploration must report queue finalization failures");
+            };
             let RetainError::SpillStorage(error) = error else {
                 panic!("expected structured spill failure");
             };
@@ -2625,7 +2633,7 @@ mod frontier_payload_tests {
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: None,
-                    spill_memory_ceiling_bytes: Some(1024),
+                    spill_memory_ceiling_bytes: admit_spill(Some(1024), None, None).unwrap(),
                 },
                 || false,
                 None,
@@ -2656,7 +2664,7 @@ mod frontier_payload_tests {
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: None,
-                spill_memory_ceiling_bytes: Some(1024),
+                spill_memory_ceiling_bytes: admit_spill(Some(1024), None, None).unwrap(),
             },
             || false,
             None,

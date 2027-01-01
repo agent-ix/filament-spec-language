@@ -10,20 +10,75 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
-    Constraint, Edge, EdgeLabel, Graph, GraphView, Identity, Obligation, Strength, Vertex,
+    analyze, Analysis, Constraint, Edge, EdgeLabel, FairnessError, Graph, GraphView, Identity,
+    Obligation, Strength, Vertex,
 };
 use fsl_eval::simulation::model::ModelSystem;
+use ix_trace_rs::implements;
 
 use super::graph::{ProductStateId, RetainedEdge, RetainedGraph};
+use super::runtime_contract::{RootOrdinal, StoreError, StoreErrorCode};
+use super::store::{ExactKeyBackend, ExactStateStore};
 use crate::model_check::refusal::fault;
 use fsl_replay_base::model_check::refusal::{LivenessRefusal, ModelCheckRefusal};
 
 /// One step of a loop: the source state and the position of the edge among
 /// its outgoing edges.
 pub type LoopEdge = (ProductStateId, usize);
+
+/// First-discovery stem held by the same C2 store that supplied the graph IDs.
+pub struct DiscoveryStem {
+    /// Exact retained root chosen by the first predecessors.
+    pub root: ProductStateId,
+    /// Position of the root in the producer's original admitted stream.
+    pub ordinal: RootOrdinal,
+    /// Ordered edge occurrences from the root to the selected position.
+    pub edges: Vec<LoopEdge>,
+}
+
+/// Read only the first recorded C2 path to a selected witness. The first
+/// retained edge for each predecessor/target pair is its discovery occurrence.
+#[implements("FR-1097-AC-8")]
+pub fn discovery_stem<S, T, F, R, K, B: ExactKeyBackend<K>>(
+    graph: &RetainedGraph<S, T, F, R>,
+    store: &ExactStateStore<K, B>,
+    at: ProductStateId,
+) -> Result<DiscoveryStem, StoreError> {
+    let mut cursor = at;
+    let mut edges = Vec::new();
+    loop {
+        if graph.index_of(cursor).is_none() {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        let (root, parent) = store.with_predecessor(cursor, |predecessor| {
+            (predecessor.root_ordinal(), predecessor.parent())
+        })?;
+        if let Some(ordinal) = root {
+            edges.reverse();
+            return Ok(DiscoveryStem {
+                root: cursor,
+                ordinal,
+                edges,
+            });
+        }
+        let parent = parent
+            .filter(|parent| parent.index() < cursor.index())
+            .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
+        let occurrence = graph
+            .outgoing(parent)
+            .position(|edge| edge.target == cursor)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
+        edges
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<LoopEdge>()))?;
+        edges.push((parent, occurrence));
+        cursor = parent;
+    }
+}
 
 /// Maps a fair-graph vertex back to the owner-scoped retained state handle.
 pub trait ProductStateGraphView: GraphView {
@@ -108,6 +163,38 @@ pub struct FairModel<G = Graph> {
     pub constraints: Vec<Constraint>,
 }
 
+/// The ordinary fair-cycle conclusion for one explored row product.
+pub enum FairCycle {
+    /// A fair accepting cycle over completed positions and retained edges.
+    Found {
+        /// First position of the selected cycle, carrying its C2 owner.
+        entry: ProductStateId,
+        /// Ordered nonempty cycle, including the edge returning to its entry.
+        edges: Vec<LoopEdge>,
+    },
+    /// Every position was completed and no cycle passed.
+    NoFairCycle,
+    /// The known completed prefix contains no passing cycle.
+    Open,
+}
+
+/// Failure to classify or reconstruct a cycle from a retained product.
+#[derive(Debug, thiserror::Error)]
+pub enum FairCycleError {
+    /// The existing SCC or fairness kernel stopped.
+    #[error(transparent)]
+    Fairness(#[from] FairnessError),
+    /// The retained labels, raw enabled sets or witnesses disagree with the graph.
+    #[error(transparent)]
+    Graph(Box<ModelCheckRefusal>),
+}
+
+impl From<ModelCheckRefusal> for FairCycleError {
+    fn from(error: ModelCheckRefusal) -> Self {
+        Self::Graph(Box::new(error))
+    }
+}
+
 /// A fairness view over a retained product graph. Edge labels and per-state
 /// enabled identities are indexed separately; adjacency remains in the
 /// product graph instead of being copied into a second graph.
@@ -189,6 +276,53 @@ impl<S, T, F, R> GraphView for RetainedFairGraph<'_, S, T, F, R> {
 impl<S, T, F, R> ProductStateGraphView for RetainedFairGraph<'_, S, T, F, R> {
     fn product_state_id(&self, vertex: Vertex) -> Option<ProductStateId> {
         self.graph.id_at(vertex.index())
+    }
+}
+
+impl<S, T, F, R> FairModel<RetainedFairGraph<'_, S, T, F, R>> {
+    /// Classify completed positions against their raw enabled identities and
+    /// select a concrete cycle in ordinary discovery order. Partially expanded
+    /// positions do not establish that a fairness obligation was disabled.
+    #[implements("FR-1097-AC-11")]
+    pub fn accepting_cycle(&self, cancel: &Cancel) -> Result<FairCycle, FairCycleError> {
+        let graph = self.graph.graph;
+        if self.graph.labels.len() != graph.transitions().len()
+            || self.graph.enabled.len() != graph.states().len()
+            || self
+                .graph
+                .acceptance
+                .iter()
+                .flatten()
+                .any(|vertex| !self.graph.contains_vertex(*vertex))
+        {
+            return Err(fault("fair-product-metadata-matches-retained-graph").into());
+        }
+        let completed: BTreeSet<_> = graph
+            .states()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, state)| state.expanded.then(|| Vertex::new(index)))
+            .collect();
+        let components = analyze(&self.graph, &completed, &self.constraints, cancel)?;
+        let Some(passing) = Analysis::first_fair_in(&components) else {
+            return Ok(if completed.len() == graph.states().len() {
+                FairCycle::NoFairCycle
+            } else {
+                FairCycle::Open
+            });
+        };
+        let entry = passing
+            .vertices()
+            .first()
+            .copied()
+            .ok_or_else(|| fault("a-component-has-a-vertex"))?;
+        let component = passing.vertices().iter().copied().collect();
+        let walk = self.greedy_loop(&component, passing.removed(), entry)?;
+        let edges = self.loop_edges(&walk)?;
+        let entry = graph
+            .id_at(entry.index())
+            .ok_or_else(|| fault("a-walk-vertex-is-a-retained-state"))?;
+        Ok(FairCycle::Found { entry, edges })
     }
 }
 
@@ -541,6 +675,118 @@ mod tests {
     use filament_exact::Cancel;
     use fsl_eval::fairness::{analyze, Analysis};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn qsl5113_c5_c2_stem_uses_the_first_edge_occurrence() -> Result<(), StoreError> {
+        use super::super::graph::ProductGraph;
+        use crate::model_check::runtime_contract::{CheckedStepDiscovery, Insertion, OrderedEdges};
+
+        let mut discovery = ExactStateStore::<[u8; 1]>::new(2);
+        let mut graph = ProductGraph::<(), u8, (), ()>::for_discovery(&discovery);
+        graph.reserve_discovered_position(true)?;
+        let Insertion::New(root) = discovery.discover_root(b"a".as_slice(), || Ok(*b"a"))? else {
+            panic!("root publishes");
+        };
+        graph.record_discovered_position(&discovery, root, (), ())?;
+        graph.reserve_discovered_position(false)?;
+        let CheckedStepDiscovery::New(child, ()) =
+            discovery.discover_successor_by(root, None, b"b".as_slice(), || Ok((*b"b", ())))?
+        else {
+            panic!("child publishes");
+        };
+        graph.record_discovered_position(&discovery, child, (), ())?;
+        graph.append_edge(root, root, 0)?;
+        graph.append_edge(root, child, 1)?;
+        graph.append_edge(root, child, 2)?;
+        graph.append_edge(child, root, 3)?;
+        let stem = discovery_stem(&graph, &discovery, child)?;
+        assert_eq!(stem.root, root);
+        assert_eq!(stem.ordinal, RootOrdinal(0));
+        assert_eq!(stem.edges, [(root, 1)]);
+        Ok(())
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-11")]
+    fn qsl5113_c5_scc_closes_only_completed_parents_and_uses_raw_enabledness() {
+        use super::super::graph::ProductGraph;
+        use crate::model_check::runtime_contract::{Insertion, OrderedEdges};
+        use crate::model_check::store::ExactStateStore;
+
+        type TestGraph = ProductGraph<(), EdgeLabel, (), ()>;
+
+        fn view(
+            graph: &TestGraph,
+            required: Identity,
+            constraint: Constraint,
+        ) -> FairModel<RetainedFairGraph<'_, (), EdgeLabel, (), ()>> {
+            FairModel {
+                graph: RetainedFairGraph::new(
+                    graph,
+                    vec![EdgeLabel::Stutter; 3],
+                    vec![BTreeSet::from([required]), BTreeSet::new()],
+                    vec![BTreeSet::from([Vertex::new(1)])],
+                ),
+                constraints: vec![constraint],
+            }
+        }
+
+        let mut discovery = ExactStateStore::<[u8; 1]>::new(2);
+        let mut graph = TestGraph::for_discovery(&discovery);
+        let [first, second] = [b"a", b"b"].map(|key| {
+            graph
+                .reserve_discovered_position(true)
+                .expect("reserve root payload");
+            let Insertion::New(id) = discovery
+                .discover_root(key.as_slice(), || Ok(*key))
+                .expect("root admitted")
+            else {
+                panic!("root has its own identity");
+            };
+            graph
+                .record_discovered_position(&discovery, id, (), ())
+                .expect("C2 root retained");
+            id
+        });
+        for (from, to) in [(first, second), (first, second), (second, first)] {
+            graph
+                .append_edge(from, to, EdgeLabel::Stutter)
+                .expect("ordered edge retained");
+        }
+        let mut outgoing = Vec::new();
+        graph
+            .visit_outgoing(first, |target, label| {
+                outgoing.push((target, *label));
+                Ok(())
+            })
+            .expect("all occurrences are readable");
+        assert_eq!(outgoing, [(second, EdgeLabel::Stutter); 2]);
+        graph
+            .complete_discovered_position(first, Vec::new())
+            .expect("first parent completed");
+        let required = Identity::new(7);
+        assert!(matches!(
+            view(&graph, required, Constraint::weak([required])).accepting_cycle(&Cancel::new()),
+            Ok(FairCycle::Open),
+        ));
+        graph
+            .complete_discovered_position(second, Vec::new())
+            .expect("second parent completed");
+        let FairCycle::Found { entry, edges } =
+            view(&graph, required, Constraint::weak([required]))
+                .accepting_cycle(&Cancel::new())
+                .expect("weak fairness analysis completes")
+        else {
+            panic!("the required action is not continuously enabled")
+        };
+        assert_eq!(entry, first);
+        assert_eq!(edges, [(first, 0), (second, 0)]);
+        assert!(matches!(
+            view(&graph, required, Constraint::strong([required])).accepting_cycle(&Cancel::new()),
+            Ok(FairCycle::NoFairCycle),
+        ));
+    }
 
     /// CX-5 tie: from the entry v0, edge 0 reaches v1 (an acceptance-set
     /// state) and edge 1 takes the weak constraint; both obligations are at

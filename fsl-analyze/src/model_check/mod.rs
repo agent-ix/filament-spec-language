@@ -56,6 +56,7 @@ pub mod digital;
 mod hyper;
 pub use hyper::check_hyper;
 pub(crate) use hyper::check_hyper_capturing_reductions;
+mod temporal_product;
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;
