@@ -512,6 +512,19 @@ The projections of that cursor have the following obligations.
 | Grouped | Lend each checked invocation with its ordered alternatives, including an empty group. Preserve original argument and choice ranks. For a weighted draw before outcome resolution, lend the unresolved weighted alternatives and their occurrence multiplicity as specified below. Apply the same parent finding barrier. |
 | Selected | Authenticate the selected occurrence against its issuing visit and binding. Consume its checked result or resume the prepared occurrence directly. Preserve its original rank, label, effects and origin. Do not independently enumerate its siblings or make another draw. |
 
+Suspension for bounded delivery is distinct from completion or failure.
+Resume the unfinished cursor when output drains. Preserve already established
+findings, choices, draws and original ranks. If the aggregate checked
+decision, result or diagnostic descriptors of an unordered group exceed
+builder capacity and a minimum working page fits, the cursor SHALL use
+exceptional bounded reselection from the original ranks. It MAY re-execute
+deterministic pure prepared instructions. It SHALL preserve the established
+findings and their priority, and SHALL NOT repeat a provider call, issue a
+finding again, charge a semantic attempt again or draw again. Preparation
+SHALL use canonical generation, bounded ordered staging or resumable runs
+where applicable. A migrated caller SHALL eliminate unconditional scan and
+replay.
+
 #### Weighted group loan
 
 The prepared relation SHALL lend weighted groups through the same cursor.
@@ -555,19 +568,6 @@ its exact weight and original multiplicity. The weighted engine owns
 probability aggregation and selected-workload scheduling. The shared cursor
 owns occurrence selection and checked post resolution, and the parent
 finding barrier still precedes child publication.
-
-Suspension for bounded delivery is distinct from completion or failure.
-Resume the unfinished cursor when output drains. Preserve already established
-findings, choices, draws and original ranks. If the aggregate checked
-decision, result or diagnostic descriptors of an unordered group exceed
-builder capacity and a minimum working page fits, the cursor SHALL use
-exceptional bounded reselection from the original ranks. It MAY re-execute
-deterministic pure prepared instructions. It SHALL preserve the established
-findings and their priority, and SHALL NOT repeat a provider call, issue a
-finding again, charge a semantic attempt again or draw again. Preparation
-SHALL use canonical generation, bounded ordered staging or resumable runs
-where applicable. A migrated caller SHALL eliminate unconditional scan and
-replay.
 
 #### Parent findings, order and charge points
 
