@@ -291,12 +291,13 @@ mod tests {
     #[trace("FR-101-AC-1", "FR-1097-AC-9")]
     fn successor_order_compares_producer_projections_across_chunks() {
         const COMMON_BYTES: usize = 4_096;
+        const FANOUT: usize = WINDOW_EDGES + 3;
         let world = World::new(&Model {
             package: "test/segmented-successor-order",
             object: "Node",
             population: "nodes",
             key: "node",
-            integers: vec![("Rank", 0, 11)],
+            integers: vec![("Rank", 0, i64::try_from(FANOUT - 1).unwrap())],
             fields: vec![
                 ("padding", "ix://filament/native/Text".to_owned()),
                 (
@@ -363,6 +364,7 @@ mod tests {
                 let NativeRank::Present(rank) = step.choice() else {
                     panic!("write exposes the original frame choice");
                 };
+                assert_eq!(step.occurrence().ordinal().0, rank);
                 self.ranks.push(rank);
                 Ok(())
             }
@@ -392,8 +394,10 @@ mod tests {
                     &mut sink,
                 )
                 .unwrap();
-            assert_eq!(summary.candidates, 12);
-            assert_eq!(sink.ranks, [0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(summary.candidates, FANOUT as u64);
+            let mut expected: Vec<_> = (0..FANOUT as u128).collect();
+            expected.sort_by_key(|rank| rank.to_string());
+            assert_eq!(sink.ranks, expected);
         });
     }
 
