@@ -24,6 +24,7 @@ use crate::model_subject::ModelInstance;
 use crate::simulation::NotSimulated;
 
 pub(super) struct AdmittedRoots {
+    pub(super) populations: Vec<StatePopulation>,
     pub(super) universes: BTreeMap<DeclarationKey, Vec<String>>,
     pub(super) initial: Vec<ModelSimState>,
     pub(super) admitted_types: AdmittedTypes,
@@ -35,6 +36,7 @@ pub(super) struct AdmittedRoots {
 impl AdmittedRoots {
     fn copy_admission(&self) -> Self {
         Self {
+            populations: self.populations.clone(),
             universes: self.universes.clone(),
             initial: self
                 .initial
@@ -213,7 +215,6 @@ pub(super) fn admit_roots(
     request: &ModelSimulationRequest<'_>,
     input: &ModelCheckInput<'_>,
     model: &StateModel,
-    populations: &[StatePopulation],
     other_models: Option<&StateModel>,
     other_populations: &[StatePopulation],
     selections: ModelSelections<'_>,
@@ -223,11 +224,12 @@ pub(super) fn admit_roots(
     storage: &StorageBudget,
 ) -> Result<AdmittedRoots, AdmissionFailure> {
     let types = input.types;
+    let populations = model.populations();
     #[cfg(any(test, feature = "test-support"))]
     count(|counts| counts.root_sets_admitted += 1);
     let universes = finite_replay::admit_universes(
         request.universes.clone(),
-        populations,
+        &populations,
         other_populations,
         || {
             bounds.poll().map_err(|stop| {
@@ -326,7 +328,7 @@ pub(super) fn admit_roots(
                 bounds,
                 storage,
             )?;
-            for population in populations {
+            for population in &populations {
                 for object in environment
                     .population_members(
                         &fsl_semantics::model::key::PopulationKey::from_declaration(
@@ -354,7 +356,7 @@ pub(super) fn admit_roots(
             }
         }
         initial.push(initial_domain::basis(
-            populations,
+            &populations,
             &universes,
             &supplied_types,
         )?);
@@ -372,7 +374,7 @@ pub(super) fn admit_roots(
             reference_bindings::ReferenceLiteralContext {
                 model: model,
                 types,
-                populations: populations,
+                populations: &populations,
                 universes: &universes,
                 initial: &initial,
             },
@@ -390,6 +392,7 @@ pub(super) fn admit_roots(
     };
 
     Ok(AdmittedRoots {
+        populations,
         universes,
         initial,
         admitted_types,

@@ -3952,7 +3952,6 @@ impl<'a> ModelSystem<'a> {
                 )),
             },
         };
-        let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
@@ -3961,7 +3960,6 @@ impl<'a> ModelSystem<'a> {
                 &worker_request,
                 &input,
                 &model,
-                &populations,
                 other_models,
                 other_populations,
                 selections,
@@ -3979,6 +3977,7 @@ impl<'a> ModelSystem<'a> {
                 !initial_domain && other_models.is_none() && std::ptr::eq(only, input.model_selections)
             });
         let claim_preparation::AdmittedRoots {
+            populations,
             universes,
             initial,
             admitted_types,
