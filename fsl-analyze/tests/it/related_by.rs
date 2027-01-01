@@ -104,6 +104,112 @@ fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
     (documents, start)
 }
 
+#[test]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn graph_row_keeps_relationships_and_omitted_populations() {
+    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+    use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let model = related_document();
+    let (mut documents, listed) = related_documents(&model);
+    let mut snapshot: Json = serde_json::from_slice(&documents.snapshots[&listed]).unwrap();
+    snapshot["identity"]["identity"] = json!("owned-without-idles");
+    snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|population| population["population"] != id("idles"));
+    let snapshot = serde_json::to_vec(&snapshot).unwrap();
+    let omitted = fsl_semantics::model::observation::document_reference(&snapshot).unwrap();
+    documents.snapshots.insert(omitted.clone(), snapshot);
+    let package = package_over(model, "test/graph-row-extent", "", &contracts("self.v = 0"));
+    let handoff = crate::model_settle_support::handoff_package(&package, &documents.packages);
+    let bare = handoff.bare();
+    let strict = PackageModelInput::of_bounded(
+        &bare,
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+
+    let run = |use_package| {
+        let mut subject = model_subject(
+            &package,
+            &documents,
+            vec![listed.clone(), omitted.clone()],
+            &["c", "d"],
+        );
+        if use_package {
+            subject.simulation.input = strict.input();
+        }
+        let route = crate::route::TestRoot::new();
+        let mut eval = route.exec();
+        let system = ModelSystem::new(subject.simulation, &mut eval).unwrap();
+        let roots = system.initial_states(&eval).unwrap();
+        assert_eq!(roots.len(), 2);
+        let relation = system
+            .borrowed_product_relation(&roots[0], &mut eval)
+            .unwrap()
+            .expect("the ordinary graph rows admit the checked extent and populations");
+        let idles = crate::fill::key("idles");
+        let mut keys = Vec::new();
+        for (index, initial) in roots.iter().enumerate() {
+            let key = system
+                .state_key(initial, system.identity_limits(), &eval)
+                .unwrap()
+                .1;
+            let retained = relation
+                .with_admitted_root(initial, &mut eval, |root, eval| {
+                    assert_eq!(
+                        relation.canonical_key_bytes(root.row(), eval)?,
+                        key.as_bytes()
+                    );
+                    Ok(root.retain_observation()?)
+                })
+                .unwrap();
+            // A retained parent no longer has the initial ModelSimState loan.
+            // Reading it must reconstruct the exact component from its issued row.
+            let context = relation
+                .retained_context(NativeParentOrdinal(index as u128), &retained)
+                .unwrap();
+            relation
+                .with_materialized_observation(&context, &mut eval, |state, eval| {
+                    let [extent] = state.state().extents.as_slice() else {
+                        panic!("expected the supplied relationship extent");
+                    };
+                    assert!(extent.complete);
+                    assert_eq!(extent.relationship.node, id("relationship/Cell-owns-Cell"));
+                    let [link] = extent.instances.as_slice() else {
+                        panic!("expected the supplied c to d relationship");
+                    };
+                    assert_eq!(link.source.object().as_str(), "c");
+                    assert_eq!(link.target.object().as_str(), "d");
+                    assert_eq!(state.state().extents, initial.state().extents);
+                    if index == 0 {
+                        assert!(state.state().populations.get(&idles).unwrap().is_empty());
+                    } else {
+                        assert!(!state.state().populations.contains_key(&idles));
+                    }
+                    assert_eq!(
+                        system
+                            .state_key(state, system.identity_limits(), eval)
+                            .unwrap()
+                            .1,
+                        key
+                    );
+                    Ok::<_, ExpansionFailure>(())
+                })
+                .unwrap();
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1]);
+        keys
+    };
+    assert_eq!(run(false), run(true));
+}
+
 /// The unit body: `Pick` (with `clause` after its binder) then an attempt
 /// no record satisfies, so every behaviour deadlocks after `Pick`.
 fn body(clause: &str) -> String {

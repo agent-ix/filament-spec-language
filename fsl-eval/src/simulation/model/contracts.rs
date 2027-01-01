@@ -117,6 +117,22 @@ pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, E
     evaluate_invariants(walk, false, None)
 }
 
+/// Preserve the invariant reads and their stops when the product consumes
+/// action findings only. The graph has no invariant finding settlement.
+#[implements("FR-1097-AC-10")]
+pub(super) fn check_graph_parent(walk: &Walk<'_, '_, '_>) -> Result<(), ExpansionFailure> {
+    let order = reference_order(&walk.rows);
+    visit_invariants(walk, &order, false, None, |_, _, _| Ok(()))?;
+    visit_bound_violations(
+        walk.system,
+        walk.state,
+        &walk.rows,
+        &order,
+        &walk.ctx(),
+        |_, _| Ok(()),
+    )
+}
+
 /// [`invariants`] for a state evaluated for its findings alone (FR-634
 /// "Invariant findings"): a clause evaluation that breaks reports that
 /// invariant undetermined for that object, with the broken evaluation's
@@ -341,6 +357,25 @@ fn bound_findings(
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     let mut findings = Vec::new();
+    visit_bound_violations(system, state, rows, order, ctx, |clause, object| {
+        findings.push(ModelFinding::InvariantViolated {
+            clause: clause.to_owned(),
+            self_object: object.clone(),
+            anchor: state.required_anchor()?.clone(),
+        });
+        Ok(())
+    })?;
+    Ok(findings)
+}
+
+fn visit_bound_violations(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    rows: &[Row],
+    order: &[usize],
+    ctx: &EvalContext<'_>,
+    mut visit: impl FnMut(&str, &ObjectReference) -> Result<(), ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
     for bound in &system.member_bounds {
         for row in order {
             let row = &rows[*row];
@@ -358,15 +393,11 @@ fn bound_findings(
                 None => false,
             };
             if violated {
-                findings.push(ModelFinding::InvariantViolated {
-                    clause: bound.constraint.node.clone(),
-                    self_object: row.reference.clone(),
-                    anchor: state.required_anchor()?.clone(),
-                });
+                visit(&bound.constraint.node, &row.reference)?;
             }
         }
     }
-    Ok(findings)
+    Ok(())
 }
 
 /// The conjunction of a set of clauses of one kind (FR-120 "Contract

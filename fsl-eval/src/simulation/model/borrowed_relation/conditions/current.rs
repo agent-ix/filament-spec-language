@@ -663,6 +663,15 @@ impl BorrowedRelation<'_, '_> {
     }
 
     fn step_anchor(&self, step: StepRef<'_>) -> Result<SelectedAnchor, ExpansionFailure> {
+        Ok(super::super::super::handler_anchor(
+            self.step_handler_name(step)?,
+        ))
+    }
+
+    pub(in super::super) fn step_handler_name(
+        &self,
+        step: StepRef<'_>,
+    ) -> Result<&str, ExpansionFailure> {
         let receiver = step.receiver().ok_or_else(|| stop(BROKEN))?;
         let application = self
             .system
@@ -674,7 +683,7 @@ impl BorrowedRelation<'_, '_> {
                     .find(|action| &action.key == step.operation())
             })
             .ok_or_else(|| stop(BROKEN))?;
-        Ok(super::super::super::handler_anchor(&application.text))
+        Ok(&application.text)
     }
 
     #[implements("FR-1097-AC-10")]

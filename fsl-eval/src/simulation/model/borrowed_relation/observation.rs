@@ -18,13 +18,252 @@ use super::super::{
     contracts, reference_bindings::ReferenceLiteralContext, state_document, walk, ClauseInfo,
     ModelSystem, ReferenceBindings,
 };
-use super::{scratch::Scratch, stop, EvalContext, ExpansionFailure, PackedLayout, RowRef, BROKEN};
+use super::{
+    scratch::Scratch, stop, BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState,
+    PackedLayout, RowRef, BROKEN,
+};
 use crate::simulation::runtime_contract::{
     Observation as PredicateObservation, ObservationContext, RowLayout, RowLayoutError,
     RowLayoutErrorCode,
 };
 
 type RowWithOrigins<'a> = (RowRef<'a>, Option<&'a ReferenceOriginIndices>);
+
+impl BorrowedRelation<'_, '_> {
+    /// Lend the current state of one authenticated observation to a reader
+    /// that needs owned model values. Initial and successor observations
+    /// retain their original anchors. A retained parent may be anchorless;
+    /// its current values and retained reference origins are still exact.
+    /// The callback performs a synchronous current-position read and returns
+    /// its reading. The graph owns its retained rows.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn with_materialized_observation<R, E: From<ExpansionFailure>>(
+        &self,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        read: impl FnOnce(&ModelSimState, &mut EvalContext<'_>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let row = self.checked_observation_row(context)?;
+        if !row.issued_by_layout() {
+            return Err(stop(BROKEN).into());
+        }
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        if let Some((_, _, initial)) = context.initial {
+            if context.relation.is_some()
+                || context.binding().is_some()
+                || !initial.admitted_by(context.owner)
+            {
+                return Err(stop(BROKEN).into());
+            }
+            return read(initial, eval);
+        }
+        let parent = context.pre_state().ok_or_else(|| stop(BROKEN))?;
+        if !parent.issued_by_layout() || !self.admits_row(parent) {
+            return Err(stop(BROKEN).into());
+        }
+        let (handler, origins) = match context.binding() {
+            Some(step) => (Some(self.step_handler_name(step)?), step.origins),
+            None => (None, context.parent_origins),
+        };
+        let _wrapper = eval
+            .builder()
+            .reserve(ModelSimState::materialized_observation_bytes(handler))
+            .map_err(ExpansionFailure::from_stop)?;
+        let (state, _lease) = self
+            .layout
+            .materialize_observation_row(row, eval)
+            .map_err(read_failure)?;
+        let anchor = handler.map(super::super::handler_anchor);
+        let state = ModelSimState::materialized_observation(state, anchor, origins);
+        read(&state, eval)
+    }
+}
+
+#[cfg(test)]
+mod materialized_tests {
+    use super::*;
+    use crate::simulation::expansion::ExpansionLimit;
+    use crate::simulation::model::AnchorKind;
+    use crate::simulation::runtime_contract::{ExpansionEvent, ExpansionScratch, SuccessorSink};
+    use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
+    use crate::simulation::test_route;
+    use crate::simulation::NativeParentOrdinal;
+    use filament_eval::StorageLimits;
+    use filament_exact::StorageClass;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-10")]
+    fn materialized_observations_authenticate_roots_parents_and_indirect_successors() {
+        let world = World::new(&Model {
+            package: "test/materialized-observation",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: Vec::new(),
+            fields: vec![
+                ("ready", BOOLEAN.into()),
+                ("memo", "ix://filament/native/String".into()),
+            ],
+            operations: vec![Operation {
+                name: "advance",
+                parameters: Vec::new(),
+                modifies: vec!["ready"],
+            }],
+            body: "post Advance using v on M::Cell::advance { self.ready = true }".into(),
+            initial: json!({
+                "ready": {"boolean": false},
+                "memo": {"kind": "string", "text": "original memo"},
+            }),
+        });
+        exercise(&world.system());
+        world.with_package_system(|system| exercise(&system));
+    }
+
+    fn exercise(system: &ModelSystem<'_>) {
+        let initial = initial(system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .borrowed_product_relation(&initial, eval)
+                .unwrap()
+                .unwrap();
+            let foreign = system
+                .borrowed_product_relation(&initial, eval)
+                .unwrap()
+                .unwrap();
+            relation
+                .with_admitted_root(&initial, eval, |loan, eval| {
+                    let root = loan.observation_context();
+                    relation.with_materialized_observation(&root, eval, |state, _| {
+                        assert!(std::ptr::eq(state, &initial));
+                        assert_eq!(state.anchor().unwrap().kind, AnchorKind::Initialization);
+                        assert!(!fields(state));
+                        Ok::<_, ExpansionFailure>(())
+                    })?;
+
+                    let ordinal = NativeParentOrdinal(7);
+                    let row = loan.row();
+                    assert_eq!(row.payload_count(), 2);
+                    let parent = relation.context(ordinal, row)?;
+                    relation.with_materialized_observation(&parent, eval, |state, _| {
+                        assert!(state.anchor().is_none());
+                        assert!(!state.admitted_by(&system.observation_owner));
+                        assert!(!fields(state));
+                        Ok::<_, ExpansionFailure>(())
+                    })?;
+                    let bounds = test_route::bounds();
+                    let mut limited = EvalContext::route_root(
+                        &bounds,
+                        StorageLimits {
+                            builder_bytes: 0,
+                            ..test_route::storage()
+                        },
+                        test_route::SETTINGS,
+                    );
+                    let failure = relation
+                        .with_materialized_observation::<(), ExpansionFailure>(
+                            &parent,
+                            &mut limited,
+                            |_, _| panic!("an unfunded materialized row must not reach the reader"),
+                        )
+                        .unwrap_err();
+                    assert_eq!(
+                        failure.limit(),
+                        Some(ExpansionLimit::Storage(StorageClass::Builder))
+                    );
+                    assert!(foreign
+                        .with_materialized_observation::<(), ExpansionFailure>(
+                            &parent,
+                            eval,
+                            |_, _| panic!("a foreign relation must not lend a state"),
+                        )
+                        .is_err());
+
+                    let detached = RowRef::try_from_bytes(row.bytes(), row.schema()).unwrap();
+                    let mut unattached = parent;
+                    let (binding, ordinal, visit, _) = parent.relation.unwrap();
+                    unattached.relation = Some((binding, ordinal, visit, detached));
+                    assert!(relation
+                        .with_materialized_observation::<(), ExpansionFailure>(
+                            &unattached,
+                            eval,
+                            |_, _| panic!("detached bytes must not lend a state"),
+                        )
+                        .is_err());
+
+                    let mut sink = ReadSuccessor {
+                        relation: &relation,
+                        parent: ordinal,
+                        count: 0,
+                    };
+                    relation.expand_all_results(
+                        row,
+                        &parent,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )?;
+                    assert_eq!(sink.count, 1);
+                    Ok(())
+                })
+                .unwrap();
+        });
+    }
+
+    fn fields(state: &ModelSimState) -> bool {
+        let object = &state.state().populations.values().next().unwrap()["a"];
+        let mut ready = None;
+        let mut memo = None;
+        for value in object.fields.values() {
+            match &**value {
+                Value::Boolean(value) => ready = Some(*value),
+                Value::String(value) => memo = Some(value.as_str()),
+                other => panic!("unexpected materialized field: {other:?}"),
+            }
+        }
+        assert_eq!(memo, Some("original memo"));
+        ready.unwrap()
+    }
+
+    struct ReadSuccessor<'a, 's, 'm> {
+        relation: &'a BorrowedRelation<'s, 'm>,
+        parent: NativeParentOrdinal,
+        count: usize,
+    }
+
+    impl SuccessorSink for ReadSuccessor<'_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("expected a changed successor: {event:?}");
+            };
+            let context = self.relation.step_observation_context(self.parent, step)?;
+            assert!(context.pre_state().is_some());
+            assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
+            self.relation
+                .with_materialized_observation(&context, eval, |state, _| {
+                    assert_eq!(state.anchor().unwrap().kind, AnchorKind::Handler);
+                    assert!(state.anchor().unwrap().name.ends_with("advance"));
+                    assert!(state.reached_by().is_none());
+                    assert!(!state.admitted_by(&self.relation.system.observation_owner));
+                    assert!(fields(state));
+                    Ok::<_, ExpansionFailure>(())
+                })?;
+            self.count += 1;
+            Ok(())
+        }
+    }
+}
 
 impl ModelSystem<'_> {
     // Source intake already resolved clause literals. Read the original checked
@@ -139,7 +378,7 @@ pub(super) fn active(
         }))
 }
 
-pub(super) fn read_failure(error: RowLayoutError) -> ExpansionFailure {
+pub(in crate::simulation::model) fn read_failure(error: RowLayoutError) -> ExpansionFailure {
     if let Some(cause) = error.stop {
         return ExpansionFailure::from_stop(cause);
     }
@@ -183,26 +422,61 @@ fn metadata(
     row: RowRef<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<Observation, ExpansionFailure> {
-    let mut listed: std::collections::BTreeMap<_, Vec<_>> = system
-        .populations()
-        .iter()
-        .map(|population| (PopulationKey::from_declaration(&population.key), Vec::new()))
-        .collect();
+    let graph = layout.row_graph(row, ctx.bounds()).map_err(read_failure)?;
+    let mut listed = std::collections::BTreeMap::new();
+    let mut complete = Vec::new();
+    for population in system.populations() {
+        if let Some(graph) = &graph {
+            let ordinal = layout
+                .population_ordinal(&population.key)
+                .ok_or_else(|| stop(BROKEN))?;
+            if !graph.state.is_listed(ordinal).map_err(read_failure)? {
+                continue;
+            }
+            complete
+                .try_reserve(1)
+                .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<DeclarationKey>()))?;
+            complete.push(population.key.clone());
+        }
+        listed.insert(PopulationKey::from_declaration(&population.key), Vec::new());
+    }
     for &(population, reference) in live_members(system, layout, row, ctx)?.iter() {
         listed
             .get_mut(&PopulationKey::from_declaration(population))
             .ok_or_else(|| stop(BROKEN))?
             .push(reference.clone());
     }
-    system
-        .reference_model()
-        .observation_membership(listed, state_document(), ctx.bounds(), ctx.builder())
-        .map_err(|failure| {
-            failure
-                .stop_record()
-                .map(walk::stopped)
-                .unwrap_or_else(|| stop(BROKEN))
-        })
+    let model = system.reference_model();
+    let admitted = if let Some(graph) = graph {
+        let bytes = graph
+            .state
+            .decoded_bytes(graph.relationships)
+            .map_err(read_failure)?;
+        let _lease = ctx
+            .builder()
+            .reserve(bytes)
+            .map_err(ExpansionFailure::from_stop)?;
+        let extents = graph
+            .state
+            .decode_extents(graph.relationships, graph.references, ctx.bounds())
+            .map_err(read_failure)?;
+        model.observation_membership_with_extents(
+            listed,
+            complete,
+            extents,
+            state_document(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    } else {
+        model.observation_membership(listed, state_document(), ctx.bounds(), ctx.builder())
+    };
+    admitted.map_err(|failure| {
+        failure
+            .stop_record()
+            .map(walk::stopped)
+            .unwrap_or_else(|| stop(BROKEN))
+    })
 }
 
 impl<'a> RowObservations<'a> {

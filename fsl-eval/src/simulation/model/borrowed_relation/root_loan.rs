@@ -151,9 +151,11 @@ impl BorrowedRelation<'_, '_> {
             return Err(super::stop(super::BROKEN).into());
         }
         ctx.bounds().poll().map_err(ModelKeyError::from)?;
-        for clause in &self.system.clauses.invariants {
-            self.system
-                .check_package_context_population_bound(initial, clause, ctx)?;
+        if !self.layout.has_graph_component() {
+            for clause in &self.system.clauses.invariants {
+                self.system
+                    .check_package_context_population_bound(initial, clause, ctx)?;
+            }
         }
         let mut packed;
         let row = if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits()
@@ -181,7 +183,7 @@ impl BorrowedRelation<'_, '_> {
         };
         let observation = ObservationContext {
             owner: &self.system.observation_owner,
-            initial: Some((self.discovery_key(), row)),
+            initial: Some((self.discovery_key(), row, initial)),
             relation: None,
             step: None,
             predicate: None,

@@ -987,6 +987,15 @@ impl BorrowedRelation<'_, '_> {
         result_policy: ResultPolicy,
     ) -> Result<ExpansionSummary, S::Error> {
         self.validate_general_parent(parent, context)?;
+        if matches!(result_policy, ResultPolicy::AllResults)
+            && self.layout.has_graph_component()
+            && (!self.system.clauses.invariants.is_empty() || !self.system.member_bounds.is_empty())
+        {
+            self.with_materialized_observation(context, eval, |state, eval| {
+                let walk = super::super::walk::walk_of(self.system, state, None, eval)?;
+                super::super::contracts::check_graph_parent(&walk)
+            })?;
+        }
         let mut owner = ParentCursor::new(self, context, result_policy)?;
         let observes_disabled = sink.observes_disabled();
         if !observes_disabled

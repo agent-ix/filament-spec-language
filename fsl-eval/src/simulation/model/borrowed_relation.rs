@@ -13,7 +13,7 @@ mod general;
 pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod membership;
-mod observation;
+pub(super) mod observation;
 mod origins;
 mod results;
 mod root_loan;
@@ -138,7 +138,7 @@ impl<'m> ModelSystem<'m> {
         };
         if !root.admitted_by(&self.observation_owner)
             || !supported
-            || !self.member_bounds.is_empty()
+            || (invariant.is_some() && !self.member_bounds.is_empty())
             || invariant.is_some_and(|name| {
                 self.has_constraint(name)
                     || self
@@ -152,9 +152,11 @@ impl<'m> ModelSystem<'m> {
         {
             return Ok(None);
         }
-        for clause in &self.clauses.invariants {
-            self.check_package_context_population_bound(root, clause, ctx)
-                .map_err(NativeIrExportError::Model)?;
+        if invariant.is_some() {
+            for clause in &self.clauses.invariants {
+                self.check_package_context_population_bound(root, clause, ctx)
+                    .map_err(NativeIrExportError::Model)?;
+            }
         }
         let root_anchor = root
             .required_anchor()
@@ -163,7 +165,7 @@ impl<'m> ModelSystem<'m> {
         if root_anchor.kind != super::AnchorKind::Initialization {
             return Ok(None);
         }
-        if compile_actions {
+        if compile_actions && invariant.is_some() {
             if let Some(extent) = root.state().extents.first() {
                 let declaration = extent.relationship.clone();
                 return Err(NativeIrExportError::Unsupported {
@@ -179,10 +181,12 @@ impl<'m> ModelSystem<'m> {
                 });
             }
         }
-        let Some(layout) = self
-            .packed_layout(ctx)
-            .map_err(NativeIrExportError::Model)?
-        else {
+        let layout = if invariant.is_none() {
+            self.graph_packed_layout(ctx)
+        } else {
+            self.packed_layout(ctx)
+        };
+        let Some(layout) = layout.map_err(NativeIrExportError::Model)? else {
             return Ok(None);
         };
         let root_source = root.version();
@@ -198,11 +202,12 @@ impl<'m> ModelSystem<'m> {
         };
         // A package census bounds every later observation, including objects
         // created after initialization.
-        if !self.single_initial_membership()
-            || self.applications.values().flatten().any(|app| {
-                let effect = app.declaration.effect();
-                !effect.creates.is_empty()
-            })
+        if invariant.is_some()
+            && (!self.single_initial_membership()
+                || self.applications.values().flatten().any(|app| {
+                    let effect = app.declaration.effect();
+                    !effect.creates.is_empty()
+                }))
         {
             for clause in &self.clauses.invariants {
                 if !self

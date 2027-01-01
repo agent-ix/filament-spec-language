@@ -60,11 +60,11 @@ pub use frames::CandidateValues;
 mod borrowed_relation;
 mod initial_domain;
 mod input;
-pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
     CanonicalKeyProjection, CompletedDelivery, NativeScalarRelation, SelectedInvariantFinding,
 };
+pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod native_expansion;
 mod native_scalar;
 pub mod predicate_kernel;
@@ -4428,7 +4428,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
-        self.packed_layout_for(true, false, ctx)
+        self.packed_layout_for(true, false, false, ctx)
     }
 
     /// Derive the packed layout for an installed native provider, preserving
@@ -4437,7 +4437,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
-        self.packed_layout_for(true, true, ctx)
+        self.packed_layout_for(true, true, false, ctx)
+    }
+
+    fn graph_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, true, true, ctx)
     }
 
     #[implements("FR-101-AC-21")]
@@ -4445,14 +4452,17 @@ impl<'a> ModelSystem<'a> {
         &self,
         binary64: bool,
         strict: bool,
+        graph_rows: bool,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
-        let cache = if binary64 {
-            &self.packed_layout
+        let cache = if graph_rows {
+            None
+        } else if binary64 {
+            Some(&self.packed_layout)
         } else {
-            &self.reconstruction_layout
+            Some(&self.reconstruction_layout)
         };
-        if let Some(layout) = cache.get() {
+        if let Some(layout) = cache.and_then(std::sync::OnceLock::get) {
             if layout.is_some() || !strict {
                 return Ok(layout.clone());
             }
@@ -4516,6 +4526,11 @@ impl<'a> ModelSystem<'a> {
         );
         let layout = match layout {
             Ok(Some(mut layout)) => {
+                if graph_rows {
+                    layout
+                        .prepare_graph_component(self, ctx.bounds())
+                        .map_err(borrowed_relation::observation::read_failure)?;
+                }
                 layout.probe = self.input().row_probe();
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
@@ -4534,10 +4549,13 @@ impl<'a> ModelSystem<'a> {
             Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => return Ok(None),
         };
-        if strict && cache.get().is_some_and(Option::is_none) {
-            return Ok(layout);
+        if let Some(cache) = cache {
+            if strict && cache.get().is_some_and(Option::is_none) {
+                return Ok(layout);
+            }
+            return Ok(cache.get_or_init(|| layout).clone());
         }
-        Ok(cache.get_or_init(|| layout).clone())
+        Ok(layout)
     }
 
     /// Pack `state` under the system's checked finite layout.
@@ -7799,7 +7817,7 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout_for(false, false, ctx)? {
+        if let Some(layout) = self.packed_layout_for(false, false, false, ctx)? {
             let snapshot =
                 match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
                     Ok(snapshot) => snapshot,

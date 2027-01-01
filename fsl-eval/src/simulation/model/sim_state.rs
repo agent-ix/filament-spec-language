@@ -303,6 +303,30 @@ impl ModelSimState {
         )
     }
 
+    /// A current-state read of one authenticated C3 row. The original
+    /// observation supplies its origin indices and any available anchor.
+    pub(super) fn materialized_observation(
+        state: ModelState,
+        anchor: Option<SelectedAnchor>,
+        origins: Option<&ReferenceOriginIndices>,
+    ) -> Self {
+        let mut reading = match anchor {
+            Some(anchor) => Self::anchored(state, anchor),
+            None => Self::restored(state),
+        };
+        reading.origin_indices = origins.cloned();
+        reading
+    }
+
+    /// Fresh storage owned by the read-only wrapper above the decoded row.
+    /// Cloning the existing origin indices only copies their Arc handles.
+    pub(super) fn materialized_observation_bytes(handler: Option<&str>) -> u64 {
+        filament_exact::length_amount(
+            super::retained::arc_allocation(&KeyMemo::default())
+                .saturating_add(handler.map_or(0, str::len)),
+        )
+    }
+
     pub(super) fn reached(
         &self,
         owner: &Arc<()>,

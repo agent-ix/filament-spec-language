@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-101 typed packed model-state representation.
 
+pub(super) mod graph_component;
 mod materialize;
 mod row_projection;
 pub(super) use row_projection::PreparedRowKey;
@@ -22,9 +23,12 @@ use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
 use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
 use fsl_eval_kernel::row_view::{
-    FieldId, PayloadIssuer, RowBuffer, RowRef, RowReference, RowReferenceUniverse, RowSchema,
+    FieldId, PayloadIssuer, RowBuffer, RowComponentId, RowRef, RowReference, RowReferenceUniverse,
+    RowSchema,
 };
-use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
+use fsl_semantics::model::state::{
+    ModelState, StateField, StateObject, StateObjects, StatePopulation,
+};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
 
@@ -73,9 +77,33 @@ struct PackedSchema {
     composite_record_bases: HashMap<filament_exact::NodeKey, u32>,
     row: RowSchema,
     payload_issuer: PayloadIssuer,
+    graph_component: Option<GraphRowComponent>,
     bit_len: usize,
     has_reference_fields: bool,
     model_owner: Arc<()>,
+}
+
+/// Cold identities used by the general row's population/relationship component.
+#[derive(Debug, Eq, PartialEq)]
+struct GraphRowComponent {
+    id: RowComponentId,
+    relationships: Vec<DeclarationKey>,
+    references: Vec<ObjectReference>,
+}
+
+pub(super) struct RowGraph<'a> {
+    pub(super) state: graph_component::GraphComponent<'a>,
+    pub(super) relationships: &'a [DeclarationKey],
+    pub(super) references: &'a [ObjectReference],
+}
+
+impl GraphRowComponent {
+    fn reference_ordinal(&self, reference: &ObjectReference) -> Option<u32> {
+        self.references
+            .iter()
+            .position(|candidate| candidate == reference)
+            .and_then(|ordinal| u32::try_from(ordinal).ok())
+    }
 }
 
 #[derive(Default)]
@@ -398,6 +426,14 @@ impl PartialEq for PackedSchema {
             && self.composite_record_bases == other.composite_record_bases
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
+            && self
+                .graph_component
+                .as_ref()
+                .map(|component| (&component.relationships, &component.references))
+                == other
+                    .graph_component
+                    .as_ref()
+                    .map(|component| (&component.relationships, &component.references))
             && self.bit_len == other.bit_len
             && self.has_reference_fields == other.has_reference_fields
     }
@@ -1387,6 +1423,91 @@ fn checked_type_owner_facts(
 }
 
 impl PackedLayout {
+    pub(super) fn has_graph_component(&self) -> bool {
+        self.schema.graph_component.is_some()
+    }
+
+    /// Prepare the row-level state carried by the shared general producer.
+    /// Fixed-field offsets remain identical to the base layout.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn prepare_graph_component(
+        &mut self,
+        system: &ModelSystem<'_>,
+        bounds: &Bounds,
+    ) -> Result<(), PackedLayoutEncodeError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        let allocation = |_| RowLayoutError::new(RowLayoutErrorCode::Allocation);
+        let schema = SharedArc::get_mut(&mut self.schema).ok_or_else(invalid)?;
+        let mut relationships = Vec::new();
+        for declaration in system.model.relationship_declarations() {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            relationships.try_reserve(1).map_err(allocation)?;
+            relationships.push(declaration.key.clone());
+        }
+        relationships.sort_unstable();
+        relationships.dedup();
+        let mut references = Vec::new();
+        for population in schema.population_references.values() {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            references
+                .try_reserve(population.len())
+                .map_err(allocation)?;
+            references.extend_from_slice(population);
+        }
+        let (row, issuer) =
+            PayloadIssuer::try_with_components(schema.row.byte_len(), schema.row.bit_len(), 1)
+                .map_err(|_| invalid())?;
+        let id = issuer.component(0).map_err(Self::row_error)?;
+        schema.graph_component = Some(GraphRowComponent {
+            id,
+            relationships,
+            references,
+        });
+        schema.row = row;
+        schema.payload_issuer = issuer;
+        Ok(())
+    }
+
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn row_graph<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        bounds: &Bounds,
+    ) -> Result<Option<RowGraph<'a>>, PackedLayoutEncodeError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let Some(component) = &self.schema.graph_component else {
+            return Ok(None);
+        };
+        let count = |size| {
+            u32::try_from(size).map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))
+        };
+        let bytes = row
+            .component(component.id)
+            .map_err(Self::row_error)?
+            .bytes();
+        let state = graph_component::GraphComponent::read(
+            bytes,
+            count(self.schema.populations.len())?,
+            count(component.relationships.len())?,
+            count(component.references.len())?,
+            bounds,
+        )?;
+        Ok(Some(RowGraph {
+            state,
+            relationships: &component.relationships,
+            references: &component.references,
+        }))
+    }
+
+    pub(super) fn population_ordinal(&self, key: &DeclarationKey) -> Option<u32> {
+        self.schema
+            .populations
+            .iter()
+            .position(|population| &population.key == key)
+            .and_then(|ordinal| u32::try_from(ordinal).ok())
+    }
+
     fn from_model_system(
         system: &ModelSystem<'_>,
         bounds: &Bounds,
@@ -1631,6 +1752,7 @@ impl PackedLayout {
             composite_record_bases: composites.record_bases,
             row,
             payload_issuer,
+            graph_component: None,
             bit_len,
             has_reference_fields,
             model_owner: Arc::clone(&system.observation_owner),
@@ -3454,6 +3576,143 @@ impl PackedLayout {
         Ok(FieldValue::Present(value))
     }
 
+    /// Decode a sealed current C1 row for a materialized observation read.
+    /// Field readers keep indirect payloads under their issuing row owner.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn materialize_observation_row(
+        &self,
+        row: RowRef<'_>,
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<(ModelState, filament_exact::StorageLease), PackedLayoutEncodeError> {
+        use super::super::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
+        use super::retained::{arc_allocation, declaration, map};
+        use filament_exact::length_amount;
+        use std::mem::size_of;
+
+        let bad_schema = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+        if !row.issued_by_layout() {
+            return Err(bad_schema());
+        }
+        let row = self.canonical_row_view(row)?;
+        let bounds = ctx.bounds();
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        let graph = self.row_graph(row, bounds)?;
+        if let Some(probe) = self.probe.as_ref().and_then(std::sync::Weak::upgrade) {
+            probe.row_unpacked();
+        }
+        let mut lease = ctx
+            .builder()
+            .reserve(length_amount(size_of::<ModelState>()))
+            .map_err(RowLayoutError::stopped)?;
+        let mut fund = |bytes| {
+            lease
+                .resize(lease.bytes().saturating_add(length_amount(bytes)))
+                .map_err(RowLayoutError::stopped)
+        };
+        let mut populations = BTreeMap::new();
+        let entries = map::<DeclarationKey, Arc<StateObjects>>(1);
+        let object_entry = map::<Arc<str>, Arc<StateObject>>(1);
+        let field_entry = map::<DeclarationKey, StorageBox<Value>>(1);
+        let mut objects = self.schema.object_descriptors.iter().enumerate();
+        let mut declarations = self.schema.field_descriptors.iter().enumerate().peekable();
+        for (population_index, population) in self.schema.populations.iter().enumerate() {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            let mut members = BTreeMap::new();
+            for (object_index, packed) in population.objects.iter().enumerate() {
+                bounds.poll().map_err(RowLayoutError::stopped)?;
+                let (ordinal, descriptor) = objects.next().ok_or_else(bad_schema)?;
+                if descriptor.population != population_index || descriptor.object != object_index {
+                    return Err(bad_schema());
+                }
+                let id = self
+                    .schema
+                    .row
+                    .object_id(u32::try_from(ordinal).map_err(|_| bad_schema())?);
+                let active = self
+                    .variant(row, &self.object(id)?)?
+                    .map(|variant| variant.ordinal() as usize);
+                let mut fields = BTreeMap::new();
+                while let Some((ordinal, descriptor)) = declarations.next_if(|(_, descriptor)| {
+                    descriptor.population == population_index && descriptor.object == object_index
+                }) {
+                    if active != Some(descriptor.variant) {
+                        continue;
+                    }
+                    let field = packed
+                        .variants
+                        .get(descriptor.variant)
+                        .and_then(|variant| variant.fields.get(descriptor.field))
+                        .ok_or_else(bad_schema)?;
+                    let id = self
+                        .schema
+                        .row
+                        .field_id(u32::try_from(ordinal).map_err(|_| bad_schema())?);
+                    let handle = self.field(id)?;
+                    let value = match self.materialize_field(row, &handle, ctx)? {
+                        FieldValue::Present(value) => value,
+                        FieldValue::Absent => continue,
+                        FieldValue::Null => {
+                            // C1's explicit null is a distinct representation,
+                            // outside the typed values this ModelState holds.
+                            return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                        }
+                    };
+                    fund(field_entry.saturating_add(declaration(&field.key)))?;
+                    let value = StorageBox::admitted(value, bounds, ctx.builder())
+                        .map_err(RowLayoutError::stopped)?;
+                    fields.insert(field.key.clone(), value);
+                }
+                let Some(active) = active else { continue };
+                let variant = packed.variants.get(active).ok_or_else(bad_schema)?;
+                let name = packed.key.as_str();
+                let object = StateObject {
+                    type_identity: variant.identity.clone(),
+                    fields,
+                };
+                fund(
+                    object_entry
+                        .saturating_add(arc_allocation(name))
+                        .saturating_add(arc_allocation(&object))
+                        .saturating_add(declaration(&object.type_identity)),
+                )?;
+                members.insert(Arc::<str>::from(name), Arc::new(object));
+            }
+            if let Some(graph) = &graph {
+                let ordinal = u32::try_from(population_index).map_err(|_| bad_schema())?;
+                if !graph.state.is_listed(ordinal)? {
+                    if !members.is_empty() {
+                        return Err(bad_schema());
+                    }
+                    continue;
+                }
+            }
+            fund(
+                entries
+                    .saturating_add(declaration(&population.key))
+                    .saturating_add(arc_allocation(&members)),
+            )?;
+            populations.insert(population.key.clone(), Arc::new(members));
+        }
+        let extents = if let Some(graph) = graph {
+            let extra = graph.state.decoded_bytes(graph.relationships)?;
+            lease
+                .resize(lease.bytes().saturating_add(extra))
+                .map_err(RowLayoutError::stopped)?;
+            graph
+                .state
+                .decode_extents(graph.relationships, graph.references, bounds)?
+        } else {
+            Vec::new()
+        };
+        Ok((
+            ModelState {
+                populations,
+                extents,
+            },
+            lease,
+        ))
+    }
+
     /// Resolve one checked population/object/field identity to its concrete
     /// field slot in this layout.
     #[implements("FR-1097-AC-7")]
@@ -3889,7 +4148,7 @@ impl PackedLayout {
                 }
             }
 
-            for (index, (update, target)) in updates.zip(&targets).enumerate() {
+            for (index, (update, target)) in updates.clone().zip(&targets).enumerate() {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
                 };
@@ -4067,6 +4326,46 @@ impl PackedLayout {
             let canonical =
                 self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
             *out = canonical;
+            if let Some(component) = &self.schema.graph_component {
+                let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
+                let mut created = Vec::new();
+                let mut removed = Vec::new();
+                for update in updates {
+                    match update {
+                        RowUpdate::Create { population, .. } => {
+                            created
+                                .try_reserve(1)
+                                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                            created.push(self.population_ordinal(population).ok_or_else(invalid)?);
+                        }
+                        RowUpdate::Remove { object, .. } => {
+                            removed
+                                .try_reserve(1)
+                                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                            removed.push(component.reference_ordinal(object).ok_or_else(invalid)?);
+                        }
+                        RowUpdate::Field { .. } => {}
+                    }
+                }
+                let updated;
+                let bytes = if created.is_empty() && removed.is_empty() {
+                    parent
+                        .component(component.id)
+                        .map_err(Self::row_error)?
+                        .bytes()
+                } else {
+                    updated = self
+                        .row_graph(parent, bounds)?
+                        .ok_or_else(invalid)?
+                        .state
+                        .update(&created, &removed, bounds)?;
+                    &updated
+                };
+                self.schema
+                    .payload_issuer
+                    .push_component(out, component.id, bytes)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            }
             self.schema
                 .payload_issuer
                 .finish(out)
@@ -4800,6 +5099,7 @@ impl PackedLayout {
             composite_record_bases: composites.record_bases,
             row,
             payload_issuer,
+            graph_component: None,
             bit_len,
             has_reference_fields,
             model_owner: system
@@ -5160,6 +5460,9 @@ impl PackedLayout {
         bytes: &'a [u8],
     ) -> Result<RowRef<'a>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if self.schema.graph_component.is_some() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+        }
         let row = RowRef::try_from_bytes(bytes, self.schema.row).map_err(Self::row_error)?;
         let invalid = || RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding);
         let mut reader = BitReader::new(bytes, self.schema.bit_len).ok_or_else(invalid)?;
@@ -5747,7 +6050,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             committed: false,
         };
         let out = &mut *pending_output.buffer;
-        if !state.state().extents.is_empty() {
+        if self.schema.graph_component.is_none() && !state.state().extents.is_empty() {
             // Relationship extents remain on the canonical key fallback until
             // their complete encode-and-restore shape is part of this layout.
             return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
@@ -5767,13 +6070,14 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         }
         for population in &self.schema.populations {
             bounds.poll().map_err(RowLayoutError::stopped)?;
-            let Some(objects) = state.state().populations.get(&population.key) else {
+            let objects = state.state().populations.get(&population.key);
+            if objects.is_none() && self.schema.graph_component.is_none() {
                 // This schema has no presence bit for the population itself.
                 // Publishing an omitted population as an empty present one
                 // would collapse two distinct semantic keys.
                 return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
-            };
-            for key in objects.keys() {
+            }
+            for key in objects.into_iter().flat_map(|members| members.keys()) {
                 bounds.poll().map_err(RowLayoutError::stopped)?;
                 if !population
                     .objects
@@ -5785,7 +6089,8 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             }
             for object in &population.objects {
                 bounds.poll().map_err(RowLayoutError::stopped)?;
-                let Some(value) = objects.get(object.key.as_str()) else {
+                let Some(value) = objects.and_then(|objects| objects.get(object.key.as_str()))
+                else {
                     writer.write_bit(false);
                     writer.write(0, object.type_bits);
                     writer.write_zeroes(object.payload_bits);
@@ -5874,6 +6179,35 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         }
         out.try_extend_from_slice(&writer.bytes)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        if let Some(component) = &self.schema.graph_component {
+            let mut present = Vec::new();
+            present
+                .try_reserve_exact(self.schema.populations.len())
+                .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+            present.extend(
+                self.schema
+                    .populations
+                    .iter()
+                    .map(|population| state.state().populations.contains_key(&population.key)),
+            );
+            let bytes = graph_component::encode(
+                &present,
+                &state.state().extents,
+                |key| {
+                    component
+                        .relationships
+                        .binary_search(key)
+                        .ok()
+                        .and_then(|index| u32::try_from(index).ok())
+                },
+                |reference| component.reference_ordinal(reference),
+                bounds,
+            )?;
+            self.schema
+                .payload_issuer
+                .push_component(out, component.id, &bytes)
+                .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        }
         self.schema
             .payload_issuer
             .finish(out)
@@ -10167,6 +10501,7 @@ mod tests {
             composite_record_bases: HashMap::new(),
             row,
             payload_issuer,
+            graph_component: None,
             bit_len: 129,
             has_reference_fields: false,
             model_owner: Arc::new(()),
@@ -10296,6 +10631,7 @@ mod tests {
             composite_record_bases,
             row,
             payload_issuer,
+            graph_component: None,
             bit_len: 65,
             has_reference_fields: false,
             model_owner: Arc::new(()),

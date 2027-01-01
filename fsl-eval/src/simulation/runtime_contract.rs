@@ -259,7 +259,11 @@ pub struct Observation<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
-    pub(super) initial: Option<(BorrowedRelationKey, RowRef<'a>)>,
+    pub(super) initial: Option<(
+        BorrowedRelationKey,
+        RowRef<'a>,
+        &'a super::model::ModelSimState,
+    )>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
@@ -389,7 +393,7 @@ impl<'a> ObservationContext<'a> {
     pub fn current_state(&self) -> Option<RowRef<'a>> {
         self.step
             .map(StepRef::post_state)
-            .or_else(|| self.initial.map(|(_, row)| row))
+            .or_else(|| self.initial.map(|(_, row, _)| row))
             .or_else(|| self.pre_state())
     }
 
@@ -405,7 +409,7 @@ impl<'a> ObservationContext<'a> {
     }
 
     pub(super) fn relation_key(&self) -> Option<BorrowedRelationKey> {
-        self.initial.map(|(relation, _)| relation).or_else(|| {
+        self.initial.map(|(relation, ..)| relation).or_else(|| {
             self.relation
                 .map(|(relation, ..)| BorrowedRelationKey(relation))
         })
