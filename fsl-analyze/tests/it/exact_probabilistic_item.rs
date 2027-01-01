@@ -190,6 +190,96 @@ fn settle_request_with_evidence(
     records.remove(0)
 }
 
+#[trace(
+    "FR-203-AC-42",
+    "FR-875-AC-3",
+    "FR-875-AC-4",
+    "FR-875-AC-9",
+    "FR-875-AC-10"
+)]
+#[test]
+fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes() {
+    let world = World::new_with_mode(
+        &prob_world::link(
+            "function q using v(x: Integer): Integer pure { 1 div x }\n\
+             probabilistic Guard using inf on M under Even on each (k: M::Msg) \
+             when (q(k.attempts) > 0) { probability >= 0.9 [ eventually holds(k.delivered) ] }\n\
+             probabilistic Target using inf on M under every scheduler on each (k: M::Msg) \
+             when (not k.delivered) { probability >= 0.9 [ eventually holds(q(k.attempts) > 0) ] }\n\
+             probabilistic Miss using inf on M under Even on each (k: M::Msg) \
+             when (not k.delivered) { probability <= 0.9 [ eventually holds(not k.delivered) ] }\n\
+             probabilistic Holds using inf on M under every scheduler on each (k: M::Msg) \
+             when (not k.delivered) { probability >= 0.9 [ eventually holds(not k.delivered) ] }",
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let limits = ModelCheckLimits::default();
+    let ordinary = |name| {
+        let mut request = world.request(name, limits);
+        request.limits.document.bytes = 1;
+        settle_request_with_evidence(request, EvidenceMode::Off)
+    };
+    let checked = |name| settle(&world, name, limits);
+    let root = crate::route::TestRoot::new();
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let wire = |record: fsl_analyze::analyze::AnalyzeRecord| {
+        let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        serde_json::to_value(
+            record
+                .outcome_item(&world.package, &root.exec(), &mut output)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    for claim in ["Guard", "Target", "Miss"] {
+        let ordinary = ordinary(claim);
+        let checked = checked(claim);
+        assert!(matches!(
+            ordinary.terminal().unwrap().value(),
+            TerminalValue::Refuted
+        ));
+        assert!(!ordinary.probabilistic_replay_completed());
+        let native = ordinary
+            .native_probabilistic_witness()
+            .expect("initial finding");
+        let replay = &checked
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("independent replay");
+        let reproduced = replay.found.evidence();
+        assert_eq!(native.initial_key, reproduced.initial_key);
+        assert_eq!(native.instance, reproduced.instance);
+        assert!(matches!(native.paths.as_slice(), [path] if path.steps.is_empty()));
+        assert!(native.subsystem.is_none());
+        assert_eq!(wire(ordinary)["counterexample"], wire(checked)["counterexample"]);
+    }
+    let ordinary = ordinary("Holds");
+    let checked = checked("Holds");
+    let TerminalValue::Proved {
+        basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+        certification: Certification::Uncertified,
+    } = ordinary.terminal().unwrap().value().native_value()
+    else {
+        panic!("ordinary immediate target: {:?}", ordinary.terminal());
+    };
+    let TerminalValue::Proved {
+        basis: checked_basis,
+        certification: Certification::Certified,
+    } = checked.terminal().unwrap().value().native_value()
+    else {
+        panic!("checked immediate target: {:?}", checked.terminal());
+    };
+    assert_eq!(basis, checked_basis);
+    assert_eq!(value.value(), &ratio(1, 1));
+    assert!(
+        matches!(entries.as_slice(), [entry] if entry.initial == 0 && entry.instance.is_some())
+    );
+    assert!(ordinary.exact_probabilistic.is_none());
+}
+
 #[test]
 #[trace("FR-203-AC-1", "FR-203-AC-32")]
 fn ordinary_exact_probability_retains_value_and_finding_without_evidence() {

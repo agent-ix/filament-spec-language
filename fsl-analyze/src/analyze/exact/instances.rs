@@ -28,6 +28,8 @@ use super::{
     ProductRefusal, ProductRequest, Refusal, ReplayWitness, Step,
 };
 
+mod initial;
+
 #[implements(
     "FR-203-AC-29",
     "FR-203-AC-30",
@@ -39,6 +41,7 @@ use super::{
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
 #[implements("FR-203-AC-42", "FR-204-AC-57")]
+#[implements("FR-875-AC-1", "FR-875-AC-3", "FR-875-AC-4")]
 #[implements("FR-621-AC-37")]
 pub(super) fn run<'a>(
     request: ProductRequest<'_>,
@@ -280,6 +283,13 @@ pub(super) fn run<'a>(
             exec,
         );
     }
+    if !exec.evidence_mode().is_checked() {
+        match initial::settle(&system, claim, &item, &limits, subject, exec) {
+            Ok(Some(report)) => return report,
+            Ok(None) => {}
+            Err(report) => return *report,
+        }
+    }
     let checker = match checker() {
         Ok(checker) => checker,
         Err(report) => return *report,
@@ -396,63 +406,65 @@ fn finish_undefined(
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
-                claim.form(),
-                exec.bounds(),
-                exec.storage(),
-            ) {
-                Ok(Some(bound)) => bound,
-                Ok(None) => {
-                    return super::not_yet(NOT_YET);
-                }
-                Err(stop) => {
-                    return failure(
-                        super::model_graph::kernel_stop(&exec.ctx(), cancel, stop),
-                        &limits,
-                        subject,
-                        exec,
-                    );
-                }
-            };
-            let Some(occurrence) = claim.claim().occurrence() else {
-                return broken();
-            };
-            let input = system.input();
-            let value_schema = fsl_replay::ProbabilisticValueSchema::new(
-                input.types,
-                input.variant_types,
-                input.enums,
-            );
-            let value_schema = match input.enum_members {
-                Some(enum_members) => value_schema.with_enum_members(enum_members),
-                None => value_schema,
-            };
-            let wire = fsl_replay::probabilistic_undefined_wire(
-                witness,
-                occurrence,
-                &bound,
-                &value_schema,
-                &|state| {
-                    system
-                        .state_key(
-                            state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &exec.ctx(),
-                        )
-                        .ok()
-                        .map(|(_, key)| key)
-                },
-                &[],
-            );
-            match wire {
-                Ok(wire) => super::refuted_output(token, Ok(wire), system, cancel, exec),
-                Err(_) => broken(),
+            match undefined_wire(system, claim, witness, limits, subject, exec) {
+                Ok(wire) => super::refuted_output(token, wire, system, cancel, exec),
+                Err(report) => *report,
             }
         }
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
         Err(error) => super::undefined::failure(error, subject, limits, None, exec),
+    }
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-940-AC-61")]
+fn undefined_wire(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    witness: &ProbabilityUndefinedWitness,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> Step<super::ProbabilityWire> {
+    let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+        claim.form(),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        Ok(Some(bound)) => bound,
+        Ok(None) => return stop(super::not_yet(NOT_YET)),
+        Err(error) => {
+            return stop(failure(
+                super::model_graph::kernel_stop(&exec.ctx(), exec.cancel(), error),
+                limits,
+                subject,
+                exec,
+            ));
+        }
+    };
+    let Some(occurrence) = claim.claim().occurrence() else {
+        return stop(broken());
+    };
+    match fsl_replay::probabilistic_undefined_wire(
+        witness,
+        occurrence,
+        &bound,
+        &super::claim_subject::value_schema(system.input()),
+        &|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec.ctx(),
+                )
+                .ok()
+                .map(|(_, key)| key)
+        },
+        &[],
+    ) {
+        Ok(wire) => Ok(Ok(wire)),
+        Err(_) => stop(broken()),
     }
 }
 
