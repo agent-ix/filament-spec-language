@@ -7,13 +7,32 @@ use crate::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedObservation, RetainedRowOrigins, RowLayout,
     RowLayoutError,
 };
+use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
 use fsl_eval_kernel::row_view::RowBuffer;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
 type FindingSink<'a> = dyn FnMut(ModelFinding) -> Result<(), ExpansionFailure> + 'a;
-type RootFindings<'a> =
-    dyn FnMut(&mut EvalContext<'_>, &mut FindingSink<'_>) -> Result<(), ExpansionFailure> + 'a;
+enum RootFindingRequest<'a> {
+    All(&'a mut FindingSink<'a>),
+    Selected,
+}
+type RootFindings<'a> = dyn FnMut(
+        &mut EvalContext<'_>,
+        RootFindingRequest<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure>
+    + 'a;
+
+/// A selected invariant's original failed reading, owned for settlement.
+#[derive(Debug)]
+pub struct SelectedInvariantFinding {
+    /// The exact false or undetermined reading with its receiver and anchor.
+    pub finding: ModelFinding,
+    /// The checked predicate occurrence that produced the reading.
+    pub occurrence: OccurrenceKey,
+    /// The original expression location when the reader supplied one.
+    pub location: Option<ExpressionLocation>,
+}
 
 /// One producer-owned root. The row and the deferred findings share the
 /// original root's anchor, relation and callback lifetime. C2 may skip the
@@ -70,7 +89,19 @@ impl<'loan> AdmittedRoot<'loan> {
         if self.context != std::ptr::from_ref(ctx).cast() {
             return Err(super::stop(super::BROKEN));
         }
-        (self.findings)(ctx, &mut visit)
+        (self.findings)(ctx, RootFindingRequest::All(&mut visit)).map(|_| ())
+    }
+
+    /// Read only this relation's selected claim at the original root.
+    #[implements("FR-1097-AC-10")]
+    pub fn selected_invariant_finding(
+        self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure> {
+        if self.context != std::ptr::from_ref(ctx).cast() {
+            return Err(super::stop(super::BROKEN));
+        }
+        (self.findings)(ctx, RootFindingRequest::Selected)
     }
 
     /// Select the first finding for this invariant. Keep an undetermined
@@ -160,9 +191,19 @@ impl BorrowedRelation<'_, '_> {
             clocks: &[],
             candidate_limit: self.system.native_candidate_meter().limit(),
         };
-        let mut findings = |ctx: &mut EvalContext<'_>, emit: &mut FindingSink<'_>| {
-            self.visit_observed_findings(row, &observation, anchor, ctx, emit)
-        };
+        let mut findings =
+            |ctx: &mut EvalContext<'_>, request: RootFindingRequest<'_>| match request {
+                RootFindingRequest::All(emit) => {
+                    self.visit_observed_findings(row, &observation, anchor, ctx, emit)?;
+                    Ok(None)
+                }
+                RootFindingRequest::Selected => self.selected_observed_invariant_finding(
+                    row,
+                    &observation,
+                    || Ok(anchor.clone()),
+                    ctx,
+                ),
+            };
         let context = std::ptr::from_ref(ctx).cast();
         Ok(publish(
             AdmittedRoot {

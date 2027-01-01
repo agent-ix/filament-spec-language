@@ -22,6 +22,7 @@ use super::super::super::{
 };
 use super::super::{
     observation::{read_failure, RowObservations},
+    root_loan::SelectedInvariantFinding,
     stop, BorrowedRelation, EvalContext, ExpansionFailure, NativeParentOrdinal, ObservationContext,
     StepRef, BROKEN,
 };
@@ -609,6 +610,28 @@ impl BorrowedRelation<'_, '_> {
         emit: impl FnMut(ModelFinding) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let context = self.step_observation_context(parent, step)?;
+        let anchor = self.step_anchor(step)?;
+        self.visit_observed_findings(step.post_state(), &context, &anchor, eval, emit)
+    }
+
+    /// Read only this relation's selected claim on an issued successor.
+    #[implements("FR-1097-AC-10")]
+    pub fn selected_step_invariant_finding(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure> {
+        let context = self.step_observation_context(parent, step)?;
+        self.selected_observed_invariant_finding(
+            step.post_state(),
+            &context,
+            || self.step_anchor(step),
+            eval,
+        )
+    }
+
+    fn step_anchor(&self, step: StepRef<'_>) -> Result<SelectedAnchor, ExpansionFailure> {
         let receiver = step.receiver().ok_or_else(|| stop(BROKEN))?;
         let application = self
             .system
@@ -620,8 +643,47 @@ impl BorrowedRelation<'_, '_> {
                     .find(|action| &action.key == step.operation())
             })
             .ok_or_else(|| stop(BROKEN))?;
-        let anchor = super::super::super::handler_anchor(&application.text);
-        self.visit_observed_findings(step.post_state(), &context, &anchor, eval, emit)
+        Ok(super::super::super::handler_anchor(&application.text))
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(in super::super) fn selected_observed_invariant_finding(
+        &self,
+        row: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        anchor: impl FnOnce() -> Result<SelectedAnchor, ExpansionFailure>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<Option<SelectedInvariantFinding>, ExpansionFailure> {
+        let selected = self.predicates.selected.ok_or_else(|| stop(BROKEN))?;
+        let mut anchor = Some(anchor);
+        let mut first = None;
+        self.visit_current(
+            row,
+            context,
+            Some(selected),
+            eval,
+            |clause, observation, receiver, verdict, location| {
+                if let ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(record)) =
+                    &verdict
+                {
+                    if context.binding().is_some() {
+                        return Err(record.clone().into());
+                    }
+                }
+                if first.is_none() && !matches!(verdict, ClauseEvaluationVerdict::True) {
+                    let anchor = anchor.take().ok_or_else(|| stop(BROKEN))?;
+                    let finding = invariant_finding(clause, receiver, anchor()?, verdict)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    first = Some(SelectedInvariantFinding {
+                        finding,
+                        occurrence: observation.occurrence().clone(),
+                        location,
+                    });
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+        Ok(first)
     }
 
     pub(in super::super) fn visit_findings(
@@ -649,23 +711,11 @@ impl BorrowedRelation<'_, '_> {
             None,
             eval,
             |clause, _, receiver, verdict, _| {
-                let finding = match verdict {
-                    ClauseEvaluationVerdict::True => return Ok(ControlFlow::Continue(())),
-                    ClauseEvaluationVerdict::False => ModelFinding::InvariantViolated {
-                        clause: clause.name.clone(),
-                        self_object: receiver.clone(),
-                        anchor: anchor.clone(),
-                    },
-                    ClauseEvaluationVerdict::Undecided(evaluation) => {
-                        ModelFinding::InvariantUndetermined {
-                            clause: clause.name.clone(),
-                            self_object: receiver.clone(),
-                            anchor: anchor.clone(),
-                            evaluation: std::sync::Arc::new(evaluation),
-                        }
-                    }
-                };
-                emit(finding)?;
+                if !matches!(verdict, ClauseEvaluationVerdict::True) {
+                    let finding = invariant_finding(clause, receiver, anchor.clone(), verdict)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    emit(finding)?;
+                }
                 Ok(ControlFlow::Continue(()))
             },
         )
@@ -777,6 +827,30 @@ impl BorrowedRelation<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+fn invariant_finding(
+    clause: &ClauseInfo,
+    receiver: &ObjectReference,
+    anchor: SelectedAnchor,
+    verdict: ClauseEvaluationVerdict,
+) -> Option<ModelFinding> {
+    match verdict {
+        ClauseEvaluationVerdict::True => None,
+        ClauseEvaluationVerdict::False => Some(ModelFinding::InvariantViolated {
+            clause: clause.name.clone(),
+            self_object: receiver.clone(),
+            anchor,
+        }),
+        ClauseEvaluationVerdict::Undecided(evaluation) => {
+            Some(ModelFinding::InvariantUndetermined {
+                clause: clause.name.clone(),
+                self_object: receiver.clone(),
+                anchor,
+                evaluation: Arc::new(evaluation),
+            })
+        }
     }
 }
 
