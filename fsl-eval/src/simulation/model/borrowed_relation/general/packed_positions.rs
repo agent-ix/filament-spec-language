@@ -414,19 +414,9 @@ fn direct_frame(
             full_domain: false,
         });
     }
-    // Two post-reading arms do not qualify as a pre-state guard in the
-    // checked frame narrowing. Without any other clause every field remains
-    // at its original full-domain radix.
-    if narrow {
-        let [clause] = operation.postconditions.as_slice() else {
-            return None;
-        };
-        let Expr::Or(left, right) = clause.nodes.get(clause.root)?.expression else {
-            return None;
-        };
-        if !reads_post(clause, left, 0) || !reads_post(clause, right, 0) {
-            return None;
-        }
+    // Checked narrowing starts a new defined prefix at each clause.
+    if narrow && !operation.postconditions.iter().all(leaves_full_domain) {
+        return None;
     }
     let width = writes.iter().try_fold(1_u128, |width, write| {
         width.checked_mul(radix(&write.native.domain)?)
@@ -435,6 +425,53 @@ fn direct_frame(
         width,
         full_domain: true,
     })
+}
+
+/// Prove that checked post-target collection stops before its first target.
+/// This only proves rank shape. The prepared position executor still owns
+/// semantic eligibility and the postcondition verdict.
+fn leaves_full_domain(clause: &NativeClause) -> bool {
+    let mut index = clause.root;
+    for _ in 0..64 {
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
+        };
+        match node.expression {
+            // Target collection visits the left conjunct first. If it stops
+            // there without a target, the right conjunct cannot narrow.
+            Expr::And(left, _) => index = left,
+            Expr::Or(left, right) => {
+                return reads_post(clause, left, 0) && reads_post(clause, right, 0);
+            }
+            // A comparison of two arithmetic expressions has neither an
+            // orientable field target nor the plain operands needed to
+            // continue the defined prefix.
+            Expr::Equal(left, right) => {
+                return integer_computation(clause, left) && integer_computation(clause, right);
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn integer_computation(clause: &NativeClause, mut index: usize) -> bool {
+    for _ in 0..64 {
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
+        };
+        if !matches!(node.domain, NativeValueDomain::Integer { .. }) {
+            return false;
+        }
+        match node.expression {
+            Expr::IntegerAdd(..) | Expr::IntegerSubtract(..) => return true,
+            Expr::Pre(child) | Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } => {
+                index = child;
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn singleton_assignments(
@@ -573,4 +610,184 @@ fn interval(domain: &NativeValueDomain) -> Option<(i128, i128)> {
         return None;
     };
     Some((lower.parse().ok()?, upper.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::{
+        runtime_contract::ActionKernel,
+        sampled::world::{initial, Model, Operation, World},
+        test_route::with_ctx,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn authored_packed_ranks_keep_checked_narrowing_boundaries() {
+        let package = "test/packed-frame-ranks";
+        let small = format!("ix://{package}/Small");
+        let large = format!("ix://{package}/Large");
+        let conservation = "self.x + self.y = pre(self.x) + pre(self.y)
+                            and (self.x = 0 or self.y = 5)";
+        let world = World::new(&Model {
+            package,
+            object: "Jugs",
+            population: "jugs",
+            key: "a",
+            integers: vec![("Small", 0, 3), ("Large", 0, 5)],
+            fields: vec![("x", small.clone()), ("y", large)],
+            operations: ["pour", "priorTarget", "otherClause", "move"]
+                .into_iter()
+                .map(|name| Operation {
+                    name,
+                    parameters: if name == "move" {
+                        vec![("destination", small.clone())]
+                    } else {
+                        Vec::new()
+                    },
+                    modifies: if name == "move" {
+                        vec!["x"]
+                    } else {
+                        vec!["x", "y"]
+                    },
+                })
+                .collect(),
+            body: format!(
+                "invariant TypeOK using v on M::Jugs at current {{ self.x >= 0 }}
+                 post Pour using v on M::Jugs::pour {{ {conservation} }}
+                 post Prior using v on M::Jugs::priorTarget {{ self.x = 0 and ({conservation}) }}
+                 post One using v on M::Jugs::otherClause {{ {conservation} }}
+                 post Two using v on M::Jugs::otherClause {{ self.x = 0 }}
+                 pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
+                 post Move using v on M::Jugs::move {{ self.x = destination }}"
+            ),
+            initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}}),
+        });
+        let system = world.system();
+        with_ctx(|eval| {
+            let ir = system
+                .native_model_ir(eval, &mut || Ok::<(), ExpansionFailure>(()))
+                .unwrap()
+                .expect("native IR");
+            let layout = system.packed_layout(eval).unwrap().expect("packed layout");
+            let object = &ir.layout.objects[0];
+            let reference = &ir.layout.references[0].reference;
+            let mut frames = BTreeMap::new();
+            for operation in &ir.operations {
+                let name = operation.declaration.node.rsplit('/').next().unwrap();
+                let mut writes = Vec::new();
+                for action in &operation.frame {
+                    let super::super::super::super::native_ir::NativeFrameAction::WriteField {
+                        field,
+                        ..
+                    } = action
+                    else {
+                        panic!("expected a field write");
+                    };
+                    let native = object.variants[0]
+                        .fields
+                        .iter()
+                        .find(|candidate| candidate.index == *field)
+                        .unwrap();
+                    let field = layout
+                        .field_id(&object.identity.population, reference, &native.declaration)
+                        .and_then(|field| layout.field(field))
+                        .unwrap();
+                    writes.push(Write {
+                        declaration: &native.declaration,
+                        field,
+                        native,
+                    });
+                }
+                let type_key = system.type_key_of(reference).unwrap();
+                let fields = &system.fields[type_key];
+                writes.sort_unstable_by_key(|write| {
+                    fields
+                        .iter()
+                        .position(|field| field.key == *write.declaration)
+                });
+                let frame = direct_frame(operation, &writes, true);
+                match name {
+                    "pour" | "move" => {
+                        let frame = frame.expect("the authored frame has a direct rank");
+                        assert_eq!(
+                            (frame.width, frame.full_domain),
+                            if name == "pour" {
+                                (24, true)
+                            } else {
+                                (1, false)
+                            }
+                        );
+                        frames.insert(
+                            name,
+                            (
+                                frame,
+                                Position {
+                                    index: 0,
+                                    custody_index: 0,
+                                    arguments: Vec::new(),
+                                    ranks: Vec::new(),
+                                    writes,
+                                    write_mask: 0,
+                                    direct_frame: Some(frame),
+                                },
+                            ),
+                        );
+                    }
+                    "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
+                    _ => panic!("unexpected operation {name}"),
+                }
+            }
+
+            struct Ranks<'a, 's> {
+                frames: &'a BTreeMap<&'s str, (DirectFrame, Position<'s>)>,
+                visits: BTreeMap<&'s str, usize>,
+            }
+            impl SuccessorSink for Ranks<'_, '_> {
+                type Error = ExpansionFailure;
+
+                fn observe(
+                    &mut self,
+                    event: ExpansionEvent<'_>,
+                    _: &mut EvalContext<'_>,
+                ) -> Result<(), Self::Error> {
+                    if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) =
+                        event
+                    {
+                        let name = step.operation().node.rsplit('/').next().unwrap();
+                        if let Some((&name, (frame, position))) = self.frames.get_key_value(name) {
+                            let row = step.post_state().bytes().try_into().unwrap();
+                            let rank = position.direct_rank(*frame, row).unwrap();
+                            assert_eq!(step.choice(), NativeRank::Present(rank));
+                            *self.visits.entry(name).or_default() += 1;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+            let start = initial(&system);
+            let relation = system
+                .interpreted_borrowed_relation(&start, "TypeOK", eval)
+                .unwrap()
+                .unwrap();
+            let parent = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), parent).unwrap();
+            let mut sink = Ranks {
+                frames: &frames,
+                visits: BTreeMap::new(),
+            };
+            relation
+                .expand(
+                    parent,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert_eq!(sink.visits, BTreeMap::from([("move", 3), ("pour", 1)]));
+        });
+    }
 }
