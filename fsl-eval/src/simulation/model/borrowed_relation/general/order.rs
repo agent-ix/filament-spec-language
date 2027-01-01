@@ -111,6 +111,7 @@ struct MembershipRun {
     frame: CheckedFrame,
     results: CheckedResults,
     origins: Option<ReferenceOriginIndices>,
+    deferred_key_validation: bool,
 }
 
 impl MembershipRun {
@@ -247,6 +248,7 @@ impl CheckedOrder {
                 frame: checked,
                 results: CheckedResults::default(),
                 origins: None,
+                deferred_key_validation: true,
             },
             eval,
         )?;
@@ -343,6 +345,7 @@ impl CheckedOrder {
                             frame: checked,
                             results: CheckedResults::default(),
                             origins: origins.cloned(),
+                            deferred_key_validation: false,
                         },
                         eval,
                     )?;
@@ -772,6 +775,41 @@ impl Delivery<'_, '_, '_, '_> {
     ) -> Result<(), S::Error> {
         let mut boundary = None;
         let mut values = Scratch::default();
+        if stored.is_empty()
+            && same_label.iter().all(|&group| {
+                self.groups[group]
+                    .runs
+                    .iter()
+                    .all(|run| !run.deferred_key_validation)
+            })
+        {
+            let mut accepted = same_label.iter().flat_map(|&group| {
+                self.groups[group]
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .flat_map(move |(run, frame)| {
+                        frame
+                            .frame
+                            .accepted()
+                            .map(move |(choice, result)| PageStep::Generated {
+                                group,
+                                run,
+                                choice,
+                                result,
+                            })
+                    })
+            });
+            let only = accepted.next();
+            if accepted.next().is_none() {
+                if let Some(step) = only {
+                    // The semantic pass validated this row's key. A singleton
+                    // label group has no post-key or occurrence tie to order.
+                    return self.publish_generated(step, &mut values, out, eval, sink);
+                }
+                return Ok(());
+            }
+        }
         loop {
             let mut page = CheckedPage::new(eval)?;
             for &group_index in same_label {
@@ -825,44 +863,9 @@ impl Delivery<'_, '_, '_, '_> {
             };
             for item in items.chain(std::iter::once(last)) {
                 eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                match &item.step {
-                    PageStep::Stored(index) => self.publish_saved(&stored[*index], eval, sink)?,
-                    PageStep::Generated {
-                        group,
-                        run,
-                        choice,
-                        result,
-                    } => {
-                        let group = &self.groups[*group];
-                        let run = &group.runs[*run];
-                        let post =
-                            run.row(*choice, self.relation, self.parent, &mut values, out, eval)?;
-                        let absolute = run
-                            .base
-                            .checked_add(u128::from(*choice))
-                            .ok_or_else(|| stop(BROKEN))?;
-                        let action = self.relation.general.action_at(group.binding)?;
-                        let result = run.results.value(*result, action, eval)?;
-                        let step = group.reopen(
-                            absolute,
-                            result,
-                            run.projection(),
-                            self.relation,
-                            self.parent,
-                            post,
-                            self.context,
-                            eval,
-                        )?;
-                        StagedStep::publish_labeled(
-                            &step,
-                            self.relation,
-                            self.parent,
-                            self.context,
-                            group,
-                            eval,
-                            sink,
-                        )?;
-                    }
+                match item.step {
+                    PageStep::Stored(index) => self.publish_saved(&stored[index], eval, sink)?,
+                    step => self.publish_generated(step, &mut values, out, eval, sink)?,
                 }
                 boundary = Some(item);
             }
@@ -871,8 +874,57 @@ impl Delivery<'_, '_, '_, '_> {
             }
         }
     }
+
+    fn publish_generated<S: SuccessorSink>(
+        &self,
+        step: PageStep,
+        values: &mut Scratch<FieldValue>,
+        out: &mut RowBuffer,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<(), S::Error> {
+        let PageStep::Generated {
+            group,
+            run,
+            choice,
+            result,
+        } = step
+        else {
+            return Err(stop(BROKEN).into());
+        };
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let group = &self.groups[group];
+        let run = &group.runs[run];
+        let post = run.row(choice, self.relation, self.parent, values, out, eval)?;
+        let absolute = run
+            .base
+            .checked_add(u128::from(choice))
+            .ok_or_else(|| stop(BROKEN))?;
+        let action = self.relation.general.action_at(group.binding)?;
+        let result = run.results.value(result, action, eval)?;
+        let step = group.reopen(
+            absolute,
+            result,
+            run.projection(),
+            self.relation,
+            self.parent,
+            post,
+            self.context,
+            eval,
+        )?;
+        StagedStep::publish_labeled(
+            &step,
+            self.relation,
+            self.parent,
+            self.context,
+            group,
+            eval,
+            sink,
+        )
+    }
 }
 
+#[derive(Clone, Copy)]
 enum PageStep {
     Generated {
         group: usize,
