@@ -1691,7 +1691,7 @@ fn with_package_settlement<R>(
             &echoes,
             &targets,
             &item_routes,
-            &simulated,
+            simulated,
             super::registry_entries(engines),
             operation,
             &limits,

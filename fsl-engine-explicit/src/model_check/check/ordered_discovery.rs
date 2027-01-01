@@ -431,7 +431,6 @@ impl DiscoveryRun {
         Ok((
             outcome,
             RunSettlementBinding {
-                subject: None,
                 claim,
                 selected_witness,
             },
@@ -1024,7 +1023,6 @@ fn decide_borrowed_invariant<'a>(
                     stats: initial_admission_stats(system),
                 },
                 RunSettlementBinding {
-                    subject: None,
                     claim,
                     selected_witness: false,
                 },
@@ -1039,7 +1037,6 @@ fn decide_borrowed_invariant<'a>(
                     initial_admission_stats(system),
                 )?,
                 RunSettlementBinding {
-                    subject: None,
                     claim,
                     selected_witness: false,
                 },
@@ -1067,7 +1064,6 @@ fn decide_borrowed_invariant<'a>(
                     initial_admission_stats(system),
                 )?,
                 RunSettlementBinding {
-                    subject: None,
                     claim,
                     selected_witness: false,
                 },
@@ -1098,7 +1094,6 @@ fn decide_borrowed_invariant<'a>(
                     stats: initial_admission_stats(system),
                 },
                 RunSettlementBinding {
-                    subject: None,
                     claim,
                     selected_witness: false,
                 },

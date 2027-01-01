@@ -1079,9 +1079,9 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
-    ProtocolCheckSubject, SettlementClockSelection, SubjectBinding, SubjectPackage,
-    SubjectRunLimits, TimedReplay,
+    checked_subject, into_checked_subject, subject_binding, CheckedProductSubject, CheckedSubject,
+    ModelTraceSubject, ProtocolCheckSubject, SettlementClockSelection, SubjectBinding,
+    SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
@@ -1371,6 +1371,8 @@ pub use model_check::settle::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use fsl_replay_engine::settlement_replay::with_failing_replay_emitter;
+#[doc(hidden)]
+pub use fsl_replay_engine::settlement_replay::{measure_replay_document, MeasuredReplayDocument};
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
     settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,

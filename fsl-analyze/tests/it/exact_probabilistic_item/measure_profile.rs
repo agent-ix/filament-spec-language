@@ -1327,7 +1327,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &Cancel::new(),
     )
     .unwrap();
-    let result_item = &run.items[0];
+    let result_item = &run.items()[0];
     assert_eq!(result_item["record"]["result"], "proved", "{result_item}");
     let carrier = &result_item["certificate"];
     assert_eq!(

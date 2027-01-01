@@ -26,7 +26,7 @@ use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest,
     SubjectIdentity, SubjectPackage,
 };
-use fsl_replay_base::model_check::outcome::{BoundRuntimeOutcome, IndependentWork, RuntimeOutcome};
+use fsl_replay_base::model_check::outcome::{IndependentWork, RuntimeOutcome};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
@@ -137,35 +137,59 @@ pub struct ModelItem<'a> {
     pub value: filament_exact::ValueLimits,
 }
 
-/// The EN-1 result and the exact model subject and claim that produced it.
-struct BoundModelOutcome<'a> {
-    subject: ModelSubject<'a>,
-    claim: Option<fsl_replay::CheckItem<'a>>,
-    outcome: RuntimeOutcome,
-    confirm_finding: bool,
+/// The original clause inputs that qualify a checked subject at settlement.
+pub(super) struct PendingModelCertificate<'a, 's> {
+    pub(super) temporal_clock_selections: &'a [fsl_package::TemporalClockSelection],
+    pub(super) universe_selectors: &'s [fsl_semantics::model::observation::DocumentRef],
+    pub(super) item: fsl_replay::CheckItem<'a>,
+    pub(super) smt_encoding: fsl_eval::smt::SmtEncodingLimits,
 }
 
-impl<'a> BoundRuntimeOutcome for BoundModelOutcome<'a> {
-    type Subject = ModelSubject<'a>;
-    type Claim = Option<fsl_replay::CheckItem<'a>>;
+enum ModelCertificate<'a, 's> {
+    Request(CertificateRequest<'a>),
+    Pending(PendingModelCertificate<'a, 's>),
+}
 
-    fn subject(&self) -> &Self::Subject {
-        &self.subject
+impl<'a> ModelCertificate<'a, '_> {
+    fn item(&self) -> fsl_replay::CheckItem<'a> {
+        match self {
+            Self::Request(request) => request.item,
+            Self::Pending(pending) => pending.item,
+        }
     }
 
-    fn claim(&self) -> &Self::Claim {
-        &self.claim
-    }
-
-    fn outcome(&self) -> &RuntimeOutcome {
-        &self.outcome
+    fn bind(
+        self,
+        subject: ModelSubject<'a>,
+    ) -> Result<CertificateRequest<'a>, fsl_replay::ModelCheckSettlementError> {
+        let Some(mut subject) = fsl_replay::into_checked_subject(subject) else {
+            return Err(bound_outcome_fault("checked-result-subject-binding-failed"));
+        };
+        Ok(match self {
+            Self::Request(mut request) => {
+                subject.binding.universe_selectors =
+                    std::mem::take(&mut request.subject.binding.universe_selectors);
+                request.subject = subject;
+                request
+            }
+            Self::Pending(pending) => {
+                subject.binding.universe_selectors = pending.universe_selectors.to_vec();
+                CertificateRequest {
+                    temporal_clock_selections: pending.temporal_clock_selections,
+                    subject,
+                    package_provision: Ok(None),
+                    item: pending.item,
+                    smt_encoding: pending.smt_encoding,
+                }
+            }
+        })
     }
 }
 
 struct ModelRuntimeSettlement<'a, 'run, 'ctx> {
     clocks: fsl_replay::SettlementClockSelection,
     stutter_closure: bool,
-    certificate: Option<CertificateRequest<'a>>,
+    certificate: Option<ModelCertificate<'a, 'run>>,
     replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     limits: ModelCheckLimits,
     owner: &'run mut OutputAdmission,
@@ -187,6 +211,7 @@ fn ordinary_settlement_selected(
 }
 
 impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
+    #[implements("FR-127-AC-22")]
     fn settle_outcome(
         &mut self,
         subject: Option<ModelSubject<'a>>,
@@ -234,12 +259,12 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
             );
         }
 
-        let Some(mut certificate) = self.certificate.take() else {
+        let Some(certificate) = self.certificate.take() else {
             return Err(bound_outcome_fault(
                 "checked-result-missing-certificate-request",
             ));
         };
-        if claim != Some(certificate.item) {
+        if claim != Some(certificate.item()) {
             return Err(bound_outcome_fault("checked-result-claim-mismatch"));
         }
         let Some(replay) = self.replay.take() else {
@@ -248,13 +273,7 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
         let Some(subject) = subject else {
             return Err(bound_outcome_fault("checked-result-missing-bound-subject"));
         };
-        let universe_selectors = std::mem::take(&mut certificate.subject.binding.universe_selectors);
-        let Some(mut subject) = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
-        else {
-            return Err(bound_outcome_fault("checked-result-subject-binding-failed"));
-        };
-        subject.binding.universe_selectors = universe_selectors;
-        certificate.subject = subject;
+        let certificate = certificate.bind(subject)?;
 
         let settlement = fsl_replay::ModelSettlementRequest {
             clocks: self.clocks.clone(),
@@ -285,27 +304,6 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
                     .map(|_| &observe as &dyn Fn(std::time::Duration)),
             )
         }
-    }
-}
-
-impl<'a, 'run, 'ctx> fsl_replay::RuntimeSettlement for ModelRuntimeSettlement<'a, 'run, 'ctx> {
-    type BoundOutcome = BoundModelOutcome<'a>;
-    type Record = fsl_replay::ModelCheckRecord;
-    type Error = fsl_replay::ModelCheckSettlementError;
-
-    #[implements("FR-127-AC-22")]
-    fn settle(
-        &mut self,
-        bound: Self::BoundOutcome,
-        mode: fsl_foundation::evidence::EvidenceMode,
-    ) -> Result<Self::Record, Self::Error> {
-        let BoundModelOutcome {
-            subject,
-            claim,
-            outcome,
-            confirm_finding,
-        } = bound;
-        self.settle_outcome(Some(subject), claim, outcome, mode, confirm_finding)
     }
 }
 
@@ -451,7 +449,17 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), true, phases)
+            settle_model_item_inner(
+                index,
+                item,
+                None,
+                engine,
+                owner,
+                cancel,
+                Some(claim),
+                true,
+                phases,
+            )
         },
     )
 }
@@ -549,16 +557,28 @@ impl super::Engine {
 
 /// The EN-1 run of `item` and its layer-6 settlement (FR-127).
 #[implements("FR-621-AC-37")]
-pub(super) fn settle_model_item(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_model_item<'a>(
     index: RequestIndex,
-    item: ModelItem<'_>,
+    item: ModelItem<'a>,
+    pending_certificate: Option<PendingModelCertificate<'a, '_>>,
     engine: &super::Engine,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, engine, owner, cancel, claim_context, false, phases)
+    settle_model_item_inner(
+        index,
+        item,
+        pending_certificate,
+        engine,
+        owner,
+        cancel,
+        claim_context,
+        false,
+        phases,
+    )
 }
 
 #[implements("FR-940-AC-61")]
@@ -567,9 +587,11 @@ pub(super) fn settle_model_item(
 #[implements("FR-621-AC-40")]
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-127-AC-23")]
-fn settle_model_item_inner(
+#[allow(clippy::too_many_arguments)]
+fn settle_model_item_inner<'a>(
     index: RequestIndex,
-    item: ModelItem<'_>,
+    item: ModelItem<'a>,
+    pending_certificate: Option<PendingModelCertificate<'a, '_>>,
     engine: &super::Engine,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -609,23 +631,6 @@ fn settle_model_item_inner(
         || fsl_replay::EXPLICIT_STATE.to_owned(),
         |constraint| format!("{} (constraint: {constraint})", fsl_replay::EXPLICIT_STATE),
     );
-    let bound_subject = match request
-        .subject
-        .proof_bounds
-        .iter()
-        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(proof_bounds) => ModelSubject {
-            simulation: request.subject.simulation.clone(),
-            proof_bounds,
-        },
-        Err(stop) => {
-            return Ok(EngineReport::Refused(Refusal::Incomplete(
-                crate::analyze::kernel_incomplete(stop),
-            )));
-        }
-    };
     let bound_claim = ModelCheckRequest::check_item(&request.item, claim_context.flatten());
     let clause = match &request.item {
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
@@ -649,7 +654,9 @@ fn settle_model_item_inner(
                 let mut settlement = ModelRuntimeSettlement {
                     clocks,
                     stutter_closure,
-                    certificate,
+                    certificate: pending_certificate
+                        .map(ModelCertificate::Pending)
+                        .or_else(|| certificate.map(ModelCertificate::Request)),
                     replay,
                     limits,
                     owner,
@@ -669,7 +676,7 @@ fn settle_model_item_inner(
                         (record, Some(system))
                     }
                     Err(run) => {
-                        let (outcome, system) = run.into_legacy_parts();
+                        let (outcome, system, subject) = run.into_legacy_settlement_parts();
                         let (outcome, confirm_finding) = match outcome {
                             ModelCheckOutcome::ViolatedUnchecked {
                                 counterexample,
@@ -683,16 +690,12 @@ fn settle_model_item_inner(
                             ),
                             outcome => (outcome, false),
                         };
-                        let bound = BoundModelOutcome {
-                            subject: bound_subject,
-                            claim: bound_claim,
-                            outcome: RuntimeOutcome::Exploration(outcome),
-                            confirm_finding,
-                        };
-                        let record = fsl_replay::RuntimeSettlement::settle(
-                            &mut settlement,
-                            bound,
+                        let record = settlement.settle_outcome(
+                            subject,
+                            bound_claim,
+                            RuntimeOutcome::Exploration(outcome),
                             evidence_mode,
+                            confirm_finding,
                         );
                         (record, system)
                     }

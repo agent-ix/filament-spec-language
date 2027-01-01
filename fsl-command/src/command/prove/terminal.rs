@@ -105,7 +105,7 @@ impl OpenedProve {
             NativeProofError::Run(error)
         })?;
         let accepted = accepted.ok_or(RecoveryRefusal::Association)?;
-        for item in &run.items {
+        for item in run.items() {
             let index = item["request_index"].as_u64();
             if item["certificate"]["checker"] == fsl_replay::CertificateChecker::Closure.as_str()
                 && (item["request"]["kind"] != "temporal-satisfaction"

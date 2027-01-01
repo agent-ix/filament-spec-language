@@ -339,7 +339,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         )
         .expect("the named source item settles");
         assert_eq!(settled.exit_code, exit, "{}", settled.document);
-        let [item] = settled.items.as_slice() else {
+        let [item] = settled.items() else {
             panic!("{}", settled.document);
         };
         assert_eq!(
@@ -530,6 +530,6 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         )
         .expect("the named package item settles from its bytes and witnesses");
         assert_eq!(by_package.exit_code, exit, "{}", by_package.document);
-        assert_eq!(by_package.items, settled.items);
+        assert_eq!(by_package.items(), settled.items());
     }
 }

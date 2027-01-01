@@ -47,6 +47,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::items::{admission, settle_model_item, ModelItem, ProtocolItem, BROKEN, CLAUSE_FAMILY};
+use super::items::PendingModelCertificate;
 use super::request::ProtocolBinding;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::analyze::derived_item::NoLetters;
@@ -287,21 +288,14 @@ impl<'a> ClauseExecution<'a> {
             .temporal
             .and_then(|temporal| temporal.smt_encoding)
             .unwrap_or_default();
-        let certificate = if prepare_replay {
-            let mut subject = match super::checked_model_subject(&model_subject, &exec) {
-                Ok(Some(subject)) => subject,
-                Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                Err(stop) => {
-                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                        stop,
-                    )))
-                }
-            };
-            subject.binding.universe_selectors = self.binding.universe_selectors.clone();
-            Some(CertificateRequest {
+        let pending_certificate = if prepare_replay {
+            let input = &model_subject.simulation.input;
+            if input.source_package().is_none() && input.package_owner().is_none() {
+                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+            }
+            Some(PendingModelCertificate {
                 temporal_clock_selections: self.clocks,
-                subject,
-                package_provision: Ok(None),
+                universe_selectors: &self.binding.universe_selectors,
                 item: fsl_replay::CheckItem::Clause { claim: self.claim },
                 smt_encoding,
             })
@@ -340,11 +334,12 @@ impl<'a> ClauseExecution<'a> {
                     smt_run: Default::default(),
                 },
                 stutter_closure,
-                certificate,
+                certificate: None,
                 engines: self.limits.engines,
                 value: self.limits.value,
                 replay: prepare_replay.then(|| replay(&exec)),
             },
+            pending_certificate,
             engine,
             output_owner,
             cancel,

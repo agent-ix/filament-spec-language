@@ -139,9 +139,9 @@ impl MonitorSummary {
     /// FR-644: the summary of a request carrying `items`, with each item's
     /// FR-621 record and the FR-635 registry, and the exit code counting a
     /// settled item's category beside the clauses'.
-    fn with_items(mut self, settled: &SettledRun) -> Self {
+    fn with_items(mut self, mut settled: SettledRun) -> Self {
         if let Some(members) = self.value.as_object_mut() {
-            members.insert("items".to_owned(), Value::Array(settled.items.clone()));
+            members.insert("items".to_owned(), Value::Array(settled.take_items()));
             members.insert(
                 "registry".to_owned(),
                 Value::Array(settled.registry.iter().map(RegistryEntry::wire).collect()),
@@ -1227,7 +1227,7 @@ fn drive(
                 deadline,
                 &exec,
             )
-            .map(|summary| match &items {
+            .map(|summary| match items {
                 Some(settled) => summary.with_items(settled),
                 None => summary,
             })

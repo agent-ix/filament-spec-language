@@ -1230,7 +1230,7 @@ fn kernel_replay_items_without(
         },
         form: None,
     };
-    let settled = crate::analyze_cli_support::settle_run_for_test(
+    let mut settled = crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: Some(source_observation),
             selections: &[],
@@ -1269,7 +1269,7 @@ fn kernel_replay_items_without(
         &filament_exact::Cancel::new(),
     )
     .expect("a settled run");
-    settled.items
+    settled.take_items()
 }
 
 /// FR-125-AC-13 (FR-941 over FR-125 "Instancing"): the `over` population of a

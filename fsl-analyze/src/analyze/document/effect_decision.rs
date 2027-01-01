@@ -610,7 +610,8 @@ impl SettledRun {
     ///
     /// # Errors
     /// Malformed selectors or canonical documents refuse the request; an internal
-    /// projection fault is reported separately from a binding refusal.
+    /// projection fault, including a missing or malformed settled item array
+    /// when rewriting a refusal, is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
     #[implements("FR-621-AC-37", "FR-621-AC-36")]
     #[implements("FSpec-FR-331-AC-87")]
@@ -722,6 +723,11 @@ impl SettledRun {
         if failures.is_empty() {
             return Ok(());
         }
+        let items = self
+            .document
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .ok_or(super::AnalyzeDocumentError::Fault)?;
         for record in &mut self.records {
             if failures.contains_key(&record.request_index()) {
                 *record = TerminalRecord::disposition_invalid_request(
@@ -739,7 +745,7 @@ impl SettledRun {
             .map(|record| (record.request_index(), record))
             .collect();
         let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
-        for item in &mut self.items {
+        for item in items {
             let Some(index) = item["request_index"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -785,7 +791,6 @@ impl SettledRun {
                 None,
             )?;
         }
-        self.document["items"] = Value::Array(self.items.clone());
         let diagnostics = self.document["diagnostics"]
             .as_array_mut()
             .ok_or(super::AnalyzeDocumentError::Fault)?;

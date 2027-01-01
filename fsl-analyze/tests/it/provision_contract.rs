@@ -986,7 +986,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
         &Cancel::new(),
     )
     .expect("a settled run");
-    let record = &settled.items[0]["record"];
+    let record = &settled.items()[0]["record"];
     assert_eq!(record["result"], "failed", "{record}");
     assert_eq!(record["settled_by"], "disposition", "{record}");
     assert!(record.get("backend").is_none(), "{record}");

@@ -1002,47 +1002,6 @@ fn append_replay_document(
     Ok(())
 }
 
-struct JsonByteCounter<'a> {
-    bytes: usize,
-    bounds: &'a filament_exact::Bounds,
-    stop: Option<filament_exact::Stop>,
-}
-
-impl std::io::Write for JsonByteCounter<'_> {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        if let Err(stop) = self.bounds.poll() {
-            self.stop = Some(stop);
-            return Err(std::io::Error::other("replay document measurement stopped"));
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(buffer.len())
-            .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn serialized_json_len(
-    value: &serde_json::Value,
-    bounds: &filament_exact::Bounds,
-) -> Result<usize, fsl_replay::ReplayRefusal> {
-    let mut counter = JsonByteCounter {
-        bytes: 0,
-        bounds,
-        stop: None,
-    };
-    let encoded = serde_json::to_writer(&mut counter, value);
-    if let Some(stop) = counter.stop {
-        return Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop));
-    }
-    encoded.map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    Ok(counter.bytes)
-}
-
 fn replay_documents(
     binding: &SubjectBinding<'_>,
     ctx: &EvalContext<'_>,
@@ -1053,20 +1012,16 @@ fn replay_documents(
         .reserve(0)
         .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for document in binding.packages.values() {
-        let byte_len = serialized_json_len(document.tree(), ctx.bounds())?;
+        let measured = fsl_replay::measure_replay_document(
+            document.tree(),
+            ctx.bounds(),
+            fsl_replay::ReplayRefusal::ValueMaterialization,
+        )?;
         let initialized = std::mem::size_of::<Vec<u8>>()
-            .checked_add(byte_len)
+            .checked_add(measured.byte_len())
             .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
         reserve_replay_slot(&mut output, initialized, &mut storage, ctx)?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(byte_len).map_err(|_| {
-            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                requested: byte_len,
-            }
-        })?;
-        serde_json::to_writer(&mut bytes, document.tree())
-            .expect("a JSON value serializes into its admitted byte buffer");
-        output.push(bytes);
+        output.push(measured.write()?);
     }
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)

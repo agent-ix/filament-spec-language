@@ -49,9 +49,10 @@ pub(super) fn spine_run_document(
         .unwrap_or(call_category)
     });
     let exit_code = category.exit_code();
-    let (lifecycle, requirements, registry, results) = match settled {
-        None => (lifecycle, None, None, None),
-        Some(settled) => {
+    let (lifecycle, results) = match settled {
+        None => (lifecycle, None),
+        Some(mut settled) => {
+            let items = settled.take_items();
             let registry = serde_json::Value::Array(
                 settled
                     .registry
@@ -60,9 +61,7 @@ pub(super) fn spine_run_document(
                     .collect(),
             );
             (
-                lifecycle.with_requirement_items(category, settled.items.clone(), registry.clone()),
-                Some(settled.items),
-                Some(registry),
+                lifecycle.with_requirement_items(category, items, registry),
                 Some(RequirementResults {
                     records: settled.records,
                     counterexamples: settled.counterexamples,
@@ -173,6 +172,10 @@ pub(super) fn spine_run_document(
     let (source, package) = match echo {
         RunEcho::Source(source) => (Some(source), None),
         RunEcho::Package(package) => (None, Some(package)),
+    };
+    let (requirements, registry) = match lifecycle.requirement_items() {
+        Some((items, registry)) => (Some(items), Some(registry)),
+        None => (None, None),
     };
     let document = types::SpineRunReport {
         format: types::Format::SpineRunResult,

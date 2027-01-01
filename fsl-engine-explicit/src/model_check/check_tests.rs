@@ -537,6 +537,7 @@ mod worker_determinism_tests {
                     },
                     system: Some(earlier),
                     binding: None,
+                    settlement_subject: None,
                     execution_class: None,
                 },
                 ModelCheckRun {
@@ -546,6 +547,7 @@ mod worker_determinism_tests {
                     },
                     system: Some(kept),
                     binding: None,
+                    settlement_subject: None,
                     execution_class: None,
                 },
             )

@@ -5635,7 +5635,7 @@ fn settle_open_items_with_stop(
         &BTreeMap::new(),
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &[],
+        Vec::new(),
         registry,
         operation,
         limits,
@@ -6013,8 +6013,6 @@ pub struct SettledRun {
     pub records: Vec<TerminalRecord>,
     /// Exactly one reproduced counterexample per `refuted` record.
     pub counterexamples: Vec<super::ItemCounterexample>,
-    /// Each item's FR-621 entry, in [`Self::records`] order.
-    pub items: Vec<Value>,
     /// FR-635's registry, sorted by backend.
     pub registry: Vec<RegistryEntry>,
     /// The FR-621 document.
@@ -6030,6 +6028,20 @@ pub struct SettledRun {
 }
 
 impl SettledRun {
+    /// Each item's FR-621 entry, in request-index order.
+    pub fn items(&self) -> &[Value] {
+        self.document["items"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    /// Move the item entries out for a caller that publishes its own document.
+    pub fn take_items(&mut self) -> Vec<Value> {
+        self.document
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     /// The effective replay input ceiling for this native outcome.
     #[doc(hidden)]
     pub fn replay_input_bytes(&self) -> u64 {
@@ -6997,7 +7009,7 @@ fn with_settlement<'a, R>(
                     &echoes,
                     &targets,
                     &routes,
-                    &simulated,
+                    simulated,
                     registry_entries(engines),
                     operation,
                     &limits,
@@ -7825,7 +7837,7 @@ fn write_run(
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
-    simulated: &[(Value, Category)],
+    simulated: Vec<(Value, Category)>,
     registry: impl Iterator<Item = RegistryEntry>,
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
@@ -7998,12 +8010,18 @@ fn write_run(
             .collect(),
     );
     let mut category = base.category();
-    let mut document = outcome_document_data_value(&base, operation)?;
-    let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
-    let mut items = Vec::with_capacity(records.len());
+    let Value::Array(mut items) =
+        serde_json::to_value(base.items()).map_err(|_| AnalyzeDocumentError::Fault)?
+    else {
+        return Err(AnalyzeDocumentError::Fault);
+    };
+    let mut document = outcome_document_header(&base, operation)?;
+    drop(base);
+    items.truncate(records.len());
     let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter_mut().zip(written) {
+    for (record, slot) in records.iter_mut().zip(&mut items) {
+        let mut written = std::mem::take(slot);
         let index = record.request_index();
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
@@ -8151,11 +8169,10 @@ fn write_run(
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
         }
-        items.push(item);
+        *slot = item;
     }
     let mut simulated_categories = Vec::with_capacity(simulated.len());
-    for (written, category) in simulated {
-        let mut item = written.clone();
+    for (mut item, category) in simulated {
         if let Err(error) = hold_item(&mut item, &outcome.graphs, None, exec) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
@@ -8177,7 +8194,7 @@ fn write_run(
             unavailable.insert(index);
             records.push(record);
         } else {
-            simulated_categories.push(*category);
+            simulated_categories.push(category);
         }
         items.push(item);
     }
@@ -8193,25 +8210,14 @@ fn write_run(
         .filter(|found| !unavailable.contains(&found.request_index))
         .collect();
     if !unavailable.is_empty() {
-        let routes = routes
-            .iter()
-            .filter(|(index, _)| !unavailable.contains(index))
-            .map(|(index, route)| (*index, *route))
-            .collect();
-        let base = super::analyze_document_routed(
-            &mut records,
-            &counterexamples,
-            &routes,
-            exec,
-            &mut output_admission,
-        )
-        .map_err(outcome_item_document_error)?;
-        category = base.category();
-        document = outcome_document_data_value(&base, operation)?;
-        if document["category"] != "internal-failure" {
-            document["last_stage"] =
-                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
-        }
+        category = demoted_run_category(&records, &items);
+        let last_stage = if category == Category::InternalFailure {
+            demoted_fault_stage(&records, &counterexamples, routes, &unavailable)
+        } else {
+            Some(entered_stage)
+        };
+        let base = fsl_replay::OutcomeDocument::new(operation, last_stage, category);
+        document = outcome_document_header(&base, operation)?;
     }
     // FR-635 "Outputs": `{backend, tool}` of every registered backend,
     // sorted by backend.
@@ -8219,7 +8225,7 @@ fn write_run(
     registry.sort_unstable_by(|left, right| {
         (left.backend.as_str(), &left.tool).cmp(&(right.backend.as_str(), &right.tool))
     });
-    attach_run_inventory(&mut document, items.clone(), gaps, &registry);
+    attach_run_inventory(&mut document, items, gaps, &registry);
     let exit_code = Category::most_severe(
         records
             .iter()
@@ -8247,7 +8253,6 @@ fn write_run(
         recording_settlements: outcome.recording_settlements,
         records,
         counterexamples,
-        items,
         registry,
         document,
         category,
@@ -8258,6 +8263,66 @@ fn write_run(
         diagnostic_items,
     };
     Ok(run)
+}
+
+/// Recompute the base header from terminal records, in request order. The
+/// ordinary writer uses the terminal category except when spelling a measured
+/// verdict yields an internal-failure item, which is already present in `items`.
+#[implements("FR-621-AC-4")]
+fn demoted_run_category(records: &[TerminalRecord], items: &[Value]) -> Category {
+    let item_index = |item: &Value| item["request_index"].as_u64().unwrap_or(u64::MAX);
+    let mut categories = records.iter().map(|record| {
+        let value = record.value();
+        if matches!(value, TerminalValue::Measured(_)) {
+            let index = u64::try_from(record.request_index().get()).unwrap_or(u64::MAX);
+            if items
+                .binary_search_by_key(&index, item_index)
+                .is_ok_and(|position| {
+                    items[position]["category"] == Category::InternalFailure.as_str()
+                })
+            {
+                return Category::InternalFailure;
+            }
+        }
+        value.category()
+    });
+    Category::most_severe(categories.clone().map(Category::exit_code))
+        .and_then(|worst| categories.find(|category| category.exit_code() == worst))
+        .unwrap_or(Category::Success)
+}
+
+/// A failed demoted run uses the final records' stage and interruption state.
+#[implements("FR-621-AC-11")]
+fn demoted_fault_stage(
+    records: &[TerminalRecord],
+    counterexamples: &[super::ItemCounterexample],
+    routes: &BTreeMap<RequestIndex, super::ItemRoute>,
+    unavailable: &BTreeSet<RequestIndex>,
+) -> Option<fsl_replay::OutcomeStage> {
+    let cancelled = records.iter().any(|record| {
+        matches!(
+            record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if fsl_foundation::stop_record::is_interruption(stop)
+        )
+    });
+    if cancelled {
+        return None;
+    }
+    let stage = records
+        .iter()
+        .map(|record| {
+            let index = record.request_index();
+            let route = if unavailable.contains(&index) {
+                None
+            } else {
+                routes.get(&index).copied()
+            };
+            super::item_stage(record, counterexamples, route, false)
+        })
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
+    Some(stage)
 }
 
 fn attach_run_inventory(
@@ -8436,12 +8501,8 @@ fn unavailable_graph_item(
         output_owner,
     )
     .map_err(outcome_item_document_error)?;
-    let written = serde_json::to_value(base.items())
-        .map_err(|_| AnalyzeDocumentError::Fault)?
-        .as_array()
-        .and_then(|items| items.first())
-        .cloned()
-        .ok_or(AnalyzeDocumentError::Fault)?;
+    let item = base.items().first().ok_or(AnalyzeDocumentError::Fault)?;
+    let written = serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?;
     item_document(
         written,
         ItemMembers {
@@ -8469,11 +8530,10 @@ fn unavailable_graph_item(
     )
 }
 
-fn outcome_document_data_value(
+fn outcome_document_header(
     document: &fsl_replay::OutcomeDocument,
     operation: fsl_replay::Operation,
 ) -> Result<Value, AnalyzeDocumentError> {
-    let items = serde_json::to_value(document.items()).map_err(|_| AnalyzeDocumentError::Fault)?;
     let diagnostics =
         serde_json::to_value(document.diagnostics()).map_err(|_| AnalyzeDocumentError::Fault)?;
     let result =
@@ -8483,11 +8543,10 @@ fn outcome_document_data_value(
         "operation": operation,
         "last_stage": document.last_stage(),
         "category": document.category().as_str(),
-        "items": items,
-        "diagnostics": diagnostics,
         "artifacts": [],
-        "result": result,
     });
+    value["diagnostics"] = diagnostics;
+    value["result"] = result;
     if document.empty_lifecycle_members() {
         value["registry"] = json!([]);
         value["aggregate"] = json!({"status": "incomplete", "gaps": []});

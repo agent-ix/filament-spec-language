@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     accounting_document_error, attach_run_inventory, has_activation_scope, held_identity,
-    item_document, outcome_document_data_value, outcome_item_document_error, project_prove_results,
+    item_document, outcome_document_header, outcome_item_document_error, project_prove_results,
     registry_entries, AnalyzeDocumentError, AnalyzeLimits, AnalyzeSelection, Engines, EvalContext,
     ItemMembers, OutcomeAxes, RegistryEntry, RequestIndex, SettledLedger, TerminalRecord,
 };
@@ -1867,7 +1867,7 @@ fn projected_document(
                 .find(|category| category.exit_code() == exit)
         })
         .unwrap_or(Category::Success);
-    let mut document = outcome_document_data_value(
+    let mut document = outcome_document_header(
         &OutcomeDocument::new(Operation::Prove, Some(stage), category),
         Operation::Prove,
     )?;
