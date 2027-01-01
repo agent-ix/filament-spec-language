@@ -514,12 +514,16 @@ The projections of that cursor have the following obligations.
 
 Suspension for bounded delivery is distinct from completion or failure.
 Resume the unfinished cursor when output drains. Preserve already established
-findings, choices, draws and original ranks. Exceptional bounded reselection
-needed to resolve an unordered group SHALL operate through that cursor
-without counting a semantic attempt again, reissuing a finding or drawing
-again. Preparation SHALL use canonical generation, bounded ordered staging
-or resumable runs where applicable. A migrated caller SHALL eliminate
-unconditional scan and replay.
+findings, choices, draws and original ranks. If the aggregate checked
+decision, result or diagnostic descriptors of an unordered group exceed
+builder capacity and a minimum working page fits, the cursor SHALL use
+exceptional bounded reselection from the original ranks. It MAY re-execute
+deterministic pure prepared instructions. It SHALL preserve the established
+findings and their priority, and SHALL NOT repeat a provider call, issue a
+finding again, charge a semantic attempt again or draw again. Preparation
+SHALL use canonical generation, bounded ordered staging or resumable runs
+where applicable. A migrated caller SHALL eliminate unconditional scan and
+replay.
 
 #### Parent findings, order and charge points
 
