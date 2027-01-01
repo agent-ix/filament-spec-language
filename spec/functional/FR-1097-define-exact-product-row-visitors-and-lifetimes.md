@@ -585,7 +585,8 @@ roots, self-loop and alternate parents exercise first provenance. Where the
 caller implements parallel or spill execution, run the same fixture serially
 and in parallel, and in memory and with forced spill. Record route and storage
 mode. Compare canonical discovery order, first predecessor, retained
-occurrences, findings and settlement across those runs.
+occurrences, findings and settlement across those runs. Where reported,
+compare the ordered bounded frontier and retained tree leaves as well.
 
 Enabled transition facts can be shared only under the same checked relation
 owner and complete demanded observation context. Include pre-state, bindings,
@@ -653,10 +654,10 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. Every successor callback receives its producer-issued `StepRef` and the original mutable `EvalContext` together. `SuccessorSink` errors, including `RowKeyExpansionError` with the exact `RowLayoutError` code and optional stop, propagate through expansion without erasure. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
-| FR-1097-AC-12 | Exhaustive simulation, seeded walks and statistical sampling use the shared stepping and admission contracts; equal physical rows with unequal demanded observations produce independent transition facts. | Inspection |
+| FR-1097-AC-12 | Exhaustive simulation, seeded walks and statistical sampling use the shared stepping and admission contracts. In the A–B–A observation control, equal physical rows with unequal demanded observations produce independent transition facts. | Inspection and test |
 | FR-1097-AC-13 | Equal-label, equal-target checked occurrences retain distinct choice ordinals. Identical untagged generic edges coalesce before seeded selection, preserving the distinct alternatives' ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
 | FR-1097-AC-14 | A weighted statistical fixture retains the same ordered verdict, sample count and witness probabilities across worker widths. | Test |
-| FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings and settlement across supported worker and spill modes. | Demonstration |
+| FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings, settlement and any reported bounded frontier or tree leaves across supported worker and spill modes. | Demonstration |
 
 ## Dependencies
 
