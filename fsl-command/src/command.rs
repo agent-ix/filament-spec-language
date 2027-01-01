@@ -7654,6 +7654,13 @@ fn request<T: wire::RequestKind>(bytes: &[u8]) -> Result<T> {
 
 fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -> Result<T> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    request_from_envelope(envelope, format)
+}
+
+fn request_from_envelope<T: wire::RequestKind>(
+    envelope: wire::Envelope<'_>,
+    format: WireFormat,
+) -> Result<T> {
     if envelope.format != format.as_str() {
         return Err(request_shape::not_read(format, &envelope.format));
     }

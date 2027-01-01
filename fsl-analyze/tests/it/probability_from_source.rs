@@ -507,6 +507,57 @@ fn pta_from_source() {
     );
 }
 
+#[trace("FR-125-AC-9", "FR-940-AC-61", "FR-741-AC-3")]
+#[test]
+fn compatible_probability_items_reuse_preparation() {
+    use fsl_eval::simulation::model::take_preparation_counts;
+
+    let timed_claim = "probabilistic TimedDelivery using t on M over (m: M::Msg) under Even on origin \
+         { probability >= rational(95, 100) [ eventually[0 ms, 3 ms] holds(m.delivered) ] }";
+    let timed_refusal = timed_claim
+        .replace("TimedDelivery", "TooLikely")
+        .replace("95, 100", "99, 100");
+    let timed_source = timed_unit(&format!("{timed_claim}\n{timed_refusal}"))
+        .replace("uniform[1 ms, 2 ms]", "discrete { 1 ms: 1 }");
+    let untimed_source = unit(&format!("{EVENTUALLY}\n{TOO_LIKELY}"));
+
+    for (name, source, first) in [
+        ("untimed", untimed_source.as_str(), "Eventually"),
+        ("timed", timed_source.as_str(), "TimedDelivery"),
+    ] {
+        for checked in [false, true] {
+            let run = |claims: &[&str]| {
+                let ws = Workspace::new(&format!("prepare-prob-{name}-{checked}-{}", claims.len()));
+                let items: Vec<_> = claims
+                    .iter()
+                    .map(|claim| json!({"claim": claim, "probabilistic": {"evidence": "exact"}}))
+                    .collect();
+                let mut members = json!({"items": items});
+                if checked {
+                    members["evidence"] = json!("checked");
+                }
+                let path = request_over(&ws, source, LINK_MODEL, &[LINK_START.to_vec()], members);
+                let _ = take_preparation_counts();
+                let start = std::time::Instant::now();
+                let outcome = analyze(&path);
+                let counts = take_preparation_counts();
+                eprintln!(
+                    "probability={name} checked={checked} items={} wall={:?} {counts:?}",
+                    claims.len(),
+                    start.elapsed()
+                );
+                (outcome, counts)
+            };
+            let (single, single_counts) = run(&[first]);
+            let (many, many_counts) = run(&[first, "TooLikely"]);
+            assert_eq!(label(&single.item(0)), "proved", "{}", single.document());
+            assert_eq!(many.item(0), single.item(0), "{}", many.document());
+            assert_eq!(label(&many.item(1)), "refuted", "{}", many.document());
+            assert!(many_counts.root_sets_reused > single_counts.root_sets_reused);
+        }
+    }
+}
+
 /// FR-741-AC-2: an exact unbounded reachability item settles `proved` with
 /// the exact value `391/400` and carries its accepted `exact` certificate
 /// document in the item result.

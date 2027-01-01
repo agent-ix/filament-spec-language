@@ -189,6 +189,222 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
     }
 }
 
+enum ClauseOrigin<'a> {
+    Source(&'a CheckedTemporalClauseNode),
+    Package(&'a filament_checked::model::temporal::CheckedTemporalClause),
+}
+
+struct ClauseExecution<'a> {
+    origin: ClauseOrigin<'a>,
+    claim: &'a OccurrenceKey,
+    output_claim: &'a OccurrenceKey,
+    clocks: &'a [fsl_package::TemporalClockSelection],
+    temporal: Option<&'a TemporalItem>,
+    limits: &'a AnalyzeLimits,
+    run: ClauseExplorationLimits,
+    proof_bounds: &'a [fsl_foundation::bound::ProofBound],
+    binding: &'a SubjectBinding<'a>,
+    input: &'a ModelCheckInput<'a>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+}
+
+impl<'a> ClauseExecution<'a> {
+    fn simulation(&self) -> ModelSimulationRequest<'a> {
+        let mut request = super::request::simulation(self.input, self.binding, self.limits);
+        request.limits.expansion.max_candidates = self.run.max_candidates;
+        request
+    }
+
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7", "FR-940-AC-61")]
+    #[allow(clippy::too_many_arguments)]
+    fn settle(
+        self,
+        index: RequestIndex,
+        engine: &super::Engine,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &filament_exact::Cancel,
+        phases: Option<super::AnalyzePhaseObserver<'_>>,
+        clocks: impl FnOnce() -> fsl_replay::SettlementClockSelection,
+        replay: impl FnOnce(&EvalContext<'_>) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    ) -> Result<EngineReport, super::AnalyzeRefusal> {
+        let clause = match &self.origin {
+            ClauseOrigin::Source(node) => node.clause(),
+            ClauseOrigin::Package(clause) => clause,
+        };
+        let stutter_closure = selects_stutter_closure(self.temporal);
+        if self.temporal.is_some_and(|temporal| {
+            temporal.item_kind != fsl_route::request::ItemKind::Formula
+                || temporal.abstract_subject.is_some()
+                || (stutter_closure && clause.property_form() != Some(PropertyForm::Liveness))
+                || temporal.fairness != clause.fairness()
+        }) {
+            return Ok(EngineReport::Refused(Refusal::Unsupported(
+                super::items::NOT_YET,
+            )));
+        }
+        let root = self.limits.route_root(cancel);
+        let mut exec = root.exec();
+        let system = match owned_model(self.simulation(), self.temporal, self.limits, &mut exec) {
+            Ok(system) => {
+                match system.with_proof_bounds(self.proof_bounds, exec.bounds(), exec.builder()) {
+                    Ok(system) => system,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
+                    }
+                }
+            }
+            Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
+        };
+        let letters = match &self.origin {
+            ClauseOrigin::Source(node) => {
+                system.clause_letters_with_identity(node, system.identity_limits(), &exec)
+            }
+            ClauseOrigin::Package(clause) => system.package_clause_letters_for_use_with_identity(
+                clause,
+                self.claim,
+                system.identity_limits(),
+                &exec,
+            ),
+        };
+        let letters = match letters {
+            Ok(letters) => letters,
+            Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
+        };
+        let model_subject =
+            match clause_model_subject(|| self.simulation(), self.proof_bounds, &exec) {
+                Ok(subject) => subject,
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
+                }
+            };
+        let search = self.limits.effective_model_check_search();
+        let prepare_replay = self.evidence_mode.is_checked() || search.fingerprint.is_some();
+        let smt_encoding = self
+            .temporal
+            .and_then(|temporal| temporal.smt_encoding)
+            .unwrap_or_default();
+        let certificate = if prepare_replay {
+            let mut subject = match super::checked_model_subject(&model_subject, &exec) {
+                Ok(Some(subject)) => subject,
+                Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
+                }
+            };
+            subject.binding.universe_selectors = self.binding.universe_selectors.clone();
+            Some(CertificateRequest {
+                temporal_clock_selections: self.clocks,
+                subject,
+                package_provision: Ok(None),
+                item: fsl_replay::CheckItem::Clause { claim: self.claim },
+                smt_encoding,
+            })
+        } else {
+            None
+        };
+
+        let report = settle_model_item(
+            index,
+            ModelItem {
+                clocks: clocks(),
+                evidence_mode: self.evidence_mode,
+                request: ModelCheckRequest {
+                    fingerprint: search.fingerprint,
+                    spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
+                    workers: 1,
+                    temporal_clock_selections: self.clocks,
+                    subject: model_subject,
+                    item: ModelCheckItem::Clause {
+                        clause,
+                        letters: &letters,
+                    },
+                    max_depth: self.run.max_depth,
+                    limits: self.temporal.map(|temporal| temporal.limits).unwrap_or(
+                        ModelCheckLimits {
+                            limits: self.run.limits,
+                            identity: effective_identity_limits(self.temporal, self.limits),
+                            ..ModelCheckLimits::default()
+                        },
+                    ),
+                    reductions: self
+                        .temporal
+                        .map(|temporal| temporal.reductions.clone())
+                        .unwrap_or_default(),
+                    smt_encoding,
+                    smt_run: Default::default(),
+                },
+                stutter_closure,
+                certificate,
+                engines: self.limits.engines,
+                value: self.limits.value,
+                replay: prepare_replay.then(|| replay(&exec)),
+            },
+            engine,
+            output_owner,
+            cancel,
+            Some(Some(self.claim)),
+            phases,
+        )?;
+        let report = if matches!(self.origin, ClauseOrigin::Package(_)) {
+            match letters.take_use_failure() {
+                Some(failure) => {
+                    super::reference_output::consuming_use(report, failure, self.claim)
+                }
+                None => report,
+            }
+        } else {
+            report
+        };
+        Ok(report.map_report(|report| match report {
+            EngineReport::Model(model) => {
+                let over = match model
+                    .counterexample()
+                    .or_else(|| model.finding())
+                    .and_then(|found| found.over_binding.as_ref())
+                {
+                    Some(instance) => match letters.instance_reference(instance, &exec) {
+                        Ok(over) => over,
+                        Err(stop) => {
+                            return EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+                        }
+                    },
+                    None => None,
+                };
+                super::reference_output::clause(
+                    &system,
+                    model,
+                    over,
+                    None,
+                    Some(self.output_claim),
+                    &exec,
+                )
+            }
+            other => other,
+        }))
+    }
+}
+
+fn clause_model_subject<'a>(
+    simulation: impl FnOnce() -> ModelSimulationRequest<'a>,
+    proof_bounds: &[fsl_foundation::bound::ProofBound],
+    exec: &EvalContext<'_>,
+) -> Result<ModelSubject<'a>, filament_exact::Stop> {
+    let proof_bounds = proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ModelSubject {
+        simulation: simulation(),
+        proof_bounds,
+    })
+}
+
 /// The inputs of one authored-clause item.
 pub struct ClauseSubject<'a> {
     package: &'a CheckedPackage,
@@ -292,181 +508,35 @@ impl<'a> ClauseSubject<'a> {
             Mode::Bounded,
             en1::BACKEND_ID,
             move |cancel, engine, _claim, _diagnostic, output_owner, phases| {
-                let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
-                if let Some(temporal) = &subject.temporal {
-                    if temporal.item_kind != fsl_route::request::ItemKind::Formula
-                        || temporal.abstract_subject.is_some()
-                        || (stutter_closure
-                            && subject.node.clause().property_form()
-                                != Some(PropertyForm::Liveness))
-                        || temporal.fairness != subject.node.clause().fairness()
-                    {
-                        return Ok(EngineReport::Refused(Refusal::Unsupported(
-                            super::items::NOT_YET,
-                        )));
-                    }
-                }
-                let root = subject.limits.route_root(cancel);
-                let mut exec = root.exec();
-                let system = match owned_model(
-                    subject.simulation(),
-                    subject.temporal.as_ref(),
-                    &subject.limits,
-                    &mut exec,
-                ) {
-                    Ok(system) => match system.with_proof_bounds(
-                        &subject.proof_bounds,
-                        exec.bounds(),
-                        exec.builder(),
-                    ) {
-                        Ok(system) => system,
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )));
-                        }
-                    },
-                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
-                };
-                let letters = match system.clause_letters_with_identity(
-                    subject.node,
-                    system.identity_limits(),
-                    &exec,
-                ) {
-                    Ok(letters) => letters,
-                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
-                };
-                let item = || ModelCheckItem::Clause {
-                    clause: subject.node.clause(),
-                    letters: &letters,
-                };
-                let model_subject = match subject.model_subject(&exec) {
-                    Ok(subject) => subject,
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                            stop,
-                        )));
-                    }
-                };
-                let search = subject.limits.effective_model_check_search();
-                // An inexact search may propose a counterexample that needs validation.
-                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
                 let claim = fsl_replay::node_occurrence(subject.node);
-                let certificate_claim = prepare_replay.then_some(&claim);
-                let certificate = if let Some(certificate_claim) = certificate_claim.as_ref() {
-                    let mut certificate_subject =
-                        match super::checked_model_subject(&model_subject, &exec) {
-                            Ok(Some(subject)) => subject,
-                            Ok(None) => {
-                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
-                            }
-                            Err(stop) => {
-                                return Ok(EngineReport::Refused(
-                                    super::items::kernel_stop_refusal(stop),
-                                ))
-                            }
-                        };
-                    certificate_subject.binding.universe_selectors =
-                        subject.binding.universe_selectors.clone();
-                    Some(CertificateRequest {
-                        temporal_clock_selections: &subject.selections,
-                        subject: certificate_subject,
-                        package_provision: Ok(None),
-                        item: fsl_replay::CheckItem::Clause {
-                            claim: certificate_claim,
-                        },
-                        smt_encoding: subject
-                            .temporal
-                            .as_ref()
-                            .and_then(|temporal| temporal.smt_encoding)
-                            .unwrap_or_default(),
-                    })
-                } else {
-                    None
-                };
-                let report = settle_model_item(
+                ClauseExecution {
+                    origin: ClauseOrigin::Source(subject.node),
+                    claim: &claim,
+                    output_claim: &output_claim,
+                    clocks: &subject.selections,
+                    temporal: subject.temporal.as_ref(),
+                    limits: &subject.limits,
+                    run: subject.run,
+                    proof_bounds: &subject.proof_bounds,
+                    binding: &subject.binding,
+                    input: &subject.input,
+                    evidence_mode,
+                }
+                .settle(
                     index,
-                    ModelItem {
-                        clocks: subject.settlement_clocks(),
-                        evidence_mode,
-                        request: ModelCheckRequest {
-                            fingerprint: search.fingerprint,
-                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
-                            workers: 1,
-                            temporal_clock_selections: &subject.selections,
-                            subject: model_subject,
-                            item: item(),
-                            max_depth: subject.run.max_depth,
-                            limits: subject
-                                .temporal
-                                .as_ref()
-                                .map(|temporal| temporal.limits)
-                                .unwrap_or(ModelCheckLimits {
-                                    limits: subject.run.limits,
-                                    identity: effective_identity_limits(
-                                        subject.temporal.as_ref(),
-                                        &subject.limits,
-                                    ),
-                                    ..ModelCheckLimits::default()
-                                }),
-                            reductions: subject
-                                .temporal
-                                .as_ref()
-                                .map(|temporal| temporal.reductions.clone())
-                                .unwrap_or_default(),
-                            smt_encoding: subject
-                                .temporal
-                                .as_ref()
-                                .and_then(|temporal| temporal.smt_encoding)
-                                .unwrap_or_default(),
-                            smt_run: Default::default(),
-                        },
-                        stutter_closure,
-                        certificate,
-                        engines: subject.limits.engines,
-                        value: subject.limits.value,
-                        replay: prepare_replay.then(|| {
-                            subject.settlement_replay_data(
-                                en1::BACKEND_ID,
-                                exec.bounds(),
-                                exec.builder(),
-                            )
-                        }),
-                    },
                     engine,
                     output_owner,
                     cancel,
-                    Some(Some(&claim)),
                     phases,
-                )?;
-                Ok(report.map_report(|report| match report {
-                    EngineReport::Model(model) => {
-                        let over = match model
-                            .counterexample()
-                            .or_else(|| model.finding())
-                            .and_then(|found| found.over_binding.as_ref())
-                        {
-                            Some(instance) => match letters.instance_reference(instance, &exec) {
-                                Ok(over) => over,
-                                Err(stop) => {
-                                    return EngineReport::Refused(
-                                        super::items::kernel_stop_refusal(stop),
-                                    );
-                                }
-                            },
-                            None => None,
-                        };
-                        super::reference_output::clause(
-                            &system,
-                            model,
-                            over,
-                            None,
-                            Some(&output_claim),
-                            &exec,
+                    || subject.settlement_clocks(),
+                    |exec| {
+                        subject.settlement_replay_data(
+                            en1::BACKEND_ID,
+                            exec.bounds(),
+                            exec.builder(),
                         )
-                    }
-                    other => other,
-                }))
+                    },
+                )
             },
         )
         .claimed(claim)
@@ -517,15 +587,7 @@ impl<'a> ClauseSubject<'a> {
         &self,
         exec: &EvalContext<'_>,
     ) -> Result<fsl_eval::model_subject::ModelSubject<'a>, filament_exact::Stop> {
-        let proof_bounds = self
-            .proof_bounds
-            .iter()
-            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(fsl_eval::model_subject::ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds,
-        })
+        clause_model_subject(|| self.simulation(), &self.proof_bounds, exec)
     }
 
     pub(crate) fn temporal_clock_selections(&self) -> &[fsl_package::TemporalClockSelection] {
@@ -1686,12 +1748,10 @@ impl<'a> PackageClauseSubject<'a> {
         index: RequestIndex,
         evidence_mode: fsl_foundation::evidence::EvidenceMode,
     ) -> AnalyzeItem<'a> {
-        use super::items::{settle_zone_item_with_claim, TimedEvidence, TimedItem};
-        use super::timed_item::{certificate_limits, subject_refusal, zone_bounds, zone_limits};
-        use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckRequest};
+        use super::items::{settle_zone_item_with_claim, TimedEvidence};
+        use super::timed_item::{certificate_limits, subject_refusal, zone_bounds, ZoneClause};
+        use crate::zone_check::manifest as en6;
         use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
-        use fsl_route::deadlock::{ItemObligation, ObligationKind};
-        use fsl_route::reductions::ObligationReductions;
 
         let claim = self.occurrence.clone();
         let request_index = index;
@@ -1790,25 +1850,14 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 let report = settle_zone_item_with_claim(
                     request_index,
-                    TimedItem {
-                        value: subject.limits.value,
-                        exploration: ExplorationLimits::default(),
-                        request: ZoneCheckRequest {
-                            subject: &timed,
-                            item: ZoneCheckItem::Clause {
-                                clause: &subject.source_clause,
-                                letters: &letters,
-                            },
-                            obligation: ItemObligation {
-                                subject: serde_json::Value::Null,
-                                kind: ObligationKind::Authored(subject.occurrence.clone()),
-                                reductions: ObligationReductions::default(),
-                            },
-                            limits: zone_limits(&bounds),
-                            reductions: &form.reductions,
-                        },
-                        evidence,
-                    },
+                    ZoneClause {
+                        subject: &timed,
+                        clause: &subject.source_clause,
+                        occurrence: subject.occurrence.clone(),
+                        letters: &letters,
+                        reductions: &form.reductions,
+                    }
+                    .item(subject.limits.value, &bounds, evidence),
                     output_owner,
                     cancel,
                     request_claim,
@@ -1849,182 +1898,28 @@ impl<'a> PackageClauseSubject<'a> {
             Mode::Bounded,
             en1::BACKEND_ID,
             move |cancel, engine, _claim, _diagnostic, output_owner, phases| {
-                let subject = &self;
-                let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
-                if let Some(temporal) = &subject.temporal {
-                    if temporal.item_kind != fsl_route::request::ItemKind::Formula
-                        || temporal.abstract_subject.is_some()
-                        || (stutter_closure
-                            && subject.source_clause.property_form()
-                                != Some(PropertyForm::Liveness))
-                        || temporal.fairness != subject.source_clause.fairness()
-                    {
-                        return Ok(EngineReport::Refused(Refusal::Unsupported(
-                            super::items::NOT_YET,
-                        )));
-                    }
+                ClauseExecution {
+                    origin: ClauseOrigin::Package(&self.source_clause),
+                    claim: &self.occurrence,
+                    output_claim: &output_claim,
+                    clocks: &[],
+                    temporal: self.temporal.as_ref(),
+                    limits: &self.limits,
+                    run: self.run,
+                    proof_bounds: &self.proof_bounds,
+                    binding: &self.binding,
+                    input: &self.input,
+                    evidence_mode,
                 }
-                let root = subject.limits.route_root(cancel);
-                let mut exec = root.exec();
-                let system = match owned_model(
-                    subject.simulation(),
-                    subject.temporal.as_ref(),
-                    &subject.limits,
-                    &mut exec,
-                ) {
-                    Ok(system) => match system.with_proof_bounds(
-                        &subject.proof_bounds,
-                        exec.bounds(),
-                        exec.builder(),
-                    ) {
-                        Ok(system) => system,
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )));
-                        }
-                    },
-                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
-                };
-                let letters = match system.package_clause_letters_for_use_with_identity(
-                    &subject.source_clause,
-                    &subject.occurrence,
-                    system.identity_limits(),
-                    &exec,
-                ) {
-                    Ok(letters) => letters,
-                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
-                };
-                let item = || ModelCheckItem::Clause {
-                    clause: &subject.source_clause,
-                    letters: &letters,
-                };
-                let model_subject = match subject.model_subject(&exec) {
-                    Ok(subject) => subject,
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                            stop,
-                        )));
-                    }
-                };
-                let search = subject.limits.effective_model_check_search();
-                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
-                let certificate = if prepare_replay {
-                    let mut certificate_subject =
-                        match super::checked_model_subject(&model_subject, &exec) {
-                            Ok(Some(subject)) => subject,
-                            Ok(None) => {
-                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
-                            }
-                            Err(stop) => {
-                                return Ok(EngineReport::Refused(
-                                    super::items::kernel_stop_refusal(stop),
-                                ))
-                            }
-                        };
-                    certificate_subject.binding.universe_selectors =
-                        subject.binding.universe_selectors.clone();
-                    Some(CertificateRequest {
-                        temporal_clock_selections: &[],
-                        subject: certificate_subject,
-                        package_provision: Ok(None),
-                        item: fsl_replay::CheckItem::Clause {
-                            claim: &subject.occurrence,
-                        },
-                        smt_encoding: subject
-                            .temporal
-                            .as_ref()
-                            .and_then(|temporal| temporal.smt_encoding)
-                            .unwrap_or_default(),
-                    })
-                } else {
-                    None
-                };
-                let report = settle_model_item(
+                .settle(
                     index,
-                    ModelItem {
-                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                        evidence_mode,
-                        request: ModelCheckRequest {
-                            fingerprint: search.fingerprint,
-                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
-                            workers: 1,
-                            temporal_clock_selections: &[],
-                            subject: model_subject,
-                            item: item(),
-                            max_depth: subject.run.max_depth,
-                            limits: subject
-                                .temporal
-                                .as_ref()
-                                .map(|temporal| temporal.limits)
-                                .unwrap_or(ModelCheckLimits {
-                                    limits: subject.run.limits,
-                                    identity: effective_identity_limits(
-                                        subject.temporal.as_ref(),
-                                        &subject.limits,
-                                    ),
-                                    ..ModelCheckLimits::default()
-                                }),
-                            reductions: subject
-                                .temporal
-                                .as_ref()
-                                .map(|temporal| temporal.reductions.clone())
-                                .unwrap_or_default(),
-                            smt_encoding: subject
-                                .temporal
-                                .as_ref()
-                                .and_then(|temporal| temporal.smt_encoding)
-                                .unwrap_or_default(),
-                            smt_run: Default::default(),
-                        },
-                        stutter_closure,
-                        certificate,
-                        engines: subject.limits.engines,
-                        value: subject.limits.value,
-                        replay: prepare_replay.then(|| {
-                            subject.settlement_replay_data(None, exec.bounds(), exec.builder())
-                        }),
-                    },
                     engine,
                     output_owner,
                     cancel,
-                    Some(Some(&subject.occurrence)),
                     phases,
-                )?;
-                let report = match letters.take_use_failure() {
-                    Some(failure) => {
-                        super::reference_output::consuming_use(report, failure, &subject.occurrence)
-                    }
-                    None => report,
-                };
-                Ok(report.map_report(|report| match report {
-                    EngineReport::Model(model) => {
-                        let over = match model
-                            .counterexample()
-                            .or_else(|| model.finding())
-                            .and_then(|found| found.over_binding.as_ref())
-                        {
-                            Some(instance) => match letters.instance_reference(instance, &exec) {
-                                Ok(over) => over,
-                                Err(stop) => {
-                                    return EngineReport::Refused(
-                                        super::items::kernel_stop_refusal(stop),
-                                    );
-                                }
-                            },
-                            None => None,
-                        };
-                        super::reference_output::clause(
-                            &system,
-                            model,
-                            over,
-                            None,
-                            Some(&output_claim),
-                            &exec,
-                        )
-                    }
-                    other => other,
-                }))
+                    || fsl_replay::SettlementClockSelection::RetainedNative,
+                    |exec| self.settlement_replay_data(None, exec.bounds(), exec.builder()),
+                )
             },
         )
         .claimed(claim)
@@ -2049,21 +1944,6 @@ impl<'a> PackageClauseSubject<'a> {
                 emit: self.limits.subject.emit,
             },
         }
-    }
-
-    fn model_subject(
-        &self,
-        exec: &EvalContext<'_>,
-    ) -> Result<fsl_eval::model_subject::ModelSubject<'a>, filament_exact::Stop> {
-        let proof_bounds = self
-            .proof_bounds
-            .iter()
-            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(fsl_eval::model_subject::ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds,
-        })
     }
 
     /// Replays `payload`, a counterexample of this clause, from the package
