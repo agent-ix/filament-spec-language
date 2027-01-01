@@ -10,6 +10,7 @@ pub(super) use super::super::super::native_ir::NativeIrUnsupported as Unsupporte
 use super::super::super::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
 use super::super::super::packed::checked_type_has_references;
 use super::*;
+use crate::simulation::runtime_contract::RowLayoutError;
 use crate::value::action_frame::{
     self, FrameComparison, FrameOperand, FrameScalar, TotalFrameAlternatives,
 };
@@ -562,12 +563,87 @@ impl BoundOperand {
     }
 }
 
+pub(super) struct PreparedFrameArms<'s>(Vec<Vec<PreparedFrameTest<'s>>>);
+
+struct PreparedFrameTest<'s> {
+    left: PreparedFrameOperand<'s>,
+    right: PreparedFrameOperand<'s>,
+    comparison: FrameComparison,
+}
+
+enum PreparedFrameOperand<'s> {
+    Literal(FrameScalar),
+    Argument(usize),
+    Field {
+        field: &'s StateField,
+        row_field: Result<fsl_eval_kernel::row_view::RowField, RowLayoutError>,
+        post: bool,
+    },
+    Unresolved,
+}
+
+impl<'s> PreparedFrameArms<'s> {
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub(super) fn bind(
+        alternatives: &TotalFrameAlternatives,
+        system: &'s ModelSystem<'_>,
+        layout: &PackedLayout,
+        population: &DeclarationKey,
+        receiver: &ObjectReference,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let bind_operand = |operand: &FrameOperand| match operand {
+            FrameOperand::Literal(value) => PreparedFrameOperand::Literal(*value),
+            FrameOperand::Argument(slot) => PreparedFrameOperand::Argument(*slot),
+            FrameOperand::Parent(declaration) | FrameOperand::Post(declaration) => {
+                let Some(field) = frames::resolve_target_field(
+                    system,
+                    receiver,
+                    &crate::value::PostField {
+                        argument: None,
+                        declaration: declaration.clone(),
+                    },
+                ) else {
+                    return PreparedFrameOperand::Unresolved;
+                };
+                let row_field = layout
+                    .field_id(population, receiver, &field.key)
+                    .and_then(|id| layout.field(id));
+                PreparedFrameOperand::Field {
+                    field,
+                    row_field,
+                    post: matches!(operand, FrameOperand::Post(_)),
+                }
+            }
+        };
+        let mut arms = Vec::new();
+        arms.try_reserve_exact(alternatives.0.len())
+            .map_err(|_| allocation::<Vec<PreparedFrameTest<'_>>>())?;
+        for arm in &alternatives.0 {
+            let mut tests = Vec::new();
+            tests
+                .try_reserve_exact(arm.len())
+                .map_err(|_| allocation::<PreparedFrameTest<'_>>())?;
+            for test in arm {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                tests.push(PreparedFrameTest {
+                    left: bind_operand(&test.left),
+                    right: bind_operand(&test.right),
+                    comparison: test.comparison,
+                });
+            }
+            arms.push(tests);
+        }
+        Ok(Self(arms))
+    }
+}
+
 // Resolve a whole arm against the immutable predecessor and the actual
 // frame domains. An unsupported operand leaves the original frame intact.
 // A false arm contributes no ranks, and equal arms cannot duplicate a rank.
 #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
 pub(super) fn solve_arms(
-    alternatives: &TotalFrameAlternatives,
+    alternatives: &PreparedFrameArms<'_>,
     system: &ModelSystem<'_>,
     layout: &PackedLayout,
     parent: RowRef<'_>,
@@ -576,22 +652,8 @@ pub(super) fn solve_arms(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<ArmRanks>, ExpansionFailure> {
     let action = invocation.action;
-    let resolve = |field: &filament_semantic_value::declaration::FieldRef| {
-        frames::resolve_target_field(
-            system,
-            &action.receiver,
-            &crate::value::PostField {
-                argument: None,
-                declaration: field.clone(),
-            },
-        )
-    };
-    let read_parent = |field: &StateField| -> Result<Option<FrameScalar>, ExpansionFailure> {
-        let id = layout
-            .field_id(&action.population, &action.receiver, &field.key)
-            .map_err(read_failure)?;
-        let field = layout.field(id).map_err(read_failure)?;
-        Ok(match layout.read(parent, &field).map_err(read_failure)? {
+    let read_parent = |field: &fsl_eval_kernel::row_view::RowField| -> Result<_, ExpansionFailure> {
+        Ok(match layout.read(parent, field).map_err(read_failure)? {
             ValueRef::Bool(value) => Some(FrameScalar::Boolean(value)),
             ValueRef::BoundedInteger { lower, offset } => lower
                 .to_i128()
@@ -604,34 +666,44 @@ pub(super) fn solve_arms(
             _ => None,
         })
     };
-    let bind = |operand: &FrameOperand| -> Result<Option<BoundOperand>, ExpansionFailure> {
-        let frozen = match operand {
-            FrameOperand::Literal(value) => Some(*value),
-            FrameOperand::Argument(slot) => invocation
-                .arguments
-                .get(*slot)
-                .and_then(|(_, value)| FrameScalar::from_value(value)),
-            FrameOperand::Parent(field) | FrameOperand::Post(field) => {
-                let Some(field) = resolve(field) else {
-                    return Ok(None);
-                };
-                if matches!(operand, FrameOperand::Post(_)) {
-                    if let Some(slot) = frame.dimensions.iter().position(|dimension| {
-                        *dimension.member.0 == action.population
-                            && *dimension.member.1 == action.receiver
-                            && dimension.field.key == field.key
-                    }) {
-                        if field.optional {
-                            return Ok(None);
+    let bind =
+        |operand: &PreparedFrameOperand<'_>| -> Result<Option<BoundOperand>, ExpansionFailure> {
+            let frozen = match operand {
+                PreparedFrameOperand::Literal(value) => Some(*value),
+                PreparedFrameOperand::Argument(slot) => invocation
+                    .arguments
+                    .get(*slot)
+                    .and_then(|(_, value)| FrameScalar::from_value(value)),
+                PreparedFrameOperand::Unresolved => return Ok(None),
+                PreparedFrameOperand::Field {
+                    field,
+                    row_field,
+                    post,
+                } => {
+                    if *post {
+                        if let Some(slot) = frame.dimensions.iter().position(|dimension| {
+                            *dimension.member.0 == action.population
+                                && *dimension.member.1 == action.receiver
+                                && dimension.field.key == field.key
+                        }) {
+                            if field.optional {
+                                return Ok(None);
+                            }
+                            return Ok(Some(BoundOperand::Write(slot)));
                         }
-                        return Ok(Some(BoundOperand::Write(slot)));
                     }
+                    // A post write may have used the frame dimension above without
+                    // reading a predecessor field. Surface the layout refusal only
+                    // at the original read site.
+                    read_parent(
+                        row_field
+                            .as_ref()
+                            .map_err(|error| read_failure(error.clone()))?,
+                    )?
                 }
-                read_parent(field)?
-            }
+            };
+            Ok(frozen.map(BoundOperand::Frozen))
         };
-        Ok(frozen.map(BoundOperand::Frozen))
-    };
     // Membership-preserving frames can reject ranks without opening C1
     // when every reference-bearing field survives unchanged.
     if layout.has_reference_fields() {

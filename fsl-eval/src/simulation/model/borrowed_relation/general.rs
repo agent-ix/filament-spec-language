@@ -54,6 +54,7 @@ struct ActionBinding<'s> {
     receiver: ObjectReference,
     object: RowObject,
     operation: triomphe::Arc<PreparedApplication<'s>>,
+    alternatives: Option<lowering::PreparedFrameArms<'s>>,
     bindings: Range<u128>,
 }
 
@@ -232,6 +233,18 @@ impl<'s> PreparedActions<'s> {
                 if operation.binding_count == 0 {
                     continue;
                 }
+                let alternatives = match &operation.implementation {
+                    PreparedAction::Compiled(frame) => frame
+                        .alternatives
+                        .as_ref()
+                        .map(|arms| {
+                            lowering::PreparedFrameArms::bind(
+                                arms, system, layout, population, reference, ctx,
+                            )
+                        })
+                        .transpose()?,
+                    PreparedAction::Interpreted { .. } => None,
+                };
                 let Some(end) = next
                     .checked_add(operation.binding_count)
                     .filter(|end| end.checked_mul(frame_stride).is_some())
@@ -246,6 +259,7 @@ impl<'s> PreparedActions<'s> {
                     receiver: reference.clone(),
                     object,
                     operation,
+                    alternatives,
                     bindings: next..end,
                 });
                 next = end;
@@ -1157,7 +1171,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         let selected = self.distribution.ordinal().map(|ordinal| ordinal - start);
         let (compiled, alternatives) = match invocation.frame {
             InvocationFrame::Interpreted(_) => (false, None),
-            InvocationFrame::Compiled(frame) => (true, frame.alternatives.as_ref()),
+            InvocationFrame::Compiled(_) => (true, invocation.action.alternatives.as_ref()),
         };
         let verdict = evaluate(
             self.relation,
