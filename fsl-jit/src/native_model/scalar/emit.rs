@@ -22,8 +22,15 @@ pub(super) fn visit(
     parent: u64,
     emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
 ) -> Result<u32, NativeKernelProviderFailure> {
+    if !plan.complete {
+        return Err(NativeKernelProviderFailure::Backend);
+    }
     let bytes = parent.to_le_bytes();
-    for (index, action) in plan.actions.iter().enumerate() {
+    for (index, slot) in plan.actions.iter().enumerate() {
+        let action = slot
+            .effect
+            .as_ref()
+            .ok_or(NativeKernelProviderFailure::Backend)?;
         let index = index as u32;
         let post = match successor(plan, action, parent, &bytes)? {
             Position::Enabled(row) => Some(row),
@@ -45,6 +52,7 @@ pub(super) fn execute_position(
     let action = plan
         .actions
         .get(index as usize)
+        .and_then(|slot| slot.effect.as_ref())
         .ok_or(NativeKernelProviderFailure::Backend)?;
     let parent: &[u8; 8] = parent
         .try_into()
@@ -177,7 +185,9 @@ fn arithmetic_bits(field: &PackedArithmeticField, value: i128) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Bits, BoundGuard, PreparedArithmeticArm, PreparedArithmeticWrite};
+    use super::super::{
+        ActionSlot, Bits, BoundGuard, PreparedArithmeticArm, PreparedArithmeticWrite,
+    };
     use super::*;
     use crate::NativeModelCompiler;
     use filament_checked::key::DeclarationKey;
@@ -255,36 +265,53 @@ mod tests {
             )
             .unwrap();
         let parent = (1_u64 << 63) | 1;
-        let plan = Plan {
+        let slot = |index, effect| ActionSlot {
+            binding: (index, 0, 0),
+            effect: Some(effect),
+        };
+        let mut plan = Plan {
             model: &model,
             root: parent,
             actions: vec![
-                Action {
-                    predicates: vec![BoundGuard {
-                        entry: 0,
-                        receiver: 0,
-                        locals: vec![],
-                    }],
-                    guard: Bits { mask: 1, value: 0 },
-                    ..Action::default()
-                },
-                Action {
-                    guard: Bits { mask: 1, value: 0 },
-                    ..Action::default()
-                },
-                Action {
-                    write: Bits { mask: 3, value: 2 },
-                    ..Action::default()
-                },
-                Action::default(),
-                Action {
-                    arithmetic: Some(PreparedArithmeticEffect { arms: vec![] }),
-                    ..Action::default()
-                },
+                slot(
+                    0,
+                    Action {
+                        predicates: vec![BoundGuard {
+                            entry: 0,
+                            receiver: 0,
+                            locals: vec![],
+                        }],
+                        guard: Bits { mask: 1, value: 0 },
+                        ..Action::default()
+                    },
+                ),
+                slot(
+                    1,
+                    Action {
+                        guard: Bits { mask: 1, value: 0 },
+                        ..Action::default()
+                    },
+                ),
+                slot(
+                    2,
+                    Action {
+                        write: Bits { mask: 3, value: 2 },
+                        ..Action::default()
+                    },
+                ),
+                slot(3, Action::default()),
+                slot(
+                    4,
+                    Action {
+                        arithmetic: Some(PreparedArithmeticEffect { arms: vec![] }),
+                        ..Action::default()
+                    },
+                ),
             ],
             labels: vec![],
-            invariant: 0,
+            invariant: Some(0),
             locals: vec![],
+            complete: true,
             shift: 0,
             bits: 64,
         };
@@ -347,6 +374,26 @@ mod tests {
                 (2, Some((1_u64 << 63) | 2)),
                 (3, Some(u64::from_le_bytes(parent)))
             ]
+        );
+
+        plan.actions[2].effect = None;
+        plan.complete = false;
+        let executor = plan.position_executor().unwrap();
+        assert_eq!(plan.action_count(), 5);
+        assert_eq!(plan.action_binding(2), Some((2, 0, 0)));
+        assert!(executor.supports_position(1));
+        assert!(!executor.supports_position(2));
+        assert!(!executor.supports_position(5));
+        assert_eq!(
+            executor.execute_position(2, &parent, &mut post),
+            Err(NativeKernelProviderFailure::Backend)
+        );
+        assert_eq!(post, parent);
+        assert_eq!(
+            plan.visit_positions(u64::from_le_bytes(parent), &mut |_, _| panic!(
+                "sparse table cannot visit a whole plan"
+            )),
+            Err(NativeKernelProviderFailure::Backend)
         );
     }
 
