@@ -104,25 +104,36 @@ impl CanonicalSegments for ModelRowArena {
     }
 }
 
+pub(super) struct RowStorageCheckpoint {
+    segments: usize,
+    tail: usize,
+    values: usize,
+    directory: usize,
+}
+
 impl ModelRowArena {
-    pub(super) fn append_row(&mut self, row: RowRef<'_>) -> Result<SegmentSlice, ModelRowError> {
-        let segments = self.segments.len();
-        let tail = self.segments.last().map_or(0, Vec::len);
-        let values = self.values.entries.len();
-        let directory = self.payloads.len();
-        let result = self.append_contents(row);
-        if result.is_err() {
-            self.payloads.truncate(directory);
-            self.values.rollback(values);
-            self.segments.truncate(segments);
-            if let Some(last) = self.segments.last_mut() {
-                last.truncate(tail);
-            }
+    pub(super) fn checkpoint_row_storage(&self) -> RowStorageCheckpoint {
+        RowStorageCheckpoint {
+            segments: self.segments.len(),
+            tail: self.segments.last().map_or(0, Vec::len),
+            values: self.values.entries.len(),
+            directory: self.payloads.len(),
         }
-        result
     }
 
-    fn append_contents(&mut self, row: RowRef<'_>) -> Result<SegmentSlice, ModelRowError> {
+    pub(super) fn rollback_row_storage(&mut self, checkpoint: RowStorageCheckpoint) {
+        self.payloads.truncate(checkpoint.directory);
+        self.values.rollback(checkpoint.values);
+        self.segments.truncate(checkpoint.segments);
+        if let Some(last) = self.segments.last_mut() {
+            last.truncate(checkpoint.tail);
+        }
+    }
+
+    pub(super) fn append_contents(
+        &mut self,
+        row: RowRef<'_>,
+    ) -> Result<SegmentSlice, ModelRowError> {
         for ordinal in 0..row.payload_count() {
             let location = self.intern_value(row.payload_value(ordinal)?)?;
             let bindings = row.payload_clocks(ordinal)?;

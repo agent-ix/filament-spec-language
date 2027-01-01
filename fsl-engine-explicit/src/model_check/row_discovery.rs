@@ -9,17 +9,22 @@ use fsl_engine_kernel::model_check::store::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
+    AdmittedRoot, BorrowedRelation, CanonicalKeyProjection, PackedLayout, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
 };
+use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyFingerprint};
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
+use ix_trace_rs::implements;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
+
+mod admission;
+pub use admission::{CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey};
 
 /// Failure from row projection, exact discovery, or a caller's miss hook.
 #[derive(Debug)]
@@ -66,12 +71,61 @@ impl ProductRows {
             .ok_or(ModelRowError::UnknownRow)
     }
 
-    fn register_row(
+    /// Probe exact C1 equality with the existing arena indexes.
+    #[implements("FR-1097-AC-7")]
+    fn lookup(&self, row: RowRef<'_>) -> Result<Option<ModelRowId>, ModelRowError> {
+        if row.schema() != self.layout.row_schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        row.check_publication()?;
+        let arenas = self.arenas.lock().map_err(|_| ModelRowError::UnknownRow)?;
+        for arena in arenas.iter() {
+            let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+            if let Some(id) = owner.find(row)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Stage one admitted miss without registering its row. The owner
+    /// commits the C1 reservation only after the callback publishes C2.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    fn reserve_admitted<T, E>(
         &self,
-        id: ModelRowId,
-        arena: Arc<RwLock<ModelRowArena>>,
-    ) -> Result<(), ModelRowError> {
-        let segment_owner = id_owner_hint(&arena)?;
+        row: RowRef<'_>,
+        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+    ) -> Result<Result<T, E>, ModelRowError> {
+        if row.schema() != self.layout.row_schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        let mut arenas = self.arenas.lock().map_err(|_| ModelRowError::UnknownRow)?;
+        for arena in arenas.iter() {
+            if let Ok(mut owner) = arena.try_write() {
+                return self.publish_reserved(arena, &mut owner, row, publish);
+            }
+        }
+        arenas
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        let arena = Arc::new(RwLock::new(ModelRowArena::try_new()?));
+        let result = {
+            let mut owner = arena.write().map_err(|_| ModelRowError::UnknownRow)?;
+            self.publish_reserved(&arena, &mut owner, row, publish)?
+        };
+        if result.is_ok() {
+            arenas.push(arena);
+        }
+        Ok(result)
+    }
+
+    fn publish_reserved<T, E>(
+        &self,
+        arena: &Arc<RwLock<ModelRowArena>>,
+        owner: &mut ModelRowArena,
+        row: RowRef<'_>,
+        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+    ) -> Result<Result<T, E>, ModelRowError> {
         let mut rows = self
             .row_arenas
             .lock()
@@ -84,65 +138,26 @@ impl ProductRows {
         segments
             .try_reserve(1)
             .map_err(|_| ModelRowError::Allocation)?;
-        rows.insert(id, Arc::clone(&arena));
-        segments.insert(segment_owner, arena);
-        Ok(())
+        let reservation = owner.reserve_row(row)?;
+        let result = publish(reservation.id());
+        if result.is_ok() {
+            let id = reservation.commit();
+            rows.insert(id, Arc::clone(arena));
+            segments.insert(id.owner_id(), Arc::clone(arena));
+        }
+        Ok(result)
     }
 
-    fn reserve_registration(&self) -> Result<(), ModelRowError> {
-        self.row_arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)?;
-        self.segment_arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)
+    fn intern_admitted(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+        self.reserve_admitted(row, Ok::<_, std::convert::Infallible>)
+            .map(|result| result.unwrap_or_else(|never| match never {}))
     }
 
     fn intern_append(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .clone();
-        for arena in &arenas {
-            if let Ok(owner) = arena.try_read() {
-                if let Some(id) = owner.find(row)? {
-                    drop(owner);
-                    self.register_row(id, Arc::clone(arena))?;
-                    return Ok(id);
-                }
-            }
+        match self.lookup(row)? {
+            Some(id) => Ok(id),
+            None => self.intern_admitted(row),
         }
-        for arena in arenas {
-            if let Ok(mut owner) = arena.try_write() {
-                self.reserve_registration()?;
-                let id = owner.intern(row)?;
-                drop(owner);
-                self.register_row(id, Arc::clone(&arena))?;
-                return Ok(id);
-            }
-        }
-
-        let mut owner = ModelRowArena::try_new()?;
-        self.reserve_registration()?;
-        self.arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)?;
-        let id = owner.intern(row)?;
-        let arena = Arc::new(RwLock::new(owner));
-        self.register_row(id, arena)?;
-        let arena = self.arena_for_row(id)?;
-        self.arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .push(arena);
-        Ok(id)
     }
 
     fn with_row<R>(
@@ -173,11 +188,6 @@ impl ProductRows {
         })?
         .map_err(|_| ModelRowError::WrongSchema)
     }
-}
-
-fn id_owner_hint(arena: &Arc<RwLock<ModelRowArena>>) -> Result<u64, ModelRowError> {
-    let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
-    Ok(owner.owner_id())
 }
 
 impl CanonicalSegments for ProductRows {
@@ -290,10 +300,16 @@ impl SchemaRows for ProductRows {
     }
 }
 
-/// Store producer-derived canonical row keys and retain authoritative row IDs
-/// only when the shared C2 exact index reports a miss.
-pub struct ProductDiscoveryStore<'relation, 'system, 'model, B = MemoryBackend<Vec<u8>>> {
-    store: ExactStateStore<Vec<u8>, B>,
+/// Store complete position keys in C2 and retain an authoritative C1 row ID
+/// for each admitted position. Distinct positions may share a C1 row.
+pub struct ProductDiscoveryStore<
+    'relation,
+    'system,
+    'model,
+    B = MemoryBackend<Vec<u8>>,
+    K = Vec<u8>,
+> {
+    store: ExactStateStore<K, B>,
     rows: ProductRows,
     row_ids: Vec<ModelRowId>,
     origins: Vec<RetainedRowOrigins>,
@@ -309,8 +325,8 @@ impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'mode
     }
 }
 
-impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
-    ProductDiscoveryStore<'relation, 'system, 'model, B>
+impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
+    ProductDiscoveryStore<'relation, 'system, 'model, B, K>
 {
     /// Bind the prepared row producer to one shared C2 storage backend.
     pub fn with_backend(
@@ -338,7 +354,9 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
         self.allowance = Some(RetainedAllowance { limit, used: 0 });
         self
     }
+}
 
+impl<B: ExactKeyBackend<Vec<u8>>> ProductDiscoveryStore<'_, '_, '_, B> {
     /// Discover a root and prepare typed caller data only on an exact miss.
     /// The callback runs before C2 publication; its payload is returned only
     /// when the root is newly published, so the caller can commit sidecars.
@@ -348,51 +366,68 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
         ctx: &mut EvalContext<'_>,
         retain: impl FnOnce(AdmittedRoot<'_>, &mut EvalContext<'_>) -> Result<T, E>,
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
-        if root.discovery_key() != self.relation {
-            return Err(DiscoveryError::Store(StoreError::new(
-                StoreErrorCode::UnknownId,
-            )));
-        }
-        let row = root.row();
+        self.check_root(&root).map_err(DiscoveryError::Store)?;
         let key = self
             .producer
-            .project_canonical_key(row, ctx)
+            .project_canonical_key(root.row(), ctx)
             .map_err(DiscoveryError::Projection)?;
+        self.publish_root(root, &key, ctx, |loan, ctx| {
+            let data = retain(loan, ctx).map_err(DiscoveryError::Callback)?;
+            let owned = key.try_to_vec().map_err(DiscoveryError::Projection)?;
+            Ok((owned, data))
+        })
+    }
+}
+
+impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
+    ProductDiscoveryStore<'relation, 'system, 'model, B, K>
+{
+    fn check_root(&self, root: &AdmittedRoot<'_>) -> Result<(), StoreError> {
+        if root.discovery_key() != self.relation {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        Ok(())
+    }
+
+    fn publish_root<Q: ExactKeyView + ?Sized, T, E>(
+        &mut self,
+        root: AdmittedRoot<'_>,
+        key: &Q,
+        ctx: &mut EvalContext<'_>,
+        retain: impl FnOnce(AdmittedRoot<'_>, &mut EvalContext<'_>) -> Result<(K, T), DiscoveryError<E>>,
+    ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>>
+    where
+        K: ExactKeyView + ExactKeyFingerprint,
+    {
+        let row = root.row();
         let mut root = Some(root);
         let mut retained = None;
         let mut payload = None;
         let mut origins = None;
         let mut callback_error = None;
         let mut row_error = None;
-        let mut projection_error = None;
         let mut retained_limit = None;
         let mut charge = 0;
-        let result = self.store.discover_root_bytes(&key, || {
-            charge = check_retention(&self.allowance, row, &key, &mut retained_limit)?;
+        let result = self.store.discover_root_bytes(key, || {
+            charge = check_retention(&self.allowance, row, key, &mut retained_limit)?;
             let loan = root
                 .take()
                 .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             let root_origins = loan.retain_origins();
-            let data = match retain(loan, ctx) {
+            let (retained_key, data) = match retain(loan, ctx) {
                 Ok(data) => data,
                 Err(error) => {
                     callback_error = Some(error);
                     return Err(StoreError::new(StoreErrorCode::UnknownId));
                 }
             };
+            verify_retained_key(&retained_key, key)?;
             self.row_ids
                 .try_reserve(1)
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
             self.origins
                 .try_reserve(1)
                 .map_err(|_| StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>()))?;
-            let retained_key = match key.try_to_vec() {
-                Ok(retained_key) => retained_key,
-                Err(error) => {
-                    projection_error = Some(error);
-                    return Err(StoreError::new(StoreErrorCode::UnknownId));
-                }
-            };
             let row_id = match self.rows.intern_append(row) {
                 Ok(row_id) => row_id,
                 Err(error) => {
@@ -406,13 +441,10 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
             Ok(retained_key)
         });
         if let Some(error) = callback_error {
-            return Err(DiscoveryError::Callback(error));
+            return Err(error);
         }
         if let Some(error) = row_error {
             return Err(DiscoveryError::Row(error));
-        }
-        if let Some(error) = projection_error {
-            return Err(DiscoveryError::Projection(error));
         }
         if let Some(limit) = retained_limit {
             return Err(DiscoveryError::RetainedBytes { limit });
@@ -443,7 +475,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
         visit: impl for<'p> FnOnce(
             RowRef<'p>,
             ObservationContext<'p>,
-            &mut ParentPublisher<'p, 'relation, 'system, 'model, B>,
+            &mut ParentPublisher<'p, 'relation, 'system, 'model, B, K>,
         ) -> Result<T, E>,
     ) -> Result<T, DiscoveryError<E>> {
         let ordinal = self
@@ -500,9 +532,28 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
             .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))
     }
 
+    /// Lend the C1 row attached to an actual C2 discovery for witness output.
+    #[implements("FR-1097-AC-8")]
+    pub(crate) fn with_retained_row<R>(
+        &self,
+        id: StoreProductStateId,
+        visit: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, StoreError> {
+        self.rows
+            .with_row(self.row_id(id)?, visit)
+            .map_err(row_store_error)
+    }
+
     /// Borrow the C2 store that owns the same selected discovery history.
-    pub fn store(&self) -> &ExactStateStore<Vec<u8>, B> {
+    pub fn store(&self) -> &ExactStateStore<K, B> {
         &self.store
+    }
+
+    /// Admit guard-only discoveries into the same owner after the product
+    /// frontier has drained, under the caller's existing sweep bound.
+    #[implements("FR-196-AC-21", "FR-203-AC-14")]
+    pub fn begin_guard_sweep(&mut self, additional: usize) -> Result<(), StoreError> {
+        self.store.begin_guard_sweep(additional)
     }
 
     /// Finish storage for the same graph and frontier after settlement.
@@ -528,7 +579,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>>
     }
 }
 
-impl<B: ExactKeyBackend<Vec<u8>>> DiscoveryFrontier for ProductDiscoveryStore<'_, '_, '_, B> {
+impl<B: ExactKeyBackend<K>, K> DiscoveryFrontier for ProductDiscoveryStore<'_, '_, '_, B, K> {
     fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError> {
         self.store.next_parent()
     }
@@ -539,8 +590,8 @@ impl<B: ExactKeyBackend<Vec<u8>>> DiscoveryFrontier for ProductDiscoveryStore<'_
 }
 
 /// Publication capability bound to one pinned parent row and C3 visit.
-pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>> {
-    store: &'p mut ExactStateStore<Vec<u8>, B>,
+pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u8>> {
+    store: &'p mut ExactStateStore<K, B>,
     rows: &'p ProductRows,
     row_ids: &'p mut Vec<ModelRowId>,
     origins: &'p mut Vec<RetainedRowOrigins>,
@@ -559,18 +610,56 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
         ctx: &mut EvalContext<'_>,
         on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<T, E>,
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
-        let candidate_row = step.post_state();
-        let callback_step = step.clone();
-        let origin_step = step.clone();
         let parent_key = self
             .producer
             .project_canonical_key(self.parent_row, ctx)
             .map_err(DiscoveryError::Projection)?;
         let candidate_key = self
             .producer
-            .project_canonical_key(candidate_row, ctx)
+            .project_canonical_key(step.post_state(), ctx)
             .map_err(DiscoveryError::Projection)?;
-        if !parent_key.belongs_to(self.relation) || !candidate_key.belongs_to(self.relation) {
+        let discovered = self.publish_checked_step(
+            step,
+            ctx,
+            &parent_key,
+            &candidate_key,
+            &candidate_key,
+            |step, ctx| {
+                let data = on_miss(step, ctx).map_err(DiscoveryError::Callback)?;
+                let key = candidate_key
+                    .try_to_vec()
+                    .map_err(DiscoveryError::Projection)?;
+                Ok((key, data))
+            },
+        )?;
+        Ok(match discovered {
+            CheckedStepDiscovery::Existing(id) => CheckedStepDiscovery::Existing(id),
+            CheckedStepDiscovery::New(id, (_, data)) => CheckedStepDiscovery::New(id, data),
+        })
+    }
+}
+
+impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The parent, candidate, and physical projection have distinct checks."
+    )]
+    fn publish_checked_step<P: ExactKeyView + ?Sized, Q: ExactKeyView + ?Sized, T, E>(
+        &mut self,
+        step: StepRef<'_>,
+        ctx: &mut EvalContext<'_>,
+        parent_key: &P,
+        candidate_key: &Q,
+        physical_key: &CanonicalKeyProjection,
+        on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<(K, T), DiscoveryError<E>>,
+    ) -> Result<CheckedStepDiscovery<(ModelRowId, T)>, DiscoveryError<E>>
+    where
+        K: ExactKeyView + ExactKeyFingerprint,
+    {
+        let candidate_row = step.post_state();
+        let callback_step = step.clone();
+        let origin_step = step.clone();
+        if !physical_key.belongs_to(self.relation) {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
@@ -579,14 +668,13 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
         let mut retained_origins = None;
         let mut callback_error = None;
         let mut row_error = None;
-        let mut projection_error = None;
         let mut origin_error = None;
         let mut retained_limit = None;
         let mut charge = 0;
         let result = self.store.discover_checked_step(
             self.parent,
-            &parent_key,
-            &candidate_key,
+            parent_key,
+            candidate_key,
             self.parent_row,
             step,
             |_, row| {
@@ -595,17 +683,14 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
                     self.parent_row.bytes(),
                 ))
             },
-            |projection, row| {
-                Ok::<_, std::convert::Infallible>(
-                    projection.belongs_to(self.relation)
-                        && std::ptr::eq(row.bytes(), candidate_row.bytes()),
-                )
+            |_, row| {
+                Ok::<_, std::convert::Infallible>(std::ptr::eq(row.bytes(), candidate_row.bytes()))
             },
             |_, _| {
                 charge = check_retention(
                     self.allowance,
                     candidate_row,
-                    &candidate_key,
+                    candidate_key,
                     &mut retained_limit,
                 )?;
                 self.row_ids
@@ -614,20 +699,14 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
                 self.origins.try_reserve(1).map_err(|_| {
                     StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
                 })?;
-                let payload = match on_miss(callback_step, ctx) {
+                let (key, payload) = match on_miss(callback_step, ctx) {
                     Ok(payload) => payload,
                     Err(error) => {
                         callback_error = Some(error);
                         return Err(StoreError::new(StoreErrorCode::UnknownId));
                     }
                 };
-                let key = match candidate_key.try_to_vec() {
-                    Ok(key) => key,
-                    Err(error) => {
-                        projection_error = Some(error);
-                        return Err(StoreError::new(StoreErrorCode::UnknownId));
-                    }
-                };
+                verify_retained_key(&key, candidate_key)?;
                 let candidate_origins = match origin_step.retain_origins() {
                     Ok(origins) => origins,
                     Err(error) => {
@@ -648,13 +727,10 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
             },
         );
         if let Some(error) = callback_error {
-            return Err(DiscoveryError::Callback(error));
+            return Err(error);
         }
         if let Some(error) = row_error {
             return Err(DiscoveryError::Row(error));
-        }
-        if let Some(error) = projection_error {
-            return Err(DiscoveryError::Projection(error));
         }
         if let Some(error) = origin_error {
             return Err(DiscoveryError::Projection(error));
@@ -678,7 +754,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
                 if let Some(allowance) = self.allowance {
                     allowance.used += charge;
                 }
-                Ok(CheckedStepDiscovery::New(id, payload))
+                Ok(CheckedStepDiscovery::New(id, (row_id, payload)))
             }
         }
     }
@@ -715,16 +791,28 @@ struct RetainedAllowance {
 fn check_retention(
     allowance: &Option<RetainedAllowance>,
     row: RowRef<'_>,
-    key: &impl ExactKeyView,
+    key: &(impl ExactKeyView + ?Sized),
+    denied: &mut Option<u64>,
+) -> Result<u64, StoreError> {
+    if allowance.is_none() {
+        return Ok(0);
+    }
+    let row_bytes = row
+        .retention_bytes()
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+    check_retention_bytes(allowance, row_bytes, key, denied)
+}
+
+fn check_retention_bytes(
+    allowance: &Option<RetainedAllowance>,
+    row_bytes: u64,
+    key: &(impl ExactKeyView + ?Sized),
     denied: &mut Option<u64>,
 ) -> Result<u64, StoreError> {
     let Some(allowance) = allowance else {
         return Ok(0);
     };
-    let row_bytes = row
-        .retention_bytes()
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
     let key_bytes = key
         .exact_len()
         .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
@@ -737,6 +825,17 @@ fn check_retention(
             *denied = Some(allowance.limit);
             Err(StoreError::new(StoreErrorCode::Bound))
         }
+    }
+}
+
+fn verify_retained_key(
+    key: &impl ExactKeyView,
+    query: &(impl ExactKeyView + ?Sized),
+) -> Result<(), StoreError> {
+    if exact_key_views_equal(key, query).map_err(|_| StoreError::new(StoreErrorCode::Read))? {
+        Ok(())
+    } else {
+        Err(StoreError::new(StoreErrorCode::KeyMismatch))
     }
 }
 
@@ -838,6 +937,7 @@ mod tests {
                 rows: ProductRows::new(relation.packed_layout().clone()),
                 row_ids: Vec::new(),
                 origins: Vec::new(),
+                allowance: None,
                 relation: relation.discovery_key(),
                 producer: &relation,
             };
