@@ -456,37 +456,59 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.nodes.push(node);
         self.push(identity)
     }
-    #[implements("FR-226-AC-13")]
-    #[implements("FR-120-AC-42")]
-    fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
-        let order_bytes = match self.stack.last().map(|frame| frame.order) {
-            Some(ArrayOrder::CanonicalBytes) => Some(self.order_bytes(node)?),
-            Some(ArrayOrder::MapKeys) => {
+    fn ordering_node(&self, order: ArrayOrder, node: usize) -> Result<Option<usize>, ModelKeyError> {
+        match order {
+            ArrayOrder::Retained => Ok(None),
+            ArrayOrder::CanonicalBytes => Ok(Some(node)),
+            ArrayOrder::MapKeys => {
                 let Some(ArenaNode::Object(members)) = self.nodes.get(node) else {
                     return Err(ModelKeyError::Unsupported("map entry shape"));
                 };
-                let mut key = None;
                 for member in members {
                     self.scope.poll()?;
                     if member.name == Some("key") {
-                        key = Some(member.node);
-                        break;
+                        return Ok(Some(member.node));
                     }
                 }
-                Some(self.order_bytes(key.ok_or(ModelKeyError::Unsupported("map entry key"))?)?)
+                Err(ModelKeyError::Unsupported("map entry key"))
             }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    #[implements("FR-120-AC-42")]
+    fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
+        let Some(frame) = self.stack.last() else {
+            self.root = Some(node);
+            return Ok(());
+        };
+        let key = self.ordering_node(frame.order, node)?;
+        // A single member needs no comparison. Materialize its sort key
+        // only if a second member arrives, before projecting that member's key.
+        let first_key = match (key, frame.members.as_slice()) {
+            (Some(_), [first]) => self
+                .ordering_node(frame.order, first.node)?
+                .map(|first| self.order_bytes(first))
+                .transpose()?,
             _ => None,
         };
-        if let Some(frame) = self.stack.last_mut() {
-            self.scope.reserve(&mut frame.members, 1)?;
-            frame.members.push(ArenaMember {
-                name: frame.name.take(),
-                node,
-                order_bytes,
-            });
-        } else {
-            self.root = Some(node)
+        let order_bytes = key
+            .filter(|_| !frame.members.is_empty())
+            .map(|key| self.order_bytes(key))
+            .transpose()?;
+        let frame = self
+            .stack
+            .last_mut()
+            .ok_or(ModelKeyError::Unsupported("container protocol"))?;
+        if let (Some(first), Some(first_key)) = (frame.members.first_mut(), first_key) {
+            first.order_bytes = Some(first_key);
         }
+        self.scope.reserve(&mut frame.members, 1)?;
+        frame.members.push(ArenaMember {
+            name: frame.name.take(),
+            node,
+            order_bytes,
+        });
         Ok(())
     }
     fn charge(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
@@ -549,6 +571,9 @@ impl<'s, 'a> Bounded<'s, 'a> {
                     frame.members.swap(next - 1, next);
                     next -= 1;
                 }
+            }
+            for member in &mut frame.members {
+                member.order_bytes = None;
             }
         }
         self.store(if frame.object {
