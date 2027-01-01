@@ -6,6 +6,7 @@
 mod row_adapter;
 pub use row_adapter::{TemporalRowAdapter, TemporalRowError};
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tl_lowering_result::{
@@ -16,7 +17,7 @@ use crate::tl_lowering_result::{
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Bounds, StorageBudget};
+use filament_exact::{Bounds, StorageBudget, StorageLease};
 use fsl_eval::temporal::discrete_interval;
 use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
@@ -26,6 +27,7 @@ use fsl_replay::spine::{
     ObservedValuation, TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched,
 };
 use ix_trace_rs::implements;
+use tl_mltl::discrete::{ExecutionRegistryIdentity, PreparationLimits, PreparedPlan};
 use tl_syntax::formula::discrete::{
     AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteGraphLimits,
     DiscreteInterval, DiscreteNode, DiscreteNodeKind, PreparedFormulaIdentity,
@@ -1356,6 +1358,48 @@ fn reserve_adapter_vec<T>(
     })
 }
 
+struct ComparisonAtomColumns<'atoms> {
+    atoms: &'atoms [FormulaNodeId],
+    columns: Vec<(usize, bool)>,
+    _storage: StorageLease,
+}
+
+fn comparison_columns<'cache, 'atoms>(
+    cached: &'cache mut Vec<ComparisonAtomColumns<'atoms>>,
+    atoms: &'atoms [FormulaNodeId],
+    lowered: &Lowered<'_>,
+    mapping: &AtomMapping,
+    builder: &StorageBudget,
+) -> Result<(&'cache [(usize, bool)], bool), TlLoweringError> {
+    if let Some(index) = cached.iter().position(|entry| entry.atoms == atoms) {
+        return Ok((&cached[index].columns, true));
+    }
+    let bytes = lowered
+        .atoms
+        .len()
+        .checked_mul(std::mem::size_of::<(usize, bool)>())
+        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ComparisonAtomColumns<'_>>()))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(TlLoweringError::TraceTooLong)?;
+    let storage = builder.reserve(bytes).map_err(TlLoweringError::Stopped)?;
+    let mut columns = Vec::new();
+    reserve_adapter_vec(&mut columns, lowered.atoms.len())?;
+    for (proposition, (atom, _)) in lowered.atoms.iter().enumerate() {
+        let column = atoms
+            .binary_search(atom)
+            .map_err(|_| TlLoweringError::AtomNotNative)?;
+        columns.push((column, mapping.negated.contains(&format!("p{proposition}"))));
+    }
+    reserve_adapter_vec(cached, 1)?;
+    let index = cached.len();
+    cached.push(ComparisonAtomColumns {
+        atoms,
+        columns,
+        _storage: storage,
+    });
+    Ok((&cached[index].columns, false))
+}
+
 /// FR-757 "Cross-evaluation": `tl-mltl`'s verdict of `formula` at every
 /// activation position of the valuation, against the native one.
 #[implements("FR-757-AC-2")]
@@ -1370,7 +1414,9 @@ fn cross_evaluate(
 ) -> std::result::Result<CrossEvaluation, TlLoweringError> {
     let mut faults = Vec::new();
     let mut compared = 0_usize;
-    let mut graph = None;
+    let graph = OnceCell::new();
+    let mut prepared = None;
+    let mut column_maps = Vec::new();
     for (index, positions) in traces.iter().enumerate() {
         #[cfg(feature = "test-support")]
         let staging_started = std::time::Instant::now();
@@ -1379,9 +1425,6 @@ fn cross_evaluate(
             .bounds()
             .poll()
             .map_err(TlLoweringError::Stopped)?;
-        // Resolve producer atom columns by binary search in the arena-ordered
-        // atom table. A repeated linear lookup made this staging path
-        // quadratic in the number of atoms.
         let staged_rows = positions
             .activations
             .iter()
@@ -1399,15 +1442,11 @@ fn cross_evaluate(
             .checked_mul(atom_count)
             .and_then(|cells| {
                 let row_headers = staged_rows.checked_mul(std::mem::size_of::<Vec<bool>>())?;
-                let column_storage = atom_count.checked_mul(std::mem::size_of::<usize>())?;
                 let anchor_storage = positions
                     .activations
                     .len()
                     .checked_mul(std::mem::size_of::<u64>())?;
-                cells
-                    .checked_add(row_headers)?
-                    .checked_add(column_storage)?
-                    .checked_add(anchor_storage)
+                cells.checked_add(row_headers)?.checked_add(anchor_storage)
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or(TlLoweringError::TraceTooLong)?;
@@ -1415,18 +1454,13 @@ fn cross_evaluate(
             .builder()
             .reserve(staged_bytes)
             .map_err(TlLoweringError::Stopped)?;
-        let mut columns = Vec::new();
-        reserve_adapter_vec(&mut columns, atom_count)?;
-        for (atom, _) in &lowered.atoms {
-            let column = positions
-                .atoms
-                .binary_search(atom)
-                .map_err(|_| TlLoweringError::AtomNotNative)?;
-            columns.push(column);
-        }
-        // Build the evaluator's dense atom row directly. Going through a
-        // sparse PropositionId row and expanding it later did two allocations
-        // and rescanned each row once per atom.
+        let (columns, _reused_columns) = comparison_columns(
+            &mut column_maps,
+            &positions.atoms,
+            lowered,
+            mapping,
+            context.builder(),
+        )?;
         let mut trace: Vec<Vec<bool>> = Vec::new();
         reserve_adapter_vec(&mut trace, positions.readings.len())?;
         context
@@ -1436,14 +1470,9 @@ fn cross_evaluate(
         for row in &positions.readings {
             let mut values = Vec::new();
             reserve_adapter_vec(&mut values, columns.len())?;
-            values.resize(columns.len(), false);
-            for (proposition, column) in columns.iter().copied().enumerate() {
+            for &(column, negated) in columns {
                 let native = matches!(row.get(column), Some(fsl_replay::spine::AtomReading::True));
-                let name = format!("p{proposition}");
-                let slot = values
-                    .get_mut(proposition)
-                    .ok_or(TlLoweringError::TooManyAtoms)?;
-                *slot = native != mapping.negated.contains(&name);
+                values.push(native != negated);
             }
             trace.push(values);
         }
@@ -1458,11 +1487,12 @@ fn cross_evaluate(
         #[cfg(feature = "test-support")]
         if std::env::var_os("FSL_TL_PROFILE").is_some() {
             eprintln!(
-                "tl-profile staging_us={} rows={} atoms={} anchors={} staging_cancel_polls={}",
+                "tl-profile staging_us={} rows={} atoms={} anchors={} reused_atom_columns={} staging_cancel_polls={}",
                 staging_started.elapsed().as_micros(),
                 positions.readings.len(),
                 columns.len(),
                 anchors.len(),
+                _reused_columns,
                 positions
                     .readings
                     .len()
@@ -1470,12 +1500,15 @@ fn cross_evaluate(
                     .saturating_add(1),
             );
         }
-        let graph = &mut graph;
         let verdicts = shared_verdicts(
-            move || match graph {
-                Some(graph) => Ok(&*graph),
-                slot @ None => Ok(&*slot.insert(ComparisonGraph::new(formula, atom_count)?)),
+            || match graph.get() {
+                Some(graph) => Ok(graph),
+                None => {
+                    let staged = ComparisonGraph::new(formula, atom_count)?;
+                    Ok(graph.get_or_init(|| staged))
+                }
             },
+            &mut prepared,
             trace,
             positions.trace,
             target,
@@ -1515,6 +1548,136 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{display, CrossEvaluationHost, Lowered, TlLoweringError};
+
+    #[trace("FR-757-AC-2")]
+    #[test]
+    fn comparison_reads_each_word_from_its_own_atom_columns() {
+        use super::{
+            comparison_columns, cross_evaluate, AtomMapping, FormulaNodeId, NodeKind,
+            PropositionId, TlTarget,
+        };
+        use crate::test_context::TestRoot;
+        use fsl_eval::temporal::{TemporalPosition, TemporalTrace};
+        use fsl_replay::spine::{AtomReading, ObservedValuation, TemporalOutcome};
+
+        let atom = FormulaNodeId::from_arena_index(1);
+        let spare = FormulaNodeId::from_arena_index(0);
+        let mut lowered = Lowered {
+            atoms: vec![(atom, "observed".to_owned())],
+            ..Lowered::default()
+        };
+        let node = lowered
+            .push(NodeKind::Proposition {
+                proposition: PropositionId(0),
+            })
+            .unwrap();
+        let target = TlTarget::ClosedTrace;
+        let formula = lowered.document(target, node).unwrap();
+        let word = |atoms, row| ObservedValuation {
+            atoms,
+            readings: vec![row],
+            activations: vec![(TemporalPosition::new(0), TemporalOutcome::Holds)],
+            trace: TemporalTrace::Finite { len: 1 },
+        };
+        let first = word(vec![atom], vec![AtomReading::True]);
+        let misread = word(vec![atom], vec![AtomReading::False]);
+        let rearranged = word(vec![spare, atom], vec![AtomReading::False, AtomReading::True]);
+        let root = TestRoot::new();
+        let mut context = root.exec();
+        let mapping = AtomMapping::default();
+        let initial_bytes = context.builder().live();
+        {
+            let mut maps = Vec::new();
+            for (atoms, expected_column, expected_reuse) in [
+                (&first.atoms, 0, false),
+                (&rearranged.atoms, 1, false),
+                (&misread.atoms, 0, true),
+            ] {
+                let before = context.builder().live();
+                let (columns, reused) =
+                    comparison_columns(&mut maps, atoms, &lowered, &mapping, context.builder())
+                        .unwrap();
+                assert_eq!(columns, &[(expected_column, false)]);
+                assert_eq!(reused, expected_reuse);
+                assert_eq!(context.builder().live() == before, expected_reuse);
+            }
+        }
+        assert_eq!(context.builder().live(), initial_bytes);
+        let result = cross_evaluate(
+            "Observed",
+            &formula,
+            &lowered,
+            &[&first, &rearranged, &misread],
+            &mapping,
+            target,
+            &mut context,
+        )
+        .unwrap();
+        assert_eq!(result.positions, 3);
+        assert_eq!(result.faults.len(), 1);
+        assert_eq!(result.faults[0].trace, 2);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[trace("FR-757-AC-2")]
+    #[test]
+    fn comparison_preparation_respects_extent_profile_and_registry() {
+        use super::{
+            comparison_node, comparison_plan, AtomSlotIdentity, ComparisonGraph, ComparisonPlanKey,
+            DiscreteAtomSlot, DiscreteExtent, DiscreteNodeKind, ExecutionRegistryIdentity,
+            PropositionId, SemanticProfile,
+        };
+        use crate::test_context::TestRoot;
+
+        let graph = ComparisonGraph {
+            nodes: vec![comparison_node(0, DiscreteNodeKind::Atom { slot: 0 }).unwrap()],
+            slots: vec![DiscreteAtomSlot::from_proposition(
+                AtomSlotIdentity::new(0),
+                PropositionId(0),
+            )],
+            root: 0,
+        };
+        let root = TestRoot::new();
+        let mut context = root.exec();
+        let mut host = CrossEvaluationHost::new(&[], &mut context);
+        let mut cache = None;
+        let key = ComparisonPlanKey {
+            profile: SemanticProfile::ClosedTraceV1,
+            extent: DiscreteExtent::Closed { last: 1 },
+            registry: ExecutionRegistryIdentity::new(1),
+        };
+        comparison_plan(&mut cache, &graph, key, u64::MAX, &mut host).unwrap();
+        let polls = host.polls_by_phase[0];
+        assert!(polls > 0);
+        comparison_plan(&mut cache, &graph, key, u64::MAX, &mut host).unwrap();
+        assert_eq!(host.polls_by_phase[0], polls);
+
+        let longer = ComparisonPlanKey {
+            extent: DiscreteExtent::Closed { last: 2 },
+            ..key
+        };
+        let plan = comparison_plan(&mut cache, &graph, longer, u64::MAX, &mut host).unwrap();
+        assert_eq!(plan.graph().extent(), longer.extent);
+
+        let different_registry = ComparisonPlanKey {
+            registry: ExecutionRegistryIdentity::new(2),
+            ..longer
+        };
+        let plan =
+            comparison_plan(&mut cache, &graph, different_registry, u64::MAX, &mut host).unwrap();
+        assert_eq!(plan.property().key().registry, different_registry.registry);
+
+        let different_profile = ComparisonPlanKey {
+            profile: SemanticProfile::OriginCompleteHistoryV1,
+            ..different_registry
+        };
+        let plan =
+            comparison_plan(&mut cache, &graph, different_profile, u64::MAX, &mut host).unwrap();
+        assert_eq!(
+            plan.graph().profile().as_str(),
+            different_profile.profile.as_str()
+        );
+    }
 
     #[trace("FR-757-AC-4")]
     #[test]
@@ -1914,10 +2077,63 @@ fn comparison_node(index: usize, kind: DiscreteNodeKind) -> Result<DiscreteNode,
     })
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct ComparisonPlanKey {
+    profile: SemanticProfile,
+    registry: ExecutionRegistryIdentity,
+    extent: DiscreteExtent,
+}
+
+struct CachedComparisonPlan<'graph> {
+    key: ComparisonPlanKey,
+    plan: PreparedPlan<'graph>,
+}
+
+fn comparison_plan<'cache, 'graph>(
+    cached: &'cache mut Option<CachedComparisonPlan<'graph>>,
+    graph: &'graph ComparisonGraph,
+    key: ComparisonPlanKey,
+    max_work: u64,
+    host: &mut CrossEvaluationHost<'_, '_, '_>,
+) -> Result<&'cache PreparedPlan<'graph>, TlLoweringError> {
+    if cached.as_ref().is_some_and(|entry| entry.key != key) {
+        *cached = None;
+    }
+    let slot = match cached {
+        Some(entry) => return Ok(&entry.plan),
+        slot @ None => slot,
+    };
+    let plan = PreparedPlan::prepare(
+        DiscreteGraphInput {
+            edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
+            profile: key.profile.as_str(),
+            extent: key.extent,
+            root: graph.root,
+            prepared_formula: PreparedFormulaIdentity::new(1),
+            nodes: &graph.nodes,
+            atom_slots: &graph.slots,
+        },
+        key.registry,
+        PreparationLimits {
+            graph: DiscreteGraphLimits {
+                max_nodes: u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX),
+                max_atom_slots: u64::try_from(graph.slots.len()).unwrap_or(u64::MAX),
+                max_work,
+            },
+            max_work,
+            max_plan_bytes: u64::MAX,
+        },
+        host,
+    )
+    .map_err(|error| host.failure("discrete plan", error))?;
+    Ok(&slot.insert(CachedComparisonPlan { key, plan }).plan)
+}
+
 /// Evaluates all activated positions through one prepared plan and binding.
 #[implements("FR-757-AC-2")]
 fn shared_verdicts<'graph>(
     stage_graph: impl FnOnce() -> Result<&'graph ComparisonGraph, TlLoweringError>,
+    prepared: &mut Option<CachedComparisonPlan<'graph>>,
     values: Vec<Vec<bool>>,
     shape: fsl_eval::temporal::TemporalTrace,
     target: TlTarget,
@@ -1926,7 +2142,7 @@ fn shared_verdicts<'graph>(
 ) -> std::result::Result<Vec<bool>, TlLoweringError> {
     use tl_mltl::discrete::{
         AdvanceInput, DiscreteEvaluationLimits, DiscreteEvaluationPossibilities as P,
-        ExecutionRegistryIdentity, ExecutionStream, PreparationLimits, PreparedPlan,
+        ExecutionStream,
     };
 
     let max_work = u64::MAX;
@@ -1986,9 +2202,8 @@ fn shared_verdicts<'graph>(
     #[cfg(feature = "test-support")]
     let mut phase_started = std::time::Instant::now();
     // Validate the word before staging the common graph on its first use.
-    let ComparisonGraph { nodes, slots, root } = stage_graph()?;
-    let max_nodes = u64::try_from(nodes.len()).unwrap_or(u64::MAX);
-    let max_atom_slots = u64::try_from(slots.len()).unwrap_or(u64::MAX);
+    let graph = stage_graph()?;
+    let max_nodes = u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX);
     let profile = match target {
         TlTarget::ClosedTrace => SemanticProfile::ClosedTraceV1,
         TlTarget::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
@@ -2002,30 +2217,14 @@ fn shared_verdicts<'graph>(
         TlTarget::OnlinePrefix | TlTarget::InfiniteTrace => DiscreteExtent::Open { origin: 0 },
         TlTarget::ClosedTrace | TlTarget::OriginCompleteHistory => DiscreteExtent::Closed { last },
     };
-    let graph = DiscreteGraphInput {
-        edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
-        profile: profile.as_str(),
+    let key = ComparisonPlanKey {
+        profile,
         extent,
-        root: *root,
-        prepared_formula: PreparedFormulaIdentity::new(1),
-        nodes,
-        atom_slots: slots,
+        registry: ExecutionRegistryIdentity::new(1),
     };
-    let plan = PreparedPlan::prepare(
-        graph,
-        ExecutionRegistryIdentity::new(1),
-        PreparationLimits {
-            graph: DiscreteGraphLimits {
-                max_nodes,
-                max_atom_slots,
-                max_work,
-            },
-            max_work,
-            max_plan_bytes: u64::MAX,
-        },
-        &mut host,
-    )
-    .map_err(|error| host.failure("discrete plan", error))?;
+    #[cfg(feature = "test-support")]
+    let reused_plan = prepared.as_ref().is_some_and(|entry| entry.key == key);
+    let plan = comparison_plan(prepared, graph, key, max_work, &mut host)?;
     #[cfg(feature = "test-support")]
     let prepare_elapsed_us = phase_started.elapsed().as_micros();
     #[cfg(feature = "test-support")]
@@ -2037,7 +2236,7 @@ fn shared_verdicts<'graph>(
         tl_mltl::discrete::TemporalReach::Finite(reach) => {
             reach.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?
         }
-        tl_mltl::discrete::TemporalReach::Unbounded => u64::try_from(nodes.len())
+        tl_mltl::discrete::TemporalReach::Unbounded => u64::try_from(graph.nodes.len())
             .map_err(|_| TlLoweringError::FormulaTooLarge)?
             .checked_add(1)
             .ok_or(TlLoweringError::FormulaTooLarge)?,
@@ -2118,10 +2317,11 @@ fn shared_verdicts<'graph>(
     #[cfg(feature = "test-support")]
     if std::env::var_os("FSL_TL_PROFILE").is_some() {
         eprintln!(
-            "tl-profile prepare_us={} state_us={} evaluation_us={} prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            "tl-profile prepare_us={} state_us={} evaluation_us={} reused_plan={} bindings_constructed=1 prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
             prepare_elapsed_us,
             state_elapsed_us,
             evaluation_elapsed_us,
+            reused_plan,
             host.work_by_phase[0],
             host.work_by_phase[1],
             host.work_by_phase[2],
