@@ -350,6 +350,32 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
                 RequestIndex::new(0),
                 world.request("FalseEach", ModelCheckLimits::default()),
                 |witness| {
+                    assert!(witness.instance.is_some(), "the selected on-each instance is retained");
+                    assert!(witness.paths.len() > 1, "the production witness retains draw branches");
+                    assert!(
+                        witness
+                            .paths
+                            .iter()
+                            .all(|path| path.steps.iter().any(|step| step.draw.is_some())),
+                        "each emitted branch carries its random draw"
+                    );
+                    let branch_keys = witness
+                        .paths
+                        .iter()
+                        .map(|path| {
+                            path.steps
+                                .iter()
+                                .map(|step| step.post_key.as_bytes().to_vec())
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    assert!(branch_keys.len() > 1, "draw branches retain distinct destinations");
+                    eprintln!(
+                        "QSL-5142 production-on-each instance_present={} branches={} emitted_path_steps={}",
+                        witness.instance.is_some(),
+                        witness.paths.len(),
+                        witness.paths.iter().map(|path| path.steps.len()).sum::<usize>(),
+                    );
                     assert!(matches!(
                         replay(witness, "FalseEach"),
                         ProbabilityWitnessReplay::Reproduced(_)

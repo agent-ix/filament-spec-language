@@ -7171,16 +7171,21 @@ fn copy_probability_witness_step(
 struct WitnessPrefix<T> {
     tail: Option<usize>,
     len: usize,
+    marker: std::marker::PhantomData<fn() -> T>,
 }
 
 struct WitnessPrefixNode<T> {
     parent: Option<usize>,
-    value: T,
+    value: Option<T>,
 }
 
 impl<T> WitnessPrefix<T> {
     fn empty() -> Self {
-        Self { tail: None, len: 0 }
+        Self {
+            tail: None,
+            len: 0,
+            marker: std::marker::PhantomData,
+        }
     }
 
     fn len(&self) -> usize {
@@ -7192,11 +7197,12 @@ impl<T> WitnessPrefix<T> {
         let index = nodes.len();
         nodes.push(WitnessPrefixNode {
             parent: self.tail,
-            value,
+            value: Some(value),
         });
         Ok(Self {
             tail: Some(index),
             len: self.len.saturating_add(1),
+            marker: std::marker::PhantomData,
         })
     }
 
@@ -7218,7 +7224,7 @@ impl<T> WitnessPrefix<T> {
             let Some(current) = nodes.get(index) else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
-            reversed.push(&current.value);
+            reversed.push(current.value.as_ref().ok_or(ProbabilityDocumentError::Malformed)?);
             node = current.parent;
         }
         if reversed.len() != self.len {
@@ -7233,6 +7239,57 @@ impl<T> WitnessPrefix<T> {
         })?;
         for value in reversed.into_iter().rev() {
             ordered.push(copy(value)?);
+        }
+        Ok(ordered)
+    }
+
+    fn copy_or_move_ordered<E>(
+        &self,
+        nodes: &mut [WitnessPrefixNode<T>],
+        unique: &[bool],
+        limit: u64,
+        mut copy: impl FnMut(&T) -> Result<E, ProbabilityDocumentError>,
+        mut take: impl FnMut(T) -> Result<E, ProbabilityDocumentError>,
+    ) -> Result<Vec<E>, ProbabilityDocumentError> {
+        let mut reversed = Vec::new();
+        reversed.try_reserve(self.len).map_err(|_| {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: limit,
+            }))
+        })?;
+        let mut node = self.tail;
+        while let Some(index) = node {
+            let Some(current) = nodes.get(index) else {
+                return Err(ProbabilityDocumentError::Malformed);
+            };
+            reversed.push(index);
+            node = current.parent;
+        }
+        if reversed.len() != self.len {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        let mut ordered = Vec::new();
+        ordered.try_reserve(self.len).map_err(|_| {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: limit,
+            }))
+        })?;
+        for index in reversed.into_iter().rev() {
+            if unique.get(index).copied().unwrap_or(false) {
+                let value = nodes[index]
+                    .value
+                    .take()
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                ordered.push(take(value)?);
+            } else {
+                let value = nodes[index]
+                    .value
+                    .as_ref()
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                ordered.push(copy(value)?);
+            }
         }
         Ok(ordered)
     }
@@ -9005,7 +9062,42 @@ fn replay_produced_witness<
             }
             partials = next;
         }
+        let mut uses = vec![0usize; witness_nodes.len()];
+        for (_, steps) in &partials {
+            let mut node = steps.tail;
+            let mut traversed = 0usize;
+            while let Some(index) = node {
+                let Some(current) = witness_nodes.get(index) else {
+                    return broken();
+                };
+                uses[index] = uses[index].saturating_add(1);
+                traversed = traversed.saturating_add(1);
+                if traversed > steps.len() {
+                    return broken();
+                }
+                node = current.parent;
+            }
+            if traversed != steps.len() {
+                return broken();
+            }
+        }
+        let unique = uses.iter().map(|count| *count == 1).collect::<Vec<_>>();
         for (_, steps) in partials {
+            let mut copied_post_key_bytes = 0usize;
+            let mut node = steps.tail;
+            while let Some(index) = node {
+                let Some(current) = witness_nodes.get(index) else {
+                    return broken();
+                };
+                if uses[index] > 1 {
+                    let Some(step) = current.value.as_ref() else {
+                        return broken();
+                    };
+                    copied_post_key_bytes = copied_post_key_bytes
+                        .saturating_add(step.post_key.as_bytes().len());
+                }
+                node = current.parent;
+            }
             if let Err(issue) = reserve_witness_storage(
                 &mut producer_storage,
                 steps
@@ -9013,16 +9105,19 @@ fn replay_produced_witness<
                     .saturating_mul(
                         std::mem::size_of::<ProbabilityWitnessStep>()
                             .saturating_add(std::mem::size_of::<&ProbabilityWitnessStep>()),
-                    ),
+                    )
+                    .saturating_add(copied_post_key_bytes),
                 limits,
                 cancel,
             ) {
                 return settled(*issue, subject, exec);
             }
-            let copied = match steps.copy_ordered(
-                &witness_nodes,
+            let copied = match steps.copy_or_move_ordered(
+                &mut witness_nodes,
+                &unique,
                 limits.document.storage_bytes,
                 |step| copy_probability_witness_step(exec, step),
+                Ok,
             ) {
                 Ok(steps) => steps,
                 Err(error) => return document_failure_at_claim(error, subject, claim, exec),
