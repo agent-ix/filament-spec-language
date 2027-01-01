@@ -586,6 +586,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 prepared: None,
                 parent_origins: None,
                 origins: None,
+                authenticated_origins: false,
                 history: &[],
                 clocks: &[],
                 label: self.retained_label(id, occurrence)?,

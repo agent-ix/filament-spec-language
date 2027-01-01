@@ -268,6 +268,7 @@ pub struct ObservationContext<'a> {
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) origin_custody: OriginCustody<'a>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -276,6 +277,20 @@ pub struct ObservationContext<'a> {
     pub(super) clocks: &'a [ClockObservation<'a>],
     /// The actual per-parent candidate limit. Zero admits no candidate.
     pub(super) candidate_limit: u64,
+}
+
+/// Authority for the reference origins carried by this observation.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OriginCustody<'a> {
+    Unbound,
+    Original,
+    Committed(&'a RetainedRowOrigins),
+}
+
+impl OriginCustody<'_> {
+    pub(super) fn is_authenticated(self) -> bool {
+        !matches!(self, Self::Unbound)
+    }
 }
 
 /// One typed clock read carried with a complete observation context.
@@ -354,6 +369,11 @@ impl<'a> ObservationContext<'a> {
             step: Some(step),
             predicate: None,
             parent_origins: step.parent_origins,
+            origin_custody: if step.authenticated_origins {
+                OriginCustody::Original
+            } else {
+                OriginCustody::Unbound
+            },
             observations: &[],
             history: step.history,
             clocks: step.clocks,
@@ -853,16 +873,18 @@ pub struct RetainedObservation {
     pub(super) relation: BorrowedRelationKey,
     pub(super) row: RetainedRow,
     pub(super) origins: Option<ReferenceOriginIndices>,
+    pub(super) authenticated_origins: bool,
 }
 
 /// Producer-issued reference-origin custody without a copied model row.
 ///
 /// This token is scoped to one admitted root or successful step and may be
 /// paired with the row retained by a separate C1 owner.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct RetainedRowOrigins {
     pub(super) relation: BorrowedRelationKey,
     pub(super) origins: Option<std::sync::Arc<ReferenceOriginIndices>>,
+    pub(super) committed: Option<(ModelRowId, super::NativeParentOrdinal)>,
 }
 
 impl RetainedObservation {
@@ -872,6 +894,7 @@ impl RetainedObservation {
             relation: self.relation,
             row: self.row.try_clone().map_err(RowLayoutError::from)?,
             origins: self.origins.clone(),
+            authenticated_origins: self.authenticated_origins,
         })
     }
 
@@ -911,6 +934,7 @@ pub struct StepRef<'a> {
     pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     pub(super) origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) authenticated_origins: bool,
     pub(super) history: &'a [Observation<'a>],
     pub(super) clocks: &'a [ClockObservation<'a>],
     pub(super) label: &'a dyn TransitionLabel,
@@ -996,6 +1020,7 @@ impl<'a> StepRef<'a> {
         Ok(RetainedRowOrigins {
             relation: BorrowedRelationKey(relation),
             origins: self.origins.cloned().map(std::sync::Arc::new),
+            committed: None,
         })
     }
 
@@ -1014,6 +1039,7 @@ impl<'a> StepRef<'a> {
             relation: BorrowedRelationKey(relation),
             row: self.post_state.retain().map_err(RowLayoutError::from)?,
             origins: self.origins.cloned(),
+            authenticated_origins: self.authenticated_origins,
         })
     }
 

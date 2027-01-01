@@ -35,9 +35,11 @@ use super::{
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BoundChoice, CheckedRowBuffer, ChoiceGroupEvent,
-    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
-    RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
+    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, ObservationPhase,
+    OriginCustody, RetainedObservation, RetainedRowOrigins, RowLayoutErrorCode, RowUpdate, StepRef,
+    SuccessorSink, TransitionLabel,
 };
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
@@ -68,6 +70,7 @@ fn issue_context<'a>(
         step: None,
         predicate: None,
         parent_origins: None,
+        origin_custody: OriginCustody::Unbound,
         observations: &[],
         history: &[],
         clocks: &[],
@@ -418,13 +421,14 @@ impl BorrowedRelation<'_, '_> {
             row,
             self.system.native_candidate_meter().limit(),
         )?;
-        if self.root_origins.is_some()
+        if (self.layout.has_reference_fields() || self.root_origins.is_some())
             && self
                 .root
                 .row_view()
-                .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()))
+                .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()) && root == row)
         {
             context.parent_origins = self.root_origins.as_ref();
+            context.origin_custody = OriginCustody::Original;
         }
         Ok(context)
     }
@@ -444,18 +448,147 @@ impl BorrowedRelation<'_, '_> {
             observation.row().map_err(observation::read_failure)?,
         )?;
         context.parent_origins = observation.origins.as_ref();
+        context.origin_custody = if observation.authenticated_origins {
+            OriginCustody::Original
+        } else {
+            OriginCustody::Unbound
+        };
         Ok(context)
     }
 
-    /// Build a scoped parent context from a pinned C1 row and the origin-only
-    /// custody retained for that exact discovery.
+    /// Retain the original root origins for a committed C1 row and its
+    /// discovery ordinal. The committed row must equal the producer loan.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn retain_root_origins(
+        &self,
+        root: &AdmittedRoot<'_>,
+        arena: &ModelRowArena,
+        row: ModelRowId,
+        ordinal: NativeParentOrdinal,
+    ) -> Result<RetainedRowOrigins, RowKeyExpansionError> {
+        if root.discovery_key() != self.discovery_key() {
+            return Err(stop(BROKEN).into());
+        }
+        self.check_committed_origin_row(root.row(), arena, row)?;
+        let mut origins = root.retain_origins();
+        origins.committed = Some((row, ordinal));
+        Ok(origins)
+    }
+
+    /// Retain an issued successor's origins for a committed C1 row and its
+    /// discovery ordinal. Origin-sensitive successors need authenticated
+    /// parent custody at issuance.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn retain_step_origins(
+        &self,
+        step: StepRef<'_>,
+        arena: &ModelRowArena,
+        row: ModelRowId,
+        ordinal: NativeParentOrdinal,
+    ) -> Result<RetainedRowOrigins, RowKeyExpansionError> {
+        if !step.authenticated_origins
+            && (self.layout.has_reference_fields()
+                || step.parent_origins.is_some()
+                || step.origins.is_some())
+        {
+            return Err(stop(BROKEN).into());
+        }
+        self.check_committed_origin_row(step.post_state(), arena, row)?;
+        let mut origins = step.retain_origins()?;
+        if origins.relation != self.discovery_key() {
+            return Err(stop(BROKEN).into());
+        }
+        origins.committed = Some((row, ordinal));
+        Ok(origins)
+    }
+
+    fn check_committed_origin_row(
+        &self,
+        source: RowRef<'_>,
+        arena: &ModelRowArena,
+        row: ModelRowId,
+    ) -> Result<(), RowKeyExpansionError> {
+        let committed = arena.row(row).map_err(|_| stop(BROKEN))?;
+        if !source.issued_by_layout()
+            || !committed.issued_by_layout()
+            || !self
+                .layout
+                .equivalent_rows(source, &self.layout, committed)?
+        {
+            return Err(stop(BROKEN).into());
+        }
+        Ok(())
+    }
+
+    /// Reopen a committed row with the origin custody issued for this
+    /// relation and discovery ordinal. The arena lends the authenticated row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn context_with_bound_origins<'a>(
+        &'a self,
+        ordinal: NativeParentOrdinal,
+        arena: &'a ModelRowArena,
+        row: ModelRowId,
+        origins: &'a RetainedRowOrigins,
+    ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
+        if origins.relation != self.discovery_key() || origins.committed != Some((row, ordinal)) {
+            return Err(stop(BROKEN).into());
+        }
+        let row = arena.row(row).map_err(|_| stop(BROKEN))?;
+        if !row.issued_by_layout() || !self.admits_row(row) {
+            return Err(stop(BROKEN).into());
+        }
+        let mut context = issue_context(
+            &self.system.observation_owner,
+            self.binding,
+            ordinal,
+            row,
+            self.system.native_candidate_meter().limit(),
+        )?;
+        context.parent_origins = origins.origins.as_deref();
+        context.origin_custody = OriginCustody::Committed(origins);
+        Ok(context)
+    }
+
+    /// Retain a committed parent's origins for a synthetic alias of that
+    /// same row. The alias gets its own discovery ordinal.
+    #[implements("FR-1097-AC-10")]
+    pub fn retain_alias_origins(
+        &self,
+        source: &ObservationContext<'_>,
+        ordinal: NativeParentOrdinal,
+    ) -> Result<RetainedRowOrigins, RowKeyExpansionError> {
+        let OriginCustody::Committed(origins) = source.origin_custody else {
+            return Err(stop(BROKEN).into());
+        };
+        let Some((row, source_ordinal)) = origins.committed else {
+            return Err(stop(BROKEN).into());
+        };
+        if source.phase() != ObservationPhase::Parent
+            || source.relation.map(|(_, parent, ..)| parent) != Some(source_ordinal)
+            || origins.relation != self.discovery_key()
+            || ordinal == source_ordinal
+        {
+            return Err(stop(BROKEN).into());
+        }
+        self.checked_observation_row(source)?;
+        let mut alias = origins.clone();
+        alias.committed = Some((row, ordinal));
+        Ok(alias)
+    }
+
+    /// Build a scoped parent context for a consumer holding legacy origin
+    /// custody. Use `context_with_bound_origins` for origin-sensitive graph
+    /// reads.
     pub fn context_with_origins<'a>(
         &'a self,
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
-        origins: &'a crate::simulation::runtime_contract::RetainedRowOrigins,
+        origins: &'a RetainedRowOrigins,
     ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
-        if origins.relation != self.discovery_key() || !self.admits_row(row) {
+        if origins.relation != self.discovery_key()
+            || origins.committed.is_some()
+            || !self.admits_row(row)
+        {
             return Err(stop(BROKEN).into());
         }
         let mut context = issue_context(

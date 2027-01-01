@@ -39,7 +39,8 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{
-    CheckedRowBuffer, ChoiceGroupEvent, ObservationPhase, PreparedAction, RowLayout, StepEffects,
+    CheckedRowBuffer, ChoiceGroupEvent, ObservationPhase, OriginCustody, PreparedAction, RowLayout,
+    StepEffects,
 };
 use crate::simulation::{
     NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
@@ -1238,11 +1239,20 @@ impl BorrowedRelation<'_, '_> {
         if context.phase() != ObservationPhase::Parent
             || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
-            || !self
-                .layout
+        {
+            return Err(stop(BROKEN));
+        }
+        let exact = matches!(context.origin_custody, OriginCustody::Committed(_))
+            || (context.origin_custody.is_authenticated()
+                && (self.layout.has_reference_fields() || context.parent_origins.is_some()));
+        let matches = if exact {
+            std::ptr::eq(parent.bytes(), expected.bytes()) && parent == expected
+        } else {
+            self.layout
                 .equivalent_rows(parent, &self.layout, expected)
                 .map_err(read_failure)?
-        {
+        };
+        if !matches {
             return Err(stop(BROKEN));
         }
         Ok(())
@@ -2157,6 +2167,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             prepared: None,
             parent_origins: context.parent_origins,
             origins: context.parent_origins,
+            authenticated_origins: context.origin_custody.is_authenticated(),
             history: context.history,
             clocks: context.clocks,
             label,
@@ -3741,6 +3752,7 @@ impl StepLoan<'_> {
             prepared: None,
             parent_origins: context.parent_origins,
             origins: self.origins,
+            authenticated_origins: context.origin_custody.is_authenticated(),
             history: context.history,
             clocks: context.clocks,
             label,

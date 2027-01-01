@@ -5,8 +5,8 @@ use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
 use crate::simulation::runtime_contract::CheckedRowBuffer;
 use crate::simulation::runtime_contract::{
-    BorrowedRelationKey, ObservationContext, RetainedObservation, RetainedRowOrigins, RowLayout,
-    RowLayoutError,
+    BorrowedRelationKey, ObservationContext, OriginCustody, RetainedObservation,
+    RetainedRowOrigins, RowLayout, RowLayoutError,
 };
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
@@ -69,6 +69,7 @@ impl<'loan> AdmittedRoot<'loan> {
             relation: self.owner,
             row: self.row.retain().map_err(RowLayoutError::from)?,
             origins: self.origins.cloned(),
+            authenticated_origins: true,
         })
     }
 
@@ -77,6 +78,7 @@ impl<'loan> AdmittedRoot<'loan> {
         RetainedRowOrigins {
             relation: self.owner,
             origins: self.origins.cloned().map(std::sync::Arc::new),
+            committed: None,
         }
     }
 
@@ -188,6 +190,7 @@ impl BorrowedRelation<'_, '_> {
             step: None,
             predicate: None,
             parent_origins: origins.as_ref(),
+            origin_custody: OriginCustody::Original,
             observations: &[],
             history: &[],
             clocks: &[],
