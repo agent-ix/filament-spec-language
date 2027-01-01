@@ -35,9 +35,8 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
                 );
             let grid =
-                kernel::derive_grid(&timed, original, &limits, candidate.admission())
-                    .unwrap();
-            let (parts, document) = prepare(
+                kernel::derive_grid(&timed, original, &limits, candidate.admission()).unwrap();
+            let Prepared::Candidate(parts, document) = prepare(
                 (&system, &timed),
                 original,
                 &grid,
@@ -48,7 +47,9 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 &item,
                 &mut accounting,
             )
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+            .unwrap_or_else(|error| std::panic::panic_any(error)) else {
+                panic!("checked preparation must return the candidate document");
+            };
             assert_eq!(parts.len(), 1);
             let part = &parts[0];
             assert_eq!(part.roots.len(), 1);
@@ -159,7 +160,10 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             }
             (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => {}
             (2, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
-                assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::Deadline
+                );
                 assert_eq!(record, item.poll().unwrap_err());
             }
             (_, result) => {
