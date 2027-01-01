@@ -87,26 +87,28 @@ fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
     use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
     use std::{cell::RefCell, rc::Rc};
 
-    let world = bumps(&[Clause {
-        profile: INFINITE,
-        formula: "always holds(x.v <= 2)",
-    }]);
+    // A quantified safety claim observes every counter, making every bump
+    // visible. Deadlock freedom leaves the independent bumps eligible for POR.
+    let world = reaches_two();
     let boundaries = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&boundaries);
     let result = observe_product_boundaries(
         move |boundary| observed.borrow_mut().push(boundary),
         || {
             world.run(
-                Some(0),
-                vec![atom(|v| Some(v <= 2))],
+                None,
+                Vec::new(),
                 reduced(),
                 None,
                 ModelCheckLimits::default(),
             )
         },
     )
-    .expect("the reduced invariant checks");
-    assert!(matches!(result, ModelCheckOutcome::HoldsReduced { .. }));
+    .expect("the reduced deadlock check completes");
+    let ModelCheckOutcome::Violated { counterexample, .. } = result else {
+        panic!("expected a concrete deadlock witness, got {result:?}");
+    };
+    assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
     let boundaries = boundaries.borrow();
     assert!(boundaries.contains(&ProductRouteBoundary::OrderedParent(0)));
     assert!(boundaries.iter().any(|event| matches!(
