@@ -263,13 +263,14 @@ impl SelectedDiscovery {
             Vec<u8>,
             ExactStateStore<Vec<u8>, B>,
         >(adapter.store(), end.id, |store, _| {
-            self.reconstruct(store, relation, ctx, undefined.as_ref())
+            self.reconstruct(adapter, store, relation, ctx, undefined.as_ref())
         })?;
         history.selected_end()?.reconstruct()
     }
 
     fn reconstruct<B: ExactKeyBackend<Vec<u8>>>(
         &self,
+        adapter: &ProductDiscoveryStore<'_, '_, '_, B>,
         store: &ExactStateStore<Vec<u8>, B>,
         relation: &BorrowedRelation<'_, '_>,
         ctx: &EvalContext<'_>,
