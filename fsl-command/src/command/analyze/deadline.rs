@@ -1143,7 +1143,7 @@ mod tests {
                     }),
                     || {
                         if prove {
-                            let (result, _) = super::super::run_prove(
+                            let (mut result, _) = super::super::run_prove(
                                 &path,
                                 RunLimits::default(),
                                 &CommandLimits::prove(),
@@ -1155,7 +1155,7 @@ mod tests {
                                 None,
                             )
                             .unwrap();
-                            (result.items, result.exit_code)
+                            (result.take_items(), result.exit_code)
                         } else {
                             let result = command::analyze_with_providers(
                                 &path,
