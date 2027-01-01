@@ -637,6 +637,11 @@ reading SHALL run at its own observation, including repeated rows. Reuse by
 row requires a proven state-local read under the same complete relevant
 owner-bound context.
 
+Ordinary invariant checking SHALL select the C4 reader independently of the
+packed action plan's `NativeScalarPlan::supports_invariant` capability.
+Whole-plan scalar consumers SHALL check that capability during preparation
+and read the invariant only at its demanded positions.
+
 An `ObservationContext` SHALL be created by one prepared model and carry an
 opaque owner shared by its current rows, pre-state, checked operation binding,
 receiver instances, result, choices, ordered history, clocks, and relevant

@@ -205,6 +205,11 @@ and a plan's own fields cannot act as the trust root for that binding.
   unless preparation proves equivalence. A preparation stop or failure
   propagates with its existing type. After admission, a stop, failure or
   partial result SHALL NOT start another execution path.
+- `NativeScalarPlan::supports_invariant(&self) -> bool` SHALL report whether
+  the scalar plan implements its selected invariant. This cold capability query
+  SHALL perform no invariant evaluation. A whole-plan scalar consumer SHALL
+  require both this capability and complete action coverage before execution.
+  Complete scalar plans default to reporting invariant support.
 - While native-kernel preparation is active, the EN-1 router SHALL charge
   `code_bytes` for the
   exact output bytes before retaining generated executable code or immutable
