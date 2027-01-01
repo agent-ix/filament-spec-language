@@ -646,7 +646,6 @@ mod tests {
         let small = format!("ix://{package}/Small");
         let large = format!("ix://{package}/Large");
         let fixed = format!("ix://{package}/Fixed");
-        let destination = format!("ix://{package}/Destination");
         let conservation = "self.x + self.y = pre(self.x) + pre(self.y)
                             and (self.x = 0 or self.y = 5)";
         let world = World::new(&Model {
@@ -654,12 +653,7 @@ mod tests {
             object: "Jugs",
             population: "jugs",
             key: "a",
-            integers: vec![
-                ("Small", 0, 3),
-                ("Large", 0, 5),
-                ("Fixed", 0, 0),
-                ("Destination", 1, 2),
-            ],
+            integers: vec![("Small", 0, 3), ("Large", 0, 5), ("Fixed", 0, 0)],
             fields: vec![("x", small.clone()), ("y", large), ("fixed", fixed)],
             operations: [
                 "pour",
@@ -673,8 +667,7 @@ mod tests {
             .map(|name| Operation {
                 name,
                 parameters: match name {
-                    "move" => vec![("destination", small.clone())],
-                    "convertMove" => vec![("destination", destination.clone())],
+                    "move" | "convertMove" => vec![("destination", small.clone())],
                     _ => Vec::new(),
                 },
                 modifies: match name {
@@ -693,7 +686,7 @@ mod tests {
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
                  post Move using v on M::Jugs::move {{ self.x = destination }}
                  post ConvertMove using v on M::Jugs::convertMove {{
-                    self.x = convert<M::Small>(destination)
+                    convert<Integer>(self.x) = convert<Integer>(destination)
                  }}"
             ),
             initial: json!({"x": {"integer": "2"}, "y": {"integer": "4"}, "fixed": {"integer": "0"}}),
@@ -782,10 +775,17 @@ mod tests {
                     }
                     "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
                     "convertMove" => {
-                        assert!(operation.postconditions.iter().any(|clause| clause
-                            .nodes
-                            .iter()
-                            .any(|node| matches!(node.expression, Expr::IntegerIdentity(_)))));
+                        let [clause] = operation.postconditions.as_slice() else {
+                            panic!("expected one authored conversion clause");
+                        };
+                        let Expr::Equal(_, rhs) = clause.nodes[clause.root].expression else {
+                            panic!("expected the authored equality");
+                        };
+                        assert!(matches!(
+                            clause.nodes[rhs].expression,
+                            Expr::IntegerIdentity(_)
+                        ));
+                        assert!(!pre_only(clause, rhs, false, 0));
                         assert!(frame.is_none(), "explicit conversion must stay staged");
                     }
                     _ => panic!("unexpected operation {name}"),
