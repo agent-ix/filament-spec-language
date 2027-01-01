@@ -61,9 +61,7 @@ struct UniversalWitnessSet {
 
 #[test]
 #[trace(
-    "TC-601",
-    "TC-603",
-    "FR-1097-AC-11",
+    "TC-602",
     "FR-177-AC-15"
 )]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
