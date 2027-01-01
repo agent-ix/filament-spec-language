@@ -1948,6 +1948,161 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
     assert_eq!(run(96 * 1024), run(1024 * 1024));
 }
 
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn bounded_reselection_preserves_ordered_findings_and_rejections() {
+    use crate::simulation::model::ModelFinding;
+    use crate::temporal::UndefinedCause;
+
+    const ROWS: u64 = 128;
+    let model = Model {
+        package: "test/bounded-finding-drain",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Digit", 0, ROWS as i64 - 1)],
+        fields: vec![("x", "ix://test/bounded-finding-drain/Digit".into())],
+        operations: vec![Operation {
+            name: "write",
+            parameters: Vec::new(),
+            modifies: vec!["x"],
+        }],
+        body: concat!(
+            "invariant Live using vc on M::Cell at current { true }\n",
+            "post Zulu using vc on M::Cell::write { if self.x <= 1 then self.x = 0 ",
+            "else remainder(self.x - self.x) = 0 }\n",
+            "post Alpha using vc on M::Cell::write { if self.x <= 1 then self.x = 0 ",
+            "else remainder(self.x - self.x) = 0 }\n",
+            "function remainder using vc(x: Integer): Integer pure { 1 mod x }",
+        )
+        .into(),
+        initial: json!({"x": {"integer": "0"}}),
+    };
+    let fixture = World::with_check_mode(
+        &model,
+        &[("vc", "filament.value.complete/v1")],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let system = fixture.system_within(1 + ROWS);
+    let root = initial(&system);
+    let relation = crate::simulation::test_route::with_ctx(|eval| {
+        system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap()
+    });
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Event {
+        Finding(Vec<u8>, String, NativeRowOrdinal, UndefinedCause),
+        Barrier,
+        Disabled(NativeRowOrdinal),
+        Undefined(NativeRowOrdinal, UndefinedCause),
+        Child(NativeRowOrdinal),
+    }
+
+    struct Capture(Vec<Event>);
+
+    impl SuccessorSink for Capture {
+        type Error = ExpansionFailure;
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            self.0.push(Event::Barrier);
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let event = match event {
+                ExpansionEvent::Finding { occurrence, finding } => {
+                    let ModelFinding::ContractUndetermined {
+                        candidate: Some(candidate),
+                        ..
+                    } = finding
+                    else {
+                        panic!("expected a contract finding on the exact candidate");
+                    };
+                    let reading = finding.undefined_contract().unwrap();
+                    Event::Finding(
+                        candidate.as_bytes().to_vec(),
+                        reading.clause,
+                        occurrence.ordinal(),
+                        reading.cause,
+                    )
+                }
+                ExpansionEvent::Disabled { occurrence } => Event::Disabled(occurrence.ordinal()),
+                ExpansionEvent::Undefined { occurrence, cause } => {
+                    Event::Undefined(occurrence.ordinal(), cause.clone())
+                }
+                ExpansionEvent::EnabledSelfLoop(step) => Event::Child(step.occurrence().ordinal()),
+                other => panic!("unexpected diagnostic drain emission {other:?}"),
+            };
+            self.0.push(event);
+            Ok(())
+        }
+    }
+
+    let run = |budget| {
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, budget);
+        let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+        let parent = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(19), parent).unwrap();
+        let mut sink = Capture(Vec::new());
+        let summary = relation
+            .expand(
+                parent,
+                &context,
+                &mut eval,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )
+            .unwrap_or_else(|error| panic!("diagnostic drain with {budget} builder bytes: {error:?}"));
+        assert_eq!(summary.candidates, ROWS);
+        assert!(summary.finding && summary.enabled);
+        sink.0
+    };
+    // Two full diagnostics and one rejection per undefined rank exceed the tight builder.
+    let events = run(32 * 1024);
+    assert_eq!(events, run(512 * 1024));
+    let (findings, remaining) = events.split_at(2 * (ROWS as usize - 2));
+    let (boundary, rejections) = remaining.split_at(2);
+    assert_eq!(
+        boundary,
+        [Event::Barrier, Event::Disabled(NativeRowOrdinal(1))]
+    );
+    let (child, rejections) = rejections.split_last().unwrap();
+    assert_eq!(*child, Event::Child(NativeRowOrdinal(0)));
+    assert_eq!(rejections.len(), ROWS as usize - 2);
+    for (rank, rejection) in (2..u128::from(ROWS)).zip(rejections) {
+        assert!(
+            matches!(rejection, Event::Undefined(NativeRowOrdinal(ordinal), _) if *ordinal == rank)
+        );
+    }
+    let mut last = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for pair in findings.chunks_exact(2) {
+        let [Event::Finding(key, alpha, rank, first), Event::Finding(peer, zulu, other_rank, second)] =
+            pair
+        else {
+            panic!("expected two source findings for each rejected rank: {pair:?}");
+        };
+        assert_eq!((alpha.as_str(), zulu.as_str()), ("Alpha", "Zulu"));
+        assert_eq!((key, rank), (peer, other_rank));
+        assert!(last.replace(key).is_none_or(|previous| previous < key));
+        assert!(seen.insert(*rank));
+        assert!((2..u128::from(ROWS)).contains(&rank.0));
+        let Event::Undefined(_, rejection) = &rejections[rank.0 as usize - 2] else {
+            unreachable!();
+        };
+        assert!(rejection == first || rejection == second);
+    }
+}
+
 fn fixture_object<'a>(
     document: &'a mut serde_json::Value,
     model: &Model,
