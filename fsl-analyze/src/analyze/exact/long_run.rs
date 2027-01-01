@@ -491,71 +491,48 @@ pub(super) fn run<'item: 'exec, 'exec>(
             return document_failure(error, subject, exec);
         }
     }
-    let document_values = match certificate
-        .values
-        .iter()
-        .map(|row| {
-            Ok(ExactProbabilityValue {
-                state: row.state.clone(),
-                value: super::arithmetic::owned_copy(exec, &row.value)
-                    .map_err(super::candidate::arithmetic_error)?,
-            })
-        })
-        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
-    {
-        Ok(values) => values,
-        Err(error) => return document_failure(error, subject, exec),
-    };
-    let bytes = if weight.is_some() {
-        weighted_long_run_document(
-            &system,
-            claim,
-            &item,
-            document_values,
-            components,
-            accounting::document(accounting, document_limits),
-            cancel,
-            exec,
-        )
-        .and_then(|document| {
-            write_weighted_long_run_probability_certificate(
-                &document,
-                accounting::document(accounting, document_limits),
-                cancel,
-            )
-        })
-    } else {
-        long_run_document(
-            &system,
-            claim,
-            &item,
-            document_values,
-            components,
-            accounting::document(accounting, document_limits),
-            cancel,
-            exec,
-        )
-        .and_then(|document| {
-            write_long_run_probability_certificate(
-                &document,
-                accounting::document(accounting, document_limits),
-                cancel,
-            )
-        })
-    };
+    if tamper.is_some() {
+        // The test hook can inject values outside the original item's bounds.
+        for row in &mut certificate.values {
+            match super::arithmetic::owned_copy(exec, &row.value) {
+                Ok(value) => row.value = value,
+                Err(error) => {
+                    return document_failure(
+                        super::candidate::arithmetic_error(error),
+                        subject,
+                        exec,
+                    );
+                }
+            }
+        }
+    }
+    let proof = write_proof_document(
+        &system,
+        claim,
+        &item,
+        certificate,
+        components,
+        weight.is_some(),
+        document_limits,
+        cancel,
+        exec,
+        accounting,
+    );
     let Some(checker) = checker else {
         return broken();
     };
-    let checked = bytes.and_then(|bytes| {
-        checker.check_document_as(
-            claims,
-            &item,
-            &bytes,
-            fsl_replay::CertificateRole::Claim,
-            accounting::document(accounting, document_limits),
-            cancel,
-        )
-    });
+    let (bytes, certificate) = match proof {
+        Ok(proof) => proof,
+        Err(error) => return document_failure(error, subject, exec),
+    };
+    let checked = checker.check_document_as(
+        claims,
+        &item,
+        &bytes,
+        fsl_replay::CertificateRole::Claim,
+        accounting::document(accounting, document_limits),
+        cancel,
+    );
     checked_report_in(
         checked,
         certificate,
@@ -566,6 +543,58 @@ pub(super) fn run<'item: 'exec, 'exec>(
         cancel,
         exec,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-27", "FR-201-AC-31")]
+fn write_proof_document(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    item: &ObligationIdentity,
+    certificate: ExactProbabilityCertificate,
+    components: Vec<LongRunProbabilityComponent>,
+    weighted: bool,
+    limits: fsl_replay::ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    exec: &ItemExec<'_>,
+    accounting: &mut accounting::Capture,
+) -> Result<(Vec<u8>, ExactProbabilityCertificate), ProbabilityDocumentError> {
+    let (bytes, values) = if weighted {
+        let document = weighted_long_run_document(
+            system,
+            claim,
+            item,
+            certificate.values,
+            components,
+            accounting::document(accounting, limits),
+            cancel,
+            exec,
+        )?;
+        let bytes = write_weighted_long_run_probability_certificate(
+            &document,
+            accounting::document(accounting, limits),
+            cancel,
+        )?;
+        (bytes, document.certificate.values)
+    } else {
+        let document = long_run_document(
+            system,
+            claim,
+            item,
+            certificate.values,
+            components,
+            accounting::document(accounting, limits),
+            cancel,
+            exec,
+        )?;
+        let bytes = write_long_run_probability_certificate(
+            &document,
+            accounting::document(accounting, limits),
+            cancel,
+        )?;
+        (bytes, document.values)
+    };
+    Ok((bytes, ExactProbabilityCertificate { values }))
 }
 
 fn long_run_weighting(
@@ -747,68 +776,29 @@ fn every_scheduler(
             Ok(components) => components,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let document_values = match certificate
-            .values
-            .iter()
-            .map(|row| {
-                Ok(ExactProbabilityValue {
-                    state: row.state.clone(),
-                    value: super::arithmetic::owned_copy(exec, &row.value)
-                        .map_err(super::candidate::arithmetic_error)?,
-                })
-            })
-            .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
-        {
-            Ok(values) => values,
+        let (bytes, certificate) = match write_proof_document(
+            system,
+            claim,
+            item,
+            certificate,
+            components,
+            weight.is_some(),
+            document_limits,
+            cancel,
+            exec,
+            accounting,
+        ) {
+            Ok(proof) => proof,
             Err(error) => return document_failure(error, subject, exec),
         };
-        let bytes = if weight.is_some() {
-            weighted_long_run_document(
-                system,
-                claim,
-                item,
-                document_values,
-                components,
-                accounting::document(accounting, document_limits),
-                cancel,
-                exec,
-            )
-            .and_then(|document| {
-                write_weighted_long_run_probability_certificate(
-                    &document,
-                    accounting::document(accounting, document_limits),
-                    cancel,
-                )
-            })
-        } else {
-            long_run_document(
-                system,
-                claim,
-                item,
-                document_values,
-                components,
-                accounting::document(accounting, document_limits),
-                cancel,
-                exec,
-            )
-            .and_then(|document| {
-                write_long_run_probability_certificate(
-                    &document,
-                    accounting::document(accounting, document_limits),
-                    cancel,
-                )
-            })
-        };
-        let checked = bytes.and_then(|bytes| {
-            checker.check_document_as(
-                claims,
-                item,
-                &bytes,
-                fsl_replay::CertificateRole::Claim,
-                accounting::document(accounting, document_limits),
-                cancel,
-            )
-        });
+        let checked = checker.check_document_as(
+            claims,
+            item,
+            &bytes,
+            fsl_replay::CertificateRole::Claim,
+            accounting::document(accounting, document_limits),
+            cancel,
+        );
         return checked_report_in(
             checked,
             certificate,

@@ -1079,9 +1079,9 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
-    ProtocolCheckSubject, SettlementClockSelection, SubjectBinding, SubjectPackage,
-    SubjectRunLimits, TimedReplay,
+    checked_subject, into_checked_subject, subject_binding, CheckedProductSubject, CheckedSubject,
+    ModelTraceSubject, ProtocolCheckSubject, SettlementClockSelection, SubjectBinding,
+    SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,

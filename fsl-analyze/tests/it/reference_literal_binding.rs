@@ -8,8 +8,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request, counter_request_with, counter_snapshot, label, request_members,
-    Workspace,
+    analyze, analyze_under_replay_bytes, counter_request, counter_request_with, counter_snapshot,
+    label, package_selection, request_members, Workspace,
 };
 use crate::counter::{unit_text, CONTRACT};
 
@@ -117,7 +117,9 @@ fn a_reference_literal_resolves_at_subject_binding() {
 
 /// FR-1000-AC-4 (TC-2957): a call whose body contains a reference literal
 /// still uses checked-source replay when a temporal counterexample is settled.
+/// FR-940-AC-22: the replay input ceiling still applies to the emitted package.
 #[trace("TC-2957", "FR-1000-AC-4")]
+#[trace("TC-2958", "FR-940-AC-22")]
 #[test]
 fn a_called_function_reference_literal_replays_from_checked_source() {
     let workspace = Workspace::new("reflit-function-replay");
@@ -125,18 +127,33 @@ fn a_called_function_reference_literal_replays_from_checked_source() {
         "function reference_a using v(): Reference<M::Counter> pure {{ M::Counter#\"a\" }}\n{}",
         temporal(
             "CalledReference",
-            "always holds(c.value = 1 and c = reference_a())",
+            "always holds(c = reference_a() and c.value = 1)",
         ),
     );
-    let run = analyze(&counter_request(
-        &workspace,
-        &body,
-        json!([{"claim": "CalledReference"}]),
-    ));
+    let mut members = request_members(Some(json!([{"claim": "CalledReference"}])));
+    members["evidence"] = json!("checked");
+    let request = counter_request_with(&workspace, &body, members.clone());
+    let run = analyze(&request);
     assert_eq!(run.exit, 10, "{}", run.document());
     let item = run.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(
+        item["axes"]["settlement"], "decisive-counterexample",
+        "{item}"
+    );
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
     assert!(!item["counterexample"].is_null(), "{item}");
+
+    let (_, package) = package_selection(&workspace, &members);
+    let below = u64::try_from(package.len() / 2).expect("a package byte length");
+    let limited = analyze_under_replay_bytes(&request, below);
+    let item = limited.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "replay-refused", "{item}");
+    assert_eq!(cause["code"], "stage_limit_exceeded", "{item}");
+    assert_eq!(cause["cause"], "input-bytes-exceeded", "{item}");
+    assert_eq!(cause["setting"], "replay.input_bytes", "{item}");
 }
 
 /// FR-1000-AC-5: a created-object literal with no member is undefined

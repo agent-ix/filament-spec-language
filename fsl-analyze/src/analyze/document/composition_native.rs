@@ -756,11 +756,14 @@ impl super::SettledRun {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
+    /// [`AnalyzeDocumentError::Fault`] when the settled document has no item
+    /// array or a native composition item requires a malformed request.
     #[implements("FR-1044-AC-18")]
     pub fn bind_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
-        let items = self.document["items"]
-            .as_array_mut()
+        let items = self
+            .document
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
             .ok_or(AnalyzeDocumentError::Fault)?;
         bind_run_digest(items, request)
     }

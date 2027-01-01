@@ -320,7 +320,43 @@ pub fn checked_subject<'a>(
     simulation: &ModelSimulationRequest<'a>,
     proof_bounds: Vec<ProofBound>,
 ) -> Option<CheckedSubject<'a>> {
-    let input = &simulation.input;
+    checked_subject_for(&simulation.input, simulation.limits, proof_bounds, || {
+        subject_binding(simulation)
+    })
+}
+
+/// Convert the run's owned subject into a checker request, moving its
+/// binding members and proof bounds. The checker obtains its evaluator and
+/// tables from the selected package. Returns `None` when there is no package.
+#[implements("FR-1051-AC-4")]
+pub fn into_checked_subject(subject: ModelSubject<'_>) -> Option<CheckedSubject<'_>> {
+    let ModelSubject {
+        simulation:
+            ModelSimulationRequest {
+                input,
+                packages,
+                snapshots,
+                initial,
+                universes,
+                limits,
+            },
+        proof_bounds,
+    } = subject;
+    checked_subject_for(&input, limits, proof_bounds, || SubjectBinding {
+        universe_selectors: Vec::new(),
+        packages,
+        snapshots,
+        initial,
+        universes,
+    })
+}
+
+fn checked_subject_for<'a>(
+    input: &ModelCheckInput<'a>,
+    limits: SubjectRunLimits,
+    proof_bounds: Vec<ProofBound>,
+    binding: impl FnOnce() -> SubjectBinding<'a>,
+) -> Option<CheckedSubject<'a>> {
     let package = match input.source {
         Some(package) => SubjectPackage::Source {
             package,
@@ -330,8 +366,8 @@ pub fn checked_subject<'a>(
     };
     Some(CheckedSubject {
         package,
-        binding: subject_binding(simulation),
-        limits: simulation.limits,
+        binding: binding(),
+        limits,
         proof_bounds,
         reference_budget: input
             .reference_budget()
@@ -417,6 +453,60 @@ mod tests {
         assert!(input.source.is_some_and(|source| std::ptr::eq(source, &a)));
         assert!(input.source_read.is_none());
         assert!(input.package_owner().is_none());
+    }
+
+    #[trace("FR-1051-AC-4")]
+    #[test]
+    fn an_owned_subject_moves_selections_and_keeps_checker_input_independent() {
+        use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+        use fsl_semantics::model::{
+            intake::ModelPackageInput,
+            observation::{DocumentProvision, DocumentRef},
+        };
+
+        let source = package();
+        let evaluator = package();
+        let mut input = ModelCheckInput::source(&source);
+        input.evaluator = &evaluator;
+        let packages = ModelPackageInput::new();
+        let snapshots = DocumentProvision::new();
+        let simulation = ModelSimulationRequest {
+            input,
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![DocumentRef {
+                authority: "fixture".to_owned(),
+                identity: "start".to_owned(),
+            }],
+            universes: vec![PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "fixture".to_owned(),
+                    node: "ix://fixture/population".to_owned(),
+                },
+                keys: vec!["first".to_owned()],
+            }],
+            limits: SubjectRunLimits {
+                normalization: Default::default(),
+                observation: Default::default(),
+                expansion: ExpansionLimits { max_candidates: 2 },
+                emit: fsl_package_base::EmitLimits::new(16_384),
+            },
+        };
+        let borrowed = checked_subject(&simulation, Vec::new()).expect("source package");
+        let initial_storage = simulation.initial.as_ptr();
+        let universe_storage = simulation.universes.as_ptr();
+
+        let checked = into_checked_subject(ModelSubject {
+            simulation,
+            proof_bounds: Vec::new(),
+        })
+        .expect("source package");
+
+        assert_eq!(checked.binding.initial, borrowed.binding.initial);
+        assert_eq!(checked.binding.universes, borrowed.binding.universes);
+        assert_eq!(checked.binding.initial.as_ptr(), initial_storage);
+        assert_eq!(checked.binding.universes.as_ptr(), universe_storage);
+        assert!(same(subject_input(&checked.package).evaluator, &source));
     }
 
     fn node(name: &str) -> NodeKey {

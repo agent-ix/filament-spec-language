@@ -959,6 +959,17 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     assert_eq!(items_ptr, items.as_ptr());
     assert!(settled.items().is_empty());
     assert_eq!(read.items()[0], items[0]);
+    for malformed in [
+        serde_json::json!(42),
+        serde_json::json!({}),
+        serde_json::json!({"items": null}),
+    ] {
+        settled.document = malformed;
+        assert!(matches!(
+            settled.bind_run(b"{}"),
+            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)
+        ));
+    }
 
     let mut foreign_query = expected_query.clone();
     foreign_query.push(b' ');

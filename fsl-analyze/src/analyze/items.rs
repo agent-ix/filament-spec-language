@@ -162,8 +162,7 @@ impl<'a> ModelCertificate<'a, '_> {
         self,
         subject: ModelSubject<'a>,
     ) -> Result<CertificateRequest<'a>, fsl_replay::ModelCheckSettlementError> {
-        let Some(mut subject) = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
-        else {
+        let Some(mut subject) = fsl_replay::into_checked_subject(subject) else {
             return Err(bound_outcome_fault("checked-result-subject-binding-failed"));
         };
         Ok(match self {

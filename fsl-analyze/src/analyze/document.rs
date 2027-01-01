@@ -8210,25 +8210,14 @@ fn write_run(
         .filter(|found| !unavailable.contains(&found.request_index))
         .collect();
     if !unavailable.is_empty() {
-        let routes = routes
-            .iter()
-            .filter(|(index, _)| !unavailable.contains(index))
-            .map(|(index, route)| (*index, *route))
-            .collect();
-        let base = super::analyze_document_routed(
-            &mut records,
-            &counterexamples,
-            &routes,
-            exec,
-            &mut output_admission,
-        )
-        .map_err(outcome_item_document_error)?;
-        category = base.category();
+        category = demoted_run_category(&records, &items);
+        let last_stage = if category == Category::InternalFailure {
+            demoted_fault_stage(&records, &counterexamples, routes, &unavailable)
+        } else {
+            Some(entered_stage)
+        };
+        let base = fsl_replay::OutcomeDocument::new(operation, last_stage, category);
         document = outcome_document_header(&base, operation)?;
-        if document["category"] != "internal-failure" {
-            document["last_stage"] =
-                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
-        }
     }
     // FR-635 "Outputs": `{backend, tool}` of every registered backend,
     // sorted by backend.
@@ -8274,6 +8263,66 @@ fn write_run(
         diagnostic_items,
     };
     Ok(run)
+}
+
+/// Recompute the base header from terminal records, in request order. The
+/// ordinary writer uses the terminal category except when spelling a measured
+/// verdict yields an internal-failure item, which is already present in `items`.
+#[implements("FR-621-AC-4")]
+fn demoted_run_category(records: &[TerminalRecord], items: &[Value]) -> Category {
+    let item_index = |item: &Value| item["request_index"].as_u64().unwrap_or(u64::MAX);
+    let mut categories = records.iter().map(|record| {
+        let value = record.value();
+        if matches!(value, TerminalValue::Measured(_)) {
+            let index = u64::try_from(record.request_index().get()).unwrap_or(u64::MAX);
+            if items
+                .binary_search_by_key(&index, item_index)
+                .is_ok_and(|position| {
+                    items[position]["category"] == Category::InternalFailure.as_str()
+                })
+            {
+                return Category::InternalFailure;
+            }
+        }
+        value.category()
+    });
+    Category::most_severe(categories.clone().map(Category::exit_code))
+        .and_then(|worst| categories.find(|category| category.exit_code() == worst))
+        .unwrap_or(Category::Success)
+}
+
+/// A failed demoted run uses the final records' stage and interruption state.
+#[implements("FR-621-AC-11")]
+fn demoted_fault_stage(
+    records: &[TerminalRecord],
+    counterexamples: &[super::ItemCounterexample],
+    routes: &BTreeMap<RequestIndex, super::ItemRoute>,
+    unavailable: &BTreeSet<RequestIndex>,
+) -> Option<fsl_replay::OutcomeStage> {
+    let cancelled = records.iter().any(|record| {
+        matches!(
+            record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if fsl_foundation::stop_record::is_interruption(stop)
+        )
+    });
+    if cancelled {
+        return None;
+    }
+    let stage = records
+        .iter()
+        .map(|record| {
+            let index = record.request_index();
+            let route = if unavailable.contains(&index) {
+                None
+            } else {
+                routes.get(&index).copied()
+            };
+            super::item_stage(record, counterexamples, route, false)
+        })
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
+    Some(stage)
 }
 
 fn attach_run_inventory(
