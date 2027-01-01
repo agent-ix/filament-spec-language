@@ -782,10 +782,7 @@ pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
     ordinal: RootOrdinal,
 }
 
-impl<
-        R: ExactKeyView + ExactKeyFingerprint,
-        B: ExactKeyBackend<CompositeRowKey<R>> + TypedExactKeyBackend<CompositeRowKey<R>>,
-    >
+impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R>>>
     CheckedProductPublisher<'_, '_, '_, '_, '_, '_, B, R>
 {
     /// Borrow the authenticated original step, including any producer metadata.
@@ -903,7 +900,13 @@ impl<
             }
         }
     }
+}
 
+impl<
+        R: ExactKeyView + ExactKeyFingerprint,
+        B: ExactKeyBackend<CompositeRowKey<R>> + TypedExactKeyBackend<CompositeRowKey<R>>,
+    > CheckedProductPublisher<'_, '_, '_, '_, '_, '_, B, R>
+{
     /// Publish one typed C5 target through this authenticated, reusable step
     /// scope. The scope performs the physical C1 lookup once; each call uses
     /// that row identity for an independent full-composite C2 probe.
@@ -928,7 +931,10 @@ impl<
             physical: self.physical,
             parent: &mut *self.parent,
         };
-        publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss)
+        let result =
+            publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss);
+        self.physical = publisher.physical;
+        result
     }
 }
 
@@ -1372,6 +1378,31 @@ mod typed_step_tests {
                         };
                         assert_eq!(id, committed);
                     }
+                    // The store is now at its three-position limit (root plus
+                    // two branches). Repeating an exact target must probe the
+                    // retained composite before attempting any reservation.
+                    let candidate = vec![8];
+                    let repeated = publisher.discover(
+                        |row| {
+                            exact_key_view_fingerprint(&CompositeRowKey::new(row, &candidate))
+                                .unwrap()
+                        },
+                        |id, row| Ok::<_, ()>(product.state.get() == Some((id, row, 8))),
+                        ctx,
+                        |_id, _row| {
+                            Ok(Commit {
+                                product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, _| {
+                            Ok(Commit {
+                                product,
+                                new_state: Some((row, 8)),
+                            })
+                        },
+                    )?;
+                    assert!(matches!(repeated, CheckedStepDiscovery::Existing(_)));
                     Ok::<_, DiscoveryError<()>>(())
                 })
                 .unwrap();
@@ -1398,7 +1429,7 @@ mod typed_step_tests {
                 .borrowed_relation(&start, "Safe", ctx)
                 .unwrap()
                 .unwrap();
-            let mut store = CompositeDiscoveryStore::new_composite(&relation, 4);
+            let mut store = CompositeDiscoveryStore::new_composite(&relation, 3);
             let product = Product::default();
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
@@ -1442,7 +1473,7 @@ mod typed_step_tests {
                     )
                 })
                 .unwrap();
-            assert_eq!(product.edges.get(), 3);
+            assert_eq!(product.edges.get(), 4);
             let (id, row, _) = product.state.get().unwrap();
             assert_ne!(root_row, row);
             assert_eq!(store.row_id(id).unwrap(), row);
