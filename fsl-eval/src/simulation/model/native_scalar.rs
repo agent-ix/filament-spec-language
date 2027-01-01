@@ -300,6 +300,16 @@ impl ModelSystem<'_> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
+        self.prepare_scalar_plan(root, invariant, ctx, false)
+    }
+
+    pub(super) fn prepare_scalar_plan(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+        allow_arithmetic_effects: bool,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
         let Some(kernel) = self.native_successors.get() else {
             return Ok(None);
         };
@@ -309,11 +319,15 @@ impl ModelSystem<'_> {
         if !self.input().permits_untimed_native_invariant() {
             return Ok(None);
         }
-        if self
+        let selected = self
             .native_scalar_invariant_index(&kernel.model, invariant)
-            .is_none()
+            .ok_or_else(|| super::walk::stop(super::BROKEN))?;
+        // A legacy ActionKernel loan can be expanded under different value
+        // limits later. It cannot issue the checked-default arithmetic plan.
+        if !allow_arithmetic_effects
+            && !legacy_scalar_clauses_without_arithmetic(&kernel.model, selected)
         {
-            return Err(super::walk::stop(super::BROKEN).into());
+            return Ok(None);
         }
         self.check_package_context_population_bound(root, clause, ctx)?;
         let Some(layout) = self.packed_layout(ctx)? else {
@@ -552,23 +566,35 @@ fn fused_predicates_without_arithmetic(model: &NativeModelIr, selected: usize) -
                 .iter()
                 .flat_map(|operation| &operation.preconditions),
         )
-        .flat_map(|clause| &clause.nodes)
-        .all(|node| {
-            !matches!(
-                node.expression,
-                NativeExpression::IntegerAdd(..)
-                    | NativeExpression::IntegerSubtract(..)
-                    | NativeExpression::IntegerMultiply(..)
-                    | NativeExpression::IntegerModulo(..)
-                    | NativeExpression::IntegerQuotient(..)
-            )
-        })
+        .all(scalar_clause_without_arithmetic)
+}
+
+fn legacy_scalar_clauses_without_arithmetic(model: &NativeModelIr, selected: usize) -> bool {
+    fused_predicates_without_arithmetic(model, selected)
+        && model
+            .operations
+            .iter()
+            .flat_map(|operation| &operation.postconditions)
+            .all(scalar_clause_without_arithmetic)
+}
+
+fn scalar_clause_without_arithmetic(clause: &super::native_ir::NativeClause) -> bool {
+    clause.nodes.iter().all(|node| {
+        !matches!(
+            node.expression,
+            NativeExpression::IntegerAdd(..)
+                | NativeExpression::IntegerSubtract(..)
+                | NativeExpression::IntegerMultiply(..)
+                | NativeExpression::IntegerModulo(..)
+                | NativeExpression::IntegerQuotient(..)
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::sampled::world::{Model, World, BOOLEAN};
+    use crate::simulation::sampled::world::{Model, Operation, World, BOOLEAN};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -582,9 +608,14 @@ mod tests {
             key: "a",
             integers: vec![],
             fields: vec![("ready", BOOLEAN.to_owned())],
-            operations: vec![],
+            operations: vec![Operation {
+                name: "advance",
+                parameters: vec![],
+                modifies: vec!["ready"],
+            }],
             body: "invariant Second using v on M::Cell at current { self.ready }\n\
-                   invariant First using v on M::Cell at current { not self.ready }"
+                   invariant First using v on M::Cell at current { not self.ready }\n\
+                   post Advance using v on M::Cell::advance { self.ready = true }"
                 .to_owned(),
             initial: json!({"ready": {"boolean": false}}),
         });
@@ -608,6 +639,11 @@ mod tests {
             ir.invariants[second].nodes[0].expression = NativeExpression::IntegerAdd(0, 0);
             assert!(fused_predicates_without_arithmetic(&ir, first));
             assert!(!fused_predicates_without_arithmetic(&ir, second));
+            assert!(legacy_scalar_clauses_without_arithmetic(&ir, first));
+            ir.operations[0].postconditions[0].nodes[0].expression =
+                NativeExpression::IntegerAdd(0, 0);
+            assert!(fused_predicates_without_arithmetic(&ir, first));
+            assert!(!legacy_scalar_clauses_without_arithmetic(&ir, first));
             ir.invariants[second].identity = ir.invariants[first].identity.clone();
             assert_eq!(system.native_scalar_invariant_index(&ir, "Second"), None);
             assert_eq!(

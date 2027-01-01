@@ -76,7 +76,7 @@ impl ModelSystem<'_> {
         if !root.admitted_by(&self.observation_owner) {
             return Ok(None);
         }
-        let Some(plan) = self.native_scalar_plan(root, invariant, ctx)? else {
+        let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, require_ordered)? else {
             return Ok(None);
         };
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
