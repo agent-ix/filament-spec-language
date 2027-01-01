@@ -11,11 +11,15 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[path = "fsl-bench-product-runner/safety_fixtures.rs"]
+mod safety_fixtures;
+
 fn usage() -> ! {
     eprintln!(
         "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code> [baseline-class candidate-class]\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code> [expected-class]\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\nexpected-class: any | general | compiled | mixed"
     );
     eprintln!("       fsl-bench-product-runner gate <scorecard.json>");
+    eprintln!("       fsl-bench-product-runner safety-fixtures <new-directory>");
     std::process::exit(2);
 }
 
@@ -32,6 +36,19 @@ fn main() {
     }
     if arguments.first().is_some_and(|argument| argument == "gate") {
         run_scorecard(&arguments[1..]);
+    }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "safety-fixtures")
+    {
+        let [_, directory] = arguments.as_slice() else {
+            usage()
+        };
+        if let Err(error) = safety_fixtures::write(&PathBuf::from(directory)) {
+            eprintln!("product runner could not write the safety fixtures: {error}");
+            std::process::exit(2);
+        }
+        return;
     }
     if !matches!(arguments.len(), 9 | 11) {
         usage();

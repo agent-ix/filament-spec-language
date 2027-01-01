@@ -813,6 +813,24 @@ Supply the complete analyze request and its referenced inputs from the
 fixture for each row. Keep the matching TLC module and configuration with
 the reference command for that row.
 
+For the shared ordinary safety cutover, generate the split Commit 12 and
+14 and mutex 7 requests with `fsl-bench-product-runner safety-fixtures
+<new-directory>`. Each case supplies the linked public Analyze request,
+the original TLC module and its matching configuration, and
+`expected.json` with independent graph counts. Mutex selects
+`MutualExclusion` in both products. Each FSL request keeps the labeled
+no-op, while TLC counts generated states from its initial state and
+actual `Next` actions.
+
+Collect three fresh interleaved Driver/TLC pairs per case on one host with
+one worker. Use the public `observe` route receipt and run ordinary TLC
+with `-workers 1` and the generated configuration. Retain the executable
+and request identities, JVM and TLC versions, each wall and peak memory
+sample, the exact result and counts, and the executed Driver route.
+Compare medians only after all observations complete. Apply the absolute
+Commit wall and memory ceilings in `expected.json` alongside the live TLC
+comparison.
+
 The semantic comparison preserves result values, errors, verdicts, findings
 and ordered items while ignoring route labels and diagnostic-only accounting.
 It does not compare another route's charges, dispatch count, poll position or
