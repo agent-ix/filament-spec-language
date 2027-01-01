@@ -403,6 +403,11 @@ SHALL project the category to a stable internal fault. This failure travels
 through the error channel before the next occurrence. It supplies no finding,
 disabled position or completed parent.
 
+A prepared packed position SHALL distinguish a false precondition, a false
+postcondition after an enabled precondition, and an enabled occurrence with its
+complete checked post row. C3 uses this distinction to charge the original
+invocation and candidate positions. The provider supplies the result once.
+
 By default the sink observes individual disabled positions. A sink MAY
 decline these observations. The cursor SHALL still charge any proved range
 of disabled positions against the original candidate limit before advancing,
