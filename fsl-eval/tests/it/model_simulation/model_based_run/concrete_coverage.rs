@@ -198,7 +198,7 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
-#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
+#[trace("FR-1074-AC-2", "FR-1074-AC-5", "FR-1074-AC-9")]
 #[test]
 fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
     let clauses = format!(
@@ -240,6 +240,52 @@ fn closure_reuses_reset_expansion_and_charges_repeated_paths() {
         resets_then_inc[1].first.source
     );
     assert_eq!(resets_then_inc[0].second, resets_then_inc[1].second);
+
+    let inc_then_reset = report
+        .feasible_pairs
+        .iter()
+        .find(|pair| {
+            pair.first.transition.operation().ends_with("/inc")
+                && pair.second.transition.operation().ends_with("/reset")
+                && pair.first.source == pair.second.target
+        })
+        .expect("incrementing from the root and resetting returns to that root");
+    let to_step = |edge: &fsl_eval::simulation::model::ConcreteModelEdge| {
+        fsl_eval::simulation::SimulationTraceStep {
+            transition: edge.transition.clone(),
+            ordinal: edge.ordinal,
+            key: edge.target.clone(),
+        }
+    };
+    let first = [
+        to_step(&inc_then_reset.first),
+        to_step(&inc_then_reset.second),
+    ];
+    let next = [to_step(&inc_then_reset.first)];
+    let first_walk = CoverageReplayPath {
+        initial: &inc_then_reset.first.source,
+        steps: &first,
+    };
+    let actual = assess_bounded_model_coverage(
+        &system,
+        &[
+            first_walk,
+            CoverageReplayPath {
+                initial: &inc_then_reset.first.source,
+                steps: &first,
+            },
+            CoverageReplayPath {
+                initial: &inc_then_reset.first.source,
+                steps: &next,
+            },
+        ],
+        limits,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+    assert_eq!(actual.observed_edges.len(), 2);
+    assert_eq!(actual.observed_pairs.len(), 1);
+    assert!(actual.observed_pairs.contains(inc_then_reset));
 
     assert_eq!(
         assess(BoundedCoverageLimits {
