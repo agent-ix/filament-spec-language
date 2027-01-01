@@ -782,7 +782,10 @@ pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
     ordinal: RootOrdinal,
 }
 
-impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R>>>
+impl<
+        R: ExactKeyView + ExactKeyFingerprint,
+        B: ExactKeyBackend<CompositeRowKey<R>> + TypedExactKeyBackend<CompositeRowKey<R>>,
+    >
     CheckedProductPublisher<'_, '_, '_, '_, '_, '_, B, R>
 {
     /// Borrow the authenticated original step, including any producer metadata.
@@ -1289,6 +1292,15 @@ mod typed_step_tests {
 
     use super::*;
 
+    type CompositeMemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<
+        'p,
+        'r,
+        's,
+        'm,
+        MemoryBackend<CompositeRowKey<Vec<u8>>>,
+        CompositeRowKey<Vec<u8>>,
+    >;
+
     #[derive(Default)]
     struct Product {
         state: Cell<Option<(StoreProductStateId, ModelRowId, u8)>>,
@@ -1313,7 +1325,7 @@ mod typed_step_tests {
     }
 
     struct PublishStep<'a, 'p, 'r, 's, 'm> {
-        publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+        publisher: &'a mut CompositeMemoryPublisher<'p, 'r, 's, 'm>,
         product: &'a Product,
     }
 
@@ -1458,7 +1470,7 @@ mod typed_step_tests {
                 .borrowed_relation(&start, "Safe", ctx)
                 .unwrap()
                 .unwrap();
-            let mut store = CompositeDiscoveryStore::new_composite(&relation, 2);
+            let mut store = CompositeDiscoveryStore::<Vec<u8>>::new_composite(&relation, 2);
             let ordinal = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
                     Ok(store.with_product_root(root, ctx, |publisher, _| {
