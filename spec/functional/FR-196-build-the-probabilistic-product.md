@@ -1300,11 +1300,15 @@ the existing probabilistic rule explicitly requires summation for draws with
 the same post-state and rewards. The consumer SHALL account for each returned
 edge range exactly once, including zero-post and multiple-post events. It SHALL
 not materialize a vector of target rows before checking position admission.
-For grouped events, the draw or pending position SHALL be admitted before any
-post-state is resolved. The minimum-position guard sweep SHALL use its own
-position domain and SHALL inspect the required range beyond an already decided
-control before product admission can hide a finding. The undefined-read
-barrier remains in force.
+Where the product semantics use a pending position, the consumer SHALL admit
+that draw or pending position before resolving its post-state. Direct
+single-post edges retain their existing edge representation, with borrowed
+target views passing the admission gate before target construction or row
+custody. A zero-post event retains no post and keeps its existing typed
+refusal. The minimum-position guard sweep SHALL use its own position domain
+and SHALL inspect the required range beyond an already decided control before
+product admission can hide a finding. The undefined-read barrier remains in
+force.
 
 - Under a workload, the product SHALL be a DTMC whose edges are FR-187's
   `weighted_steps`; a `NotMarkov` from FR-187 SHALL stop the build with
@@ -1578,7 +1582,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-32 | A finite delay-weighted window preserves the predicate of the last actual position across private delay moves and adds each legal duration clipped to the remaining horizon to its exact total and, when that predicate holds, true sum. Send at 2 ms followed by reply at 12 ms has sums 3 and 5 ms for the phase-1 window `[0,5 ms]`; splitting the waiting intervals adds no observation or weight twice. A post at the endpoint adds zero duration. Scale-2 sums 3 and 5 ticks encode physical durations 3/2 and 5/2 in the authenticated time unit. Existing reward-array accumulators retain their bytes. | Test |
 | FR-196-AC-33 | The region product of an expected elapsed time over a target that reads no clock, of an elapsed quantile and of a labelled formula builds no key whose tail is `"idle-entry"`, `"idle-ready"` or `"idle-delayed"` and no tail-entry key. | Test |
 | FR-196-AC-34 | Under the state ceiling, the two pending draws in the fixture share one model row and monitor but retain distinct draw values and distinct pending product positions. | Test |
-| FR-196-AC-35 | Each admitted pending position retains its existing root-post edge with exact mass; the omitted next post occurrence remains represented once in the partial lower bound. Existing exact draw masses and pending identities are preserved. | Test |
+| FR-196-AC-35 | Each admitted pending position retains its existing root-post edge with exact mass; the omitted next post occurrence remains represented once in the lower completion graph. Existing exact draw masses and pending identities are preserved. | Test |
 | FR-196-AC-36 | A bounded event whose guard finding is first encountered beyond an already decided control is still reported by the minimum-position sweep before product admission can hide it. An ordinary request returns the existing semantic result without evidence checking; a request that explicitly opts into evidence checking returns the same mathematical status and independently checks its selected evidence. | Test |
 | FR-196-AC-37 | Zero-post and multiple-post events, repeated ordered occurrences to an admitted target, first-predecessor preservation on a hit at capacity, and denial of a novel post before any physical row custody or partial product publication are preserved across the shared producer boundary. | Test (pending shared-producer cutover) |
 
