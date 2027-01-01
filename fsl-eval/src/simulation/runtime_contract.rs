@@ -3,7 +3,7 @@
 
 use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
-use super::model::{FrameArmWorkspace, ModelKeyExpansionError};
+use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
 use super::NativeRowOrdinal;
@@ -473,6 +473,7 @@ pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
     pub(super) successor: RowBuffer,
     pub(super) frame_arms: FrameArmWorkspace,
+    pub(super) fixed_stage: FixedStageWorkspace,
 }
 
 impl<'a> ExpansionScratch<'a> {
@@ -483,6 +484,7 @@ impl<'a> ExpansionScratch<'a> {
             bytes,
             successor: RowBuffer::new(),
             frame_arms: FrameArmWorkspace::default(),
+            fixed_stage: FixedStageWorkspace::default(),
         }
     }
 

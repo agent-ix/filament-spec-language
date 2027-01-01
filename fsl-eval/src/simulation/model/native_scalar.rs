@@ -62,6 +62,10 @@ pub enum NativeScalarPositionOutcome {
 pub trait NativeScalarPlan: Send + Sync {
     /// Initial packed state validated at admission.
     fn root(&self) -> u64;
+    /// Original row bytes for a fixed-stride prepared position loan.
+    fn fixed_root(&self) -> Option<&[u8]> {
+        None
+    }
     /// Variable field bits, excluding fixed membership and variant.
     fn key_bits(&self) -> u32;
     /// Exact variable bits. Narrow only after checking the dense table width.
@@ -142,6 +146,9 @@ struct Observed<'a> {
 }
 
 impl NativeScalarPlan for Observed<'_> {
+    fn fixed_root(&self) -> Option<&[u8]> {
+        self.inner.fixed_root()
+    }
     fn key_bits(&self) -> u32 {
         self.inner.key_bits()
     }
@@ -305,7 +312,7 @@ impl ModelSystem<'_> {
         else {
             return Ok(false);
         };
-        if layout.packed_row_bytes() != 8 {
+        if layout.packed_row_bytes() == 0 {
             return Ok(false);
         }
         if self.native_successors.get().is_none() {
@@ -436,6 +443,33 @@ impl ModelSystem<'_> {
         Ok(Some(inner))
     }
 
+    pub(super) fn prepare_fixed_position_plan(
+        &self,
+        root: &ModelSimState,
+        bytes: &[u8],
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
+        let Some(kernel) = self.native_successors.get() else {
+            return Ok(None);
+        };
+        let Some((clause, _)) = self.scalar_invariant(invariant) else {
+            return Ok(None);
+        };
+        self.check_package_context_population_bound(root, clause, ctx)?;
+        let Some(inner) = kernel.fixed_position_plan(self, bytes, invariant, ctx)? else {
+            return Ok(None);
+        };
+        if inner.fixed_root() != Some(bytes) {
+            return Err(super::walk::stop(super::BROKEN).into());
+        }
+        if let Some(probe) = self.input().native_probe() {
+            probe.scalar_ready(inner.action_count(), inner.key_bits());
+            return Ok(Some(Box::new(Observed { inner, probe })));
+        }
+        Ok(Some(inner))
+    }
+
     /// Project a selected witness row from this system's plan. Membership
     /// compares whole words directly and never needs this conversion.
     ///
@@ -447,16 +481,27 @@ impl ModelSystem<'_> {
         word: u64,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::StateKey>, super::ModelKeyExpansionError> {
+        self.native_fixed_state_key(&word.to_le_bytes(), ctx)
+    }
+
+    /// Project a complete fixed-stride row at preparation time to verify the
+    /// provider's maximum key size under the ordinary model identity policy.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_fixed_state_key(
+        &self,
+        row: &[u8],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<crate::simulation::StateKey>, super::ModelKeyExpansionError> {
         use super::{ModelKeyError, ModelKeyExpansionError};
         use crate::simulation::{ExpansionFailure, StateKeyError};
         let Some(layout) = self.packed_layout(ctx)? else {
             return Ok(None);
         };
-        if layout.packed_row_bytes() != 8 {
+        if layout.packed_row_bytes() != row.len() {
             return Ok(None);
         }
         let Some(state) = layout
-            .unpack_bytes(&word.to_le_bytes(), ctx.bounds(), ctx.builder())
+            .unpack_bytes(row, ctx.bounds(), ctx.builder())
             .map_err(ModelKeyExpansionError::from)?
         else {
             return Ok(None);

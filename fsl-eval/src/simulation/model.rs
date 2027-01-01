@@ -1791,6 +1791,17 @@ pub trait NativeSuccessorKernel: Send + Sync {
         Ok(None)
     }
 
+    /// Specialize checked position execution for a fixed-stride byte row.
+    fn fixed_position_plan<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _root: &[u8],
+        _invariant: &str,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+        Ok(None)
+    }
+
     /// Evaluate the model's ordered state invariants for one packed parent,
     /// before any operation candidate is enumerated.
     fn invariant_outcomes<'a>(

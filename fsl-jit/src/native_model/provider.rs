@@ -138,6 +138,19 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         super::scalar::prepare(self, system, root, invariant, ctx)
     }
 
+    fn fixed_position_plan<'a>(
+        &'a self,
+        system: &ModelSystem<'_>,
+        root: &[u8],
+        invariant: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<
+        Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>>,
+        fsl_eval::simulation::model::ModelKeyExpansionError,
+    > {
+        super::scalar::prepare_fixed(self, system, root, invariant, ctx)
+    }
+
     fn supports_candidate_cursor(&self) -> bool {
         true
     }
