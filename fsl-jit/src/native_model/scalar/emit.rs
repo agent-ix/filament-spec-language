@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Visit ordered action positions directly on a packed predecessor.
 
-use super::Plan;
+use super::{ArithmeticComparison, PackedArithmeticField, Plan, PreparedArithmeticEffect};
+use super::{PreparedArithmeticExpr, PreparedArithmeticGuard};
 use fsl_eval::simulation::NativeKernelProviderFailure;
 use ix_trace_rs::implements;
 
@@ -43,15 +44,216 @@ pub(super) fn visit(
             continue;
         }
 
-        let mut successor = (parent & !action.write.mask) | action.write.value;
-        // Copy operands always come from the predecessor, even for a swap.
-        for copy in &action.copies {
-            let rank = (parent & copy.source_mask) >> copy.source_shift;
-            successor |= (rank + copy.bias) << copy.destination_shift;
-        }
-        if !emit(index, Some(successor)) {
+        let successor = if let Some(effect) = &action.arithmetic {
+            arithmetic_successor(effect, parent)?
+        } else {
+            let mut successor = (parent & !action.write.mask) | action.write.value;
+            // Copy operands always come from the predecessor, even for a swap.
+            for copy in &action.copies {
+                let rank = (parent & copy.source_mask) >> copy.source_shift;
+                successor |= (rank + copy.bias) << copy.destination_shift;
+            }
+            Some(successor)
+        };
+        if !emit(index, successor) {
             return Ok(index + 1);
         }
     }
     Ok(plan.actions.len() as u32)
+}
+
+fn arithmetic_successor(
+    effect: &PreparedArithmeticEffect,
+    parent: u64,
+) -> Result<Option<u64>, NativeKernelProviderFailure> {
+    let mut selected = None;
+    'arms: for arm in &effect.arms {
+        for guard in &arm.guards {
+            if !arithmetic_guard(guard, parent).ok_or(NativeKernelProviderFailure::Backend)? {
+                continue 'arms;
+            }
+        }
+        if selected.replace(arm).is_some() {
+            return Err(NativeKernelProviderFailure::Backend);
+        }
+    }
+    let Some(arm) = selected else {
+        return Ok(None);
+    };
+
+    let mut successor = parent;
+    for write in &arm.writes {
+        let bits = arithmetic_value(&write.value, parent)
+            .and_then(|value| arithmetic_bits(&write.target, value))
+            .ok_or(NativeKernelProviderFailure::Backend)?;
+        successor = (successor & !write.target.mask) | bits;
+    }
+    Ok(Some(successor))
+}
+
+fn arithmetic_guard(guard: &PreparedArithmeticGuard, parent: u64) -> Option<bool> {
+    let left = arithmetic_value(&guard.left, parent)?;
+    let right = arithmetic_value(&guard.right, parent)?;
+    Some(match guard.comparison {
+        ArithmeticComparison::Equal => left == right,
+        ArithmeticComparison::NotEqual => left != right,
+        ArithmeticComparison::Less => left < right,
+        ArithmeticComparison::LessEqual => left <= right,
+        ArithmeticComparison::Greater => left > right,
+        ArithmeticComparison::GreaterEqual => left >= right,
+    })
+}
+
+fn arithmetic_value(expression: &PreparedArithmeticExpr, parent: u64) -> Option<i128> {
+    match expression {
+        PreparedArithmeticExpr::Constant(value) => Some(*value),
+        PreparedArithmeticExpr::ParentField(field) => {
+            let rank = (parent & field.mask).checked_shr(field.shift.try_into().ok()?)?;
+            let value = field.lower.checked_add(i128::from(rank))?;
+            (value <= field.upper).then_some(value)
+        }
+        PreparedArithmeticExpr::Add(left, right) => {
+            arithmetic_value(left, parent)?.checked_add(arithmetic_value(right, parent)?)
+        }
+        PreparedArithmeticExpr::Subtract(left, right) => {
+            arithmetic_value(left, parent)?.checked_sub(arithmetic_value(right, parent)?)
+        }
+    }
+}
+
+fn arithmetic_bits(field: &PackedArithmeticField, value: i128) -> Option<u64> {
+    if !(field.lower..=field.upper).contains(&value) {
+        return None;
+    }
+    let rank = u64::try_from(value.abs_diff(field.lower)).ok()?;
+    let shift = field.shift.try_into().ok()?;
+    let rank_mask = field.mask.checked_shr(shift)?;
+    if rank & !rank_mask != 0 {
+        return None;
+    }
+    Some(rank << shift)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_model::scalar::{PreparedArithmeticArm, PreparedArithmeticWrite};
+    use ix_trace_rs::trace;
+
+    fn left_field() -> PackedArithmeticField {
+        PackedArithmeticField {
+            mask: 0b0000_0111,
+            shift: 0,
+            lower: -3,
+            upper: 4,
+        }
+    }
+
+    fn right_field() -> PackedArithmeticField {
+        PackedArithmeticField {
+            mask: 0b0111_0000,
+            shift: 4,
+            lower: 1,
+            upper: 8,
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn arithmetic_arms_write_from_the_same_predecessor_and_preserve_frame() {
+        use PreparedArithmeticExpr::{Add, Constant, ParentField, Subtract};
+        let effect = PreparedArithmeticEffect {
+            arms: vec![
+                PreparedArithmeticArm {
+                    guards: vec![PreparedArithmeticGuard {
+                        left: ParentField(left_field()),
+                        comparison: ArithmeticComparison::Less,
+                        right: Constant(0),
+                    }],
+                    writes: vec![
+                        PreparedArithmeticWrite {
+                            target: left_field(),
+                            value: Subtract(
+                                Box::new(ParentField(right_field())),
+                                Box::new(Constant(2)),
+                            ),
+                        },
+                        PreparedArithmeticWrite {
+                            target: right_field(),
+                            value: Add(Box::new(ParentField(left_field())), Box::new(Constant(5))),
+                        },
+                    ],
+                },
+                PreparedArithmeticArm {
+                    guards: vec![PreparedArithmeticGuard {
+                        left: ParentField(left_field()),
+                        comparison: ArithmeticComparison::GreaterEqual,
+                        right: Constant(0),
+                    }],
+                    writes: vec![],
+                },
+            ],
+        };
+        let frame = 1_u64 << 63 | 0b1000_1000;
+        let parent = frame | 0b0011_0001; // -2 and 4
+        let successor = frame | 0b0010_0101; // 2 and 3
+        assert_eq!(
+            arithmetic_successor(&effect, parent).unwrap(),
+            Some(successor)
+        );
+        assert_eq!(
+            arithmetic_successor(&effect, successor).unwrap(),
+            Some(successor)
+        );
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn arithmetic_arms_skip_undemanded_faults_and_reject_invalid_matching_arms() {
+        use PreparedArithmeticExpr::{Add, Constant};
+        let overflow = || Add(Box::new(Constant(i128::MAX)), Box::new(Constant(1)));
+        let mut effect = PreparedArithmeticEffect {
+            arms: vec![PreparedArithmeticArm {
+                guards: vec![
+                    PreparedArithmeticGuard {
+                        left: Constant(0),
+                        comparison: ArithmeticComparison::Equal,
+                        right: Constant(1),
+                    },
+                    PreparedArithmeticGuard {
+                        left: overflow(),
+                        comparison: ArithmeticComparison::Equal,
+                        right: Constant(0),
+                    },
+                ],
+                writes: vec![PreparedArithmeticWrite {
+                    target: left_field(),
+                    value: overflow(),
+                }],
+            }],
+        };
+        assert_eq!(arithmetic_successor(&effect, 0).unwrap(), None);
+        effect.arms[0].guards.remove(0);
+        assert!(matches!(
+            arithmetic_successor(&effect, 0),
+            Err(NativeKernelProviderFailure::Backend)
+        ));
+
+        effect.arms[0].guards.clear();
+        effect.arms[0].writes[0].value = Constant(5);
+        assert!(matches!(
+            arithmetic_successor(&effect, 0),
+            Err(NativeKernelProviderFailure::Backend)
+        ));
+
+        effect.arms[0].writes.clear();
+        effect.arms.push(PreparedArithmeticArm {
+            guards: vec![],
+            writes: vec![],
+        });
+        assert!(matches!(
+            arithmetic_successor(&effect, 0),
+            Err(NativeKernelProviderFailure::Backend)
+        ));
+    }
 }
