@@ -9,8 +9,7 @@ use std::sync::Arc;
 pub use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyBackend,
     ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
-    ExactKeyProbeError, ExactKeyStorageFailure, ExactKeyView, MemoryBackend,
-    TypedExactKeyBackend,
+    ExactKeyProbeError, ExactKeyStorageFailure, ExactKeyView, MemoryBackend, TypedExactKeyBackend,
 };
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
@@ -1120,23 +1119,36 @@ where
         retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<T, StoreError>,
     ) -> Result<TypedRootDiscovery<T>, StoreError> {
         let ordinal = RootOrdinal(self.next_root_ordinal);
-        self.next_root_ordinal = self.next_root_ordinal.checked_add(1)
+        self.next_root_ordinal = self
+            .next_root_ordinal
+            .checked_add(1)
             .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
         if let Some(id) = self.lookup_by_fingerprint(fingerprint, &mut equals_retained)? {
             return Ok(TypedRootDiscovery::Existing(id));
         }
         let index = self.backend.typed_len();
-        if index >= self.max_states { return Err(StoreError::new(StoreErrorCode::Bound)); }
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound));
+        }
         let id = StoreProductStateId::new(self.owner, index);
-        self.backend.reserve_typed_insert(fingerprint).map_err(exact_key_error_to_store)?;
-        self.predecessors.try_reserve(1)
+        self.backend
+            .reserve_typed_insert(fingerprint)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
             .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
-        let queued = self.queue.as_mut().map(|queue| queue.prepare(index)).transpose()?;
+        let queued = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
         let staged = retain(id, ordinal)?;
         TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
             .map_err(exact_key_error_to_store)?;
         self.predecessors.push(PredecessorRecord::Root(ordinal));
-        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) { queue.commit(prepared); }
+        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) {
+            queue.commit(prepared);
+        }
         Ok(TypedRootDiscovery::New(id, ordinal, staged))
     }
 
@@ -1154,18 +1166,31 @@ where
             return Ok(TypedDiscovery::Existing(id));
         }
         let index = self.backend.typed_len();
-        if index >= self.max_states { return Err(StoreError::new(StoreErrorCode::Bound)); }
+        if index >= self.max_states {
+            return Err(StoreError::new(StoreErrorCode::Bound));
+        }
         let id = StoreProductStateId::new(self.owner, index);
-        self.backend.reserve_typed_insert(fingerprint).map_err(exact_key_error_to_store)?;
-        self.predecessors.try_reserve(1)
+        self.backend
+            .reserve_typed_insert(fingerprint)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors
+            .try_reserve(1)
             .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
-        self.predecessor_details.try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>()))?;
-        let queued = self.queue.as_mut().map(|queue| queue.prepare(index)).transpose()?;
+        self.predecessor_details.try_reserve(1).map_err(|_| {
+            StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+        })?;
+        let queued = self
+            .queue
+            .as_mut()
+            .map(|queue| queue.prepare(index))
+            .transpose()?;
         let staged = retain(id)?;
         let predecessor = Predecessor {
             owner: self.owner,
-            record: PredecessorRecord::Step { parent: parent_index, action: None },
+            record: PredecessorRecord::Step {
+                parent: parent_index,
+                action: None,
+            },
             details: Some(PredecessorDetails {
                 occurrence: step.occurrence(),
                 choice: step.choice(),
@@ -1176,8 +1201,12 @@ where
         TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
             .map_err(exact_key_error_to_store)?;
         self.predecessors.push(predecessor.record);
-        if let Some(details) = predecessor.details { self.predecessor_details.push((index, details)); }
-        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) { queue.commit(prepared); }
+        if let Some(details) = predecessor.details {
+            self.predecessor_details.push((index, details));
+        }
+        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) {
+            queue.commit(prepared);
+        }
         Ok(TypedDiscovery::New(id, staged))
     }
 }
@@ -1895,7 +1924,12 @@ mod tests {
         };
         assert_eq!(first.index(), 0);
         assert_eq!(store.len(), 1);
-        assert_eq!(store.with_predecessor(first, PredecessorView::root_ordinal).unwrap(), Some(RootOrdinal(0)));
+        assert_eq!(
+            store
+                .with_predecessor(first, PredecessorView::root_ordinal)
+                .unwrap(),
+            Some(RootOrdinal(0))
+        );
 
         assert!(matches!(
             store.discover_root_by_fingerprint(7, |id| id == first, |_, _| panic!("exact hit must not retain" )).unwrap(),
@@ -1910,7 +1944,12 @@ mod tests {
         };
         assert_eq!(second.index(), 1);
         assert_eq!(store.len(), 2);
-        assert_eq!(store.with_predecessor(second, PredecessorView::root_ordinal).unwrap(), Some(RootOrdinal(2)));
+        assert_eq!(
+            store
+                .with_predecessor(second, PredecessorView::root_ordinal)
+                .unwrap(),
+            Some(RootOrdinal(2))
+        );
     }
 
     struct FingerprintedKey {

@@ -178,7 +178,9 @@ impl<K> SeenSetBackend<K> {
 }
 
 impl<K> TypedExactKeyBackend<K> for SeenSetBackend<K> {
-    fn typed_len(&self) -> usize { self.seen.len() }
+    fn typed_len(&self) -> usize {
+        self.seen.len()
+    }
 
     fn lookup_by_fingerprint(
         &self,
@@ -186,7 +188,9 @@ impl<K> TypedExactKeyBackend<K> for SeenSetBackend<K> {
         equals_retained: &mut dyn FnMut(usize) -> bool,
     ) -> Result<Option<usize>, ExactKeyAccessError> {
         self.seen
-            .lookup_by(fingerprint, |index| Ok::<_, Infallible>(equals_retained(index)))
+            .lookup_by(fingerprint, |index| {
+                Ok::<_, Infallible>(equals_retained(index))
+            })
             .map_err(spill_access_error)?
             .map_err(|never| match never {})
     }
@@ -197,10 +201,22 @@ impl<K> TypedExactKeyBackend<K> for SeenSetBackend<K> {
             .map_err(spill_access_error)
     }
 
-    fn insert_by_fingerprint(&mut self, fingerprint: u64, handle: usize) -> Result<(), ExactKeyAccessError> {
-        if handle != self.seen.len() { return Err(ExactKeyAccessError::KeyMismatch); }
+    fn insert_by_fingerprint(
+        &mut self,
+        fingerprint: u64,
+        handle: usize,
+    ) -> Result<(), ExactKeyAccessError> {
+        if handle != self.seen.len() {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
         self.seen
-            .insert_by_fingerprint(&[], fingerprint, handle, self.memory_ceiling_bytes, &mut self.scratch)
+            .insert_by_fingerprint(
+                &[],
+                fingerprint,
+                handle,
+                self.memory_ceiling_bytes,
+                &mut self.scratch,
+            )
             .map_err(spill_access_error)
     }
 }
@@ -977,13 +993,19 @@ impl SeenSet {
         memory_ceiling_bytes: Option<u64>,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
-        if let Some(error) = &self.poisoned { return Err(error.clone()); }
+        if let Some(error) = &self.poisoned {
+            return Err(error.clone());
+        }
         self.select_range_window(memory_ceiling_bytes);
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
-            if self.key_segment.is_none() { self.spill(scratch)?; }
+            if self.key_segment.is_none() {
+                self.spill(scratch)?;
+            }
             self.ensure_index_capacity(scratch)
         } else {
-            self.memory.reserve_insert(0, None).map_err(memory_reserve_error)
+            self.memory
+                .reserve_insert(0, None)
+                .map_err(memory_reserve_error)
         }
     }
 
@@ -2560,7 +2582,9 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(test)]
 mod typed_backend_tests {
     use super::SeenSetBackend;
-    use fsl_eval_kernel::exact_key_index::{ExactKeyBackend, ExactKeyFingerprint, TypedExactKeyBackend};
+    use fsl_eval_kernel::exact_key_index::{
+        ExactKeyBackend, ExactKeyFingerprint, TypedExactKeyBackend,
+    };
 
     #[test]
     fn spill_typed_index_grows_and_resolves_full_equality_collisions() {
@@ -2570,8 +2594,20 @@ mod typed_backend_tests {
             TypedExactKeyBackend::reserve_typed_insert(&mut backend, 37).unwrap();
             TypedExactKeyBackend::insert_by_fingerprint(&mut backend, 37, handle).unwrap();
         }
-        assert_eq!(TypedExactKeyBackend::lookup_by_fingerprint(&backend, 37, &mut |handle| retained[handle] == 74).unwrap(), Some(74));
-        assert_eq!(TypedExactKeyBackend::lookup_by_fingerprint(&backend, 37, &mut |handle| retained[handle] == 900).unwrap(), None);
+        assert_eq!(
+            TypedExactKeyBackend::lookup_by_fingerprint(&backend, 37, &mut |handle| retained
+                [handle]
+                == 74)
+            .unwrap(),
+            Some(74)
+        );
+        assert_eq!(
+            TypedExactKeyBackend::lookup_by_fingerprint(&backend, 37, &mut |handle| retained
+                [handle]
+                == 900)
+            .unwrap(),
+            None
+        );
         backend.close().unwrap();
     }
 
@@ -2579,11 +2615,32 @@ mod typed_backend_tests {
     fn spill_backend_keeps_byte_and_typed_domains_separate() {
         let mut backend = SeenSetBackend::<Vec<u8>>::new(None);
         ExactKeyBackend::<Vec<u8>>::insert(&mut backend, Vec::new(), 0).unwrap();
-        TypedExactKeyBackend::reserve_typed_insert(&mut backend, b"".exact_key_fingerprint()).unwrap();
-        TypedExactKeyBackend::insert_by_fingerprint(&mut backend, b"".exact_key_fingerprint(), 1).unwrap();
-        assert_eq!(ExactKeyBackend::<Vec<u8>>::lookup(&backend, b"" as &[u8]).unwrap(), Some(0));
-        assert_eq!(TypedExactKeyBackend::lookup_by_fingerprint(&backend, b"".exact_key_fingerprint(), &mut |handle| handle == 0).unwrap(), None);
-        assert_eq!(TypedExactKeyBackend::lookup_by_fingerprint(&backend, b"".exact_key_fingerprint(), &mut |handle| handle == 1).unwrap(), Some(1));
+        TypedExactKeyBackend::reserve_typed_insert(&mut backend, b"".exact_key_fingerprint())
+            .unwrap();
+        TypedExactKeyBackend::insert_by_fingerprint(&mut backend, b"".exact_key_fingerprint(), 1)
+            .unwrap();
+        assert_eq!(
+            ExactKeyBackend::<Vec<u8>>::lookup(&backend, b"" as &[u8]).unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            TypedExactKeyBackend::lookup_by_fingerprint(
+                &backend,
+                b"".exact_key_fingerprint(),
+                &mut |handle| handle == 0
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            TypedExactKeyBackend::lookup_by_fingerprint(
+                &backend,
+                b"".exact_key_fingerprint(),
+                &mut |handle| handle == 1
+            )
+            .unwrap(),
+            Some(1)
+        );
         backend.close().unwrap();
     }
 }
