@@ -124,6 +124,10 @@ mod materialized_tests {
     fn exercise(system: &ModelSystem<'_>) {
         let initial = initial(system);
         crate::simulation::test_route::with_ctx(|eval| {
+            let exact = system.relation_successors(&initial, eval).unwrap();
+            let [(_, successor)] = exact.successors.as_slice() else {
+                panic!("expected one exact successor");
+            };
             let relation = system
                 .borrowed_product_relation(&initial, eval)
                 .unwrap()
@@ -195,6 +199,7 @@ mod materialized_tests {
                     let mut sink = ReadSuccessor {
                         relation: &relation,
                         parent: ordinal,
+                        expected_anchor: successor.anchor().unwrap(),
                         count: 0,
                     };
                     relation.expand_all_results(
@@ -229,6 +234,7 @@ mod materialized_tests {
     struct ReadSuccessor<'a, 's, 'm> {
         relation: &'a BorrowedRelation<'s, 'm>,
         parent: NativeParentOrdinal,
+        expected_anchor: &'a fsl_semantics::model::observation::SelectedAnchor,
         count: usize,
     }
 
@@ -252,8 +258,7 @@ mod materialized_tests {
             assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
             self.relation
                 .with_materialized_observation(&context, eval, |state, _| {
-                    assert_eq!(state.anchor().unwrap().kind, AnchorKind::Handler);
-                    assert!(state.anchor().unwrap().name.ends_with("advance"));
+                    assert_eq!(state.anchor(), Some(self.expected_anchor));
                     assert!(state.reached_by().is_none());
                     assert!(!state.admitted_by(&self.relation.system.observation_owner));
                     assert!(fields(state));
