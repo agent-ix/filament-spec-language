@@ -395,12 +395,21 @@ declare an associated error type that can represent `ExpansionFailure`, and
 without erasing it. A row-key consumer SHALL use `RowKeyExpansionError` to
 preserve the complete `RowLayoutError`, including its stable code and any
 original stop, alongside ordinary key and expansion failures.
+When native action execution fails, C3 SHALL pass the original
+`NativeExpansionProviderStop` to the sink's error projection and return that
+error. The ordinary safety sink SHALL preserve its provider category and
+source ordinal for settlement. A sink without a native-provider error case
+SHALL project the category to a stable internal fault. This failure travels
+through the error channel before the next occurrence. It supplies no finding,
+disabled position or completed parent.
 
 ```rust
 trait SuccessorSink {
     type Error: From<ExpansionFailure>;
     fn preflight_complete(&mut self, eval: &mut EvalContext<'_>)
         -> Result<(), Self::Error>;
+    fn native_provider_failure(&mut self, stop: NativeExpansionProviderStop)
+        -> Self::Error;
     fn observe(
         &mut self,
         event: ExpansionEvent<'_>,
