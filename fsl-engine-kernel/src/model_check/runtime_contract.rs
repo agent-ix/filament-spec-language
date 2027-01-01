@@ -640,7 +640,7 @@ mod compile_controls {
     }
 
     #[test]
-    #[trace("FR-1097-AC-16", "FR-142-AC-10")]
+    #[trace("FR-1097-AC-21", "FR-142-AC-10")]
     fn qsl5086_refinement_position_identity_keeps_canonical_candidate_set() {
         let base = Position {
             model: vec![1],
