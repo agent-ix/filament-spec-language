@@ -187,9 +187,7 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{CandidateAdmission, GraphIdentityStore, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
-use super::native_prepare::{
-    self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
-};
+use super::native_prepare::{NativePreparationError, NativePreparationLimits, PreparationMeter};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
@@ -1687,11 +1685,6 @@ fn check_safety<'a>(
                 stats: admission_stats(),
             });
         }
-        let native = matches!(
-            native_prepare::prepare(request, &system, native_meter, ctx)
-                .map_err(native_preparation_refusal)?,
-            NativePreparationRoute::Native
-        );
         let (outcome, selected_binding) = ordered_discovery::decide_safety(
             request,
             &system,
@@ -1699,7 +1692,7 @@ fn check_safety<'a>(
             &instances,
             limits,
             evidence,
-            native,
+            native_meter,
             retained,
             execution_class,
             ctx,
@@ -3480,16 +3473,10 @@ fn native_preparation_refusal(error: NativePreparationError) -> ModelCheckRefusa
         NativePreparationError::Model(failure) => {
             return ModelCheckRefusal::StateUnobservable(failure);
         }
-        NativePreparationError::Admission(failure) => {
-            return ModelCheckRefusal::Admission(Box::new(failure));
-        }
-        NativePreparationError::UnrepresentableLayout
-        | NativePreparationError::Compiler(
+        NativePreparationError::Compiler(
             fsl_eval::simulation::NativeKernelCompileError::MalformedIr,
         ) => NativeKernelProviderFailure::MalformedOutput,
-        NativePreparationError::AlreadyPrepared | NativePreparationError::Compiler(_) => {
-            NativeKernelProviderFailure::Backend
-        }
+        NativePreparationError::Compiler(_) => NativeKernelProviderFailure::Backend,
     };
     ModelCheckRefusal::NativeProvider(NativeExpansionProviderStop {
         ordinal: NativeExpansionOrdinal(0),

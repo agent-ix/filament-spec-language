@@ -13,9 +13,9 @@ use fsl_engine_kernel::model_check::store::{
     ExactKeyAccessError, ExactKeyBackend, ExactStateStore,
 };
 use fsl_eval::simulation::model::{
-    AdmittedRoot, BorrowedRelation, ClauseOutcome, ModelFinding, ModelKeyError,
-    ModelKeyExpansionError, ModelSimState, ModelSystem, NativeExecutionProbe, NativeScalarRelation,
-    RowExpansionFailure, RowKeyExpansionError,
+    compiled_rows::ActionExecution, AdmittedRoot, BorrowedRelation, ClauseOutcome, ModelFinding,
+    ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem, RowExpansionFailure,
+    RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, StepRef, SuccessorSink,
@@ -39,6 +39,7 @@ use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use ix_trace_rs::implements;
 
+use super::super::native_prepare::{prepare_borrowed_relation, PreparationMeter};
 use super::super::row_discovery::{DiscoveryError, ProductDiscoveryStore};
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{self, OrderedProducer, PendingState};
@@ -52,7 +53,6 @@ use super::{
 };
 
 struct Successors<'a, Publish> {
-    scalar_probe: Option<&'a dyn NativeExecutionProbe>,
     publish: Publish,
     parent: PendingState,
     limits: ExplorationLimits,
@@ -61,7 +61,6 @@ struct Successors<'a, Publish> {
     horizon: Option<usize>,
     horizon_cut: &'a mut bool,
     preflight_done: bool,
-    observed_operation: bool,
 }
 
 struct PendingFinding {
@@ -142,13 +141,13 @@ fn disposition(finding: &ModelFinding) -> Result<FindingDisposition, ModelCheckR
     })
 }
 
-enum DiscoveryExit<'s> {
+enum DiscoveryExit {
     NoRoots,
     Exhausted,
     Horizon(usize),
     Stopped(StopRecord),
     Failed(DiscoveryFailure),
-    Finding(SelectedDiscovery<'s>),
+    Finding(SelectedDiscovery),
 }
 
 #[derive(Debug)]
@@ -231,12 +230,11 @@ impl<'s> SearchRoots<'s> {
     }
 }
 
-struct SelectedDiscovery<'s> {
+struct SelectedDiscovery {
     selection: PendingFinding,
-    scalar: Option<NativeScalarRelation<'s>>,
 }
 
-impl SelectedDiscovery<'_> {
+impl SelectedDiscovery {
     /// Form the selected C6 history while the issuing adapter is still alive.
     fn witness<B: ExactKeyBackend<Vec<u8>>>(
         self,
@@ -278,14 +276,7 @@ impl SelectedDiscovery<'_> {
         for (parent, occurrence, child) in edges {
             poll_witness(ctx.bounds())?;
             let parent = NativeParentOrdinal(parent.index() as u128);
-            let transition = match &self.scalar {
-                Some(scalar) => scalar
-                    .retained_label(parent, occurrence)
-                    .map_err(ModelKeyExpansionError::from)?
-                    .transition
-                    .clone(),
-                None => relation.retained_label(occurrence, parent, ctx)?.transition,
-            };
+            let transition = relation.retained_label(occurrence, parent, ctx)?.transition;
             steps.push(ModelStep {
                 transition,
                 post_state: read_state_key(store, child)?,
@@ -340,12 +331,12 @@ fn witness_error(error: OrderedWitnessError<ModelWitnessError>) -> ModelWitnessE
     }
 }
 
-struct DiscoveryRun<'s> {
-    exit: DiscoveryExit<'s>,
+struct DiscoveryRun {
+    exit: DiscoveryExit,
     stats: RunStats,
 }
 
-impl DiscoveryRun<'_> {
+impl DiscoveryRun {
     /// Bind the established outcome to the original checked claim. A selected
     /// witness and its endpoint come from the same retained discovery store.
     fn bind<'a, B: ExactKeyBackend<Vec<u8>>>(
@@ -537,10 +528,7 @@ where
             return Err(discovery_fault("discovery-event-outside-its-parent-phase").into());
         }
         let step = match event {
-            ExpansionEvent::Disabled { .. } => {
-                self.observed_operation = true;
-                return Ok(());
-            }
+            ExpansionEvent::Disabled { .. } => return Ok(()),
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
             ExpansionEvent::Finding { finding, .. } => {
                 if self.selected.as_ref().is_none_or(|pending| {
@@ -566,7 +554,6 @@ where
                 return Err(discovery_fault("borrowed-discovery-missing-parent-finding").into());
             }
         };
-        self.observed_operation = true;
         // Complete the producer visit while keeping the first pending
         // position in the FIFO. Earlier parents can still report findings.
         if self.selected.is_some() {
@@ -590,9 +577,6 @@ where
             .into());
         }
         self.stats.product_edges += 1;
-        if let Some(probe) = self.scalar_probe {
-            probe.scalar_probes(1);
-        }
         let CheckedStepDiscovery::New(id, finding) = (self.publish)(step, eval)? else {
             return Ok(());
         };
@@ -613,16 +597,12 @@ where
 
 fn prepare_step_finding(
     relation: &BorrowedRelation<'_, '_>,
-    scalar: Option<&NativeScalarRelation<'_>>,
     invariant: &str,
     parent: NativeParentOrdinal,
     step: StepRef<'_>,
     eval: &mut EvalContext<'_>,
 ) -> Result<Option<ModelFinding>, DiscoveryFailure> {
-    let holds = match scalar {
-        Some(scalar) => scalar.step_holds(parent, step)?,
-        None => relation.step_holds(parent, step, eval)?,
-    };
+    let holds = relation.step_holds(parent, step, eval)?;
     if holds {
         return Ok(None);
     }
@@ -646,12 +626,10 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     invariant: &'run str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
-    execution_class: &'run mut Option<ExecutedRouteClass>,
-    scalar: Option<NativeScalarRelation<'system>>,
     scratch: ExpansionScratch<'run>,
     selected: Option<PendingFinding>,
     stats: RunStats,
-    exit: DiscoveryExit<'system>,
+    exit: DiscoveryExit,
     depth: usize,
     level_end: usize,
     horizon_cut: bool,
@@ -674,13 +652,8 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
             store: &mut *self.store,
             selected: None,
         };
-        let native_probe = self.system.input().native_probe();
-        let mut root_lookups = 0_u64;
         let admission = roots.publish(self.relation, ctx, |root, ctx| {
             publisher.observe(root, self.invariant, ctx)?;
-            if native_probe.is_some() {
-                root_lookups += 1;
-            }
             Ok(publisher.store.store().backend_len())
         });
         self.selected = publisher.selected;
@@ -696,23 +669,6 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
         if self.level_end == 0 {
             self.exit = DiscoveryExit::NoRoots;
             return Ok(false);
-        }
-        if self.selected.is_none() {
-            self.scalar =
-                match self
-                    .relation
-                    .prepare_scalar_expansion(&roots.first, self.invariant, ctx)
-                {
-                    Ok(scalar) => scalar,
-                    Err(error) => {
-                        self.exit =
-                            DiscoveryExit::Failed(DiscoveryFailure::Projection(error.into()));
-                        return Ok(false);
-                    }
-                };
-        }
-        if let Some(probe) = native_probe.filter(|_| self.scalar.is_some()) {
-            probe.scalar_probes(root_lookups);
         }
         Ok(true)
     }
@@ -747,11 +703,6 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
             fsl_eval::simulation::model::ProductRouteBoundary::BeforeExpansion(index),
         );
         let ordinal = NativeParentOrdinal(index as u128);
-        let scalar_probe = self
-            .system
-            .input()
-            .native_probe()
-            .filter(|_| self.scalar.is_some());
         let expansion = self
             .store
             .with_parent(id, |row, context, publisher| {
@@ -762,19 +713,11 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
                 let publish = |step: StepRef<'_>, eval: &mut EvalContext<'_>| {
                     publisher
                         .discover_checked_step(step, eval, |step, eval| {
-                            prepare_step_finding(
-                                self.relation,
-                                self.scalar.as_ref(),
-                                self.invariant,
-                                ordinal,
-                                step,
-                                eval,
-                            )
+                            prepare_step_finding(self.relation, self.invariant, ordinal, step, eval)
                         })
                         .map_err(|error| adapter_failure(error, self.limits.max_states))
                 };
                 let mut successors = Successors {
-                    scalar_probe,
                     publish,
                     parent,
                     limits: self.limits,
@@ -783,26 +726,9 @@ impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>>> OrderedProdu
                     horizon: self.max_depth,
                     horizon_cut: &mut self.horizon_cut,
                     preflight_done: false,
-                    observed_operation: false,
                 };
-                let expansion = match &self.scalar {
-                    Some(scalar) => {
-                        scalar.expand(row, &context, ctx, &mut self.scratch, &mut successors)
-                    }
-                    None => {
-                        self.relation
-                            .expand(row, &context, ctx, &mut self.scratch, &mut successors)
-                    }
-                };
-                if successors.observed_operation {
-                    let class = if self.scalar.is_some() {
-                        ExecutedRouteClass::Compiled
-                    } else {
-                        ExecutedRouteClass::General
-                    };
-                    record_execution_class(self.execution_class, class);
-                }
-                expansion
+                self.relation
+                    .expand(row, &context, ctx, &mut self.scratch, &mut successors)
             })
             .map_err(|error| adapter_failure(error, self.limits.max_states));
         match expansion {
@@ -846,16 +772,13 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
         }
     }
 
-    fn into_run(self, ctx: &EvalContext<'_>) -> Result<DiscoveryRun<'system>, ModelCheckRefusal> {
-        #[cfg(feature = "engine-probe")]
-        let scalar_specialized = self.scalar.is_some();
+    fn into_run(self, ctx: &EvalContext<'_>) -> Result<DiscoveryRun, ModelCheckRefusal> {
         let mut exit = self.exit;
         if matches!(exit, DiscoveryExit::Exhausted) {
             exit = match (ctx.bounds().poll(), self.selected) {
-                (Ok(()), Some(selection)) => DiscoveryExit::Finding(SelectedDiscovery {
-                    selection,
-                    scalar: self.scalar,
-                }),
+                (Ok(()), Some(selection)) => {
+                    DiscoveryExit::Finding(SelectedDiscovery { selection })
+                }
                 (Ok(()), None) if self.horizon_cut => {
                     DiscoveryExit::Horizon(self.max_depth.unwrap_or(0))
                 }
@@ -873,7 +796,7 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
         {
             super::super::probe::ordered_discovery_completed(
                 super::super::probe::OrderedDiscoveryCounts {
-                    scalar_specialized,
+                    scalar_specialized: false,
                     states: self.stats.product_states,
                     positions,
                     transitions: self.stats.product_edges,
@@ -895,9 +818,8 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
     invariant: &str,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
-    execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
-) -> Result<DiscoveryRun<'s>, ModelCheckRefusal> {
+) -> Result<DiscoveryRun, ModelCheckRefusal> {
     let mut producer = BorrowedProducer {
         system,
         relation,
@@ -906,8 +828,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         invariant,
         limits,
         max_depth,
-        execution_class,
-        scalar: None,
         scratch: ExpansionScratch::new(&mut []),
         selected: None,
         stats: RunStats::default(),
@@ -930,14 +850,16 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     instances: &[Instance],
     limits: ModelCheckLimits,
     evidence: EvidenceMode,
-    native: bool,
+    native_meter: &mut PreparationMeter<'_>,
     retained: &Budget,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
     materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
+    let compiled = system.input().native_kernel_compiler().is_some();
     if request.fingerprint.is_none()
-        && (!evidence.is_checked() || (native && !system.input().independent_evidence_requested()))
+        && (!evidence.is_checked()
+            || (compiled && !system.input().independent_evidence_requested()))
     {
         if let (Item::Invariant { name }, Some(claim)) =
             (item, ModelCheckRequest::check_item(&request.item, None))
@@ -952,6 +874,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
                 retained.held_bound(fsl_foundation::held_setting!(
                     Setting::AnalysisRetainedBytes
                 )),
+                native_meter,
                 execution_class,
                 ctx,
             )? {
@@ -1074,6 +997,7 @@ fn decide_borrowed_invariant<'a>(
     max_depth: Option<usize>,
     spill: Option<u64>,
     retained_limit: u64,
+    native_meter: &mut PreparationMeter<'_>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
@@ -1109,7 +1033,13 @@ fn decide_borrowed_invariant<'a>(
             )))
         }
     };
-    let relation = match system.borrowed_relation(&roots.first, invariant, ctx) {
+    let compiled = system.input().native_kernel_compiler().is_some();
+    let prepared = if compiled {
+        system.borrowed_relation(&roots.first, invariant, ctx)
+    } else {
+        system.interpreted_borrowed_relation(&roots.first, invariant, ctx)
+    };
+    let mut relation = match prepared {
         Ok(Some(relation)) => relation,
         Ok(None)
         | Err(
@@ -1134,6 +1064,10 @@ fn decide_borrowed_invariant<'a>(
             return Err(ModelCheckRefusal::Admission(Box::new(error)))
         }
     };
+    if compiled {
+        prepare_borrowed_relation(&mut relation, native_meter)
+            .map_err(super::native_preparation_refusal)?;
+    }
     let outcome = if let Some(ceiling) = spill {
         if Resident::minimum()
             .checked_add(super::product::WORKSPACE)
@@ -1201,7 +1135,7 @@ fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
-    let outcome = search(
+    let search = search(
         system,
         relation,
         &mut adapter,
@@ -1209,10 +1143,19 @@ fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>>>(
         invariant,
         limits,
         max_depth,
-        execution_class,
         ctx,
-    )
-    .and_then(|run| {
+    );
+    if let Some(executed) = relation.action_execution() {
+        record_execution_class(
+            execution_class,
+            match executed {
+                ActionExecution::Interpreted => ExecutedRouteClass::General,
+                ActionExecution::Compiled => ExecutedRouteClass::Compiled,
+                ActionExecution::Mixed => ExecutedRouteClass::Mixed,
+            },
+        );
+    }
+    let outcome = search.and_then(|run| {
         run.bind(claim, system, ctx, relation, &adapter)
             .map_err(witness_refusal)
     });

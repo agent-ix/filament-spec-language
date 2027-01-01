@@ -46,8 +46,8 @@ mod refine;
 pub mod refinement_protocol;
 pub(crate) mod refusal;
 mod relation;
-pub mod row_discovery;
 mod request;
+pub mod row_discovery;
 mod state_graph;
 mod zero_progress;
 
@@ -89,9 +89,7 @@ use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 pub use fsl_replay_base::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 pub use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
-pub use native_prepare::{
-    prepare_native_model, NativePreparationError, NativePreparationLimits, NativePreparationRoute,
-};
+pub use native_prepare::{NativePreparationError, NativePreparationLimits};
 
 /// Exercise the engine's borrowed checkpoint preparation with explicit limits.
 #[cfg(all(feature = "test-support", feature = "engine-probe"))]
@@ -100,8 +98,10 @@ pub fn prepare_borrowed_relation_for_test(
     relation: &mut fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
     limits: NativePreparationLimits,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<Option<fsl_eval::simulation::model::compiled_rows::RowCoverage>, NativePreparationError> {
-    native_prepare::prepare_borrowed_relation(relation, limits, ctx)
+) -> Result<Option<fsl_eval::simulation::model::compiled_rows::RowCoverage>, NativePreparationError>
+{
+    let mut meter = native_prepare::PreparationMeter::new(limits, ctx.bounds());
+    native_prepare::prepare_borrowed_relation(relation, &mut meter)
 }
 
 pub use graph::{
@@ -109,15 +109,13 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::{
-    check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence,
-};
-#[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     SingleExistentialRequest, SingleExistentialRun,
 };
+#[doc(hidden)]
+pub use hyper::{check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
@@ -134,11 +132,11 @@ pub use reduce::{
     admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
     ClosureRefusal, InstanceGroup, TableForm,
 };
-#[doc(hidden)]
-pub use refine::{check_refinement_projecting, check_refinement_with_accounting};
 #[cfg(feature = "engine-probe")]
 pub use refine::check_refinement_with_probe_counters;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
+#[doc(hidden)]
+pub use refine::{check_refinement_projecting, check_refinement_with_accounting};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;
 pub use relation::{

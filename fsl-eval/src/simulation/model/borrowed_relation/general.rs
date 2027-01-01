@@ -1112,6 +1112,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 return self.reject(occurrence, rejected, eval);
             }
         }
+        self.relation.observe_action_execution(compiled);
         if let Some(probe) = system.input().native_probe() {
             probe.borrowed_operation(compiled);
         }

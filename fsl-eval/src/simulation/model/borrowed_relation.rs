@@ -36,7 +36,7 @@ use crate::simulation::runtime_contract::{
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 
@@ -82,6 +82,7 @@ pub struct BorrowedRelation<'s, 'm> {
     root_source: super::sim_state::StateVersion,
     root_limits: filament_exact::ValueLimits,
     binding: u64,
+    action_execution: AtomicU8,
 }
 
 impl<'m> ModelSystem<'m> {
@@ -97,8 +98,7 @@ impl<'m> ModelSystem<'m> {
         self.prepare_borrowed_relation(root, invariant, ctx, true)
     }
 
-    /// Prepare an exact interpreted action relation for differential controls.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Prepare the same C3 relation with exact interpreted action frames.
     pub fn interpreted_borrowed_relation<'s>(
         &'s self,
         root: &ModelSimState,
@@ -213,6 +213,7 @@ impl<'m> ModelSystem<'m> {
             root_limits: *ctx.bounds().limits(),
             root,
             binding,
+            action_execution: AtomicU8::new(0),
         }))
     }
 }
