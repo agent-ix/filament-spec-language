@@ -152,6 +152,12 @@ pub fn check_refinement(
 ## Shared runtime
 
 Safety refinement SHALL distinguish positions with different concrete or abstract rows, hidden alternatives or mapping histories even when their visible projections coincide. See [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+On the shared typed product interface, a refinement position's complete
+remainder SHALL also retain ordered hidden-candidate occurrence identity,
+history, mapping/alignment identity, and the concrete protocol configuration
+that affects future moves. The first failing mapped step remains selected in
+canonical breadth-first order; no candidate-set normalization may erase an
+earlier failure or duplicate occurrence.
 
 ## Acceptance Criteria
 
@@ -166,6 +172,7 @@ Safety refinement SHALL distinguish positions with different concrete or abstrac
 | FR-142-AC-7 | `CasRefinesCounter` with `max_states` 5 returns `Stopped{ResourceExhausted, {MaxStates, 5}}`; with `max_depth` 2, `BoundReached{depth: 2}`; an already-cancelled source-route request returns `Stopped{Cancelled, None}`. Running AC-2's two requests twice gives equal outcomes and byte-equal counterexamples. `RegisterHistory` with `max_states` 2 and `max_transitions` 1 returns the typed `MaxTransitions` search-bound stop on both routes; route-local counts and stop positions need not match. | Test (TC-547) |
 | FR-142-AC-8 | `RegisterHistory` with FR-138's `inv` update returns `Violated` with prefix `write(r, 0)`, `RefinementFailure::Undefined{position: 1, row: inv}` and `kind: UndefinedEvaluation{where: (position 1, the inv update, r), cause: division-by-zero}`; FR-142-AC-4's `writes` variant still returns `Undecided(MappingUndetermined)`. | Test (TC-554) |
 | FR-142-AC-9 | Over the `Counter` refinement with a contract clause whose conjunction has no value at a reachable state (ADR-018 UE-6, ADR-020 RE-5): a `pre` of the concrete stutter operation `peek` (`q(2 - self.value) >= 0`, `q(x) = 6 mod x`) returns `Violated` with `kind: UndefinedEvaluation` whose `where` locus is the clause and `refinement: UndefinedContract{position, clause}`; so does a `pre` of the abstract `inc` that has no value at the mapped state. A refused conjunction still returns `Undecided(UndecidedSuccessor)`. The protocol and timed routes keep their undecided result: here "protocol route" means the abstract protocol's own operation contracts (FR-148-AC-12), and a contract of the concrete model refutes over any abstract subject (ADR-018 UE-6, ADR-020 RE-5). | Test (TC-554) |
+| FR-142-AC-10 | With one concrete row and equal visible abstract rows, the shared typed position identity distinguishes different history values, mapping identities, hidden candidate order, candidate multiplicity/occurrence, and protocol configuration; an identical complete refinement tuple remains equal. Existing first-failure, initial-coverage, and fair-stutter behavior remains unchanged. | Shared `Position` adversarial control (FR-1097-AC-12); integration cases (TC-547, TC-548) |
 
 ## Dependencies
 

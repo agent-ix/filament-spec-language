@@ -630,4 +630,63 @@ mod compile_controls {
         }
         let _ = checked_loop_contract::<(), ()>;
     }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RefinementCandidate {
+        abstract_row: u8,
+        occurrence: u8,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RefinementRemainder {
+        candidates: Vec<RefinementCandidate>,
+        history: Vec<u8>,
+        mapping_identity: u8,
+        protocol_configuration: Option<u8>,
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-12", "FR-142-AC-10")]
+    fn refinement_position_identity_keeps_history_and_ordered_candidate_occurrences() {
+        let base = Position {
+            model: vec![1],
+            property: RefinementRemainder {
+                candidates: vec![
+                    RefinementCandidate {
+                        abstract_row: 4,
+                        occurrence: 0,
+                    },
+                    RefinementCandidate {
+                        abstract_row: 4,
+                        occurrence: 1,
+                    },
+                ],
+                history: vec![2],
+                mapping_identity: 3,
+                protocol_configuration: Some(5),
+            },
+        };
+
+        assert_eq!(base, base.clone(), "complete identities deduplicate");
+
+        let mut changed = base.clone();
+        changed.property.history[0] = 9;
+        assert_ne!(base, changed, "history is future-relevant product state");
+
+        let mut changed = base.clone();
+        changed.property.mapping_identity = 8;
+        assert_ne!(base, changed, "mapping identity is part of the product");
+
+        let mut changed = base.clone();
+        changed.property.candidates.swap(0, 1);
+        assert_ne!(base, changed, "hidden candidate order is retained");
+
+        let mut changed = base.clone();
+        changed.property.candidates[1].occurrence = 2;
+        assert_ne!(base, changed, "candidate occurrence identity is retained");
+
+        let mut changed = base.clone();
+        changed.property.protocol_configuration = None;
+        assert_ne!(base, changed, "enabled protocol configuration is retained");
+    }
 }
