@@ -109,6 +109,102 @@ impl SuccessorSink for Reject {
 }
 
 #[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn checked_conservation_coalesces_the_saturated_boundary() {
+    #[derive(Default)]
+    struct Capture(Vec<(Arc<[u8]>, Vec<u8>)>);
+
+    impl SuccessorSink for Capture {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("one non-identity conserved successor is required: {event:?}");
+            };
+            assert!(step.result().is_none());
+            assert!(step.arguments().is_empty());
+            self.0.push((
+                step.encode_transition(eval).unwrap(),
+                step.post_state().bytes().to_vec(),
+            ));
+            Ok(())
+        }
+    }
+
+    for initial_right in [2, 3, 4] {
+        let mut source = fsl_bench::mc::ring(1, 4, false, "");
+        source.integers.push(("Right".into(), 0, 5));
+        source.fields.push(("right".into(), source.int("Right")));
+        source.objects[0].1[0].1 = 2;
+        source.objects[0].1.push(("right".into(), initial_right));
+        source.operations[0].modifies.push("right".into());
+        source.body = concat!(
+            "pre CanPour using v on M::Cell::step { self.v > 0 and self.right < 5 }\n",
+            "post Pour using v on M::Cell::step {\n",
+            "  self.v + self.right = pre(self.v) + pre(self.right)\n",
+            "  and (self.v = 0 or self.right = 5)\n",
+            "}\n",
+            "invariant NotYet using v on M::Cell at current { self.v = 2 }\n",
+            "invariant Moved using v on M::Cell at current { self.v != 2 }\n",
+        )
+        .into();
+        let world =
+            fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+                .unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
+        let mut ctx = root.exec();
+        let mut simulation = world.simulation();
+        simulation.input = simulation
+            .input
+            .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        let system = ModelSystem::new(simulation, &mut ctx).unwrap();
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        let ordinary = system.successors(initial, &mut ctx).unwrap();
+        let [(label, post)] = ordinary.successors.as_slice() else {
+            panic!("the two saturated branches share just one successor at the boundary");
+        };
+        let expected_key = system.shared_transition_key(label).unwrap();
+        let packed = system.pack_state(post, &ctx).unwrap().unwrap();
+        let expected_row = packed.with_row_bytes(<[u8]>::to_vec).unwrap();
+        for (claim, before) in [("NotYet", true), ("Moved", false)] {
+            let fused = system
+                .prepare_fused(initial, claim, &mut ctx, &mut PreparationMeter)
+                .unwrap()
+                .expect("the complete conserved assignment must prepare a fused plan");
+            let root = fused.plan().root();
+            assert_eq!(fused.plan().holds(root), Some(before));
+            let bytes = root.to_le_bytes();
+            let row = RowRef::try_from_bytes(&bytes, fused.schema()).unwrap();
+            let context = fused.context(NativeParentOrdinal(0), row).unwrap();
+            let mut sink = Capture::default();
+            let summary = fused
+                .expand(
+                    row,
+                    &context,
+                    &mut ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled);
+            assert_eq!(summary.candidates, 1);
+            assert_eq!(sink.0, [(expected_key.clone(), expected_row.clone())]);
+            assert_eq!(
+                fused.plan().holds(u64::from_le_bytes(
+                    expected_row.as_slice().try_into().unwrap()
+                )),
+                Some(!before),
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-8", "FR-1070-AC-1")]
 fn scalar_discovery_retains_only_the_issuing_relations_checked_step() {
     let mut source = fsl_bench::mc::ring(1, 4, false, "");
