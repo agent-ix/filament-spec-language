@@ -225,6 +225,7 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             step: 7,
         });
         let selected = source.choose(&weights, ctx).unwrap();
+        assert_eq!(selected, 1);
         assert_eq!(source.choose(&weights[..1], ctx).unwrap(), 0);
         let reversed = [weights[1].clone(), weights[0].clone()];
         let next = source.choose(&reversed, ctx).unwrap();
@@ -247,6 +248,13 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
         assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
         assert_eq!(replay.choose(&reversed, ctx).unwrap(), next);
         assert!(replay.finish().unwrap().is_empty());
+        assert!(matches!(
+            ChoiceSource::recorded(at, &draws).choose(&reversed, ctx),
+            Err(DrawError::Parity(super::SampledDisagreement::Draw {
+                step: 7,
+                choice: Some(0)
+            }))
+        ));
         let mut missing_second = ChoiceSource::recorded(at, &draws[..1]);
         assert_eq!(missing_second.choose(&weights, ctx).unwrap(), selected);
         assert_eq!(missing_second.choose(&weights[..1], ctx).unwrap(), 0);

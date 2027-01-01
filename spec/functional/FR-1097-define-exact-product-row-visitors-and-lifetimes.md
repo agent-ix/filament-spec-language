@@ -580,6 +580,13 @@ retaining its original path position, occurrence and provenance. Move each
 public caller with its settlement and remove its superseded stepping and
 storage path in the same change.
 
+Qualify exhaustive simulation with a converging fixture whose duplicate
+roots, self-loop and alternate parents exercise first provenance. Where the
+caller implements parallel or spill execution, run the same fixture serially
+and in parallel, and in memory and with forced spill. Record route and storage
+mode. Compare canonical discovery order, first predecessor, retained
+occurrences, findings and settlement across those runs.
+
 Enabled transition facts can be shared only under the same checked relation
 owner and complete demanded observation context. Include pre-state, bindings,
 history, clocks, result and choice when they can affect enabledness or
@@ -589,9 +596,18 @@ Only complete groups can be reused as complete. Disabled positions, empty
 groups, undefined readings, semantic refusals and provider faults retain
 their typed dispositions.
 
+At cutover, exercise the migrated caller with an A–B–A observation sequence
+over equal physical rows and distinct demanded provenance. Check that the
+first context still produces its own facts after visiting the second. For
+equal-label and equal-target checked occurrences, verify custody through the
+selected path as well as exhaustive enumeration using the same stepping
+boundary.
+
 Exhaustive traversal consumes no draws. A selected walk uses canonical
 groups and the caller's existing typed weights and draw source. Equal labels
-and post keys retain distinct occurrences and their original choice ordinals.
+and post keys retain distinct authenticated occurrences and their original
+choice ordinals. The generic FR-101 transition system continues to coalesce
+identical untagged edges under its own contract.
 An empty or singleton choice consumes neither a record nor a choice index.
 For other choices the recorded source checks the original coordinates and
 the selection determined by the exact weights. The selected instruction
@@ -638,8 +654,9 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 | FR-1097-AC-12 | Exhaustive simulation, seeded walks and statistical sampling use the shared stepping and admission contracts; equal physical rows with unequal demanded observations produce independent transition facts. | Inspection |
-| FR-1097-AC-13 | Equal-label, equal-target occurrences retain distinct choice ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
+| FR-1097-AC-13 | Equal-label, equal-target checked occurrences retain distinct choice ordinals. Identical untagged generic edges coalesce before seeded selection, preserving the distinct alternatives' ordinals. A singleton between two weighted choices leaves both recorded coordinates unchanged; a missing, shifted or excess draw gives the typed disagreement. | Test |
 | FR-1097-AC-14 | A weighted statistical fixture retains the same ordered verdict, sample count and witness probabilities across worker widths. | Test |
+| FR-1097-AC-15 | The exhaustive simulation cutover fixture records the route and storage mode and retains identical order, provenance, occurrences, findings and settlement across supported worker and spill modes. | Demonstration |
 
 ## Dependencies
 
