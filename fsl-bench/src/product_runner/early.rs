@@ -10,7 +10,9 @@ use fsl_foundation::wire_format::WireFormat;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -90,6 +92,57 @@ impl PublicRequest {
         .flatten()
     }
 
+    fn require_dependencies(&self, dependencies: &[FrozenFile]) -> io::Result<()> {
+        let request = self
+            .files()
+            .next()
+            .expect("every command has a request file");
+        let base = request.path.parent().unwrap_or(Path::new("."));
+        let document: Value = serde_json::from_slice(&fs::read(&request.path)?)?;
+        let body = &document["request"];
+        let mut files = BTreeSet::new();
+        let mut add = |name: &Value| -> io::Result<()> {
+            let name = name
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "expected a referenced input file",
+                    )
+                })?;
+            files.insert(base.join(name).canonicalize()?);
+            Ok(())
+        };
+        add(&body["program"]["source"]["file"])?;
+        for model in body["models"].as_array().into_iter().flatten() {
+            add(&model["source"]["file"])?;
+        }
+        for document in body["documents"].as_array().into_iter().flatten() {
+            add(&document["file"])?;
+        }
+        if let Some(value) = body.pointer("/model_based_test/initial") {
+            add(value)?;
+        }
+        if let Some(value) = body.get("records") {
+            add(value)?;
+        }
+        for file in self.files() {
+            files.remove(&file.path.canonicalize()?);
+        }
+        let frozen = dependencies
+            .iter()
+            .map(|file| file.path.canonicalize())
+            .collect::<io::Result<BTreeSet<_>>>()?;
+        if files != frozen {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "frozen dependencies must identify the request's referenced files",
+            ));
+        }
+        Ok(())
+    }
+
     fn result(&self, stdout: &[u8]) -> Option<Value> {
         match self {
             Self::Analyze { .. } => {
@@ -136,6 +189,7 @@ impl PublicRequest {
 
 fn completed_summary(document: &Value) -> bool {
     document["format"] == SUMMARY_FORMAT
+        && document.get("cancelled").is_none()
         && document["refused"] == 0
         && document["clauses"].as_array().is_some_and(|clauses| {
             !clauses.is_empty()
@@ -159,6 +213,12 @@ pub struct ExpectedField {
 impl ExpectedField {
     fn matches(&self, document: &Value) -> bool {
         document.pointer(&self.pointer) == Some(&self.value)
+    }
+
+    fn count(&self) -> Option<u64> {
+        self.value
+            .as_u64()
+            .or_else(|| self.value.as_str()?.parse().ok())
     }
 }
 
@@ -334,9 +394,11 @@ impl EarlyRequest {
             || self.completed_work.is_empty()
             || (matches!(self.expected_exit, TerminalExit::Violation)
                 && self.first_witness.is_none())
-            || self.method.pointer == self.storage.pointer
-            || self.method.value.is_null()
-            || self.storage.value.is_null()
+            || self.method.pointer != "/method"
+            || self.storage.pointer != "/storage"
+            || [&self.method, &self.storage]
+                .iter()
+                .any(|field| field.value.as_str().is_none_or(str::is_empty))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -345,6 +407,23 @@ impl EarlyRequest {
         }
         for file in self.command.files().chain(&self.dependencies) {
             require_digest(file)?;
+        }
+        self.command.require_dependencies(&self.dependencies)?;
+        if matches!(self.command, PublicRequest::Analyze { .. })
+            && (self.completed_work.len() != 2
+                || !["/work/states", "/work/transitions"].iter().all(|pointer| {
+                    self.completed_work
+                        .iter()
+                        .any(|field| field.pointer == *pointer && field.value.as_u64().is_some())
+                })
+                || !self.completed_work.iter().any(|field| {
+                    field.pointer == "/work/states" && field.count().is_some_and(|count| count > 0)
+                }))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "exact Analyze requires expected product state and transition counts",
+            ));
         }
         for (_, build) in self.arms() {
             if build.driver_revision.len() != 40
@@ -376,12 +455,12 @@ impl EarlyRequest {
             return None;
         }
         let document = self.command.result(&capture.stdout_bytes)?;
-        if !self
-            .verdicts
-            .iter()
-            .chain(&self.completed_work)
-            .chain(self.first_witness.iter())
-            .all(|field| field.matches(&document))
+        if !self.asserts_evidence(&document)
+            || !self
+                .verdicts
+                .iter()
+                .chain(self.first_witness.iter())
+                .all(|field| field.matches(&document))
         {
             return None;
         }
@@ -390,6 +469,89 @@ impl EarlyRequest {
             _ => document,
         })
     }
+
+    fn asserts_evidence(&self, document: &Value) -> bool {
+        let (verdicts, work, witness) = evidence_locations(document);
+        verdicts
+            .iter()
+            .all(|pointer| self.verdicts.iter().any(|field| &field.pointer == pointer))
+            && !verdicts.is_empty()
+            && (matches!(self.command, PublicRequest::Analyze { .. })
+                || (self.completed_work.iter().all(|field| {
+                    work.contains(&field.pointer)
+                        && field.count().is_some()
+                        && field.matches(document)
+                }) && self
+                    .completed_work
+                    .iter()
+                    .any(|field| field.count().is_some_and(|count| count > 0))))
+            && self.first_witness.as_ref().is_none_or(|field| {
+                witness.as_ref() == Some(&field.pointer)
+                    && (field.count().is_some()
+                        || field
+                            .value
+                            .as_object()
+                            .is_some_and(|object| !object.is_empty()))
+            })
+    }
+}
+
+fn evidence_locations(document: &Value) -> (Vec<String>, Vec<String>, Option<String>) {
+    if document["format"] == "filament-outcome/1" {
+        let mut verdicts = Vec::new();
+        let mut witness = None;
+        for (index, item) in document["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let root = format!("/items/{index}");
+            verdicts.push(format!("{root}/record/result"));
+            if item["record"]["result"] == "refuted" && witness.is_none() {
+                witness = Some(format!("{root}/counterexample"));
+            }
+        }
+        return (verdicts, Vec::new(), witness);
+    }
+    if document["format"] == WireFormat::ModelBasedTestResult.as_str() {
+        return (
+            vec!["/model_based_test/result".into()],
+            [
+                "/model_based_test/cases",
+                "/model_based_test/guided/coverage/feasible_edges",
+                "/model_based_test/guided/coverage/observed_edges",
+                "/model_based_test/guided/coverage/observed_pairs",
+            ]
+            .map(String::from)
+            .into(),
+            Some("/model_based_test/counterexample".into()),
+        );
+    }
+    let root = if document["format"] == RUN_FORMAT {
+        "/summary"
+    } else {
+        ""
+    };
+    let summary = document.pointer(root).unwrap_or(&Value::Null);
+    let mut verdicts = Vec::new();
+    let mut witness = None;
+    for (index, clause) in summary["clauses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        verdicts.push(format!("{root}/clauses/{index}/category"));
+        if clause["category"] == "violation" && witness.is_none() {
+            witness = Some(format!("{root}/clauses/{index}/settlement/position"));
+        }
+    }
+    (
+        verdicts,
+        vec![format!("{root}/records"), format!("{root}/checked")],
+        witness,
+    )
 }
 
 fn require_digest(file: &FrozenFile) -> io::Result<()> {
@@ -445,18 +607,16 @@ pub fn run_early_request(request: EarlyRequest) -> io::Result<EarlyReport> {
     let diagnostics: Vec<_> = request
         .arms()
         .map(|(side, build)| {
-            let eligible = runs
-                .iter()
-                .filter(|run| run.side == side)
-                .all(|run| run.result_matches);
+            let mut plain = runs.iter().filter(|run| run.side == side);
+            let first = plain.next().filter(|run| run.result_matches);
+            let eligible = first.filter(|_| plain.all(|run| run.result_matches));
             diagnose(
                 &request,
                 &plain_args,
                 side,
                 &build.executable.path,
                 timeout,
-                result.as_ref(),
-                eligible,
+                eligible.map(|run| &run.process),
             )
         })
         .collect::<io::Result<_>>()?;
@@ -496,8 +656,7 @@ fn diagnose(
     side: &'static str,
     executable: &Path,
     timeout: Duration,
-    expected_result: Option<&Value>,
-    eligible: bool,
+    plain: Option<&EarlyProcess>,
 ) -> io::Result<EarlyDiagnostic> {
     let mut diagnostic = EarlyDiagnostic {
         side,
@@ -507,23 +666,33 @@ fn diagnose(
         route_matches: false,
         refusal: None,
     };
-    if !eligible {
+    let Some(plain) = plain else {
         diagnostic.refusal = Some(EarlyRouteRefusal::IncompletePlainResult);
         return Ok(diagnostic);
-    }
+    };
     let mut arguments = plain_args.to_vec();
     arguments.push(OsStr::new("--observe-routes"));
     let capture = capture_product(executable, &arguments, timeout)?;
     let receipt = std::str::from_utf8(&capture.stderr_bytes)
         .ok()
         .and_then(|stderr| request.command.route_receipt(stderr));
-    diagnostic.refusal = match &receipt {
-        None => Some(EarlyRouteRefusal::MissingReceipt),
-        Some(_) if request.expected_result(&capture).as_ref() != expected_result => {
-            Some(EarlyRouteRefusal::DifferentResult)
-        }
-        Some(value) => (!request.method.matches(value) || !request.storage.matches(value))
+    diagnostic.refusal = if capture.timed_out
+        || capture.exit_code != plain.exit_code
+        || capture.stdout_bytes != plain.stdout.as_bytes()
+    {
+        Some(EarlyRouteRefusal::DifferentResult)
+    } else {
+        match &receipt {
+            None => Some(EarlyRouteRefusal::MissingReceipt),
+            Some(value) => (!request.method.matches(value)
+                || !request.storage.matches(value)
+                || (matches!(request.command, PublicRequest::Analyze { .. })
+                    && !request
+                        .completed_work
+                        .iter()
+                        .all(|field| field.matches(value))))
             .then_some(EarlyRouteRefusal::WrongRoute),
+        }
     };
     diagnostic.route_matches = diagnostic.refusal.is_none();
     diagnostic.receipt = receipt;
@@ -542,6 +711,43 @@ mod tests {
             path: "unused-by-result-reader".into(),
             sha256: String::new(),
         }
+    }
+
+    #[test]
+    #[trace("NFR-141-AC-35")]
+    fn early_analyze_requires_the_referenced_source_model_and_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |name: &str| FrozenFile {
+            path: root.path().join(name),
+            sha256: String::new(),
+        };
+        let command = PublicRequest::Analyze {
+            request: file("analyze.json"),
+        };
+        let source = file("model.native");
+        let model = file("model.json");
+        let snapshot = file("start.json");
+        for input in [&source, &model, &snapshot] {
+            fs::write(&input.path, b"fixture").unwrap();
+        }
+        fs::write(
+            root.path().join("analyze.json"),
+            br#"{
+            "request": {
+                "program": {"source": {"file": "model.native"}},
+                "models": [{"source": {"file": "model.json"}}],
+                "documents": [{"file": "start.json"}]
+            }
+        }"#,
+        )
+        .unwrap();
+        assert!(command.require_dependencies(&[]).is_err());
+        assert!(command
+            .require_dependencies(&[file("model.native"), file("model.json")])
+            .is_err());
+        assert!(command
+            .require_dependencies(&[source, model, snapshot])
+            .is_ok());
     }
 
     #[test]
@@ -567,6 +773,14 @@ mod tests {
             None
         );
 
+        outcome["cancelled"] = json!("deadline");
+        assert_eq!(command.result(outcome.to_string().as_bytes()), None);
+        let batch = PublicRequest::Run {
+            request: unused_file(),
+        };
+        let batch_result = json!({"format": RUN_FORMAT, "events": [event], "summary": outcome});
+        assert_eq!(batch.result(batch_result.to_string().as_bytes()), None);
+        outcome.as_object_mut().unwrap().remove("cancelled");
         outcome["clauses"][0]["settled"] = json!(false);
         assert_eq!(
             command.result(format!("{event}\n{outcome}\n").as_bytes()),

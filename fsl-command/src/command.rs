@@ -8690,7 +8690,11 @@ fn execute_prepared_clause_with_phases(
                 ClauseRunPhase::Preparation => AnalyzePhase::Preparation,
                 ClauseRunPhase::LassoEvaluation => AnalyzePhase::Evaluation,
             };
-            observe(AnalyzePhaseObservation { phase, elapsed });
+            observe(AnalyzePhaseObservation {
+                phase,
+                elapsed,
+                exact_product: None,
+            });
         }),
         (None, None) => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
     }

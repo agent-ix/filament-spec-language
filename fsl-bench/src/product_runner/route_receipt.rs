@@ -17,6 +17,8 @@ struct Sidecar {
     _method: Option<String>,
     #[serde(default, rename = "storage")]
     _storage: Option<String>,
+    #[serde(default, rename = "work")]
+    _work: Option<serde_json::Value>,
     observations: Vec<DriverObservation>,
 }
 

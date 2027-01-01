@@ -764,8 +764,12 @@ Each build specifies its frozen
 
 Use JSON Pointer and an expected JSON value for each entry in
 `verdicts` and `completed_work` and for `first_witness`, `method`
-and `storage`. The first three refer to the plain terminal result.
-Method and storage refer to the separate public route receipt. Driver reports
+and `storage`. Verdicts cover every terminal item or clause. Work and first
+witness refer to the terminal result for Run and Monitor. The exact Analyze
+product reports its state and transition counts in the diagnostic receipt at
+`/work/states` and `/work/transitions`. The runner requires that this invocation
+reproduce the plain output byte for byte and return the same exit status.
+The route receipt also supplies `/method` and `/storage`. Driver reports
 the guided suite and the ordinary Monitor session when their result producers
 confirm execution. Analyze reports the exact probability product when its
 construction was observed for the sole completed native item. A
@@ -777,7 +781,9 @@ plain output leaves the row unqualified and keeps the process evidence.
 `fsl-bench-product-runner early-fixtures <new-directory>` writes the
 sparse-chain Analyze, full guided mutex Run and cold-chain Monitor
 controls at two sizes, with a planted fault at each size. The Monitor
-variants include a separate stride-128 progress control.
+variants include a separate stride-128 progress control. Include the files
+referenced by the request in `dependencies`, with the separately listed
+Monitor stream counted only once.
 
 ### Product scorecard
 

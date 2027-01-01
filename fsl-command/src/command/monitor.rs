@@ -411,6 +411,7 @@ mod schema_tests {
     fn summary_matches_its_golden_and_schema() {
         let value = json!({
             "format": SUMMARY_FORMAT,
+            "checking": "not-checked",
             "clauses": [],
             "records": 0,
             "refused": 0,

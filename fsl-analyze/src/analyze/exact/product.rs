@@ -78,7 +78,7 @@ pub(super) fn run_product<'a>(
     let mut candidate_budget = shape.candidate_limits.map(|limits| {
         candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
     });
-    let construction = AnalyzePhase::ExactProductConstruction.begin(phases);
+    let mut construction = AnalyzePhase::ExactProductConstruction.begin(phases);
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
@@ -91,6 +91,12 @@ pub(super) fn run_product<'a>(
         Ok(prepared) => prepared,
         Err(report) => return *report,
     };
+    if let Some(phase) = construction
+        .as_mut()
+        .filter(|_| prep.lower_product.is_none())
+    {
+        phase.complete_exact_product(&prep.product);
+    }
     drop(construction);
     if !exec.evidence_mode().is_checked()
         && shape.bounded_formula.is_some()
@@ -139,6 +145,7 @@ pub(super) fn run_product<'a>(
             observer(AnalyzePhaseObservation {
                 phase: AnalyzePhase::SparseRepeatedMatrix,
                 elapsed,
+                exact_product: None,
             });
         }
     }

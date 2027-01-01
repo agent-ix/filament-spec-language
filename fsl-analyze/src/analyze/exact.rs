@@ -7277,6 +7277,7 @@ fn raise_until_accepted(
                 observer(super::AnalyzePhaseObservation {
                     phase: super::AnalyzePhase::SparseRepeatedMatrix,
                     elapsed,
+                    exact_product: None,
                 });
             }
         }
