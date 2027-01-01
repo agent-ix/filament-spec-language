@@ -19,6 +19,29 @@ pub enum BorrowedPredicateError {
     /// The checked evaluator rejected the consuming occurrence or its call.
     #[error(transparent)]
     Evaluation(#[from] TemporalUseFailure),
+    /// The original checked position or reference admission failed.
+    #[error(transparent)]
+    Admission(#[from] fsl_semantics::model::observation::AdmissionFailure),
+    /// This package preparation did not select a consuming claim.
+    #[error("the temporal atom has no selected consuming claim")]
+    MissingClaim,
+    /// The supplied capture vector does not belong to the checked clause shape.
+    #[error("the temporal atom expects {expected} captures, received {actual}")]
+    CaptureCount {
+        /// Capture count in the checked clause.
+        expected: usize,
+        /// Capture count in the activation.
+        actual: usize,
+    },
+    /// A value does not conform to the corresponding checked capture type.
+    #[error("capture {index} does not conform to its checked type")]
+    CaptureType {
+        /// Position in source capture order.
+        index: usize,
+    },
+    /// A protocol step observation cannot be read from a discrete row visit.
+    #[error("the temporal clause requires a protocol step position")]
+    ProtocolStepRequired,
 }
 
 impl From<ExpansionFailure> for BorrowedPredicateError {
@@ -48,6 +71,10 @@ impl<'s, 'm> BorrowedRelation<'s, 'm> {
 
 impl BorrowedPredicateReader<'_, '_, '_, '_> {
     /// Read one authenticated temporal expression at the producer-issued position.
+    ///
+    /// `captures` are the fixed values of the selected activation in checked
+    /// declaration order. A discrete model visit can supply model pre/post rows.
+    /// Protocol step identities require their own protocol observation.
     #[implements("FR-1097-AC-10")]
     pub fn read_holds(
         &mut self,
@@ -84,5 +111,196 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
             &fields,
             self.eval,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::model::native_ir::NativeParentOrdinal;
+    use crate::simulation::model::{ClauseSource, ModelSystem};
+    use crate::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, ObservationPhase, SuccessorSink,
+    };
+    use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
+    use filament_checked::model::temporal::FormulaNode;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    struct SuccessorAtoms<'r, 's, 'm, 'p> {
+        relation: &'r BorrowedRelation<'s, 'm>,
+        prepared: &'r PreparedClauseLetters<'p, 'm>,
+        instance: &'r ModelInstance,
+        atom: FormulaNodeId,
+        seen: bool,
+    }
+
+    impl SuccessorSink for SuccessorAtoms<'_, '_, '_, '_> {
+        type Error = BorrowedPredicateError;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("expected the operation to enable one state-changing occurrence");
+            };
+            assert!(!self.seen);
+            self.seen = true;
+            let context = self
+                .relation
+                .step_observation_context(NativeParentOrdinal(0), step)?;
+            assert_eq!(context.phase(), ObservationPhase::Successor);
+            assert!(context.pre_state().is_some());
+            assert_eq!(context.binding().unwrap().occurrence(), step.occurrence());
+            assert!(matches!(
+                self.relation.predicate_reader(eval).read_holds(
+                    self.prepared,
+                    self.atom,
+                    self.instance,
+                    &[Value::Boolean(true)],
+                    &context,
+                )?,
+                PredicateReading::True
+            ));
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+    fn temporal_atoms_read_the_producers_root_parent_and_successor() {
+        let fixture = World::with_profiles(
+            &Model {
+                package: "test/borrowed-atoms",
+                object: "Cell",
+                population: "cells",
+                key: "a",
+                integers: vec![],
+                fields: vec![("ready", BOOLEAN.to_owned())],
+                operations: vec![Operation {
+                    name: "advance",
+                    parameters: vec![],
+                    modifies: vec!["ready"],
+                }],
+                body: "post Advance using v on M::Cell::advance { self.ready = true }\n\
+                       temporal Progress using inf over (cell: M::Cell) clock \"model-steps\" \
+                       on origin { capture expected: Boolean = true; always holds(cell.ready = expected) }"
+                    .to_owned(),
+                initial: json!({"ready": false}),
+            },
+            &[("inf", "filament.temporal.infinite-trace/v1")],
+        );
+        let node = &fixture.package.checked().temporal_clauses()[0];
+        let exercise = |system: ModelSystem<'_>| {
+            let initial = initial(&system);
+            crate::simulation::test_route::with_ctx(|eval| {
+                let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+                let package_form;
+                let source = if let Some(owner) = system.input().package_owner() {
+                    package_form = owner
+                        .temporal_clause(&claim, 100, eval.bounds(), eval.builder())
+                        .unwrap();
+                    ClauseSource::Package {
+                        clause: &package_form,
+                        key: claim.node(),
+                        use_claim: Some(&claim),
+                        parameter: Some(node.over()),
+                    }
+                } else {
+                    ClauseSource::Source(node)
+                };
+                let prepared = system.prepare_plan_clause_letters(source, eval).unwrap();
+                let atom = prepared
+                    .clause()
+                    .formula()
+                    .nodes()
+                    .iter()
+                    .position(|node| matches!(node, FormulaNode::Holds))
+                    .map(FormulaNodeId::from_arena_index)
+                    .unwrap();
+                let instance = ModelInstance {
+                    population: system.populations()[0].key.clone(),
+                    key: "a".to_owned(),
+                };
+                let relation = system
+                    .borrowed_product_relation(&initial, eval)
+                    .unwrap()
+                    .unwrap();
+                let foreign = system
+                    .borrowed_product_relation(&initial, eval)
+                    .unwrap()
+                    .unwrap();
+                relation
+                    .with_admitted_root(&initial, eval, |loan, eval| {
+                        let root = loan.observation_context();
+                        assert_eq!(root.phase(), ObservationPhase::Initial);
+                        assert!(root.pre_state().is_none());
+                        let mut reader = relation.predicate_reader(eval);
+                        assert!(matches!(
+                            reader.read_holds(&prepared, atom, &instance, &[], &root),
+                            Err(BorrowedPredicateError::CaptureCount {
+                                expected: 1,
+                                actual: 0
+                            })
+                        ));
+                        assert!(matches!(
+                            reader.read_holds(
+                                &prepared,
+                                atom,
+                                &instance,
+                                &[Value::Integer(filament_exact::Integer::from(0_i64))],
+                                &root,
+                            ),
+                            Err(BorrowedPredicateError::CaptureType { index: 0 })
+                        ));
+                        let captures = [Value::Boolean(true)];
+                        assert!(matches!(
+                            reader
+                                .read_holds(&prepared, atom, &instance, &captures, &root)
+                                .unwrap(),
+                            PredicateReading::False
+                        ));
+                        assert!(matches!(
+                            foreign
+                                .predicate_reader(eval)
+                                .read_holds(&prepared, atom, &instance, &captures, &root,),
+                            Err(BorrowedPredicateError::Expansion(_))
+                        ));
+                        let parent = relation.context(NativeParentOrdinal(0), loan.row())?;
+                        assert_eq!(parent.phase(), ObservationPhase::Parent);
+                        assert!(matches!(
+                            relation
+                                .predicate_reader(eval)
+                                .read_holds(&prepared, atom, &instance, &captures, &parent,)
+                                .unwrap(),
+                            PredicateReading::False
+                        ));
+                        let mut sink = SuccessorAtoms {
+                            relation: &relation,
+                            prepared: &prepared,
+                            instance: &instance,
+                            atom,
+                            seen: false,
+                        };
+                        relation
+                            .expand(
+                                loan.row(),
+                                &parent,
+                                eval,
+                                &mut ExpansionScratch::new(&mut []),
+                                &mut sink,
+                            )
+                            .unwrap();
+                        assert!(sink.seen);
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+        };
+        exercise(fixture.system());
+        fixture.with_package_system(exercise);
     }
 }

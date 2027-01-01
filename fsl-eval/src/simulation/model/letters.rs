@@ -247,37 +247,55 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         {
             return Err(stop(BROKEN).into());
         }
-        let mut bound = None;
-        for &(population, reference) in members {
-            if reference.object().as_str() == instance.key
-                && self.overlapping.contains(&population)
-                && system
-                    .types
-                    .conforms(
-                        reference.object_type(),
-                        self.parameter,
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
+        if matches!(
+            self.node,
+            ClauseSource::Package {
+                use_claim: None,
+                ..
+            }
+        ) {
+            return Err(super::BorrowedPredicateError::MissingClaim);
+        }
+        if self.step_reads.reads_any() {
+            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
+        }
+        let count_for = |model: &str, population: &str| {
+            system.populations().iter().find_map(|candidate| {
+                (candidate.key.package == model && candidate.key.node == population).then(|| {
+                    let key = PopulationKey::from_declaration(&candidate.key);
+                    let count = objects.population_members(&key).map_or(0, <[_]>::len);
+                    u64::try_from(count).unwrap_or(u64::MAX)
+                })
+            })
+        };
+        if let Some(refusal) = self.population_refusal(&count_for, ctx)? {
+            return Ok(super::PredicateReading::Refused(Arc::new(
+                ClauseOutcome::KernelRefused(refusal),
+            )));
+        }
+        let declared = self.clause().captures();
+        if captures.len() != declared.len() {
+            return Err(super::BorrowedPredicateError::CaptureCount {
+                expected: declared.len(),
+                actual: captures.len(),
+            });
+        }
+        for (index, ((_, value_type), value)) in declared.iter().zip(captures).enumerate() {
+            if !system
+                .types
+                .admits(value_type, value, ctx.bounds(), ctx.builder())
+                .map_err(crate::simulation::ExpansionFailure::from_stop)?
             {
-                bound = Some(reference.clone());
-                break;
+                return Err(super::BorrowedPredicateError::CaptureType { index });
             }
         }
+        let bound = self.bound(members.iter().copied(), instance, ctx)?;
         let absent = bound
             .is_none()
             .then(|| PopulationKey::from_declaration(&instance.population));
         let over = Value::Reference(match bound {
             Some(reference) => reference,
-            None => system
-                .model
-                .object_reference(self.type_key, &instance.key, ctx.bounds(), ctx.builder())
-                .map_err(|failure| {
-                    failure
-                        .stop_record()
-                        .map_or_else(|| stop(BROKEN), Into::into)
-                })?,
+            None => self.key_reference(instance, ctx)?,
         });
         let evaluation = match self.node {
             ClauseSource::Source(node) => {
@@ -332,7 +350,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             }
             ClauseSource::Package {
                 use_claim: None, ..
-            } => return Err(stop(BROKEN).into()),
+            } => return Err(super::BorrowedPredicateError::MissingClaim),
         };
         system.check_replay_evaluation(&evaluation.outcome)?;
         let location = evaluation.location;
@@ -341,6 +359,77 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             location,
         )
         .map_err(Into::into)
+    }
+
+    /// Bind the first overlapping object's actual reference at this key.
+    fn bound<'r>(
+        &self,
+        members: impl Iterator<Item = (&'r DeclarationKey, &'r ObjectReference)>,
+        instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ObjectReference>, crate::simulation::ExpansionFailure> {
+        for (population, reference) in members {
+            if reference.object().as_str() == instance.key
+                && self.overlapping.contains(&population)
+                && self
+                    .system
+                    .types
+                    .conforms(
+                        reference.object_type(),
+                        self.parameter,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
+            {
+                return Ok(Some(reference.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    fn key_reference(
+        &self,
+        instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ObjectReference, AdmissionFailure> {
+        self.system.model.object_reference(
+            self.type_key,
+            &instance.key,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    }
+
+    fn population_refusal(
+        &self,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
+        let (clause, key, claim) = match self.node {
+            ClauseSource::Source(node) => (
+                node.clause(),
+                node.identity(),
+                Some(filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(),
+                    node.claim().clone(),
+                )),
+            ),
+            ClauseSource::Package {
+                clause,
+                key,
+                use_claim,
+                ..
+            } => (clause, key, use_claim.cloned()),
+        };
+        self.system.evaluator().temporal_population_refusal(
+            clause,
+            key,
+            claim.as_ref(),
+            count_for,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     /// The original clause whose selected policy terms this reader borrows.
@@ -1293,29 +1382,11 @@ impl ClauseLetters<'_, '_> {
         instance: &ModelInstance,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<ObjectReference>, crate::simulation::ExpansionFailure> {
-        for row in rows {
-            if row.key == instance.key
-                && self
-                    .preparation
-                    .overlapping
-                    .iter()
-                    .any(|population| **population == row.population)
-                && self
-                    .preparation
-                    .system
-                    .types
-                    .conforms(
-                        row.reference.object_type(),
-                        self.preparation.parameter,
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
-            {
-                return Ok(Some(row.reference.clone()));
-            }
-        }
-        Ok(None)
+        self.preparation.bound(
+            rows.iter().map(|row| (&row.population, &row.reference)),
+            instance,
+            ctx,
+        )
     }
 
     /// Add the subject-dependent membership reads of CreatedObject literals
@@ -1419,14 +1490,7 @@ impl ClauseLetters<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<ObjectReference, AtomStop> {
         self.preparation
-            .system
-            .model
-            .object_reference(
-                self.preparation.type_key,
-                &instance.key,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            .key_reference(instance, ctx)
             .map_err(|failure| match failure {
                 AdmissionFailure::Stopped(stop) => AtomStop::from(stop),
                 AdmissionFailure::Recorded(record) => AtomStop::Stopped(record),
@@ -1584,38 +1648,15 @@ fn reading(
 impl ModelLetters for ClauseLetters<'_, '_> {
     #[implements("FSpec-FR-370-AC-23")]
     fn begin_position(&self, state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<(), AtomStop> {
-        let evaluator = self.preparation.system.evaluator();
-        let (clause, key, claim) = match self.preparation.node {
-            ClauseSource::Source(node) => (
-                node.clause(),
-                node.identity(),
-                Some(filament_semantic_value::provenance::OccurrenceKey::new(
-                    node.identity().clone(),
-                    node.claim().clone(),
-                )),
-            ),
-            ClauseSource::Package {
-                clause,
-                key,
-                use_claim,
-                ..
-            } => (clause, key, use_claim.cloned()),
-        };
         let count_for = |model: &str, population: &str| {
             state.state().populations.iter().find_map(|(key, objects)| {
                 (key.package == model && key.node == population)
                     .then(|| u64::try_from(objects.len()).unwrap_or(u64::MAX))
             })
         };
-        let refusal = evaluator
-            .temporal_population_refusal(
-                clause,
-                key,
-                claim.as_ref(),
-                &count_for,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+        let refusal = self
+            .preparation
+            .population_refusal(&count_for, ctx)
             .map_err(|failure| match failure {
                 AdmissionFailure::Stopped(original) => AtomStop::from(original),
                 AdmissionFailure::Recorded(record) => AtomStop::Stopped(record),

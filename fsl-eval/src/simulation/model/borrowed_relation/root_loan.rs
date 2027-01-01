@@ -148,8 +148,20 @@ impl BorrowedRelation<'_, '_> {
         } else {
             None
         };
+        let observation = ObservationContext {
+            owner: &self.system.observation_owner,
+            initial: Some((self.discovery_key(), row)),
+            relation: None,
+            step: None,
+            predicate: None,
+            parent_origins: origins.as_ref(),
+            observations: &[],
+            history: &[],
+            clocks: &[],
+            candidate_limit: self.system.native_candidate_meter().limit(),
+        };
         let mut findings = |ctx: &mut EvalContext<'_>, emit: &mut FindingSink<'_>| {
-            self.visit_findings_with_origins(row, anchor, origins.as_ref(), ctx, emit)
+            self.visit_observed_findings(row, &observation, anchor, ctx, emit)
         };
         let context = std::ptr::from_ref(ctx).cast();
         Ok(publish(
@@ -159,18 +171,7 @@ impl BorrowedRelation<'_, '_> {
                 origins: origins.as_ref(),
                 findings: &mut findings,
                 context,
-                observation: ObservationContext {
-                    owner: &self.system.observation_owner,
-                    initial: Some((self.discovery_key(), row)),
-                    relation: None,
-                    step: None,
-                    predicate: None,
-                    parent_origins: origins.as_ref(),
-                    observations: &[],
-                    history: &[],
-                    clocks: &[],
-                    candidate_limit: self.system.native_candidate_meter().limit(),
-                },
+                observation,
             },
             ctx,
         )?)
