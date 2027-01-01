@@ -488,6 +488,7 @@ mod tests {
 
         struct Capture<'a, 's, 'm> {
             relation: &'a BorrowedRelation<'s, 'm>,
+            parent: RowRef<'a>,
             preflight_complete: bool,
             rejected: usize,
             first_edge_live: Option<u64>,
@@ -519,6 +520,13 @@ mod tests {
                     }
                     other => panic!("unexpected fixture event: {other:?}"),
                 };
+                assert!(step.is_successor_of(
+                    self.relation.discovery_key(),
+                    self.parent,
+                    NativeParentOrdinal(0),
+                ));
+                assert!(step.bound_choice().prepared.is_none());
+                step.post_state().check_publication().unwrap();
                 self.first_edge_live.get_or_insert(eval.builder().live());
                 let ordinal = step.occurrence().ordinal();
                 self.keys.push((
@@ -542,7 +550,7 @@ mod tests {
             }
         }
 
-        let ledgers = crate::simulation::test_route::with_ctx(|ctx| {
+        let [compiled, interpreted] = crate::simulation::test_route::with_ctx(|ctx| {
             [false, true].map(|interpreted| {
                 let system = fixture.system();
                 let root = initial(&system);
@@ -553,18 +561,14 @@ mod tests {
                 }
                 .unwrap()
                 .unwrap();
-                assert_eq!(
-                    relation
-                        .prepared_actions()
-                        .any(|(_, _, decline)| decline.is_none()),
-                    !interpreted,
-                );
+                assert_eq!(relation.general.compiled_count() > 0, !interpreted);
                 let row = relation.root().row_view().unwrap();
                 let context = relation.context(NativeParentOrdinal(0), row).unwrap();
                 let storage = StorageBudget::new(StorageClass::Builder, 512 * 1024);
                 let mut eval = EvalContext::route_root_with_owner(ctx.bounds(), storage.clone());
                 let mut sink = Capture {
                     relation: &relation,
+                    parent: row,
                     preflight_complete: false,
                     rejected: 0,
                     first_edge_live: None,
@@ -602,11 +606,15 @@ mod tests {
                     );
                     assert!(ranks.windows(2).all(|pair| pair[0].1 < pair[1].1));
                 }
-                storage
+                (storage, summary, sink.keys)
             })
         });
+        let (compiled_ledger, compiled_summary, compiled_keys) = compiled;
+        let (interpreted_ledger, interpreted_summary, interpreted_keys) = interpreted;
+        assert_eq!(compiled_summary, interpreted_summary);
+        assert_eq!(compiled_keys, interpreted_keys);
         drop(fixture);
-        for storage in ledgers {
+        for storage in [compiled_ledger, interpreted_ledger] {
             assert_eq!(storage.live(), 0);
         }
     }
