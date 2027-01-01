@@ -58,6 +58,16 @@ pub(in crate::simulation) struct FrameArmWorkspace {
     relation: Option<u64>,
 }
 
+impl std::fmt::Debug for FrameArmWorkspace {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FrameArmWorkspace")
+            .field("has_storage_owner", &self.owner.is_some())
+            .field("prepared", &self.relation.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl FrameArmWorkspace {
     #[implements("FR-1097-AC-9")]
     fn prepare(
