@@ -70,6 +70,20 @@ impl<'s, 'm> BorrowedRelation<'s, 'm> {
 }
 
 impl BorrowedPredicateReader<'_, '_, '_, '_> {
+    /// Authenticate the row loan for a property with no predicate to read.
+    #[implements("FR-1097-AC-10")]
+    pub fn validate_observation(
+        &self,
+        prepared: &PreparedClauseLetters<'_, '_>,
+        context: &ObservationContext<'_>,
+    ) -> Result<(), BorrowedPredicateError> {
+        if !prepared.matches_borrowed_model(self.relation.system) {
+            return Err(super::stop(super::BROKEN).into());
+        }
+        self.relation.checked_observation_row(context)?;
+        Ok(())
+    }
+
     /// Read one authenticated temporal expression at the producer-issued position.
     ///
     /// `captures` are the fixed values of the selected activation in checked
