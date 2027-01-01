@@ -481,10 +481,11 @@ impl EarlyRequest {
                     work.contains(&field.pointer)
                         && field.count().is_some()
                         && field.matches(document)
-                }) && self
-                    .completed_work
-                    .iter()
-                    .any(|field| field.count().is_some_and(|count| count > 0))))
+                }) && work.first().is_some_and(|primary| {
+                    self.completed_work.iter().any(|field| {
+                        &field.pointer == primary && field.count().is_some_and(|count| count > 0)
+                    })
+                })))
             && self.first_witness.as_ref().is_none_or(|field| {
                 witness.as_ref() == Some(&field.pointer)
                     && (field.count().is_some()
@@ -518,7 +519,10 @@ fn evidence_locations(document: &Value) -> (Vec<String>, Vec<String>, Option<Str
         return (
             vec!["/model_based_test/result".into()],
             [
-                "/model_based_test/cases",
+                "/model_based_test/cases/generated",
+                "/model_based_test/cases/passed",
+                "/model_based_test/cases/failed",
+                "/model_based_test/cases/discarded",
                 "/model_based_test/guided/coverage/feasible_edges",
                 "/model_based_test/guided/coverage/observed_edges",
                 "/model_based_test/guided/coverage/observed_pairs",
@@ -609,7 +613,13 @@ pub fn run_early_request(request: EarlyRequest) -> io::Result<EarlyReport> {
         .map(|(side, build)| {
             let mut plain = runs.iter().filter(|run| run.side == side);
             let first = plain.next().filter(|run| run.result_matches);
-            let eligible = first.filter(|_| plain.all(|run| run.result_matches));
+            let eligible = first.filter(|first| {
+                plain.all(|run| {
+                    run.result_matches
+                        && run.process.exit_code == first.process.exit_code
+                        && run.process.stdout == first.process.stdout
+                })
+            });
             diagnose(
                 &request,
                 &plain_args,
