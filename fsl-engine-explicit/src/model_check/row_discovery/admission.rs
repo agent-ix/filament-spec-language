@@ -72,13 +72,13 @@ where
     /// Run one zero-to-many root publication batch under a shared C2 source
     /// ordinal. The producer root remains borrowed for the whole batch, while
     /// each exact miss stages C1 and product data before C2 publishes its ID.
-    pub fn with_root_batch<T, E>(
+    pub fn with_root_batch<'root, T, E>(
         &mut self,
-        root: AdmittedRoot<'_>,
+        root: AdmittedRoot<'root>,
         ctx: &mut EvalContext<'_>,
         visit: impl FnOnce(
-            &AdmittedRoot<'_>,
-            &mut PreparedRootBatch<'_, 'r, 's, 'm, B, K>,
+            &AdmittedRoot<'root>,
+            &mut PreparedRootBatch<'_, 'root, 'r, 's, 'm, B, K>,
             &mut EvalContext<'_>,
         ) -> Result<T, DiscoveryError<E>>,
     ) -> Result<T, DiscoveryError<E>> {
@@ -100,6 +100,7 @@ where
             producer,
         } = self;
         let mut publisher = PreparedRootBatch {
+            root: &root,
             store,
             rows,
             row_ids,
@@ -113,7 +114,7 @@ where
     }
 }
 
-impl<'a, 'r, 's, 'm, B, K> PreparedRootBatch<'a, 'r, 's, 'm, B, K>
+impl<'a, 'root, 'r, 's, 'm, B, K> PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K>
 where
     B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
     K: ExactKeyFingerprint,
@@ -145,7 +146,7 @@ where
     #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn discover_prepared<P, E>(
         &mut self,
-        root: &AdmittedRoot<'_>,
+        root: &AdmittedRoot<'root>,
         fingerprint: impl FnOnce(ModelRowId) -> u64,
         mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
         ctx: &mut EvalContext<'_>,
@@ -161,7 +162,10 @@ where
     where
         P: PreparedProductCommit,
     {
-        if root.discovery_key() != self.relation || self.producer.discovery_key() != self.relation {
+        if !std::ptr::eq(self.root, root)
+            || root.discovery_key() != self.relation
+            || self.producer.discovery_key() != self.relation
+        {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
@@ -310,6 +314,74 @@ where
             }
             Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
             Err(ExactStoreError::Projection(error)) => Err(DiscoveryError::Callback(error)),
+        }
+    }
+}
+
+impl<'p, 'r, 's, 'm, B, K> ParentPublisher<'p, 'r, 's, 'm, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Publish a synthetic typed target over the retained parent row.
+    /// Exact equality and both prepared callbacks are handled by the shared
+    /// C2 typed index; the miss callback runs only after C2 reserves capacity.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_alias_prepared<P, E>(
+        &mut self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            RowRef<'p>,
+            ObservationContext<'p>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        if self.producer.discovery_key() != self.relation {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::UnknownId,
+            )));
+        }
+        let ordinal = self
+            .store
+            .discovery_ordinal(self.parent)
+            .map_err(DiscoveryError::Store)?;
+        if self.store.backend_len() != self.row_ids.len()
+            || self.row_ids.len() != self.origins.len()
+        {
+            return Err(DiscoveryError::Store(StoreError::new(
+                StoreErrorCode::KeyMismatch,
+            )));
+        }
+        let row_id = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
+        let parent = self.parent;
+        let parent_row = self.parent_row;
+        let parent_context = self.parent_context;
+        let store = &mut *self.store;
+        match store
+            .discover_synthetic_step_prepared_by_fingerprint(
+                parent,
+                fingerprint,
+                |id| equals_retained(id, row_id),
+                |id| on_existing(id, row_id).map_err(ExactStoreError::Projection),
+                |id| {
+                    on_miss(id, row_id, parent_row, parent_context, ctx)
+                        .map_err(ExactStoreError::Projection)
+                },
+            )
+            .map_err(|error| match error {
+                ExactStoreError::Store(error) => DiscoveryError::Store(error),
+                ExactStoreError::Projection(error) => DiscoveryError::Callback(error),
+            })? {
+            TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
+            TypedDiscovery::New(id, output) => Ok(CheckedStepDiscovery::New(id, output)),
         }
     }
 }
@@ -524,7 +596,8 @@ pub struct PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K> {
 
 /// Scoped publisher for every product branch emitted by one source root.
 /// Its ordinal is allocated once and shared by all branch publications.
-pub struct PreparedRootBatch<'a, 'r, 's, 'm, B, K> {
+pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
+    root: &'a AdmittedRoot<'root>,
     store: &'a mut ExactStateStore<K, B>,
     rows: &'a ProductRows,
     row_ids: &'a mut Vec<ModelRowId>,
