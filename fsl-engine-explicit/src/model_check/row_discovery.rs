@@ -364,7 +364,10 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
     /// Every branch from the same authenticated `AdmittedRoot` must publish
     /// with this ordinal so C2 predecessor history retains the source root,
     /// rather than the number of product branches emitted from it.
-    pub fn begin_root_batch(&mut self) -> Result<RootOrdinal, StoreError> {
+    pub fn begin_root_batch(&mut self) -> Result<RootOrdinal, StoreError>
+    where
+        B: TypedExactKeyBackend<K>,
+    {
         self.store.begin_root_batch()
     }
 
