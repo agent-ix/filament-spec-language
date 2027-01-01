@@ -990,20 +990,30 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     )
     .expect("the footprints derive");
     let parent = fixture.start();
-    let mut exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let key_of = |state: &ModelSimState| {
+        system
+            .state_key(state, IdentityLimits::default(), &root.exec())
+            .expect("the target encodes")
+            .0
+    };
     let mut successors = system
         .successors(&parent, &mut exec)
         .expect("the parent expands")
-        .successors;
+        .successors
+        .into_iter()
+        .map(|(label, target)| (label, key_of(&target)))
+        .collect::<Vec<_>>();
     successors.sort_by(|(left, _), (right, _)| left.cmp(right));
     let enabled: Vec<_> = successors.iter().map(|(label, _)| label.clone()).collect();
-    let mut discovered = std::collections::BTreeSet::new();
+    let mut discovered = std::collections::BTreeSet::from([key_of(&parent)]);
     let choose = |discovered: &std::collections::BTreeSet<_>, exec: &mut EvalContext<'_>| {
         let fresh = |label: &ModelTransition| {
             successors
                 .iter()
                 .filter(|(held, _)| held == label)
-                .all(|(_, target)| !discovered.contains(&system.key(target)))
+                .all(|(_, key)| !discovered.contains(key))
         };
         por.ample(&parent, &enabled, &fresh, exec)
             .expect("an ample set")
@@ -1018,7 +1028,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         .iter()
         .find(|(label, _)| tentative.contains(label))
         .expect("the tentative successor exists");
-    discovered.insert(system.key(target));
+    discovered.insert(target.clone());
     assert!(enabled.iter().any(|label| operation_of(label) == "bump"));
     assert_eq!(choose(&discovered, &mut exec), enabled);
 

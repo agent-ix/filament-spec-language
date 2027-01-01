@@ -722,25 +722,31 @@ same polling or physical stop point across routes.
 
 When symmetry applies, the publisher uses the canonical product key under
 the admitted group and stabilizer before lookup or freshness checking.
-Retain the inverse transform of the committed predecessor so the witness
-replays on the concrete subject. When partial-order reduction applies,
+Retain the inverse transform of the committed predecessor and of each
+retained edge used in a lasso so the witness replays on the concrete
+subject. When partial-order reduction applies,
 derive full enabledness and dependency, visibility and fairness information
 before selecting an ample set. A pruned edge cannot establish deadlock.
-Recheck the FR-156 revisit proviso against the shared store at the parent's publication turn, including
-states discovered by earlier parents at the same depth. If a prepared
-choice has become invalid, apply FR-156 to the now-current discovered set,
-including full expansion when no proper ample set is valid. Worker-local
+Recheck the FR-156 revisit proviso against the shared store at the
+parent's publication turn, including states discovered by earlier parents
+at the same depth. If a prepared choice has become invalid, apply FR-156
+to the now-current discovered set, including full expansion when no
+proper ample set is valid. Worker-local
 freshness is provisional.
 
-Qualify public exact Commit n=12 and n=14 at 1, 2 and 4 workers. Compare
-serial exact counts and ordered planted witnesses, and record complete wall
-time and peak RSS. A qualification control SHALL observe actual concurrent
-execution at widths 2 and 4 on a broad level, independently of the requested
-setting. Exercise a delayed earliest parent with later staging full and an
+Qualify public exact Commit n=12 and n=14 at 1, 2 and 4 workers. Require
+539,634 states and 4,844,412 transitions at n=12, and 4,815,738 states and
+49,702,544 transitions at n=14. Compare ordered planted witnesses with the
+serial result and record complete wall time and peak RSS.
+A qualification control SHALL observe actual concurrent execution at
+widths 2 and 4 on a broad level, independently of the requested setting.
+Exercise a delayed earliest parent with later staging full and an
 oversized result. Require completion or a typed stop. For reduced clients,
 compare the concrete witness and fairness result at the supported widths
-with both memory and spill. Include a later parent whose proposed ample
-successor becomes known when an earlier parent publishes.
+under deterministic completion reversal, memory and forced spill. Verify
+typed stops retain the ordered committed prefix. Include a later parent
+whose proposed ample successor becomes known when an earlier parent
+publishes.
 
 ## Compatibility and fallback
 
@@ -783,11 +789,11 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-18 | Two identical admitted roots exceed the least transition cap that admits the corresponding one-root realizability fixture. With sufficient budget, they double its play count, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
 | FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration and inspection |
 | FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
+| FR-1097-AC-21 | Refinement product identity retains the ordered concrete/abstract row tuple, history, mapping/alignment identity, canonically state-key-sorted hidden candidate keys, and enabled protocol configuration where applicable. With equal visible rows, changing only history, candidate keys, or mapping identity yields a distinct shared typed position; permuting the same candidate set preserves identity, and repeating the same complete tuple yields the same identity. | Shared `Position` identity control and Test (TC-547) |
 | FR-1097-AC-22 | The worker control uses one caller thread at width 1 and distinct overlapping workers at widths 2 and 4. Deliberately reversed completion leaves the returned positions and their typed outcomes in input order. | Test |
 | FR-1097-AC-23 | A ring's invisible successor is ample while its target is fresh. Publishing that target before the choice is used forces reconsideration and retains the visible alternative. | Test |
 | FR-1097-AC-24 | A finite symmetric counter subject retains the same concrete, replayable witness and semantic transition stop across worker requests and memory/spill, under symmetry, partial-order reduction and their admitted combination. | Test |
-| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, the exact Commit counts and witnesses, wall and peak RSS, and bounded progress under delayed completion and full staging. The reduced controls observe commit-time freshness and concrete witness parity. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
-| FR-1097-AC-21 | Refinement product identity retains the ordered concrete/abstract row tuple, history, mapping/alignment identity, canonically state-key-sorted hidden candidate keys, and enabled protocol configuration where applicable. With equal visible rows, changing only history, candidate keys, or mapping identity yields a distinct shared typed position; permuting the same candidate set preserves identity, and repeating the same complete tuple yields the same identity. | Shared `Position` identity control and Test (TC-547) |
+| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, the exact Commit counts and witnesses, wall and peak RSS, and completion or a typed stop with a delayed head, full staging and an oversized result. Reduced controls observe commit-time freshness and preserve concrete witnesses and fairness under reversed completion and forced spill. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
 
 ## Dependencies
 

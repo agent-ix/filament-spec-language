@@ -1990,7 +1990,7 @@ fn ordered_reduced_witness_and_transition_stop_survive_worker_and_spill_modes() 
         partial_order: true,
         ..symmetric.clone()
     };
-    for reductions in [symmetric, partial_order(), combined] {
+    for (reductions, expected_states) in [(symmetric, 10), (partial_order(), 7), (combined, 7)] {
         let run = |workers, spill_memory_ceiling_bytes, max_transitions| {
             let mut limits = ModelCheckLimits::default();
             limits.limits.max_transitions = max_transitions;
@@ -2015,6 +2015,10 @@ fn ordered_reduced_witness_and_transition_stop_survive_worker_and_spill_modes() 
         let unlimited = ModelCheckLimits::default().limits.max_transitions;
         let serial = run(1, None, unlimited);
         assert_eq!(violation(&serial).prefix.len(), 6);
+        assert_eq!(serial.stats().product_states, expected_states);
+        if reductions.partial_order {
+            assert_eq!(serial.stats().product_edges, 6);
+        }
         for workers in [1, 2, 4] {
             for spill in [None, Some(64 * 1024)] {
                 let actual = run(workers, spill, unlimited);
