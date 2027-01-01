@@ -52,7 +52,7 @@ existing CPU shrinker handles a selected failure under the current
 admissibility and causality conditions as a separate acceptance gate outside
 the timed campaign.
 
-On the shared runtime, the tester SHALL cache the enabled facts from C3 only
+When the guided caller uses the shared runtime, the tester SHALL cache enabled facts from C3 only
 under the owner and complete demanded context defined in FR-1097. The cache
 preserves distinct occurrences even at equal endpoints. C2 retains the
 admitted rows used by the walks. The selected occurrence supplies the actual
@@ -167,4 +167,5 @@ simulation and statistical distribution controls in FR-1097.
 | FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer when a finite state model-based request omits `guided`, supplies an empty `guided` object, or supplies complete guided limits, on source and checked-package routes; the checked-package route retains its original validated package owner and reference budget after source removal. An unknown or ill-typed member is refused, and a request with no finite state subject or a subject outside the supported explicit scalar snapshot profile is refused with `unsupported-subject` before candidate draws or effects. | Test: `guided_model_test_writes_its_result_through_the_ordinary_run_route`, `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`, `finite_model_test_defaults_to_guided_through_the_ordinary_run_route`, `matching_model_test_retains_the_source_record_without_source`, `failing_model_test_reproduces_the_shrunk_trace_and_evidence`, `explicit_guided_defaults_without_a_state_subject_are_refused`, `guided_model_test_refuses_optional_state_fields_before_candidate_execution` |
 | FR-1074-AC-7 | Ordinary simulation, Possible/state-graph witness search and guided selection use the same prepared transition facts for a shared request-local relation. | Test: `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`; Possible/state-graph shared-consumer coverage remains pending its integration. |
 | FR-1074-AC-8 | A prepared transition fact is not reused when its request source or semantic context changes. | Test: `guided_catalog_is_rebuilt_when_program_source_changes` |
-| FR-1074-AC-9 | With a reset returning to a stored root, consecutive pairs belong to individual selected paths, including pairs across an actual reset action. Repeated paths add no distinct coverage. Separate paths, unselected candidates and shrink trials add no pair. The public 30-seed cutover qualification records coverage, fault discovery, shrinking, route and resource results for the frozen fixture and controls. | Tests and qualification |
+| FR-1074-AC-9 | With a reset returning to a stored root, consecutive pairs belong to individual selected paths, including pairs across an actual reset action. Repeated paths add no distinct coverage. Separate paths, unselected candidates and shrink trials add no pair. | Test |
+| FR-1074-AC-10 | The public 30-seed cutover qualification records coverage, fault discovery, shrinking, route and resource results for the frozen fixture and controls. | Demonstration |

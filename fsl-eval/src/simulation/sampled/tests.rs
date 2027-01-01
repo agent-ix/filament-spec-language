@@ -210,7 +210,7 @@ fn integer_of(value: &Value) -> i64 {
 }
 
 #[test]
-#[trace("FR-188-AC-4", "FR-193-AC-7", "FR-1097-AC-12")]
+#[trace("FR-188-AC-4", "FR-193-AC-7", "FR-1097-AC-13")]
 fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_choices() {
     use super::{ChoicePoint, ChoiceSource, DrawError, Numbers, StepAt};
     crate::simulation::test_route::with_ctx(|ctx| {
@@ -435,7 +435,11 @@ fn weighted_link(weights: [u8; 3], third: bool) -> World {
 #[test]
 fn a_sample_beside_a_weight_zero_operation_replays() {
     let mut mismatches = Vec::new();
-    for (weights, third) in [([0, 1, 0], false), ([1, 1, 0], true), ([0, 0, 0], false)] {
+    for (weights, third) in [
+        ([0, 1, 0], false),
+        ([1, 1, 0], true),
+        ([0, 0, 0], false),
+    ] {
         let world = weighted_link(weights, third);
         for seed in 0..8 {
             let (result, _) = sample(&world, "Even", &sampler(), (seed, 0, 6), &Cancel::new());

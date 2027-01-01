@@ -160,7 +160,7 @@ fn clopper_pearson_witness_replays() {
     }
 }
 
-#[trace("FR-1097-AC-12")]
+#[trace("FR-1097-AC-14")]
 #[test]
 fn weighted_statistical_witnesses_preserve_order_and_exact_probability() {
     let model = world_with_weights(CLAIM, 4, 1);
