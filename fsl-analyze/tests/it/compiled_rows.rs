@@ -865,7 +865,8 @@ fn ordinary_invariant_sparse_stride_and_cross_word_controls() {
             .with_native_model_compiler(Arc::new(fsl_jit::NativeModelCompiler))
             .bind_model_request(&mut request);
         let budget = Budget::from_settings(&CallerLimits::default(), &cancel);
-        let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
+        let mut accounting =
+            ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
         let execute = || {
             probe_ordered_discovery(|| {
                 check_model_retaining_system_with_accounting(
@@ -885,7 +886,10 @@ fn ordinary_invariant_sparse_stride_and_cross_word_controls() {
             execute()
         };
         let run = run.expect("ordinary invariant completes");
-        assert!(matches!(run.outcome, ModelCheckOutcome::HoldsUnchecked { .. }));
+        assert!(matches!(
+            run.outcome,
+            ModelCheckOutcome::HoldsUnchecked { .. }
+        ));
         let counts = counts.expect("ordered invariant uses the shared exact store");
         eprintln!("wide={wide} forced_stride={force_stride}: {counts:?} {observed:?}");
         // Without a spill ceiling the ordinary store constructs the sparse
@@ -893,7 +897,10 @@ fn ordinary_invariant_sparse_stride_and_cross_word_controls() {
         assert_eq!(counts.storage, OrderedDiscoveryStorage::Memory);
         assert_eq!(counts.product, OrderedDiscoveryProduct::ModelRow);
         assert_eq!(counts.workers, 1);
-        assert_eq!((counts.states, counts.positions, counts.transitions), (2, 4, 2));
+        assert_eq!(
+            (counts.states, counts.positions, counts.transitions),
+            (2, 4, 2)
+        );
         assert_eq!(counts.row_stride_bytes, if wide { 16 } else { 8 });
         assert_eq!(counts.row_bits, if wide { 65 } else { 3 });
         assert_eq!(counts.scalar_specialized, !force_stride);
