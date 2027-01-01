@@ -579,6 +579,42 @@ impl<
     }
 }
 
+impl<B, K> ParentPublisher<'_, '_, '_, '_, B, K>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+    K: ExactKeyFingerprint,
+{
+    /// Admit one C5 target of the original producer-issued step. The publisher
+    /// supplies the C1 identity to the target's fingerprint and exact comparison.
+    /// The existing and miss callbacks stage per-occurrence product commits.
+    /// An exact hit commits its edge under the retained ID without adding a state.
+    ///
+    /// # Errors
+    /// Returns a typed error from step validation, admission, or a callback.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
+    pub fn discover_product_step<P, E>(
+        &mut self,
+        step: StepRef<'_>,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
+        ctx: &mut EvalContext<'_>,
+        on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
+        on_miss: impl FnOnce(
+            StoreProductStateId,
+            ModelRowId,
+            StepRef<'_>,
+            &mut EvalContext<'_>,
+        ) -> Result<P, E>,
+    ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
+    where
+        P: PreparedProductCommit,
+    {
+        self.with_prepared_step(step, ctx, |publisher, ctx| {
+            publisher.discover_prepared(fingerprint, equals_retained, ctx, on_existing, on_miss)
+        })
+    }
+}
+
 /// Publication authority scoped to one producer-issued StepRef.
 pub struct CheckedProductPublisher<'a, 'step, 'p, 'r, 's, 'm, B, R> {
     parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, CompositeRowKey<R>>,
@@ -1038,3 +1074,171 @@ fn capture<E>(failure: &mut Option<DiscoveryError<E>>, error: DiscoveryError<E>)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod typed_step_tests {
+    use std::cell::Cell;
+
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
+    use ix_trace_rs::trace;
+
+    use crate::counter::{self, CounterStarts as _};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Product {
+        state: Cell<Option<(StoreProductStateId, ModelRowId, u8)>>,
+        edges: Cell<usize>,
+        root_collisions: Cell<usize>,
+    }
+
+    struct Commit<'a> {
+        product: &'a Product,
+        new_state: Option<(ModelRowId, u8)>,
+    }
+
+    impl PreparedProductCommit for Commit<'_> {
+        type Output = StoreProductStateId;
+
+        fn commit(self, id: StoreProductStateId) -> Self::Output {
+            if let Some((row, remainder)) = self.new_state {
+                self.product.state.set(Some((id, row, remainder)));
+            }
+            self.product.edges.set(self.product.edges.get() + 1);
+            id
+        }
+    }
+
+    struct PublishStep<'a, 'p, 'r, 's, 'm> {
+        publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
+        product: &'a Product,
+        root: StoreProductStateId,
+        fingerprint: u64,
+    }
+
+    impl SuccessorSink for PublishStep<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            let product = self.product;
+            let root = self.root;
+            let fingerprint = self.fingerprint;
+            let remainder = 7;
+            for is_new in [true, false] {
+                let result = self
+                    .publisher
+                    .discover_product_step(
+                        step,
+                        |_| fingerprint,
+                        |id, row| {
+                            if id == root {
+                                product
+                                    .root_collisions
+                                    .set(product.root_collisions.get() + 1);
+                            }
+                            Ok::<_, ()>(product.state.get() == Some((id, row, remainder)))
+                        },
+                        ctx,
+                        |id, row| {
+                            assert!(!is_new);
+                            assert_eq!(product.state.get(), Some((id, row, remainder)));
+                            Ok(Commit {
+                                product,
+                                new_state: None,
+                            })
+                        },
+                        |_, row, _, _| {
+                            assert!(is_new);
+                            assert!(product.state.get().is_none());
+                            Ok(Commit {
+                                product,
+                                new_state: Some((row, remainder)),
+                            })
+                        },
+                    )
+                    .unwrap();
+                let (expected, _, _) = product.state.get().unwrap();
+                match (is_new, result) {
+                    (true, CheckedStepDiscovery::New(id, committed)) => {
+                        assert_eq!((id, committed), (expected, expected));
+                    }
+                    (false, CheckedStepDiscovery::Existing(id)) => assert_eq!(id, expected),
+                    _ => panic!("the first target is new and the second is an exact hit"),
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11", "FR-203-AC-14")]
+    fn typed_product_step_commits_new_and_existing_edges_once() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT,
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+            let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+            let relation = system
+                .borrowed_relation(&start, "Safe", ctx)
+                .unwrap()
+                .unwrap();
+            let mut store = ProductDiscoveryStore::new(&relation, 2);
+            let root = relation
+                .with_admitted_root(&start, ctx, |root, ctx| {
+                    Ok(store
+                        .discover_root(root, ctx, |_, _| Ok::<_, ()>(()))
+                        .unwrap())
+                })
+                .unwrap();
+            let CheckedStepDiscovery::New(root, ()) = root else {
+                panic!("new root");
+            };
+            let root_row = store.row_id(root).unwrap();
+            let product = Product::default();
+            store
+                .with_parent(root, |row, context, publisher| {
+                    let mut sink = PublishStep {
+                        publisher,
+                        product: &product,
+                        root,
+                        fingerprint: super::super::row_id_fingerprint(root_row),
+                    };
+                    relation.expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                })
+                .unwrap();
+            assert!(product.root_collisions.get() > 0);
+            assert_eq!(product.edges.get(), 2);
+            let (id, row, _) = product.state.get().unwrap();
+            assert_ne!(root_row, row);
+            assert_eq!(store.row_id(id).unwrap(), row);
+            assert_eq!(store.store().backend_len(), 2);
+            assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 2);
+        });
+    }
+}
