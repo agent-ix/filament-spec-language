@@ -158,7 +158,8 @@ fn package_axes(criterion: &mut Criterion) {
 #[implements("NFR-160-AC-1")]
 fn overlap_axes(criterion: &mut Criterion) {
     let selection = criterion_filter::BenchmarkSelection::from_args(std::env::args().skip(1));
-    let stages = std::env::var_os("FSL_PACKAGE_CANDIDATE_STAGES").is_some();
+    let preflight = std::env::args().any(|arg| arg == "--test");
+    let stages = !preflight && std::env::var_os("FSL_PACKAGE_CANDIDATE_STAGES").is_some();
     for (count, additions, bindings) in package::OVERLAP_WORKLOADS {
         let label = format!("{count}-sum{additions}-let{bindings}");
         let emit_name = format!("package/overlap/emit/{label}");
@@ -195,24 +196,22 @@ fn overlap_axes(criterion: &mut Criterion) {
                 group.finish();
             }
             if selection.includes(&read_name) {
-                let identity = LibraryName::new("package").expect("benchmark library identity");
                 let mut group = criterion.benchmark_group("package/overlap/read");
                 group.sample_size(10);
                 group.measurement_time(Duration::from_secs(4));
                 group.bench_function(BenchmarkId::from_parameter(&label), |b| {
                     b.iter(|| {
-                        let result = read_evaluation_emission_under(
-                            fixture.checked.package(),
-                            &fixture.emission,
-                            identity.clone(),
-                            &fixture.packages,
-                            package::read_limits(),
-                            EmitLimits::new(1 << 32),
-                            SourceWitnessSupplier::new(&fixture.emission),
-                            &filament_exact::Cancel::new(),
-                        );
-                        assert!(result.is_ok(), "matched package strict read succeeds");
-                        black_box(result)
+                        let read = package::strict_read(&fixture)
+                            .expect("matched package strict read succeeds");
+                        if preflight {
+                            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+                            let storage = fsl_bench::route::builder();
+                            let view = read
+                                .evaluation_view(&bounds, &storage)
+                                .expect("evaluation view builds during preflight");
+                            black_box(&view);
+                        }
+                        black_box(read)
                     });
                 });
                 group.finish();

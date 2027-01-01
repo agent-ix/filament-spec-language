@@ -207,7 +207,8 @@ impl<'package> AdmittedEvaluationView<'package> {
                         "selected-protocol-slot-has-a-site-name",
                     ))
                 })?;
-                Some(reader.slots.slot(&root_node, origin).ok_or_else(|| {
+                let admitted_root = reader.read.settled_node_key(&root_node);
+                Some(reader.slots.slot(admitted_root, origin).ok_or_else(|| {
                     SlotSelectionFailure::Fault(InternalFault::new(
                         "FR-390",
                         "selected-protocol-slot-is-projected",

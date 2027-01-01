@@ -708,7 +708,7 @@ impl AdmittedPackageRead<'_> {
             ))
         };
         let within = fsl_semantics::check::node_keys_within(
-            &source_nodes,
+            source_nodes.iter().map(|key| self.settled_node_key(key)),
             &self.reader_nodes,
             bounds,
             storage,
@@ -854,6 +854,7 @@ impl AdmittedPackageRead<'_> {
                 else {
                     continue;
                 };
+                let root = self.settled_node_key(&root).clone();
                 if !self.reader_nodes.contains(&root) || !seen.insert(location) {
                     continue;
                 }
@@ -865,7 +866,7 @@ impl AdmittedPackageRead<'_> {
                         expression
                             .binders()
                             .iter()
-                            .map(|binder| binder.node().clone())
+                            .map(|binder| self.settled_node_key(binder.node()).clone())
                             .collect()
                     })
                     .unwrap_or_default();
@@ -885,7 +886,13 @@ impl AdmittedPackageRead<'_> {
     }
 
     pub(crate) fn has_node(&self, node: &NodeKey) -> bool {
-        self.reader_nodes.contains(node)
+        self.reader_nodes.contains(self.settled_node_key(node))
+    }
+
+    pub(crate) fn settled_node_key<'a>(&'a self, source_key: &'a NodeKey) -> &'a NodeKey {
+        fsl_package_base::internal::source_node_rekeys(&self.emission, self.source)
+            .and_then(|keys| keys.get(source_key))
+            .unwrap_or(source_key)
     }
 }
 

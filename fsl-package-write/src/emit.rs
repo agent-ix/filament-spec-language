@@ -7339,20 +7339,26 @@ fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k N
 
 /// Resolve original producer keys only through the timed substitutions the
 /// writer actually applied. The shared index keeps its one key per final node
-/// so consumers that reverse it never choose between identity aliases.
+/// so consumers that reverse it never choose between identity aliases. Keep
+/// the source-to-final subset for the reader's evaluation-view join.
 fn producer_node_ids_after_timed_rekey(
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     substitutions: &[(NodeKey, NodeKey)],
-) -> Result<HashMap<NodeKey, CheckedNodeId>, EmitRefusal> {
+    source: &SourceCheckedGraph,
+) -> Result<(HashMap<NodeKey, CheckedNodeId>, HashMap<NodeKey, NodeKey>), EmitRefusal> {
     let mut producer_ids = emitted.clone();
+    let mut rekeys = HashMap::new();
     for (old, new) in substitutions.iter().rev() {
         let final_id = producer_ids
             .get(new)
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         producer_ids.insert(old.clone(), final_id);
+        let final_key = rekeys.get(new).unwrap_or(new).clone();
+        rekeys.insert(old.clone(), final_key);
     }
-    Ok(producer_ids)
+    rekeys.retain(|old, _| source.semantic_graph().node(old.clone()).is_some());
+    Ok((producer_ids, rekeys))
 }
 
 /// Index old node ids once so graph references use ordered lookup rather
@@ -9241,8 +9247,8 @@ fn emit_package_nodes_with(
     if let Some(refusal) = denied() {
         return Err(refusal);
     }
-    let producer_node_ids =
-        producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
+    let (producer_node_ids, source_rekeys) =
+        producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions, graph)?;
     let temporal_rows = temporal_binding_rows(
         graph,
         NodeIdMaps {
@@ -9450,7 +9456,8 @@ fn emit_package_nodes_with(
     let selected_exact_declaration_rows = package.selected_rows().declarations().to_vec();
     let selected_exact_field_rows = package.selected_rows().fields().to_vec();
     let graph_node_count = nodes.len();
-    let retained_nodes = retained_nodes_for_nodes(&nodes);
+    let mut retained_nodes = retained_nodes_for_nodes(&nodes);
+    fsl_package_base::internal::retain_source_node_rekeys(&mut retained_nodes, package, source_rekeys);
     let type_kinds = streaming_type_kinds(&nodes);
     let capability_report = [CheckedCapability {
         feature: root.into(),

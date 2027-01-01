@@ -19,8 +19,8 @@ use fsl_foundation::Code;
 use fsl_semantics::check::{AbstractionNodeRefusal, NodeTag};
 use fsl_semantics::library::{LibraryName, LibraryRefusal};
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Weak};
 
 /// The declaration kind of a retained source identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1142,6 +1142,15 @@ pub struct RetainedNodes {
     /// Each `function` node's id exactly as the bytes spell it (operand-slot
     /// segments) and its recorded `check_mode` spelling, in node order.
     pub(crate) function_modes: Arc<[(CheckedNodeId, Option<&'static str>)]>,
+    pub(crate) source_rekeys: Option<Arc<SourceNodeRekeys>>,
+}
+
+/// Structural identities that settlement changed between source check and
+/// encoding. Only a read paired with the producing checked graph uses them.
+#[derive(Debug)]
+pub(crate) struct SourceNodeRekeys {
+    pub(crate) source: Weak<fsl_semantics::check::SourceCheckedGraph>,
+    pub(crate) keys: HashMap<NodeKey, NodeKey>,
 }
 
 impl RetainedNodes {
