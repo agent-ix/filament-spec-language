@@ -165,7 +165,7 @@ impl BorrowedRelation<'_, '_> {
                 .map_err(|_| super::stop(super::BROKEN))?
         } else {
             packed = RowBuffer::new();
-            self.layout.encode(initial, &mut packed, ctx.bounds())?;
+            self.layout.encode_borrowed(initial, &mut packed, ctx)?;
             packed
                 .try_row(self.layout.schema())
                 .map_err(crate::simulation::runtime_contract::RowLayoutError::from)?

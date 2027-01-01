@@ -197,7 +197,7 @@ impl<'m> ModelSystem<'m> {
         } else {
             None
         };
-        let root = match layout.pack_borrowed_root(root, ctx.bounds()) {
+        let root = match layout.pack_borrowed_root(root, ctx) {
             Ok(root) => root,
             Err(error) if error.code == RowLayoutErrorCode::UnsupportedDomain => return Ok(None),
             Err(error) => return Err(NativeIrExportError::Model(observation::read_failure(error))),
@@ -713,7 +713,14 @@ fn checked_write_sequence<'a>(
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     layout
-        .apply_update_sequence(parent, effects, effect_count, out, eval.bounds())
+        .apply_update_sequence(
+            parent,
+            effects,
+            effect_count,
+            out,
+            eval.bounds(),
+            Some(eval.builder()),
+        )
         .map_err(|error| match error.code {
             RowLayoutErrorCode::Stopped => error
                 .stop

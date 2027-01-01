@@ -2,7 +2,7 @@
 //! Canonical population presence and relationship payload for a checked row.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, ObjectReference};
+use filament_exact::{Bounds, ObjectReference, StorageBudget, StorageLease};
 use filament_semantic_value::relationship_extent::{
     RelationshipExtent, RelationshipInstance, RelationshipPositions,
 };
@@ -13,6 +13,7 @@ use super::super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode a
 const VERSION: u8 = 1;
 const LINK_BYTES: usize = 26;
 const EXTENT_HEADER_BYTES: usize = 9;
+type EncodedExtent = (u32, bool, u32, Vec<GraphLink>);
 
 pub(in crate::simulation::model) struct GraphComponent<'a> {
     presence: &'a [u8],
@@ -232,13 +233,14 @@ impl<'a> GraphComponent<'a> {
         Ok(extents)
     }
 
-    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-4", "FR-1097-AC-7", "FR-1097-AC-9")]
     pub(super) fn update(
         &self,
         created_populations: &[u32],
         removed_references: &[u32],
         bounds: &Bounds,
-    ) -> Result<Vec<u8>, RowLayoutError> {
+        builder: &StorageBudget,
+    ) -> Result<(Vec<u8>, StorageLease), RowLayoutError> {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         for &reference in removed_references {
             bounds.poll().map_err(RowLayoutError::stopped)?;
@@ -246,7 +248,9 @@ impl<'a> GraphComponent<'a> {
                 return Err(error(Code::UnknownTarget));
             }
         }
-        let mut output = reserved(total_bytes(self.presence.len(), self.records.len())?)?;
+        let capacity = total_bytes(self.presence.len(), self.records.len())?;
+        let lease = reserve_bytes(builder, capacity)?;
+        let mut output = reserved(capacity)?;
         output.push(VERSION);
         output.extend(self.presence);
         for &population in created_populations {
@@ -275,31 +279,38 @@ impl<'a> GraphComponent<'a> {
             }
             output[at..at + 4].copy_from_slice(&count.to_le_bytes());
         }
-        Ok(output)
+        Ok((output, lease))
     }
 }
 
-#[implements("FR-1097-AC-7")]
+#[implements("FR-1097-AC-4", "FR-1097-AC-7")]
 pub(super) fn encode(
-    present: &[bool],
+    present: impl ExactSizeIterator<Item = bool>,
     extents: &[RelationshipExtent<DeclarationKey>],
     relationship_ordinal: impl Fn(&DeclarationKey) -> Option<u32>,
     reference_ordinal: impl Fn(&ObjectReference) -> Option<u32>,
     bounds: &Bounds,
-) -> Result<Vec<u8>, RowLayoutError> {
+    builder: &StorageBudget,
+) -> Result<(Vec<u8>, StorageLease), RowLayoutError> {
     bounds.poll().map_err(RowLayoutError::stopped)?;
     let count = checked_count(extents.len())?;
     checked_count(present.len())?;
+    let mut staged_bytes = array_bytes::<EncodedExtent>(extents.len())?;
+    let mut wire_bytes = array_bytes::<[u8; EXTENT_HEADER_BYTES]>(extents.len())?;
+    for extent in extents {
+        bounds.poll().map_err(RowLayoutError::stopped)?;
+        let links = extent.instances.len();
+        checked_count(links)?;
+        staged_bytes = sum_bytes(staged_bytes, array_bytes::<GraphLink>(links)?)?;
+        wire_bytes = sum_bytes(wire_bytes, array_bytes::<[u8; LINK_BYTES]>(links)?)?;
+    }
+    let _staged = reserve_bytes(builder, staged_bytes)?;
     let mut records = reserved(extents.len())?;
-    let mut bytes = array_bytes::<[u8; EXTENT_HEADER_BYTES]>(extents.len())?;
     for extent in extents {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         let ordinal =
             relationship_ordinal(&extent.relationship).ok_or_else(|| error(Code::UnknownTarget))?;
         let count = checked_count(extent.instances.len())?;
-        bytes = bytes
-            .checked_add(array_bytes::<[u8; LINK_BYTES]>(extent.instances.len())?)
-            .ok_or_else(|| error(Code::InvalidLength))?;
         let mut links = reserved(extent.instances.len())?;
         for instance in &extent.instances {
             bounds.poll().map_err(RowLayoutError::stopped)?;
@@ -318,9 +329,11 @@ pub(super) fn encode(
     if records.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(error(Code::DuplicateTarget));
     }
-    let mut output = reserved(total_bytes(present.len(), bytes)?)?;
+    let capacity = total_bytes(present.len(), wire_bytes)?;
+    let lease = reserve_bytes(builder, capacity)?;
+    let mut output = reserved(capacity)?;
     output.push(VERSION);
-    for &listed in present {
+    for listed in present {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         output.push(u8::from(listed));
     }
@@ -335,7 +348,7 @@ pub(super) fn encode(
             link.write(&mut output);
         }
     }
-    Ok(output)
+    Ok((output, lease))
 }
 
 fn error(code: Code) -> RowLayoutError {
@@ -353,6 +366,20 @@ fn array_bytes<T>(count: usize) -> Result<usize, RowLayoutError> {
     count
         .checked_mul(std::mem::size_of::<T>())
         .ok_or_else(|| error(Code::InvalidLength))
+}
+
+fn sum_bytes(left: usize, right: usize) -> Result<usize, RowLayoutError> {
+    left.checked_add(right)
+        .ok_or_else(|| error(Code::InvalidLength))
+}
+
+pub(super) fn reserve_bytes(
+    builder: &StorageBudget,
+    bytes: usize,
+) -> Result<StorageLease, RowLayoutError> {
+    builder
+        .reserve(u64::try_from(bytes).map_err(|_| error(Code::InvalidLength))?)
+        .map_err(RowLayoutError::stopped)
 }
 
 fn checked_count(count: usize) -> Result<u32, RowLayoutError> {
@@ -411,8 +438,71 @@ fn read_position(input: &mut &[u8]) -> Result<Option<u64>, RowLayoutError> {
 mod tests {
     use super::*;
     use filament_exact::{
-        EffectiveId, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, UniverseId,
+        EffectiveId, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, PhysicalStop, Stop,
+        StorageClass, UniverseId,
     };
+
+    #[test]
+    #[ix_trace_rs::trace("FR-1097-AC-4", "FR-1097-AC-7", "FR-1097-AC-9")]
+    fn graph_component_builder_bounds_staging_and_update() {
+        fn assert_builder_stop(error: RowLayoutError) {
+            assert_eq!(error.code, Code::Stopped);
+            assert!(matches!(
+                error.stop,
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    ..
+                }))
+            ));
+        }
+
+        let (bounds, _) = crate::test_support::context();
+        let extents = [RelationshipExtent {
+            relationship: DeclarationKey {
+                package: "packed-test".into(),
+                node: "owns".into(),
+            },
+            complete: true,
+            instances: Vec::new(),
+        }];
+        let encode_extent = |builder: &StorageBudget| {
+            encode(
+                [false].into_iter(),
+                &extents,
+                |_| Some(0),
+                |_| None,
+                &bounds,
+                builder,
+            )
+        };
+        let encoded_bytes = total_bytes(1, EXTENT_HEADER_BYTES).unwrap() as u64;
+        let staging_bytes = std::mem::size_of::<EncodedExtent>() as u64;
+        let short = StorageBudget::new(StorageClass::Builder, staging_bytes + encoded_bytes - 1);
+        assert_builder_stop(encode_extent(&short).unwrap_err());
+        assert_eq!(short.live(), 0);
+        let exact = StorageBudget::new(StorageClass::Builder, staging_bytes + encoded_bytes);
+        let (bytes, lease) = encode_extent(&exact).unwrap();
+        assert_eq!(exact.live(), encoded_bytes);
+
+        let component = GraphComponent::read(&bytes, 1, 1, 0, &bounds).unwrap();
+        let short_update = StorageBudget::new(StorageClass::Builder, encoded_bytes - 1);
+        assert_builder_stop(
+            component
+                .update(&[0], &[], &bounds, &short_update)
+                .unwrap_err(),
+        );
+        assert_eq!(short_update.live(), 0);
+        let exact_update = StorageBudget::new(StorageClass::Builder, encoded_bytes);
+        let (edited, edited_lease) = component.update(&[0], &[], &bounds, &exact_update).unwrap();
+        assert_eq!(exact_update.live(), encoded_bytes);
+        assert!(GraphComponent::read(&edited, 1, 1, 0, &bounds)
+            .unwrap()
+            .is_listed(0)
+            .unwrap());
+        drop((edited, edited_lease, bytes, lease));
+        assert_eq!(exact.live(), 0);
+        assert_eq!(exact_update.live(), 0);
+    }
 
     #[test]
     #[ix_trace_rs::trace("FR-1097-AC-7", "FR-1097-AC-9")]
@@ -479,9 +569,10 @@ mod tests {
             complete: false,
             instances: vec![edge(1, 1, plain), edge(0, 1, extreme), edge(1, 0, plain)],
         };
+        let builder = StorageBudget::new(StorageClass::Builder, u64::MAX);
         let pack = |extents: &[RelationshipExtent<DeclarationKey>]| {
             encode(
-                &[false, true],
+                [false, true].into_iter(),
                 extents,
                 |key| {
                     declarations
@@ -496,13 +587,14 @@ mod tests {
                         .map(|i| i as u32)
                 },
                 &bounds,
+                &builder,
             )
             .unwrap()
         };
-        let bytes = pack(&[incomplete.clone(), complete.clone()]);
+        let (bytes, _payload) = pack(&[incomplete.clone(), complete.clone()]);
         let mut reordered = incomplete;
         reordered.instances.reverse();
-        assert_eq!(bytes, pack(&[complete, reordered]));
+        assert_eq!(bytes, pack(&[complete, reordered]).0);
 
         let component = GraphComponent::read(&bytes, 2, 2, 2, &bounds).unwrap();
         assert!(!component.is_listed(0).unwrap());
@@ -515,7 +607,7 @@ mod tests {
         assert_eq!(decoded[1].instances[0].positions, extreme);
         assert_eq!(decoded[1].instances[1].positions, plain);
 
-        let edited = component.update(&[0], &[0], &bounds).unwrap();
+        let (edited, _edited_payload) = component.update(&[0], &[0], &bounds, &builder).unwrap();
         let component = GraphComponent::read(&edited, 2, 2, 2, &bounds).unwrap();
         assert!(component.is_listed(0).unwrap());
         let mut extents = component.extents();
