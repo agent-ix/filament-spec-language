@@ -550,7 +550,7 @@ pub(super) fn run<'item: 'exec, 'exec>(
 fn write_proof_document(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    item: &ObligationIdentity,
+    item: &fsl_package_base::ObligationIdentity,
     certificate: ExactProbabilityCertificate,
     components: Vec<LongRunProbabilityComponent>,
     weighted: bool,
