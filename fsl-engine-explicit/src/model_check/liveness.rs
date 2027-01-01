@@ -208,7 +208,7 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 #[implements("FR-126-AC-35")]
 #[implements("FR-127-AC-23")]
 pub(super) fn check<'a>(
-    request: ModelCheckRequest<'a>,
+    request: &ModelCheckRequest<'a>,
     stutter_closure: bool,
     evidence: EvidenceMode,
     retained: &Budget,
@@ -223,6 +223,7 @@ pub(super) fn check<'a>(
         outcome,
         system: None,
         binding: None,
+        settlement_subject: None,
         execution_class: None,
     };
     let ModelCheckItem::Clause { clause, letters } = request.item else {
@@ -377,6 +378,7 @@ pub(super) fn check<'a>(
         outcome,
         system: Some(system),
         binding: None,
+        settlement_subject: None,
         execution_class: *execution_class,
     })
 }

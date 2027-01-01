@@ -943,14 +943,19 @@ pub struct ModelCheckRun<'a> {
     /// Admitted system for legacy clause projection.
     pub system: Option<ModelSystem<'a>>,
     pub(super) binding: Option<RunSettlementBinding<'a>>,
+    pub(super) settlement_subject: Option<RunSettlementSubject<'a>>,
     /// Execution observed by the selected model runtime.
     pub execution_class: Option<ExecutedRouteClass>,
 }
 
 pub(super) struct RunSettlementBinding<'a> {
-    subject: Option<ModelSubject<'a>>,
     claim: CheckItem<'a>,
     selected_witness: bool,
+}
+
+pub(super) enum RunSettlementSubject<'a> {
+    Bound(ModelSubject<'a>),
+    Legacy(ModelSubject<'a>),
 }
 
 impl<'a> ModelCheckRun<'a> {
@@ -959,6 +964,7 @@ impl<'a> ModelCheckRun<'a> {
             outcome,
             system,
             binding: None,
+            settlement_subject: None,
             execution_class: None,
         }
     }
@@ -972,6 +978,22 @@ impl<'a> ModelCheckRun<'a> {
         (self.outcome, self.system)
     }
 
+    /// Consume a legacy result with the original subject, when retained.
+    #[implements("FR-127-AC-23")]
+    pub fn into_legacy_settlement_parts(
+        self,
+    ) -> (
+        ModelCheckOutcome,
+        Option<ModelSystem<'a>>,
+        Option<ModelSubject<'a>>,
+    ) {
+        let subject = match self.settlement_subject {
+            Some(RunSettlementSubject::Legacy(subject)) => Some(subject),
+            _ => None,
+        };
+        (self.outcome, self.system, subject)
+    }
+
     /// Consume the explorer-issued result for C6. An unbound route returns
     /// the original run with its admitted runtime intact.
     #[implements("FR-127-AC-22")]
@@ -980,12 +1002,8 @@ impl<'a> ModelCheckRun<'a> {
             Self {
                 outcome,
                 system: Some(system),
-                binding:
-                    Some(RunSettlementBinding {
-                        subject: Some(subject),
-                        claim,
-                        ..
-                    }),
+                binding: Some(RunSettlementBinding { claim, .. }),
+                settlement_subject: Some(RunSettlementSubject::Bound(subject)),
                 ..
             } => Ok(super::ModelBoundOutcome::from_exploration(
                 subject,
@@ -1107,6 +1125,7 @@ pub fn check_model_with_stutter_closure_with_accounting_and_route(
         outcome: run.outcome,
         system: None,
         binding: None,
+        settlement_subject: None,
         execution_class: run.execution_class,
     })
 }
@@ -1208,7 +1227,7 @@ fn decide_model<'a>(
                 }
             }
             return super::liveness::check(
-                request,
+                &request,
                 stutter_closure,
                 evidence,
                 retained,
@@ -1217,7 +1236,11 @@ fn decide_model<'a>(
                 accounting.as_deref_mut(),
                 execution_class,
                 ctx,
-            );
+            )
+            .map(|mut run| {
+                run.settlement_subject = Some(RunSettlementSubject::Legacy(request.subject));
+                run
+            });
         }
     }
     if !request.reductions.is_empty() {
@@ -1263,21 +1286,20 @@ fn bind_exact_run<'a>(
     evidence: EvidenceMode,
     mut run: ModelCheckRun<'a>,
 ) -> ModelCheckRun<'a> {
-    if run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked() {
-        let claim = ModelCheckRequest::check_item(&request.item, None);
-        run.binding = match (run.binding, claim) {
-            (Some(mut binding), _) => {
-                binding.subject = Some(request.subject);
-                Some(binding)
-            }
-            (None, Some(claim)) => Some(RunSettlementBinding {
-                subject: Some(request.subject),
+    let eligible = run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked();
+    if eligible && run.binding.is_none() {
+        run.binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
+            RunSettlementBinding {
                 claim,
                 selected_witness: false,
-            }),
-            (None, None) => None,
-        };
+            }
+        });
     }
+    run.settlement_subject = Some(if eligible && run.binding.is_some() {
+        RunSettlementSubject::Bound(request.subject)
+    } else {
+        RunSettlementSubject::Legacy(request.subject)
+    });
     run
 }
 
@@ -1419,6 +1441,7 @@ fn combine_runs_with_earlier<'a>(
                 system: outcome.system,
                 execution_class,
                 binding: outcome.binding,
+                settlement_subject: outcome.settlement_subject,
             })
         }
         Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
@@ -1426,6 +1449,7 @@ fn combine_runs_with_earlier<'a>(
             system: outcome.system,
             execution_class,
             binding: outcome.binding,
+            settlement_subject: outcome.settlement_subject,
         }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
@@ -1669,7 +1693,6 @@ fn check_safety<'a>(
         if no_initial {
             binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
                 RunSettlementBinding {
-                    subject: None,
                     claim,
                     selected_witness: false,
                 }
@@ -1762,6 +1785,7 @@ fn check_safety<'a>(
         system: Some(system),
         execution_class: *execution_class,
         binding,
+        settlement_subject: None,
     })
 }
 
@@ -3961,6 +3985,7 @@ fn check_reduced<'a>(
         outcome,
         system: Some(system),
         binding: None,
+        settlement_subject: None,
         execution_class: *execution_class,
     })
 }
