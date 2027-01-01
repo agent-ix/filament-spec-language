@@ -903,13 +903,151 @@ fn ordinary_invariant_sparse_stride_and_cross_word_controls() {
         );
         assert_eq!(counts.row_stride_bytes, if wide { 16 } else { 8 });
         assert_eq!(counts.row_bits, if wide { 65 } else { 3 });
-        assert_eq!(counts.scalar_specialized, !force_stride);
+        assert!(counts.scalar_specialized);
+        assert_eq!(observed.compiled.load(Ordering::Relaxed), 4);
+        assert_eq!(observed.general.load(Ordering::Relaxed), 0);
+        assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 2);
         if !force_stride {
             assert_eq!((counts.direct, counts.staged), (Some(true), Some(false)));
-            assert_eq!(observed.compiled.load(Ordering::Relaxed), 4);
-            assert_eq!(observed.general.load(Ordering::Relaxed), 0);
+        } else {
+            assert_eq!((counts.direct, counts.staged), (Some(false), Some(true)));
         }
     }
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn ordinary_invariant_fixed_stride_replays_bounded_pages() {
+    use filament_exact::{Cancel, StorageBudget, StorageClass};
+    use fsl_eval::simulation::model::NativeExecutionProbe;
+    use fsl_foundation::setting::default_value_limits;
+
+    #[derive(Debug, Default)]
+    struct Checked {
+        operations: AtomicUsize,
+        replays: AtomicUsize,
+    }
+    impl NativeExecutionProbe for Checked {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn borrowed_operation(&self, compiled: bool) {
+            assert!(compiled);
+            self.operations.fetch_add(1, Ordering::Relaxed);
+        }
+        fn borrowed_reselection(&self) {
+            self.replays.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    struct Record<'a> {
+        checked: &'a Checked,
+        ready: bool,
+        rows: Vec<(NativeRowOrdinal, Arc<[u8]>, Vec<u8>)>,
+    }
+    impl SuccessorSink for Record<'_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+            assert!(!self.ready);
+            assert_eq!(self.checked.operations.load(Ordering::Relaxed), 17);
+            self.ready = true;
+            Ok(())
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            assert!(self.ready);
+            let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+            else {
+                panic!("expected an enabled prepared assignment");
+            };
+            assert_eq!(step.choice(), NativeRank::Present(0));
+            self.rows.push((
+                step.occurrence().ordinal(),
+                step.encode_transition(eval).unwrap(),
+                step.post_state().bytes().to_vec(),
+            ));
+            Ok(())
+        }
+    }
+
+    let mut model = fsl_bench::mc::ring(1, 17, false, "");
+    model.operations[0].parameters = vec![("destination".into(), model.int("Level"))];
+    model.body = concat!(
+        "post AssignDestination using v on M::Cell::step { self.v = destination }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 16 }\n",
+    )
+    .into();
+    let prefix = model.int("Prefix");
+    model.integers.push(("Prefix".into(), 0, (1_i64 << 62) - 1));
+    model.fields.insert(0, ("pad".into(), prefix));
+    model.objects[0].1.insert(0, ("pad".into(), 0));
+    let world = fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
+        .expect("checked fixed-stride model");
+    let checked = Arc::new(Checked::default());
+    let cancel = Cancel::new();
+    let root = TestRoot::with_limits(default_value_limits(), &cancel);
+    let mut eval = root.exec();
+    let mut request = world.simulation();
+    request.input = request
+        .input
+        .with_native_probe(checked.clone())
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut eval).unwrap();
+    let initial = &system.initial_states(&eval).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(initial, "TypeSafety", &mut eval)
+        .unwrap()
+        .unwrap();
+    relation
+        .prepare_fixed_stride(initial, &mut eval, &mut Meter)
+        .unwrap();
+
+    let visit = |budget| {
+        checked.operations.store(0, Ordering::Relaxed);
+        checked.replays.store(0, Ordering::Relaxed);
+        let mut record = Record {
+            checked: &checked,
+            ready: false,
+            rows: Vec::new(),
+        };
+        let mut scratch = ExpansionScratch::new(&mut []);
+        let mut eval = EvalContext::route_root_with_owner(eval.bounds(), budget);
+        let summary = relation
+            .root()
+            .with_row_view(|row| {
+                assert_eq!(row.bytes().len(), 16);
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                relation.expand(row, &context, &mut eval, &mut scratch, &mut record)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(summary.candidates, 17);
+        assert_eq!(record.rows.len(), 17);
+        assert!(record.rows.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        record.rows
+    };
+    let unbounded = visit(StorageBudget::new(StorageClass::Builder, 1 << 20));
+    assert_eq!(checked.operations.load(Ordering::Relaxed), 17);
+    assert_eq!(checked.replays.load(Ordering::Relaxed), 0);
+    let paged = visit(StorageBudget::new(StorageClass::Builder, 512));
+    assert!(checked.operations.load(Ordering::Relaxed) > 17);
+    assert_eq!(checked.replays.load(Ordering::Relaxed), 1);
+    assert_eq!(paged, unbounded);
+    let minimum = visit(StorageBudget::new(StorageClass::Builder, 64));
+    assert!(checked.operations.load(Ordering::Relaxed) > 17);
+    assert_eq!(checked.replays.load(Ordering::Relaxed), 1);
+    assert_eq!(minimum, unbounded);
+    assert_eq!(relation.packed_action_execution(), (true, false));
+    assert!(relation.completed_delivery().unwrap().staged);
 }
 
 #[derive(Debug)]
