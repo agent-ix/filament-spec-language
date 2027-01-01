@@ -5,8 +5,8 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     CheckedStepDiscovery, DiscoveryFrontier, StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{
-    ExactKeyBackend, ExactStateStore, MemoryBackend, TypedDiscovery,
-    TypedExactKeyBackend, TypedRootDiscovery,
+    ExactKeyBackend, ExactStateStore, MemoryBackend, TypedDiscovery, TypedExactKeyBackend,
+    TypedRootDiscovery,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
@@ -621,7 +621,10 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         if candidate_row.schema() != self.rows.layout.row_schema() {
             return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
         }
-        let existing_row = self.rows.lookup(candidate_row).map_err(DiscoveryError::Row)?;
+        let existing_row = self
+            .rows
+            .lookup(candidate_row)
+            .map_err(DiscoveryError::Row)?;
         let mut callback_error = None;
         let mut origin_error = None;
         let mut retention_limit = None;
@@ -635,15 +638,14 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             // A miss here is an owner invariant failure, not a new row path.
             let fingerprint = row_id_fingerprint(row_id);
             let row_ids = &self.row_ids;
-            self.store
-                .discover_step_by_fingerprint(
-                    fingerprint,
-                    parent,
-                    parent_row,
-                    step,
-                    |id| row_ids.get(id.index()).copied() == Some(row_id),
-                    |_| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
-                )
+            self.store.discover_step_by_fingerprint(
+                fingerprint,
+                parent,
+                parent_row,
+                step,
+                |id| row_ids.get(id.index()).copied() == Some(row_id),
+                |_| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
+            )
         } else {
             let rows = &self.rows;
             let row_ids = &mut self.row_ids;
@@ -661,11 +663,8 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                     step,
                     |_| false,
                     |_| {
-                        charge = check_row_retention(
-                            allowance,
-                            candidate_row,
-                            &mut retention_limit,
-                        )?;
+                        charge =
+                            check_row_retention(allowance, candidate_row, &mut retention_limit)?;
                         row_ids.try_reserve(1).map_err(|_| {
                             StoreError::allocation(std::mem::size_of::<ModelRowId>())
                         })?;

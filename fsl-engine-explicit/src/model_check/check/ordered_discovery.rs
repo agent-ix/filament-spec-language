@@ -437,9 +437,7 @@ struct RootPublisher<'a, 'relation, 's, 'm, B> {
     selected: Option<PendingFinding>,
 }
 
-impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
-    RootPublisher<'_, '_, '_, '_, B>
-{
+impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
     #[implements("FR-1097-AC-10")]
     fn observe(
         &mut self,
@@ -637,8 +635,13 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     positions: Option<u64>,
 }
 
-impl<'run, 'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>> OrderedProducer
-    for BorrowedProducer<'run, 'relation, 'system, 'model, B>
+impl<
+        'run,
+        'relation,
+        'system,
+        'model,
+        B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
+    > OrderedProducer for BorrowedProducer<'run, 'relation, 'system, 'model, B>
 {
     type Frontier = ProductDiscoveryStore<'relation, 'system, 'model, B>;
     type Error = ModelCheckRefusal;
@@ -1154,7 +1157,13 @@ fn invariant_preparation_refusal(
     super::native_preparation_refusal(failure)
 }
 
-fn settle_rows<'a, 'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>(
+fn settle_rows<
+    'a,
+    'relation,
+    's,
+    'm,
+    B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
+>(
     system: &'s ModelSystem<'m>,
     relation: &'relation BorrowedRelation<'s, 'm>,
     mut adapter: ProductDiscoveryStore<'relation, 's, 'm, B>,

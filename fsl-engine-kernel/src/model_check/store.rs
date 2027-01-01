@@ -1945,7 +1945,15 @@ mod tests {
         );
 
         assert!(matches!(
-            store.discover_root_by_fingerprint(7, |id| id == first, |_, _| panic!("exact hit must not retain" )).unwrap(),
+            store
+                .discover_root_by_fingerprint(
+                    7,
+                    |id| id == first,
+                    |_, _| -> Result<(), StoreError> {
+                        panic!("exact hit must not retain")
+                    },
+                )
+                .unwrap(),
             TypedRootDiscovery::Existing(id) if id == first
         ));
 
