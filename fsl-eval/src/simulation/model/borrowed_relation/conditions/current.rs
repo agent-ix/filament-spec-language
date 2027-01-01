@@ -18,7 +18,7 @@ use super::super::super::{
     state_predicate::reading_from_verdict,
     ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem,
     NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, PackedLayout,
-    PackedModelState, PredicateReading, SelectedAnchor,
+    PredicateReading, SelectedAnchor,
 };
 use super::super::{
     observation::{read_failure, RowObservations},
@@ -26,7 +26,7 @@ use super::super::{
     StepRef, BROKEN,
 };
 use super::preparation::{self, PredicateBuilder, Selection};
-use crate::simulation::runtime_contract::{Observation, ObservationPhase, RowLayout};
+use crate::simulation::runtime_contract::{Observation, RowLayout};
 
 pub(in super::super) struct CurrentPredicates {
     receivers: Vec<Receiver>,
@@ -34,7 +34,7 @@ pub(in super::super) struct CurrentPredicates {
     preconditions: Vec<PredicateBindings>,
     postconditions: Vec<PredicateBindings>,
     constraints: Vec<usize>,
-    selected: usize,
+    selected: Option<usize>,
     batch: Option<Arc<NativePredicateBatch>>,
     code: Option<Box<dyn CompiledPredicateKernel>>,
 }
@@ -58,8 +58,7 @@ impl CurrentPredicates {
     pub(in super::super) fn prepare(
         system: &ModelSystem<'_>,
         layout: &PackedLayout,
-        _root: &PackedModelState,
-        invariant: &str,
+        invariant: Option<&str>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
         let mut meter = || ctx.bounds().poll().map_err(ExpansionFailure::from_stop);
@@ -71,7 +70,7 @@ impl CurrentPredicates {
     fn bind(
         system: &ModelSystem<'_>,
         layout: &PackedLayout,
-        invariant: &str,
+        invariant: Option<&str>,
         ctx: &EvalContext<'_>,
         mut builder: PredicateBuilder,
     ) -> Result<Self, NativeIrExportError<ExpansionFailure>> {
@@ -132,7 +131,7 @@ impl CurrentPredicates {
                     .map_err(NativeIrExportError::Model)?;
                 bound.push((receiver, selection));
             }
-            if entry.invariant && clause.name == invariant {
+            if entry.invariant && invariant == Some(clause.name.as_str()) {
                 selected = Some(index);
             }
             if !entry.invariant && entry.operation.is_none() {
@@ -166,7 +165,7 @@ impl CurrentPredicates {
             preconditions,
             postconditions,
             constraints,
-            selected: selected.ok_or_else(|| NativeIrExportError::Model(stop(BROKEN)))?,
+            selected,
             batch: builder.finish(),
             code: None,
         })
@@ -464,7 +463,7 @@ impl BorrowedRelation<'_, '_> {
         self.visit_current(
             row,
             context,
-            Some(self.predicates.selected),
+            Some(self.predicates.selected.ok_or_else(|| stop(BROKEN))?),
             eval,
             |_, _, _, verdict, _| {
                 match verdict {
@@ -526,7 +525,7 @@ impl BorrowedRelation<'_, '_> {
         offset: usize,
         eval: &mut EvalContext<'_>,
     ) -> Result<Option<PredicateReading>, ExpansionFailure> {
-        if context.relation.map(|(binding, ..)| binding) != Some(self.binding)
+        if context.relation_key() != Some(self.discovery_key())
             || !std::sync::Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || !context.clocks.is_empty()
         {
@@ -685,12 +684,14 @@ impl BorrowedRelation<'_, '_> {
         )
     }
 
-    fn step_observation_context<'a>(
+    /// Lend the actual successor together with its original C3 binding.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn step_observation_context<'a>(
         &'a self,
         parent: NativeParentOrdinal,
         step: StepRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if !self.admits_row(step.parent) {
+        if !self.admits_row(step.parent) || !self.admits_row(step.post_state()) {
             return Err(stop(BROKEN));
         }
         ObservationContext::for_successor(
@@ -718,21 +719,12 @@ impl BorrowedRelation<'_, '_> {
             Option<ExpressionLocation>,
         ) -> Result<ControlFlow<()>, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        let step = context.binding();
-        let parent = step.map_or(row, |step| step.parent);
-        if !context.relation.is_some_and(|(binding, _, _, expected)| {
-            binding == self.binding
-                && expected == parent
-                && std::ptr::eq(expected.bytes(), parent.bytes())
-        }) || !std::sync::Arc::ptr_eq(context.owner, &self.system.observation_owner)
-            || !context.clocks.is_empty()
-            || !self.admits_row(row)
-            || step.is_some_and(|step| {
-                step.post_state() != row || !std::ptr::eq(step.post_state().bytes(), row.bytes())
-            })
-        {
+        let current = self.checked_observation_row(context)?;
+        if current != row || !std::ptr::eq(current.bytes(), row.bytes()) {
             return Err(stop(BROKEN));
         }
+        let step = context.binding();
+        let parent = step.map_or(row, |step| step.parent);
         eval.poll()
             .map_err(|record| ExpansionFailure::Stopped(*record))?;
         let mut exact = None;
@@ -766,7 +758,7 @@ impl BorrowedRelation<'_, '_> {
                     arguments: step.map_or(&[], StepRef::arguments),
                     result: step.and_then(StepRef::result),
                     choice: step.map(StepRef::choice),
-                    phase: step.map_or(ObservationPhase::Parent, |_| ObservationPhase::Successor),
+                    phase: context.phase(),
                 };
                 // The ordinary clause checks bound values before evaluating
                 // even an expression that does not read those values.

@@ -62,7 +62,8 @@ mod initial_domain;
 mod input;
 pub(super) use borrowed_relation::StagedStep;
 pub use borrowed_relation::{
-    compiled_rows, AdmittedRoot, BorrowedRelation, CanonicalKeyProjection, NativeScalarRelation,
+    compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
+    CanonicalKeyProjection, NativeScalarRelation,
 };
 mod native_expansion;
 mod native_scalar;

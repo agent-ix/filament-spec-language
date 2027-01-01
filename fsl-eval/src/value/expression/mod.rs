@@ -12,6 +12,7 @@
 //! through its public accessors, never through a private field (US-009).
 
 pub(crate) use bare::evaluate_bare_history_update;
+pub(crate) use bare::evaluate_model_holds_for_use_with_rows;
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::{NodeKind, Visit};
@@ -1424,6 +1425,34 @@ pub(crate) fn evaluate_model_holds_at_claim(
     ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
+    evaluate_model_holds_at_claim_with_rows(
+        package,
+        atom,
+        over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        ctx,
+        claim,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_model_holds_at_claim_with_rows(
+    package: &CheckedPackage,
+    atom: &HoldsAtom,
+    over: Value,
+    absent_population: Option<&PopulationKey>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    ctx: &mut EvalContext<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    row_field: Option<&RowFieldRead<'_>>,
+) -> Result<Evaluation, CallFailure> {
     let (clause, condition, slots) = source_condition_for_use(package.checked(), atom, claim)?;
     let reads = std::collections::BTreeMap::new();
     let absent = match absent_population {
@@ -1451,7 +1480,8 @@ pub(crate) fn evaluate_model_holds_at_claim(
         ctx,
         package.checked().dispatch_tables(),
     )
-    .with_reference_bindings(reference_bindings);
+    .with_reference_bindings(reference_bindings)
+    .with_row_field(row_field);
     if let Some((population, key)) = absent {
         machine = machine.with_absent_key(0, population.as_str().to_owned(), key.clone());
         if clause.clause().trigger().is_some() {

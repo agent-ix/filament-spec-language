@@ -2,7 +2,9 @@
 //! Actions on checked borrowed rows. The prepared relation owns
 //! the receiver, field bindings, and the meaning of each candidate index.
 
+mod atoms;
 mod bind;
+pub use atoms::{BorrowedPredicateError, BorrowedPredicateReader};
 mod canonical;
 pub use canonical::CanonicalKeyProjection;
 pub mod compiled_rows;
@@ -58,6 +60,7 @@ fn issue_context<'a>(
     let visit = next_binding().ok_or_else(|| stop(BROKEN))?;
     Ok(ObservationContext {
         owner,
+        initial: None,
         relation: Some((binding, parent, visit, row)),
         step: None,
         predicate: None,
@@ -95,7 +98,7 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, invariant, ctx, true)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, true)
     }
 
     /// Prepare the same C3 relation with exact interpreted action frames.
@@ -105,27 +108,45 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, invariant, ctx, false)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, false)
+    }
+
+    /// Prepare the shared row producer for a discrete property product.
+    /// The checked state clauses remain available without a selected invariant.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn borrowed_product_relation<'s>(
+        &'s self,
+        root: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
+        self.prepare_borrowed_relation(root, None, ctx, true)
     }
 
     fn prepare_borrowed_relation<'s>(
         &'s self,
         root: &ModelSimState,
-        invariant: &str,
+        invariant: Option<&str>,
         ctx: &mut EvalContext<'_>,
         compile_actions: bool,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        if self.has_constraint(invariant)
-            || !root.admitted_by(&self.observation_owner)
-            || !self.input().permits_untimed_native_invariant()
+        let supported = if invariant.is_some() {
+            self.input().permits_untimed_native_invariant()
+        } else {
+            self.input().permits_untimed_row_product()
+        };
+        if !root.admitted_by(&self.observation_owner)
+            || !supported
             || !self.member_bounds.is_empty()
-            || self
-                .clauses
-                .invariants
-                .iter()
-                .filter(|c| c.name == invariant)
-                .count()
-                != 1
+            || invariant.is_some_and(|name| {
+                self.has_constraint(name)
+                    || self
+                        .clauses
+                        .invariants
+                        .iter()
+                        .filter(|c| c.name == name)
+                        .count()
+                        != 1
+            })
         {
             return Ok(None);
         }
@@ -198,8 +219,7 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let predicates =
-            conditions::CurrentPredicates::prepare(self, &layout, &root, invariant, ctx)?;
+        let predicates = conditions::CurrentPredicates::prepare(self, &layout, invariant, ctx)?;
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
@@ -219,6 +239,34 @@ impl<'m> ModelSystem<'m> {
 }
 
 impl BorrowedRelation<'_, '_> {
+    fn checked_observation_row<'a>(
+        &self,
+        context: &ObservationContext<'a>,
+    ) -> Result<RowRef<'a>, ExpansionFailure> {
+        if context.relation_key() != Some(self.discovery_key())
+            || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
+            || !context.clocks.is_empty()
+        {
+            return Err(stop(BROKEN));
+        }
+        let row = context.current_state().ok_or_else(|| stop(BROKEN))?;
+        if !self.admits_row(row) {
+            return Err(stop(BROKEN));
+        }
+        if let Some(step) = context.binding() {
+            let (binding, parent, visit, expected) =
+                context.relation.ok_or_else(|| stop(BROKEN))?;
+            if binding != self.binding
+                || !step.is_successor_of(self.discovery_key(), expected, parent)
+                || !step.occurrence.issued_for(visit)
+                || !std::ptr::eq(step.parent.bytes(), expected.bytes())
+            {
+                return Err(stop(BROKEN));
+            }
+        }
+        Ok(row)
+    }
+
     /// The immutable packed layout used by this prepared relation.
     pub fn packed_layout(&self) -> &triomphe::Arc<PackedLayout> {
         &self.layout

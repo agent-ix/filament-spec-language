@@ -451,6 +451,11 @@ impl<'a> ModelCheckInput<'a> {
     /// An empty request clock selection alone does not establish this.
     #[must_use]
     pub fn permits_untimed_native_invariant(&self) -> bool {
+        self.permits_untimed_row_product()
+            && matches!(&self.terminals, Ok(entries) if entries.is_empty())
+    }
+
+    pub(super) fn permits_untimed_row_product(&self) -> bool {
         self.timed_models.is_empty()
             && self.task_sets.iter().all(|sets| {
                 sets.task_sets().is_empty()
@@ -464,7 +469,6 @@ impl<'a> ModelCheckInput<'a> {
             && self.probabilistic.delays().is_empty()
             && self.time_sources.is_empty()
             && self.clock_size_places().next().is_none()
-            && matches!(&self.terminals, Ok(entries) if entries.is_empty())
     }
 
     /// The exact occurrence must be the sole current-state invariant.

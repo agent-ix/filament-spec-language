@@ -128,6 +128,7 @@ fn evaluate_model_term(
         captures,
         objects,
         reference_bindings,
+        None,
         ctx,
     )
 }
@@ -141,12 +142,14 @@ fn evaluate_model_term_in_world(
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
+    row_field: Option<&super::RowFieldRead<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let arguments = clause_arguments(ctx, term, over, captures)?;
     let reads = BTreeMap::new();
     let mut machine = Machine::with_world(world, objects, None, Some(&reads), ctx, &[])
-        .with_reference_bindings(reference_bindings);
+        .with_reference_bindings(reference_bindings)
+        .with_row_field(row_field);
     if let Some(population) = absent_population {
         let Value::Reference(key) = over else {
             return Err(CallFailure::Fault(InternalFault::new(
@@ -202,6 +205,7 @@ pub(crate) fn evaluate_model_holds_with_types(
         captures,
         objects,
         reference_bindings,
+        None,
         ctx,
     )
 }
@@ -221,6 +225,36 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
     claim: &OccurrenceKey,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    evaluate_model_holds_for_use_with_rows(
+        package,
+        atom,
+        over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        types,
+        ctx,
+        claim,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-1097-AC-10")]
+pub(crate) fn evaluate_model_holds_for_use_with_rows(
+    package: &BarePackage<'_>,
+    atom: &super::HoldsAtom,
+    over: Value,
+    absent_population: Option<&PopulationKey>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    ctx: &mut EvalContext<'_>,
+    claim: &OccurrenceKey,
+    row_field: Option<&super::RowFieldRead<'_>>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     if &atom.clause != claim.node() {
         return Err(CallFailure::Fault(InternalFault::new(
@@ -253,6 +287,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         captures,
         objects,
         reference_bindings,
+        row_field,
         ctx,
     )
     .map_err(super::TemporalUseFailure::Call)
