@@ -55,6 +55,7 @@ struct Group {
     fields: Option<Scratch<Field>>,
     frame: Option<CheckedFrame>,
     frame_checked: bool,
+    origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     _key_lease: StorageLease,
 }
 
@@ -170,9 +171,7 @@ impl CheckedOrder {
         let group = self.group(invocation.rank, transition, eval)?;
         let layout = &*relation.layout;
         let effect = invocation.action.application.declaration.effect();
-        let reconstructible = origins.is_none()
-            && !layout.has_reference_fields()
-            && effect.creates.is_empty()
+        let reconstructible = effect.creates.is_empty()
             && effect.deletes.is_empty()
             && effect.deletes_arguments.is_empty()
             && !effect.deletes_receiver;
@@ -184,6 +183,9 @@ impl CheckedOrder {
             if !group.frame_checked {
                 group.frame = CheckedFrame::bind(frame, eval)?;
                 group.frame_checked = true;
+                // A fixed frame writes the same fields under the same parent
+                // origin index, including fields whose value stays equal.
+                group.origins = origins.cloned();
             }
             if group.frame.is_some() {
                 group.bind_fields(layout, frame, eval)?;
@@ -202,6 +204,8 @@ impl CheckedOrder {
         let key = self.store_key(key, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
             reconstructible
+                && origins.is_none()
+                && !layout.has_reference_fields()
                 && result.is_none()
                 && post.bytes().len() <= 8
                 && post.retention_bytes() == Some(post.bytes().len())
@@ -273,6 +277,7 @@ impl CheckedOrder {
                 fields: None,
                 frame: None,
                 frame_checked: false,
+                origins: None,
                 _key_lease,
             },
             eval,
@@ -485,6 +490,7 @@ impl Group {
             post,
             unchanged,
             result.value(),
+            self.origins.as_ref(),
             fields.iter().map(|write| {
                 let value = relation
                     .layout

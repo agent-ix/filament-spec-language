@@ -293,6 +293,7 @@ impl StagedStep {
         post: RowRef<'_>,
         unchanged: bool,
         result: Option<Value>,
+        origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         effects: impl ExactSizeIterator<Item = Result<Effect, ExpansionFailure>>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
@@ -332,7 +333,7 @@ impl StagedStep {
             unchanged,
             limits: *eval.bounds().limits(),
             effects: copied,
-            origins: None,
+            origins: origins.cloned(),
             _lease,
         })
     }
