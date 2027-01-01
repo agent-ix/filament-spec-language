@@ -17,7 +17,7 @@ use crate::tl_lowering_result::{
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Bounds, StorageBudget};
+use filament_exact::{Bounds, StorageBudget, StorageLease};
 use fsl_eval::temporal::discrete_interval;
 use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
@@ -1358,6 +1358,48 @@ fn reserve_adapter_vec<T>(
     })
 }
 
+struct ComparisonAtomColumns<'atoms> {
+    atoms: &'atoms [FormulaNodeId],
+    columns: Vec<(usize, bool)>,
+    _storage: StorageLease,
+}
+
+fn comparison_columns<'cache, 'atoms>(
+    cached: &'cache mut Vec<ComparisonAtomColumns<'atoms>>,
+    atoms: &'atoms [FormulaNodeId],
+    lowered: &Lowered<'_>,
+    mapping: &AtomMapping,
+    builder: &StorageBudget,
+) -> Result<(&'cache [(usize, bool)], bool), TlLoweringError> {
+    if let Some(index) = cached.iter().position(|entry| entry.atoms == atoms) {
+        return Ok((&cached[index].columns, true));
+    }
+    let bytes = lowered
+        .atoms
+        .len()
+        .checked_mul(std::mem::size_of::<(usize, bool)>())
+        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ComparisonAtomColumns<'_>>()))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(TlLoweringError::TraceTooLong)?;
+    let storage = builder.reserve(bytes).map_err(TlLoweringError::Stopped)?;
+    let mut columns = Vec::new();
+    reserve_adapter_vec(&mut columns, lowered.atoms.len())?;
+    for (proposition, (atom, _)) in lowered.atoms.iter().enumerate() {
+        let column = atoms
+            .binary_search(atom)
+            .map_err(|_| TlLoweringError::AtomNotNative)?;
+        columns.push((column, mapping.negated.contains(&format!("p{proposition}"))));
+    }
+    reserve_adapter_vec(cached, 1)?;
+    let index = cached.len();
+    cached.push(ComparisonAtomColumns {
+        atoms,
+        columns,
+        _storage: storage,
+    });
+    Ok((&cached[index].columns, false))
+}
+
 /// FR-757 "Cross-evaluation": `tl-mltl`'s verdict of `formula` at every
 /// activation position of the valuation, against the native one.
 #[implements("FR-757-AC-2")]
@@ -1374,9 +1416,7 @@ fn cross_evaluate(
     let mut compared = 0_usize;
     let graph = OnceCell::new();
     let mut prepared = None;
-    let mut mapped_atoms = None;
-    let mut column_lease = None;
-    let mut columns = Vec::new();
+    let mut column_maps = Vec::new();
     for (index, positions) in traces.iter().enumerate() {
         #[cfg(feature = "test-support")]
         let staging_started = std::time::Instant::now();
@@ -1414,31 +1454,13 @@ fn cross_evaluate(
             .builder()
             .reserve(staged_bytes)
             .map_err(TlLoweringError::Stopped)?;
-        if column_lease.is_none() {
-            let column_bytes = atom_count
-                .checked_mul(std::mem::size_of::<(usize, bool)>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or(TlLoweringError::TraceTooLong)?;
-            column_lease = Some(
-                context
-                    .builder()
-                    .reserve(column_bytes)
-                    .map_err(TlLoweringError::Stopped)?,
-            );
-            reserve_adapter_vec(&mut columns, atom_count)?;
-        }
-        let atoms = positions.atoms.as_slice();
-        let reuse_columns = mapped_atoms == Some(atoms);
-        if !reuse_columns {
-            columns.clear();
-            for (proposition, (atom, _)) in lowered.atoms.iter().enumerate() {
-                let column = atoms
-                    .binary_search(atom)
-                    .map_err(|_| TlLoweringError::AtomNotNative)?;
-                columns.push((column, mapping.negated.contains(&format!("p{proposition}"))));
-            }
-            mapped_atoms = Some(atoms);
-        }
+        let (columns, _reused_columns) = comparison_columns(
+            &mut column_maps,
+            &positions.atoms,
+            lowered,
+            mapping,
+            context.builder(),
+        )?;
         let mut trace: Vec<Vec<bool>> = Vec::new();
         reserve_adapter_vec(&mut trace, positions.readings.len())?;
         context
@@ -1448,7 +1470,7 @@ fn cross_evaluate(
         for row in &positions.readings {
             let mut values = Vec::new();
             reserve_adapter_vec(&mut values, columns.len())?;
-            for &(column, negated) in &columns {
+            for &(column, negated) in columns {
                 let native = matches!(row.get(column), Some(fsl_replay::spine::AtomReading::True));
                 values.push(native != negated);
             }
@@ -1470,7 +1492,7 @@ fn cross_evaluate(
                 positions.readings.len(),
                 columns.len(),
                 anchors.len(),
-                reuse_columns,
+                _reused_columns,
                 positions
                     .readings
                     .len()
@@ -1530,7 +1552,10 @@ mod tests {
     #[trace("FR-757-AC-2")]
     #[test]
     fn comparison_reads_each_word_from_its_own_atom_columns() {
-        use super::{cross_evaluate, AtomMapping, FormulaNodeId, NodeKind, PropositionId, TlTarget};
+        use super::{
+            comparison_columns, cross_evaluate, AtomMapping, FormulaNodeId, NodeKind,
+            PropositionId, TlTarget,
+        };
         use crate::test_context::TestRoot;
         use fsl_eval::temporal::{TemporalPosition, TemporalTrace};
         use fsl_replay::spine::{AtomReading, ObservedValuation, TemporalOutcome};
@@ -1558,19 +1583,39 @@ mod tests {
         let misread = word(vec![atom], vec![AtomReading::False]);
         let rearranged = word(vec![spare, atom], vec![AtomReading::False, AtomReading::True]);
         let root = TestRoot::new();
+        let mut context = root.exec();
+        let mapping = AtomMapping::default();
+        let initial_bytes = context.builder().live();
+        {
+            let mut maps = Vec::new();
+            for (atoms, expected_column, expected_reuse) in [
+                (&first.atoms, 0, false),
+                (&rearranged.atoms, 1, false),
+                (&misread.atoms, 0, true),
+            ] {
+                let before = context.builder().live();
+                let (columns, reused) =
+                    comparison_columns(&mut maps, atoms, &lowered, &mapping, context.builder())
+                        .unwrap();
+                assert_eq!(columns, &[(expected_column, false)]);
+                assert_eq!(reused, expected_reuse);
+                assert_eq!(context.builder().live() == before, expected_reuse);
+            }
+        }
+        assert_eq!(context.builder().live(), initial_bytes);
         let result = cross_evaluate(
             "Observed",
             &formula,
             &lowered,
-            &[&first, &misread, &rearranged],
-            &AtomMapping::default(),
+            &[&first, &rearranged, &misread],
+            &mapping,
             target,
-            &mut root.exec(),
+            &mut context,
         )
         .unwrap();
         assert_eq!(result.positions, 3);
         assert_eq!(result.faults.len(), 1);
-        assert_eq!(result.faults[0].trace, 1);
+        assert_eq!(result.faults[0].trace, 2);
     }
 
     #[cfg(feature = "test-support")]
