@@ -734,10 +734,12 @@ mod tests {
     #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
     fn fixed_provider_fault_precedes_preflight_and_publication() {
         use crate::simulation::model::NativeScalarPositionExecutor;
+        use std::sync::{Arc, Mutex};
 
         struct FaultingPlan {
             root: [u8; 8],
             actions: Vec<(usize, NativeScalarAction)>,
+            invoked: Arc<Mutex<Vec<u32>>>,
         }
 
         impl NativeScalarPlan for FaultingPlan {
@@ -789,6 +791,7 @@ mod tests {
                 parent: &[u8],
                 post: &mut [u8],
             ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
+                self.invoked.lock().unwrap().push(index);
                 if index == 0 {
                     post.copy_from_slice(parent);
                     return Ok(NativeScalarPositionOutcome::Enabled);
@@ -883,7 +886,12 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             actions.sort_unstable_by(|left, right| left.1.key.cmp(&right.1.key));
-            let plan = Box::new(FaultingPlan { root, actions });
+            let invoked = Arc::new(Mutex::new(Vec::new()));
+            let plan = Box::new(FaultingPlan {
+                root,
+                actions,
+                invoked: Arc::clone(&invoked),
+            });
             let positions = relation
                 .general
                 .bind_packed_positions(plan, &ir, system, &relation.layout, eval)
@@ -908,6 +916,7 @@ mod tests {
                 .unwrap();
             assert!(result.is_err());
             assert!(sink.provider_failed);
+            assert_eq!(*invoked.lock().unwrap(), [0, 1]);
             assert!(relation.completed_delivery().is_none());
         });
     }
