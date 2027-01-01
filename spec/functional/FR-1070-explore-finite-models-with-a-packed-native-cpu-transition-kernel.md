@@ -67,8 +67,10 @@ They do not affect reference-engine requests or protocol subjects.
 
 - The same EN-1 values, errors, verdicts, findings and canonical result order as
   FR-101 for checked requests, including mixed native and exact evaluated sites.
-- Exact evaluation for any typed decline at a native site. Unmoved callers
-  retain their existing exact implementation and result contract.
+- Prepared exact evaluation at each action or expression whose native
+  capability is declined. A migrated caller SHALL cover those sites through
+  the same prepared relation and search. Unmoved callers retain their
+  existing exact implementation and result contract.
 - A typed, source-located refusal if native preparation is invoked for a
   construct outside the qualified finite-layout profile.
 - A typed pre-search limit or cancellation outcome with the common FR-286
@@ -260,11 +262,15 @@ membership store, frontier, scheduler or settlement map. C2 owns publication
 and storage, and engines own their respective search and product policies.
 
 Qualification SHALL compare the ordered semantic outputs of native, mixed
-and exact evaluated fixtures against independent exact fixtures. Observe the
-route that actually executes, including runs that stop after execution begins.
-Preparation alone proves no executed route. Physical work and allocation
-diagnostics may be measured in explicit controls. Ordinary production
-execution requires no operation meter or operational stop parity.
+and exact evaluated fixtures against independent exact fixtures. Compare
+enabledness, complete successor values, diagnostics, transition labels,
+repeated occurrences, canonical delivery order, and selected-choice replay.
+For generated predicates, verify installation for the selected checked
+clause and actual evaluation at its demanded observation. Observe the route
+that executes, including runs that stop after execution begins. Physical
+work and allocation diagnostics may be measured in explicit controls.
+Ordinary production execution requires no operation meter or operational
+stop parity.
 
 ## Acceptance Criteria
 

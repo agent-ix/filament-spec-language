@@ -26,10 +26,12 @@ Migrate public ordinary invariant checking first, then the remaining ordinary
 safety requests. Each complete caller cutover SHALL replace its live
 execution path and remove the code it displaces in the same change.
 Unmoved safety, liveness, refinement, protocol, hyperproperty and other callers
-continue on their existing implementations. A migrated caller SHALL cover
-its exact semantics within the shared interface, with any unsupported native
-site using prepared exact evaluation. The cutover SHALL introduce no
-transitional adapter, dual execution or additional search route.
+continue on their existing implementations. A migrated caller SHALL bind
+the implementation of each checked action and predicate site independently.
+The shared interface SHALL cover the caller's exact semantics, including
+prepared exact evaluation at each site whose native capability is declined.
+The cutover SHALL introduce no transitional adapter, dual execution or
+additional search route.
 
 The contract has four distinct objects:
 
@@ -594,10 +596,16 @@ Private execution or staging SHALL neither consume committed search charges
 nor publish speculative findings. Only a complete parent can close its edge
 range.
 
+Qualify all deliveries against independent exact fixtures for the same
+checked model and request. Compare enabledness, complete row values,
+diagnostics, labels, canonical order, and repeated occurrences. Replay a
+selected occurrence through the same cursor and verify its binding and row.
+
 #### Original admitted roots
 
 One prepared relation SHALL lend each original admitted initial state through
-the following operation, independently of compiler selection.
+the following operation. Per-site implementation selection leaves the
+initial stream and its exact intake semantics intact.
 
 ```rust
 fn with_admitted_root<R>(
