@@ -2,12 +2,16 @@
 //! Exercise the real scalar producer and first-predecessor store together.
 
 use super::{NativeParentOrdinal, PreparationMeter, TestRoot, TransitionSystem};
+use filament_checked::key::DeclarationKey;
 use fsl_engine_kernel::model_check::{
     runtime_contract::{Insertion, StoreErrorCode, StoreProductStateId},
     store::ExactStateStore,
 };
 use fsl_eval::simulation::{
-    model::ModelSystem,
+    model::{
+        native_ir::{NativeRank, NativeRowOrdinal},
+        BorrowedRelation, ModelFinding, ModelSystem,
+    },
     runtime_contract::{
         ActionKernel, ExpansionEvent, ExpansionScratch, RowRef, RowUpdate, SuccessorSink,
     },
@@ -108,16 +112,21 @@ impl SuccessorSink for Reject {
     }
 }
 
+fn conserved_jug(left: i64, right: i64) -> fsl_bench::world::Model {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source.integers.push(("Right".into(), 0, 5));
+    source.fields.push(("right".into(), source.int("Right")));
+    source.objects[0].1[0].1 = left;
+    source.objects[0].1.push(("right".into(), right));
+    source.operations[0].modifies.push("right".into());
+    source
+}
+
 #[test]
 #[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn checked_conservation_coalesces_the_saturated_boundary() {
     for initial_right in [2, 3, 4] {
-        let mut source = fsl_bench::mc::ring(1, 4, false, "");
-        source.integers.push(("Right".into(), 0, 5));
-        source.fields.push(("right".into(), source.int("Right")));
-        source.objects[0].1[0].1 = 2;
-        source.objects[0].1.push(("right".into(), initial_right));
-        source.operations[0].modifies.push("right".into());
+        let mut source = conserved_jug(2, initial_right);
         source.body = concat!(
             "pre CanPour using v on M::Cell::step { self.v > 0 and self.right < 5 }\n",
             "post Pour using v on M::Cell::step {\n",
@@ -168,6 +177,184 @@ fn checked_conservation_coalesces_the_saturated_boundary() {
             assert_eq!(fused.plan().action(*index).unwrap().key, expected_key);
             assert_eq!(fused.plan().holds(*post), Some(!before));
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct OrdinaryEdge {
+    row: Vec<u8>,
+    ordinal: NativeRowOrdinal,
+    choice: NativeRank,
+    transition: Arc<[u8]>,
+    writes: Vec<(DeclarationKey, u64)>,
+    self_loop: bool,
+    violated: bool,
+}
+
+struct OrdinaryEdges<'a, 's, 'm> {
+    relation: &'a BorrowedRelation<'s, 'm>,
+    parent: NativeParentOrdinal,
+    row: RowRef<'a>,
+    edges: Vec<OrdinaryEdge>,
+}
+
+impl SuccessorSink for OrdinaryEdges<'_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    fn observes_disabled(&self) -> bool {
+        false
+    }
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        let (step, self_loop) = match event {
+            ExpansionEvent::Enabled(step) => (step, false),
+            ExpansionEvent::EnabledSelfLoop(step) => (step, true),
+            other => panic!("unexpected emission {other:?}"),
+        };
+        assert!(step.is_successor_of(self.relation.discovery_key(), self.row, self.parent));
+        let mut writes = Vec::new();
+        step.visit_effects(|update| {
+            let RowUpdate::Field {
+                object,
+                field,
+                value,
+                ..
+            } = update
+            else {
+                panic!("expected a jug field write");
+            };
+            assert_eq!(Some(object), step.receiver());
+            let filament_exact::FieldValue::Present(filament_exact::Value::Integer(value)) = value
+            else {
+                panic!("expected an integer write");
+            };
+            writes.push((field.clone(), value.to_u64().unwrap()));
+            Ok(())
+        })?;
+        let finding = self
+            .relation
+            .selected_step_invariant_finding(self.parent, step, eval)?;
+        if let Some(finding) = &finding {
+            assert!(matches!(&finding.finding, ModelFinding::InvariantViolated {
+                clause, self_object, ..
+            } if clause == "Moved" && Some(self_object) == step.receiver()));
+        }
+        let transition = step.encode_transition(eval).unwrap();
+        assert_eq!(
+            self.relation
+                .retained_label(step.occurrence(), self.parent, eval)
+                .unwrap()
+                .key,
+            transition,
+        );
+        self.edges.push(OrdinaryEdge {
+            row: step.post_state().bytes().to_vec(),
+            ordinal: step.occurrence().ordinal(),
+            choice: step.choice(),
+            transition,
+            writes,
+            self_loop,
+            violated: finding.is_some(),
+        });
+        Ok(())
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn ordinary_direct_conservation_matches_exact_occurrences() {
+    for (left, right, candidates, expected) in [
+        (2, 2, 24, Some(([0, 4], false))),
+        (0, 3, 24, Some(([0, 3], true))),
+        (2, 1, 1, None),  // False precondition charges no frame.
+        (3, 5, 24, None), // True precondition, but neither saturation arm fits.
+    ] {
+        let mut source = conserved_jug(left, right);
+        source.body = format!(
+            concat!(
+                "pre CanPour using v on M::Cell::step {{ self.right != 1 }}\n",
+                "post Pour using v on M::Cell::step {{\n",
+                "  (self.v = 0 and self.v + self.right = pre(self.v) + pre(self.right))\n",
+                "  or (self.right = 4 and self.v + self.right = pre(self.v) + pre(self.right))\n",
+                "}}\n",
+                "invariant Moved using v on M::Cell at current {{ self.v != {} }}\n",
+            ),
+            left
+        );
+        let world =
+            fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+                .unwrap();
+        let root = TestRoot::new();
+        let mut eval = root.exec();
+        let mut simulation = world.simulation();
+        simulation.input = simulation
+            .input
+            .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        let system = ModelSystem::new(simulation, &mut eval).unwrap();
+        let initial = &system.initial_states(&eval).unwrap()[0];
+        let exact = system
+            .interpreted_borrowed_relation(initial, "Moved", &mut eval)
+            .unwrap()
+            .unwrap();
+        let mut prepared = system
+            .borrowed_relation(initial, "Moved", &mut eval)
+            .unwrap()
+            .unwrap();
+        prepared
+            .prepare_invariant(initial, &mut eval, &mut PreparationMeter)
+            .unwrap();
+
+        let mut captures = Vec::new();
+        for relation in [&exact, &prepared] {
+            let (summary, edges) = relation
+                .with_admitted_root(initial, &mut eval, |root, eval| {
+                    let row = root.row();
+                    let finding = root.selected_invariant_finding(eval)?.unwrap();
+                    assert!(
+                        matches!(finding.finding, ModelFinding::InvariantViolated { clause, .. }
+                    if clause == "Moved")
+                    );
+                    let parent = NativeParentOrdinal(7);
+                    let context = relation.context(parent, row)?;
+                    let mut sink = OrdinaryEdges {
+                        relation,
+                        parent,
+                        row,
+                        edges: Vec::new(),
+                    };
+                    let summary = relation.expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )?;
+                    Ok((summary, sink.edges))
+                })
+                .unwrap();
+            assert_eq!(summary.candidates, candidates);
+            assert_eq!(summary.enabled, expected.is_some());
+            assert!(!summary.finding);
+            match (expected, edges.as_slice()) {
+                (Some((writes, self_loop)), [edge]) => {
+                    let mut values: Vec<_> = edge.writes.iter().map(|(_, value)| *value).collect();
+                    values.sort_unstable();
+                    assert_eq!(values, writes);
+                    assert_eq!(edge.self_loop, self_loop);
+                    assert_eq!(edge.violated, self_loop);
+                }
+                (None, []) => {}
+                _ => panic!("unexpected occurrences for ({left}, {right}): {edges:?}"),
+            }
+            captures.push(edges);
+        }
+        assert_eq!(exact.packed_action_execution(), (false, false));
+        assert_eq!(prepared.packed_action_execution(), (false, true));
+        assert_eq!(captures[0], captures[1], "initial jug ({left}, {right})");
     }
 }
 
