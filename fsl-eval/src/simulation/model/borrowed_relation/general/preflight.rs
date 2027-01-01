@@ -584,10 +584,227 @@ fn reserve(bytes: usize, ctx: &EvalContext<'_>) -> Result<StorageLease, Expansio
 mod tests {
     use super::*;
     use crate::simulation::runtime_contract::ActionKernel;
-    use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
     use crate::simulation::{StateKey, TransitionSystem};
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[test]
+    #[trace("FR-1097-AC-9", "FR-120-AC-44")]
+    fn all_results_narrow_result_independent_writes_under_the_exact_candidate_bound() {
+        let model = Model {
+            package: "test/all-results-narrow",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: Vec::new(),
+            fields: vec![("flag", BOOLEAN.into())],
+            operations: vec![Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["flag"],
+            }],
+            body: "post Write using v on M::Cell::write { self.flag = true }".into(),
+            initial: json!({"flag": {"boolean": false}}),
+        };
+        let fixture = World::with_queries(&model, &[("write", BOOLEAN)]);
+
+        #[derive(Default)]
+        struct Capture(Vec<(NativeRowOrdinal, NativeRank, bool)>);
+
+        impl SuccessorSink for Capture {
+            type Error = ExpansionFailure;
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let ExpansionEvent::Enabled(step) = event else {
+                    panic!("the checked frame writes true: {event:?}");
+                };
+                let Some(Value::Boolean(value)) = step.exact_result else {
+                    panic!("expected a checked Boolean result");
+                };
+                self.0
+                    .push((step.occurrence().ordinal(), step.result_rank(), *value));
+                Ok(())
+            }
+        }
+
+        let run = |limit| {
+            let system = fixture.system_within(limit);
+            let initial = initial(&system);
+            crate::simulation::test_route::with_ctx(|eval| {
+                let prepared = system
+                    .borrowed_product_relation(&initial, eval)
+                    .unwrap()
+                    .unwrap();
+                let row = prepared.root().row_view().unwrap();
+                let context = prepared.context(NativeParentOrdinal(3), row).unwrap();
+                let mut sink = Capture::default();
+                let summary = prepared.expand_all_results(
+                    row,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                );
+                (summary, sink.0)
+            })
+        };
+
+        // One invocation, one solved frame and two result attempts.
+        let (summary, steps) = run(4);
+        assert_eq!(summary.unwrap().candidates, 1);
+        assert_eq!(
+            steps,
+            [
+                (NativeRowOrdinal(0), NativeRank::Present(0), false),
+                (NativeRowOrdinal(0), NativeRank::Present(1), true),
+            ]
+        );
+        let (limited, steps) = run(3);
+        assert_eq!(
+            limited.unwrap_err().limit(),
+            Some(crate::simulation::ExpansionLimit::MaxCandidates),
+        );
+        assert!(steps.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-101-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+    fn all_results_preserve_equal_rows_and_source_ranks_across_builder_pressure() {
+        use filament_exact::{StorageBudget, StorageClass};
+
+        const RESULTS: usize = 194;
+        let model = Model {
+            package: "test/all-results",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Bit", 0, 1), ("Return", 0, (RESULTS - 1) as i64)],
+            fields: vec![("x", "ix://test/all-results/Bit".into())],
+            operations: vec![Operation {
+                name: "write",
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            }],
+            body: concat!(
+                "invariant Live using v on M::Cell at current { true }\n",
+                "post Write using v on M::Cell::write { ",
+                "if result = 0 then self.x = 0 else self.x = 1 }",
+            )
+            .into(),
+            initial: json!({"x": {"integer": "0"}}),
+        };
+        let fixture = World::with_queries(&model, &[("write", &model.ident("Return"))]);
+        let system = fixture.system_within((3 + 2 * RESULTS) as u64);
+        let initial = initial(&system);
+        let prepared = crate::simulation::test_route::with_ctx(|eval| {
+            system
+                .borrowed_product_relation(&initial, eval)
+                .unwrap()
+                .unwrap()
+        });
+
+        struct Capture<'a, 's, 'm> {
+            relation: &'a BorrowedRelation<'s, 'm>,
+            parent: &'a ObservationContext<'a>,
+            barrier: bool,
+            steps: Vec<(NativeRowOrdinal, u128, i128, Vec<u8>, bool)>,
+        }
+
+        impl SuccessorSink for Capture<'_, '_, '_> {
+            type Error = ExpansionFailure;
+
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+
+            fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+                assert!(!std::mem::replace(&mut self.barrier, true));
+                Ok(())
+            }
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                assert!(self.barrier);
+                let (step, self_loop) = match event {
+                    ExpansionEvent::Enabled(step) => (step, false),
+                    ExpansionEvent::EnabledSelfLoop(step) => (step, true),
+                    other => panic!("unexpected all-results event {other:?}"),
+                };
+                assert!(step.is_successor_of_context(self.parent));
+                let post = self
+                    .relation
+                    .step_observation_context(NativeParentOrdinal(7), step)?;
+                assert!(!step.is_successor_of_context(&post));
+                let NativeRank::Present(rank) = step.result_rank() else {
+                    panic!("successful return must retain its original result rank");
+                };
+                let Some(Value::Integer(result)) = step.exact_result else {
+                    panic!("expected integer return");
+                };
+                self.steps.push((
+                    step.occurrence().ordinal(),
+                    rank,
+                    result.to_i128().unwrap(),
+                    step.post_state().bytes().to_vec(),
+                    self_loop,
+                ));
+                Ok(())
+            }
+        }
+
+        let run = |budget| {
+            let bounds = crate::simulation::test_route::bounds();
+            let storage = StorageBudget::new(StorageClass::Builder, budget);
+            let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
+            let row = prepared.root().row_view().unwrap();
+            let parent = prepared.context(NativeParentOrdinal(7), row).unwrap();
+            let mut sink = Capture {
+                relation: &prepared,
+                parent: &parent,
+                barrier: false,
+                steps: Vec::new(),
+            };
+            let summary = prepared
+                .expand_all_results(
+                    row,
+                    &parent,
+                    &mut eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(summary.enabled && !summary.finding);
+            assert_eq!(summary.candidates, 2);
+            sink.steps
+        };
+
+        let steps = run(64 * 1024);
+        assert_eq!(steps, run(1024 * 1024));
+        assert_eq!(steps.len(), RESULTS);
+        let (unchanged, changed) = steps.split_first().unwrap();
+        assert_eq!(
+            (&unchanged.0, unchanged.1, unchanged.2, unchanged.4),
+            (&NativeRowOrdinal(0), 0, 0, true)
+        );
+        for (index, step) in changed.iter().enumerate() {
+            assert_eq!(
+                (step.0, step.1, step.4),
+                (NativeRowOrdinal(1), index as u128 + 1, false)
+            );
+            assert_eq!(step.3, changed[0].3);
+        }
+        let mut returned = changed.iter().map(|step| step.2).collect::<Vec<_>>();
+        returned.sort_unstable();
+        assert!(returned.into_iter().eq(1..RESULTS as i128));
+    }
 
     type Finding = (ModelTransition, Option<StateKey>, String);
 

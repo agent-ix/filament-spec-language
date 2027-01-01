@@ -98,6 +98,8 @@ pub(super) struct Reselection {
     weight: u64,
     more: bool,
     source_finding: u128,
+    distinguish_results: bool,
+    source_successor: u128,
     slot_limit: usize,
     key_only: bool,
     target: bool,
@@ -119,6 +121,8 @@ impl Reselection {
             weight: 0,
             more: false,
             source_finding: 0,
+            distinguish_results: false,
+            source_successor: 0,
             slot_limit: order::WINDOW_EDGES,
             key_only: false,
             target: false,
@@ -136,6 +140,7 @@ impl Reselection {
         self.weight = 0;
         self.more = false;
         self.source_finding = 0;
+        self.source_successor = 0;
         self.capture_pressure = false;
     }
 
@@ -167,6 +172,7 @@ impl Reselection {
         }
         self.rank_watermark = self.after.take().map(|(key, _, _)| key.source);
         self.source_finding = 0;
+        self.source_successor = 0;
         self.target = true;
         true
     }
@@ -185,6 +191,9 @@ impl Reselection {
     }
 
     pub(super) fn selected_successor(&self) -> Option<u128> {
+        if self.distinguish_results {
+            return None;
+        }
         match (self.phase, self.rank_request) {
             (
                 Phase::Successors,
@@ -192,6 +201,10 @@ impl Reselection {
             ) => Some(source),
             _ => None,
         }
+    }
+
+    pub(super) fn distinguish_results(&mut self) {
+        self.distinguish_results = true;
     }
 
     fn read_rank(
@@ -455,7 +468,13 @@ impl Reselection {
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let source = occurrence.ordinal().0;
+        let source = if self.distinguish_results {
+            let source = self.source_successor;
+            self.source_successor = source.checked_add(1).ok_or_else(|| stop(BROKEN))?;
+            source
+        } else {
+            occurrence.ordinal().0
+        };
         if self.read_rank(source, relation, Some(label), Some(post), None, eval)? {
             return Ok(());
         }
@@ -778,6 +797,7 @@ impl Reselection {
     ) -> Result<Option<rank::Reply>, ExpansionFailure> {
         self.rank_request = Some(request);
         self.source_finding = 0;
+        self.source_successor = 0;
         scan(self, eval)?;
         self.rank_request = None;
         Ok(self.rank_reply.take())

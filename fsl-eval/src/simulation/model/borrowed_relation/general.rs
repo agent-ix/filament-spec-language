@@ -24,7 +24,9 @@ use super::super::{
     clock_domain::construction_stop,
     contracts,
     domain::{Domain, Odometer},
-    frames, Application, ClauseOutcome, ModelKeyError, NativeCandidateMeter, NativeScalarAction,
+    frames,
+    walk::ResultPolicy,
+    Application, ClauseOutcome, ModelKeyError, NativeCandidateMeter, NativeScalarAction,
     NativeScalarPositionOutcome,
 };
 use super::observation::{live_members, read_failure, RowObservations};
@@ -962,7 +964,7 @@ impl BorrowedRelation<'_, '_> {
         let mut scratch = ExpansionScratch::new(&mut []);
         self.prepare_general_workspace(parent, context, eval, &mut scratch)?;
         let mut preflight = preflight::Preflight::default();
-        let mut owner = ParentCursor::new(self, context)?;
+        let mut owner = ParentCursor::new(self, context, ResultPolicy::FirstResult)?;
         self.traverse_general(
             parent,
             context,
@@ -982,9 +984,10 @@ impl BorrowedRelation<'_, '_> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
+        result_policy: ResultPolicy,
     ) -> Result<ExpansionSummary, S::Error> {
         self.validate_general_parent(parent, context)?;
-        let mut owner = ParentCursor::new(self, context)?;
+        let mut owner = ParentCursor::new(self, context, result_policy)?;
         let observes_disabled = sink.observes_disabled();
         if !observes_disabled
             && self.root_limits == *eval.bounds().limits()
@@ -1099,6 +1102,9 @@ impl BorrowedRelation<'_, '_> {
             ];
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
+                if matches!(result_policy, ResultPolicy::AllResults) {
+                    projection.distinguish_results();
+                }
                 loop {
                     let mut scan = |projection: &mut reselection::Reselection,
                                     eval: &mut EvalContext<'_>| {
@@ -1181,7 +1187,7 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         sink.preflight_complete(eval)?;
         self.prepare_general_workspace(parent, context, eval, scratch)?;
-        let mut owner = ParentCursor::new(self, context)?;
+        let mut owner = ParentCursor::new(self, context, ResultPolicy::FirstResult)?;
         let summary = self.traverse_general(
             parent,
             context,
@@ -1251,6 +1257,7 @@ impl BorrowedRelation<'_, '_> {
             parent_origins: context.parent_origins,
             parent_id,
             visit,
+            result_policy: owner.result_policy,
             candidates: &mut owner.candidates,
             charged_prefix: owner.charged_prefix,
             frame_dispatched: &mut owner.frame_dispatched,
@@ -1354,9 +1361,12 @@ impl BorrowedRelation<'_, '_> {
                 }
                 let revisited = traversal.charged_prefix != 0;
                 traversal.charge_attempt(eval)?;
+                let multiple_results = matches!(traversal.result_policy, ResultPolicy::AllResults)
+                    && action.application.declaration.result().is_some();
                 let invocation = Invocation {
                     action,
-                    frame: action.frame(self.root_limits == *eval.bounds().limits()),
+                    frame: action
+                        .frame(!multiple_results && self.root_limits == *eval.bounds().limits()),
                     rank,
                     arguments,
                     observations: &observations,
@@ -1403,11 +1413,54 @@ impl<'a> InvocationResults<'a> {
         system: &ModelSystem<'_>,
         action: &'a ActionBinding<'_>,
         references: &[ObjectReference],
-        eval: &EvalContext<'_>,
+        eval: &mut EvalContext<'_>,
+        policy: ResultPolicy,
     ) -> Result<Self, ExpansionFailure> {
         let Some(ty) = action.application.declaration.result() else {
             return Ok(Self::Unit);
         };
+        if matches!(policy, ResultPolicy::AllResults) {
+            if let Some(domain) = system.value_domain(ty, references, eval)? {
+                let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
+                return Ok(Self::Ordered(ordered));
+            }
+            if let Some(constants) = action
+                .prepared_frame()
+                .and_then(|frame| frame.results.as_ref())
+            {
+                return Ok(Self::Constants(constants));
+            }
+            let application = action.application;
+            let values = if let Some(package) = system.source_package() {
+                system.finite_native_result_values(
+                    package,
+                    &application.declaring,
+                    &application.name,
+                    ty,
+                    eval,
+                )?
+            } else {
+                system
+                    .finite_package_result_values(
+                        &application.declaring,
+                        &application.name,
+                        ty,
+                        eval,
+                    )
+                    .map_err(|failure| match failure.into_stop() {
+                        Ok(record) => ExpansionFailure::Stopped(record),
+                        Err(super::super::PendingPackageForm::Allocation { requested_bytes }) => {
+                            ExpansionFailure::allocation(requested_bytes)
+                        }
+                        Err(super::super::PendingPackageForm::Fault(code)) => {
+                            ExpansionFailure::fault(code)
+                        }
+                        Err(_) => stop(BROKEN),
+                    })?
+            };
+            let values = values.ok_or_else(|| stop(BROKEN))?;
+            return Ok(Self::Ordered(values.into_ordered(system.typing(), eval)?));
+        }
         // The checked finite result space also belongs to a lowered action
         // whose frame uses interpretation under a different value limit.
         if let Some(prepared) = action.prepared_frame() {
@@ -1698,6 +1751,7 @@ struct ParentCursor {
     binding: u64,
     parent: NativeParentOrdinal,
     visit: u64,
+    result_policy: ResultPolicy,
     candidates: NativeCandidateMeter,
     charged_prefix: u64,
     frame_dispatched: Option<u128>,
@@ -1707,6 +1761,7 @@ impl ParentCursor {
     fn new(
         relation: &BorrowedRelation<'_, '_>,
         context: &ObservationContext<'_>,
+        result_policy: ResultPolicy,
     ) -> Result<Self, ExpansionFailure> {
         let (binding, parent, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
         if binding != relation.binding {
@@ -1716,6 +1771,7 @@ impl ParentCursor {
             binding,
             parent,
             visit,
+            result_policy,
             candidates: relation.system.native_candidate_meter(),
             charged_prefix: 0,
             frame_dispatched: None,
@@ -1770,6 +1826,7 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     parent_origins: Option<&'a fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     parent_id: NativeParentOrdinal,
     visit: u64,
+    result_policy: ResultPolicy,
     candidates: &'cursor mut NativeCandidateMeter,
     charged_prefix: u64,
     frame_dispatched: &'cursor mut Option<u128>,
@@ -2259,6 +2316,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 }
             }
         }
+        // Narrowing rejects every clause that reads the result slot. Its
+        // proven writes therefore apply to every accepted result.
         let narrowing = invocation.narrowing(system, live, eval)?;
         let mut local = 0_u128;
         let membership = Membership::of(system, &invocation, live, eval)?;
@@ -2587,6 +2646,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let system = self.relation.system;
         let action = invocation.action;
+        let multiple_results = matches!(self.result_policy, ResultPolicy::AllResults)
+            && action.application.declaration.result().is_some();
         let results = match checked_results {
             Some(results) => results,
             slot @ None => slot.insert(InvocationResults::prepare(
@@ -2594,12 +2655,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 action,
                 &frame.references,
                 eval,
+                self.result_policy,
             )?),
         };
         let count = results.len(eval)?;
-        let occurrence = self.occurrence(ordinal);
+        let candidate = self.occurrence(ordinal);
         let mut rejected = None;
+        let mut accepted = false;
         for rank in 0..count {
+            let occurrence = if multiple_results {
+                candidate.with_result_rank(rank)
+            } else {
+                candidate
+            };
             if !matches!(results, InvocationResults::Unit) {
                 self.charge_attempt(eval)?;
             }
@@ -2681,7 +2749,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             .validate_canonical_key(post, eval)
                             .map_err(super::canonical::expansion_failure)?;
                         self.summary.enabled = true;
-                        return Ok(());
+                        if !multiple_results {
+                            return Ok(());
+                        }
+                        accepted = true;
+                        continue;
                     }
                     let before = eval.builder().live();
                     let staged = order.stage(
@@ -2758,9 +2830,16 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 Distribution::Direct { .. } => return Err(stop(BROKEN).into()),
             }
             self.summary.enabled = true;
-            return Ok(());
+            accepted = true;
+            if !multiple_results || self.distribution.finished_target() {
+                return Ok(());
+            }
         }
-        self.reject(occurrence, rejected, eval)
+        if accepted {
+            Ok(())
+        } else {
+            self.reject(candidate, rejected, eval)
+        }
     }
 
     fn reject(

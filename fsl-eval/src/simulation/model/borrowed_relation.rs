@@ -474,11 +474,39 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
-        self.visit_general(parent, context, eval, scratch, sink)
+        self.visit_general(
+            parent,
+            context,
+            eval,
+            scratch,
+            sink,
+            super::walk::ResultPolicy::FirstResult,
+        )
     }
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// Lend every accepted result occurrence of each candidate frame.
+    /// The supplied parent visit remains the authority for every step.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn expand_all_results<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, S::Error> {
+        self.visit_general(
+            parent,
+            context,
+            eval,
+            scratch,
+            sink,
+            super::walk::ResultPolicy::AllResults,
+        )
+    }
+
     /// Offer legal alternatives in FR-120 order.
     /// The caller can use ChoiceSource over the applicable workload weights.
     #[implements("FR-1097-AC-9")]
@@ -551,6 +579,9 @@ impl BorrowedRelation<'_, '_> {
                 enabled: true,
                 finding: false,
             });
+        }
+        if choice.occurrence.result_rank() != NativeRank::Absent {
+            return Err(stop(BROKEN).into());
         }
         self.execute_streamed_choice(row, context, eval, scratch, sink, index)
     }

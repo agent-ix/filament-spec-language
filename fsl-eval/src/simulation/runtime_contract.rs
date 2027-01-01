@@ -535,8 +535,12 @@ enum OccurrenceSource {
         visit: u64,
         enabled: bool,
         ordinal: NativeRowOrdinal,
+        result_rank: u128,
     },
 }
+
+// A domain count fits in u128, so the maximum value cannot be a result index.
+const NO_RESULT_RANK: u128 = u128::MAX;
 
 impl ActionOccurrence {
     /// Compact the successful general occurrence when both original indices
@@ -548,6 +552,7 @@ impl ActionOccurrence {
             visit,
             enabled: true,
             ordinal,
+            result_rank: NO_RESULT_RANK,
         } = self.0
         else {
             return None;
@@ -591,7 +596,26 @@ impl ActionOccurrence {
             visit,
             enabled: true,
             ordinal,
+            result_rank: NO_RESULT_RANK,
         })
+    }
+
+    pub(super) fn with_result_rank(mut self, rank: u128) -> Self {
+        if let OccurrenceSource::General { result_rank, .. } = &mut self.0 {
+            *result_rank = rank;
+        }
+        self
+    }
+
+    /// Original result position in an all-results expansion.
+    /// Ordinary expansion and resultless actions have no result rank.
+    pub fn result_rank(self) -> NativeRank {
+        match self.0 {
+            OccurrenceSource::General { result_rank, .. } if result_rank != NO_RESULT_RANK => {
+                NativeRank::Present(result_rank)
+            }
+            _ => NativeRank::Absent,
+        }
     }
 
     pub(super) fn issued_for(self, session: u64) -> bool {
@@ -849,6 +873,11 @@ impl std::fmt::Debug for StepRef<'_> {
 }
 
 impl<'a> StepRef<'a> {
+    /// Original rank of this checked result in an all-results expansion.
+    pub fn result_rank(self) -> NativeRank {
+        self.occurrence.result_rank()
+    }
+
     /// Check the enabled emission's relation, borrowed parent row and ordinal.
     /// Use `is_successor_of_context` to also authenticate its sealed parent visit.
     pub fn is_successor_of(

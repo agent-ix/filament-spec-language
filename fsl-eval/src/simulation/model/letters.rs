@@ -222,6 +222,198 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         std::ptr::eq(self.system, system)
     }
 
+    fn check_borrowed_binding(
+        &self,
+        instance: &ModelInstance,
+    ) -> Result<(), super::BorrowedPredicateError> {
+        if !self.overlapping.contains(&&instance.population)
+            || !self
+                .system
+                .universes
+                .get(&instance.population)
+                .is_some_and(|keys| keys.contains(&instance.key))
+        {
+            return Err(stop(BROKEN).into());
+        }
+        if matches!(
+            self.node,
+            ClauseSource::Package {
+                use_claim: None,
+                ..
+            }
+        ) {
+            return Err(super::BorrowedPredicateError::MissingClaim);
+        }
+        if self.step_reads.reads_any() {
+            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
+        }
+        Ok(())
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn read_borrowed_activation(
+        &self,
+        instance: &ModelInstance,
+        members: &[(&DeclarationKey, &ObjectReference)],
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        field: &crate::value::RowFieldRead<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<AtomReading, super::BorrowedPredicateError> {
+        self.check_borrowed_binding(instance)?;
+        self.check_borrowed_population(objects, ctx)?;
+        let bound = self.bound(members.iter().copied(), instance, ctx)?;
+        let absent = bound
+            .is_none()
+            .then(|| PopulationKey::from_declaration(&instance.population));
+        let over = Value::Reference(match bound {
+            Some(reference) => reference,
+            None => self.key_reference(instance, ctx)?,
+        });
+        let evaluation = match self.node {
+            ClauseSource::Source(node) => {
+                let package = self.system.source_package().ok_or_else(|| stop(BROKEN))?;
+                let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(),
+                    node.claim().clone(),
+                );
+                crate::value::evaluate_model_guard_at_claim_with_rows(
+                    package,
+                    node.identity(),
+                    over,
+                    absent.as_ref(),
+                    objects,
+                    &self.reference_bindings,
+                    ctx,
+                    &claim,
+                    Some(field),
+                )
+                .map_err(|failure| borrowed_letter_failure(failure.into()))?
+            }
+            ClauseSource::Package {
+                key,
+                use_claim: Some(claim),
+                ..
+            } => {
+                let package = self
+                    .system
+                    .input()
+                    .package_owner()
+                    .ok_or_else(|| stop(BROKEN))?
+                    .package();
+                crate::value::evaluate_model_guard_for_use_with_rows(
+                    package,
+                    key,
+                    over,
+                    absent.as_ref(),
+                    objects,
+                    &self.reference_bindings,
+                    ctx,
+                    claim,
+                    Some(field),
+                )
+                .map_err(borrowed_letter_failure)?
+            }
+            ClauseSource::Package {
+                use_claim: None, ..
+            } => {
+                return Err(super::BorrowedPredicateError::MissingClaim);
+            }
+        };
+        Ok(reading(evaluation.outcome, evaluation.location.as_ref())?)
+    }
+
+    #[implements("FR-1097-AC-10")]
+    pub(super) fn read_borrowed_captures(
+        &self,
+        instance: &ModelInstance,
+        members: &[(&DeclarationKey, &ObjectReference)],
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        field: &crate::value::RowFieldRead<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(CaptureReading, Vec<Value>), super::BorrowedPredicateError> {
+        self.check_borrowed_binding(instance)?;
+        self.check_borrowed_population(objects, ctx)?;
+        let clause = self.clause();
+        if clause.captures().iter().next().is_none() {
+            return Ok((CaptureReading::Fixed, Vec::new()));
+        }
+        let binders = 1 + usize::from(clause.trigger().is_some());
+        let bound = self.bound(members.iter().copied(), instance, ctx)?;
+        let absent = bound
+            .is_none()
+            .then(|| PopulationKey::from_declaration(&instance.population));
+        let object = match bound {
+            Some(reference) => reference,
+            None => self.key_reference(instance, ctx)?,
+        };
+        let mut values = Vec::new();
+        for (index, (name, _)) in clause.captures().iter().enumerate() {
+            let evaluation = match self.node {
+                ClauseSource::Source(node) => {
+                    let package = self.system.source_package().ok_or_else(|| stop(BROKEN))?;
+                    let (body, slots) = node
+                        .captures()
+                        .get(index)
+                        .map(|(body, slots)| (body.root(), *slots))
+                        .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
+                    let (arguments, absent) = capture_arguments(
+                        &object,
+                        binders,
+                        &values,
+                        absent.is_some().then_some(instance),
+                        ctx,
+                    )?;
+                    crate::value::evaluate_capture_with_rows(
+                        package,
+                        &Condition { body, slots },
+                        objects,
+                        arguments,
+                        absent,
+                        Some(&self.reference_bindings),
+                        ctx,
+                        Some(field),
+                    )
+                    .map_err(AtomStop::Fault)?
+                }
+                ClauseSource::Package {
+                    key,
+                    use_claim: Some(claim),
+                    ..
+                } => {
+                    let package = self
+                        .system
+                        .input()
+                        .package_owner()
+                        .ok_or_else(|| stop(BROKEN))?
+                        .package();
+                    crate::value::evaluate_model_capture_with_rows(
+                        package,
+                        key,
+                        index,
+                        Value::Reference(object.clone()),
+                        absent.as_ref(),
+                        &values,
+                        objects,
+                        &self.reference_bindings,
+                        ctx,
+                        Some(claim),
+                        Some(field),
+                    )
+                    .map_err(borrowed_letter_failure)?
+                }
+                ClauseSource::Package {
+                    use_claim: None, ..
+                } => {
+                    return Err(super::BorrowedPredicateError::MissingClaim);
+                }
+            };
+            if let Some(reading) = capture_reading(name, evaluation, &mut values)? {
+                return Ok((reading, values));
+            }
+        }
+        Ok((CaptureReading::Fixed, values))
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "The evaluator uses the original checked binding and row loan"
@@ -263,16 +455,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         if self.step_reads.reads_any() {
             return Err(super::BorrowedPredicateError::ProtocolStepRequired);
         }
-        let count_for = |model: &str, population: &str| {
-            system.populations().iter().find_map(|candidate| {
-                (candidate.key.package == model && candidate.key.node == population).then(|| {
-                    let key = PopulationKey::from_declaration(&candidate.key);
-                    let count = objects.population_members(&key).map_or(0, <[_]>::len);
-                    u64::try_from(count).unwrap_or(u64::MAX)
-                })
-            })
-        };
-        if let Some(refusal) = self.population_refusal(&count_for, ctx)? {
+        if let Some(refusal) = self.borrowed_population_refusal(objects, ctx)? {
             return Ok(super::PredicateReading::Refused(Arc::new(
                 ClauseOutcome::KernelRefused(refusal),
             )));
@@ -413,6 +596,42 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
             ctx.bounds(),
             ctx.builder(),
         )
+    }
+
+    fn borrowed_population_refusal(
+        &self,
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<filament_exact::Refusal>, AdmissionFailure> {
+        let count_for = |model: &str, population: &str| {
+            self.system.populations().iter().find_map(|candidate| {
+                (candidate.key.package == model && candidate.key.node == population).then(|| {
+                    let key = PopulationKey::from_declaration(&candidate.key);
+                    let count = objects.population_members(&key).map_or(0, <[_]>::len);
+                    u64::try_from(count).unwrap_or(u64::MAX)
+                })
+            })
+        };
+        self.population_refusal(&count_for, ctx)
+    }
+
+    pub(super) fn check_borrowed_population(
+        &self,
+        objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), super::BorrowedPredicateError> {
+        let refusal = self
+            .borrowed_population_refusal(objects, ctx)
+            .map_err(|failure| match failure {
+                AdmissionFailure::Stopped(stop) => AtomStop::from(stop).into(),
+                AdmissionFailure::Recorded(record) => AtomStop::Stopped(record).into(),
+                AdmissionFailure::Fault(fault) => AtomStop::Fault(fault).into(),
+                failure => super::BorrowedPredicateError::Admission(failure),
+            })?;
+        if let Some(refusal) = refusal {
+            return Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(refusal))).into());
+        }
+        Ok(())
     }
 
     fn population_refusal(
@@ -1324,16 +1543,13 @@ impl ClauseLetters<'_, '_> {
                         .map(|(body, slots)| (body.root(), *slots))
                         .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
                     let capture = Condition { body, slots };
-                    let mut arguments = Vec::with_capacity(binders + values.len());
-                    for _ in 0..binders {
-                        arguments.push(Value::Reference(object.clone()));
-                    }
-                    for value in &values {
-                        arguments.push(value.checked_copy(ctx.bounds())?);
-                    }
-                    let absent = bound
-                        .is_none()
-                        .then(|| ((0..binders).collect(), instance.population.node.clone()));
+                    let (arguments, absent) = capture_arguments(
+                        &object,
+                        binders,
+                        &values,
+                        bound.is_none().then_some(instance),
+                        ctx,
+                    )?;
                     if let Some(package) = self.preparation.system.source_package() {
                         crate::value::evaluate_capture_with_reference_bindings(
                             package,
@@ -1356,33 +1572,9 @@ impl ClauseLetters<'_, '_> {
                     .map_err(AtomStop::Fault)?
                 }
             };
-            let outcome = match evaluation.outcome {
-                FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
-                    values.push(value);
-                    continue;
-                }
-                outcome => outcome,
-            };
-            let reading = match verdict(outcome, evaluation.location.as_ref()) {
-                ClauseEvaluationVerdict::Undecided(outcome) => {
-                    if let Some(cause) = outcome.undefined_cause() {
-                        CaptureReading::Undefined {
-                            capture: name.to_owned(),
-                            cause,
-                        }
-                    } else if let ClauseOutcome::KernelStopped(stop) = outcome {
-                        return Err(AtomStop::Stopped(stop));
-                    } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
-                        return Err(AtomStop::FamilyIncomplete(cause));
-                    } else {
-                        return Err(AtomStop::Refused(Box::new(outcome)));
-                    }
-                }
-                ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => {
-                    return Err(fault("a-capture-completes-no-boolean-verdict"));
-                }
-            };
-            return Ok((reading, values));
+            if let Some(reading) = capture_reading(name, evaluation, &mut values)? {
+                return Ok((reading, values));
+            }
         }
         Ok((CaptureReading::Fixed, values))
     }
@@ -1622,6 +1814,51 @@ fn fault(invariant: &'static str) -> AtomStop {
     AtomStop::Fault(InternalFault::new("model-letters", invariant))
 }
 
+fn borrowed_letter_failure(
+    failure: crate::value::TemporalUseFailure,
+) -> super::BorrowedPredicateError {
+    use crate::value::TemporalUseFailure;
+    use filament_eval::CallFailure;
+
+    match failure {
+        TemporalUseFailure::Call(
+            original @ (CallFailure::Fault(_)
+            | CallFailure::Cancelled(_)
+            | CallFailure::Storage { .. }),
+        ) => AtomStop::from(original).into(),
+        failure => super::BorrowedPredicateError::Evaluation(failure),
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ix_trace_rs::trace("FR-1097-AC-10")]
+fn borrowed_letter_call_keeps_cancellation_and_storage_stops() {
+    use filament_eval::CallFailure;
+    use filament_exact::{CancelCause, StorageBudget, StorageClass};
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
+
+    let cancelled = borrowed_letter_failure(CallFailure::Cancelled(CancelCause::Requested).into());
+    assert!(
+        matches!(cancelled, super::BorrowedPredicateError::Atom(AtomStop::Stopped(record))
+        if record == StopRecord::interruption(CancelCause::Requested))
+    );
+
+    let budget = StorageBudget::new(StorageClass::Builder, 0);
+    let denied = budget.reserve(1).err().expect("the builder bound is zero");
+    let storage = borrowed_letter_failure(
+        CallFailure::Storage {
+            parameter: 0,
+            stop: denied,
+        }
+        .into(),
+    );
+    assert!(
+        matches!(storage, super::BorrowedPredicateError::Atom(AtomStop::Stopped(record))
+        if record.cause == StopCause::StorageLimit && record.bound == Some(0))
+    );
+}
+
 /// A state predicate's admission failure at the atom boundary: a stop stays
 /// the stop it is and a fault stays a fault; an observation the subject
 /// already admitted is never refused.
@@ -1632,6 +1869,47 @@ fn predicate_failure(failure: AdmissionFailure) -> AtomStop {
         AdmissionFailure::Fault(original) => AtomStop::Fault(original),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
             fault("state-predicate-returns-no-admission-record")
+        }
+    }
+}
+
+fn capture_arguments(
+    object: &ObjectReference,
+    binders: usize,
+    values: &[Value],
+    absent: Option<&ModelInstance>,
+    ctx: &EvalContext<'_>,
+) -> Result<(Vec<Value>, Option<(Vec<usize>, String)>), AtomStop> {
+    let mut arguments = Vec::with_capacity(binders + values.len());
+    for _ in 0..binders {
+        arguments.push(Value::Reference(object.clone()));
+    }
+    for value in values {
+        arguments.push(value.checked_copy(ctx.bounds())?);
+    }
+    let absent = absent.map(|instance| ((0..binders).collect(), instance.population.node.clone()));
+    Ok((arguments, absent))
+}
+
+fn capture_reading(
+    name: &str,
+    evaluation: filament_eval::Evaluation,
+    values: &mut Vec<Value>,
+) -> Result<Option<CaptureReading>, AtomStop> {
+    let outcome = match evaluation.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
+            values.push(value);
+            return Ok(None);
+        }
+        outcome => outcome,
+    };
+    match reading(outcome, evaluation.location.as_ref())? {
+        AtomReading::Undefined(cause) => Ok(Some(CaptureReading::Undefined {
+            capture: name.to_owned(),
+            cause,
+        })),
+        AtomReading::True | AtomReading::False => {
+            Err(fault("a-capture-completes-no-boolean-verdict"))
         }
     }
 }

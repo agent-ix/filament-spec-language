@@ -311,6 +311,7 @@ impl CheckedOrder {
         if let Some(choice) = choice
             .checked_sub(base)
             .and_then(|choice| u64::try_from(choice).ok())
+            .filter(|_| occurrence.result_rank() == NativeRank::Absent)
         {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.checked_base != Some(base) {
