@@ -32,6 +32,7 @@ pub(super) struct AdmittedRoots {
     pub(super) split_identities: SplitIdentities,
     pub(super) reference_bindings: ReferenceBindings,
     pub(super) bindings: Option<Arc<PreparedBindings>>,
+    pub(super) reusable: bool,
 }
 
 impl AdmittedRoots {
@@ -48,12 +49,13 @@ impl AdmittedRoots {
             split_identities: self.split_identities.clone(),
             reference_bindings: self.reference_bindings.clone(),
             bindings: self.bindings.clone(),
+            reusable: self.reusable,
         }
     }
 }
 
 #[derive(Default)]
-pub(super) struct SubjectPreparation(Mutex<Option<PreparedSubject>>);
+pub(super) struct SubjectPreparation(Mutex<Vec<PreparedSubject>>);
 
 pub(super) struct PreparedBindings {
     entries: Mutex<Vec<BindingEntry>>,
@@ -141,6 +143,7 @@ struct PreparedSubject {
     value_limits: ValueLimits,
     builder_bytes: u64,
     roots: AdmittedRoots,
+    _lease: StorageLease,
 }
 
 impl SubjectPreparation {
@@ -164,8 +167,8 @@ impl SubjectPreparation {
             return admit();
         };
         let mut prepared = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(held) = prepared.as_ref() {
-            if Arc::ptr_eq(&held.normalized, normalized)
+        if let Some(held) = prepared.iter().find(|held| {
+            Arc::ptr_eq(&held.normalized, normalized)
                 && held.owner.matches(&owner)
                 && held.selected_models == input.model_selections
                 && held
@@ -178,22 +181,35 @@ impl SubjectPreparation {
                 && held.normalization_limits == request.limits.normalization
                 && held.value_limits == *bounds.limits()
                 && held.builder_bytes == storage.bound()
-            {
-                bounds.poll()?;
-                #[cfg(any(test, feature = "test-support"))]
-                count(|counts| counts.root_sets_reused += 1);
-                return Ok(held.roots.copy_admission());
-            }
-            drop(prepared);
-            return admit();
+        }) {
+            bounds.poll()?;
+            #[cfg(any(test, feature = "test-support"))]
+            count(|counts| counts.root_sets_reused += 1);
+            return Ok(held.roots.copy_admission());
         }
 
         let mut roots = admit()?;
+        if !roots.reusable {
+            return Ok(roots);
+        }
+        let cache = input.cache_owner();
+        let retain_bytes = request
+            .limits
+            .observation
+            .document_bytes
+            .saturating_mul(length_amount(roots.initial.len()))
+            .saturating_add(length_amount(std::mem::size_of::<PreparedSubject>()));
+        let Ok(lease) = cache.reserve(retain_bytes) else {
+            return Ok(roots);
+        };
+        if prepared.try_reserve_exact(1).is_err() {
+            return Ok(roots);
+        }
         roots.bindings = Some(Arc::new(PreparedBindings {
             entries: Mutex::default(),
-            cache: input.cache_owner().clone(),
+            cache: cache.clone(),
         }));
-        *prepared = Some(PreparedSubject {
+        prepared.push(PreparedSubject {
             normalized: Arc::clone(normalized),
             owner,
             selected_models: input.model_selections.to_vec(),
@@ -205,6 +221,7 @@ impl SubjectPreparation {
             value_limits: *bounds.limits(),
             builder_bytes: storage.bound(),
             roots: roots.copy_admission(),
+            _lease: lease,
         });
         Ok(roots)
     }
@@ -369,7 +386,7 @@ pub(super) fn admit_roots(
     let (admitted_types, split_identities) =
         admitted_types(model, &universes, &initial, bounds, storage)?;
 
-    let reference_bindings = if let Some(package) = input.source_package() {
+    let (reference_bindings, reusable) = if let Some(package) = input.source_package() {
         match ReferenceBindings::bind(
             package.checked(),
             reference_bindings::ReferenceLiteralContext {
@@ -382,14 +399,16 @@ pub(super) fn admit_roots(
             bounds,
             storage,
         ) {
-            Ok(bindings) => bindings,
+            Ok(bindings) => (bindings, true),
             // A claim over the split key refuses it before it reads a
             // literal, so a literal that cannot bind does not preempt it.
-            Err(_) if !split_identities.is_empty() => ReferenceBindings::default(),
+            // The suppression applies only to this construction. A later
+            // item's context must be able to resolve its own literals.
+            Err(_) if !split_identities.is_empty() => (ReferenceBindings::default(), false),
             Err(failure) => return Err(failure),
         }
     } else {
-        ReferenceBindings::default()
+        (ReferenceBindings::default(), true)
     };
 
     Ok(AdmittedRoots {
@@ -400,6 +419,7 @@ pub(super) fn admit_roots(
         split_identities,
         reference_bindings,
         bindings: None,
+        reusable,
     })
 }
 

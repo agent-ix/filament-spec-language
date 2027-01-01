@@ -727,6 +727,15 @@ pub(super) fn admit_with_members(
     Ok((operation, request))
 }
 
+/// Validate a lookup view already read for the request's deadline.
+pub(super) fn admit_member_view(
+    family: Family,
+    bytes: &[u8],
+    members: &super::wire::RequestMembers<'_>,
+) -> Result<()> {
+    admit_shape(family, bytes, &members.envelope, Some(&members.request)).map(|_| ())
+}
+
 fn admit_shape(
     family: Family,
     bytes: &[u8],

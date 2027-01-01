@@ -3984,6 +3984,7 @@ impl<'a> ModelSystem<'a> {
             split_identities,
             reference_bindings,
             bindings: prepared_bindings,
+            ..
         } = match preparation {
             Some(preparation) => preparation.get_or_admit(
                 &worker_request,

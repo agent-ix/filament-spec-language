@@ -499,8 +499,7 @@ pub fn prepare_analyze(
                 limits.request_bytes,
                 &cancel,
                 |directory, bytes| {
-                    deadline.shorten(deadline::request_milliseconds(bytes)?);
-                    prepare_bytes(directory, bytes, limits, &cancel)
+                    prepare_bytes(directory, bytes, limits, &cancel, deadline)
                 },
             )
         },
@@ -512,15 +511,16 @@ fn prepare_bytes(
     bytes: &[u8],
     limits: RunLimits,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
 ) -> Result<PreparedAnalyze> {
     let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-    match read(
+    match read_analyze(
         directory,
         bytes,
         limits,
         &CommandLimits::analyze(),
-        super::request_shape::Family::Analyze,
         &route_exec(&bounds),
+        deadline,
     )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
@@ -1190,26 +1190,37 @@ mod package_intake_tests {
 /// The request document `bytes` hold: its shape, members and items, before any
 /// file it names is opened. The items are open from here on (FR-620).
 fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::AnalyzeRequest> {
+    let (_, members) = super::request_shape::admit_with_members(family, bytes)?;
+    decode_admitted_shape(bytes, family, members.as_ref())
+}
+
+fn decode_admitted_shape(
+    bytes: &[u8],
+    family: super::request_shape::Family,
+    members: Option<&std::collections::BTreeMap<String, &serde_json::value::RawValue>>,
+) -> Result<wire::AnalyzeRequest> {
     let format = match family {
         super::request_shape::Family::Prove => {
             fsl_foundation::wire_format::WireFormat::ProveRequest
         }
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
-    let (_, members) = super::request_shape::admit_with_members(family, bytes)?;
     let malformed = |cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     };
     let Object(envelope): Object<wire::Envelope<'_>> =
         serde_json::from_slice(bytes).map_err(|error| malformed(error.into()))?;
+    let fallback;
     let members = match members {
         Some(members) => members,
         None => {
-            serde_json::from_str(envelope.request.get()).map_err(|error| malformed(error.into()))?
+            fallback = serde_json::from_str(envelope.request.get())
+                .map_err(|error| malformed(error.into()))?;
+            &fallback
         }
     };
-    validate_protocol_options(&members).map_err(malformed)?;
+    validate_protocol_options(members).map_err(malformed)?;
     let request: wire::AnalyzeRequest =
         super::request_from_envelope(envelope, format).map_err(malformed)?;
     validate_items(request.items.as_deref())?;
@@ -1404,8 +1415,42 @@ fn read_with_capture<'d>(
     exec: &Exec<'_>,
     capture: Option<CaptureBudget>,
 ) -> Result<Readout<'d>> {
+    let request = decode(bytes, family)?;
+    read_decoded(directory, bytes, request, limits, caller, family, exec, capture)
+}
+
+fn read_analyze<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    caller: &CommandLimits,
+    exec: &Exec<'_>,
+    deadline: &deadline::RouteDeadline<'_>,
+) -> Result<Readout<'d>> {
+    let family = super::request_shape::Family::Analyze;
+    let request = match wire::RequestMembers::read(bytes)? {
+        Some(members) => {
+            deadline.shorten(deadline::request_milliseconds_from_members(bytes, &members.request)?);
+            super::request_shape::admit_member_view(family, bytes, &members)?;
+            decode_admitted_shape(bytes, family, Some(&members.request))?
+        }
+        None => decode(bytes, family)?,
+    };
+    read_decoded(directory, bytes, request, limits, caller, family, exec, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_decoded<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    mut request: wire::AnalyzeRequest,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    family: super::request_shape::Family,
+    exec: &Exec<'_>,
+    capture: Option<CaptureBudget>,
+) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
-    let mut request = decode(bytes, family)?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
             "engine_set",
@@ -2145,16 +2190,15 @@ fn with_analyze_execution_or<R>(
                 |directory, bytes| {
                     let ledger = SettledLedger::default();
                     let run = || -> Result<R> {
-                        deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
                             route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let readout = read(
+                        let readout = read_analyze(
                             directory,
                             bytes,
                             limits,
                             caller,
-                            super::request_shape::Family::Analyze,
                             &route_exec(&bounds),
+                            deadline,
                         )?;
                         drop(intake);
                         let preparation = AnalyzePhase::Preparation.begin(phases);

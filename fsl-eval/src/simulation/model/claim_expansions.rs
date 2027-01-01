@@ -475,6 +475,13 @@ mod tests {
             let checker = admit(checker_request).unwrap();
             assert!(!Arc::ptr_eq(&members(&first_root), &members(&initial(&checker))));
 
+            request.limits.observation.document_bytes -= 1;
+            let other = admit(request.clone()).unwrap();
+            let other_hit = admit(request.clone()).unwrap();
+            let other_members = members(&initial(&other));
+            assert!(!Arc::ptr_eq(&members(&first_root), &other_members));
+            assert!(Arc::ptr_eq(&other_members, &members(&initial(&other_hit))));
+
             request.limits.observation.document_bytes = 1;
             assert!(admit(request).is_err());
         }
@@ -482,6 +489,46 @@ mod tests {
         let world = counter();
         check(world.system());
         world.with_package_system(check);
+    }
+
+    #[test]
+    #[trace("FR-125-AC-13", "FR-940-AC-61")]
+    fn suppressed_reference_admission_cannot_seed_a_later_claim() {
+        use super::super::claim_preparation::{AdmittedRoots, SubjectPreparation};
+
+        let world = counter();
+        let system = world.system();
+        let request = &system.worker_request;
+        let normalized = request.input.normalized_models().unwrap();
+        let preparation = SubjectPreparation::default();
+        let visits = Cell::new(0);
+        for reusable in [false, true, true] {
+            with_ctx(|ctx| {
+                preparation.get_or_admit(
+                    request,
+                    &request.input,
+                    normalized,
+                    &[],
+                    ctx.bounds(),
+                    ctx.builder(),
+                    || {
+                        visits.set(visits.get() + 1);
+                        Ok(AdmittedRoots {
+                            populations: Vec::new(),
+                            universes: BTreeMap::new(),
+                            initial: Vec::new(),
+                            admitted_types: BTreeMap::new(),
+                            split_identities: BTreeMap::new(),
+                            reference_bindings: Default::default(),
+                            bindings: None,
+                            reusable,
+                        })
+                    },
+                )
+            })
+            .unwrap();
+        }
+        assert_eq!(visits.get(), 2);
     }
 
     /// FR-126-AC-36, FR-169-AC-20: a later claim's engine reads the expansion
