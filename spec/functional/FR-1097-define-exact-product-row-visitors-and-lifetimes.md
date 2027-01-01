@@ -509,8 +509,44 @@ The projections of that cursor have the following obligations.
 | Projection | Delivery |
 | --- | --- |
 | Exhaustive | Visit every demanded invocation and residual candidate in the original semantic attempt order. Lend disabled positions and typed findings as applicable. Deliver every enabled occurrence, including an explicit self-loop, in canonical edge order. Preserve duplicate source occurrences. |
+| AllResults | Lend each accepted result of each demanded frame candidate as its own checked step. Preserve self-loops and multiple results that lead to equal post rows. |
 | Grouped | Lend each checked invocation with its ordered alternatives, including an empty group. Preserve original argument and choice ranks. For a weighted draw before outcome resolution, lend the unresolved weighted alternatives and their occurrence multiplicity as specified below. Apply the same parent finding barrier. |
 | Selected | Authenticate the selected occurrence against its issuing visit and binding. Consume its checked result or resume the prepared occurrence directly. Preserve its original rank, label, effects and origin. Do not independently enumerate its siblings or make another draw. |
+
+#### AllResults projection
+
+The prepared `BorrowedRelation` SHALL issue AllResults through the same
+occurrence cursor and `SuccessorSink` as ordinary expansion. The consumer
+supplies the issuing parent's row and observation together with the original
+mutable evaluation context and scratch.
+
+```rust
+fn expand_all_results<S: SuccessorSink>(
+    &self,
+    parent: RowRef<'_>,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+    scratch: &mut ExpansionScratch<'_>,
+    sink: &mut S,
+) -> Result<ExpansionSummary, S::Error>;
+
+// On StepRef.
+fn result_rank(self) -> NativeRank;
+```
+
+Each enabled step SHALL retain the selected result and its original rank in
+the checked result domain. A resultless step has no result rank. The result
+rank forms part of the sealed occurrence identity. Several accepted results
+can share the same original candidate ordinal and each is lent separately.
+Canonical delivery compares transition bytes and post-key bytes, then the
+original occurrence order, including result rank within the same candidate.
+The result rank does not renumber candidates or replace their semantic charge
+points. The existing findings barrier applies to the complete parent.
+
+Each step SHALL authenticate against the exact issuing parent context. The
+producer's successor observation SHALL expose that step's original pre-state,
+post-state, result and binding together. A caller SHALL NOT infer the result
+occurrence or reconstruct its observation from a retained post row.
 
 Suspension for bounded delivery is distinct from completion or failure.
 Resume the unfinished cursor when output drains. Preserve already established
@@ -731,6 +767,38 @@ untimed borrowed relation SHALL decline models that require a timed
 valuation. Clock-dependent predicates SHALL use the timed predicate route
 with its checked clock valuation.
 
+#### Activation and captures for discrete products
+
+`BorrowedPredicateReader` SHALL lend activation and capture evaluation to the
+consumer at its authenticated observation, including before any atom read.
+The reader SHALL authenticate the prepared clause, model instance and
+observation under the same owner and relevant binding and phase.
+
+```rust
+fn read_activation(
+    &mut self,
+    prepared: &PreparedClauseLetters<'_, '_>,
+    instance: &ModelInstance,
+    context: &ObservationContext<'_>,
+) -> Result<AtomReading, BorrowedPredicateError>;
+
+fn read_captures(
+    &mut self,
+    prepared: &PreparedClauseLetters<'_, '_>,
+    instance: &ModelInstance,
+    context: &ObservationContext<'_>,
+) -> Result<(CaptureReading, Vec<Value>), BorrowedPredicateError>;
+```
+
+Read capture initializers in declaration order with the values established
+by earlier initializers. Evaluate an initializer even if its value is unused.
+Return the established values from that evaluation with the original capture
+reading. An undefined initializer preserves its named cause and the values
+established before it. Activation and capture reads SHALL preserve the typed
+`AtomStop` for evaluation failures and retain observation admission failures
+in the error channel. Successful readings and their values may be retained
+without re-evaluating the original occurrence.
+
 ### C5. Products
 
 The engine kernel SHALL admit zero, one or many ordered initial and successor
@@ -815,8 +883,8 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-6 | For each qualified consumer, independently checked fixtures agree on the canonical ordered stream, diagnostics, findings, value-size refusals and semantic search-bound stops. A visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
-| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, grouped and selected delivery. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
-| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-9 | An owner-bound loan preserves each admitted root, its complete row and its ordered findings across empty, duplicate and distinct roots. Foreign roots are refused before publication. Direct, compiled and exact evaluated sites use one cursor for exhaustive, AllResults, grouped and selected delivery. AllResults retains each accepted result rank at its candidate ordinal, including equal post rows, and authenticates that occurrence's pre-state and post-state. Resumption preserves duplicate occurrences, empty groups, ranks and draws without adding semantic charges. Every successor callback pairs a producer-issued `StepRef` with the original mutable `EvalContext`. Parent preflight establishes findings before child admission, with undefined ahead of refusal. `SuccessorSink` errors, including the exact `RowLayoutError` and optional stop inside `RowKeyExpansionError`, propagate without erasure. Foreign steps, disabled actions, self-loops, undefined/refused results and provider faults have distinct dispositions. Independent exact fixtures preserve the same occurrence order, draws and enabledness. | Interface inspection, owner-mismatch and cursor parity tests, and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts an owner-validated observation with every relevant current row, pre-state, binding, history, clock, result and choice. One selected read preserves the four distinct readings, typed failure and original checked occurrence, receiver and available locus for settlement without reread. A changed owner, relevant binding, occurrence or phase prevents reuse. A step- or product-dependent reading is evaluated at its actual position even when the row repeats. Source and strict package activation and capture reads agree on the authenticated observation, declaration-order values, undefined unused captures and typed stops. | Interface inspection, independent predicate parity and owner-mismatch tests, and Rust compile controls |
 | FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. A bounded protocol lasso is admitted only with the checker-issued `ZeroCountProtocolAdmission` inside its request-bound `CompleteLoopObservation` for the complete nonempty zero-count loop including closure; an ordinary bounded lasso remains refused. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
 ## Dependencies
