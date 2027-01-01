@@ -81,7 +81,7 @@ fn reaches_two() -> World {
     }])
 }
 
-#[trace("FR-126-AC-26", "FR-162-AC-6", "FR-162-AC-8")]
+#[trace("TC-576", "FR-156-AC-2")]
 #[test]
 fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
     use fsl_eval::simulation::model::{observe_product_boundaries, ProductRouteBoundary};
@@ -109,6 +109,18 @@ fn ordered_discovery_uses_c2_fifo_for_an_applied_reduction() {
         panic!("expected a concrete deadlock witness, got {result:?}");
     };
     assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
+    assert_eq!(counterexample.prefix.len(), 6);
+    let positions = world.positions(&counterexample);
+    assert_eq!(values(&positions[6]), (2, 2, 2));
+    let moved: Vec<&str> = positions
+        .windows(2)
+        .map(|pair| {
+            KEYS.into_iter()
+                .find(|key| value(&pair[0], key) != value(&pair[1], key))
+                .expect("a step changes its receiver")
+        })
+        .collect();
+    assert_eq!(moved, ["a", "a", "b", "b", "c", "c"]);
     let boundaries = boundaries.borrow();
     assert!(boundaries.contains(&ProductRouteBoundary::OrderedParent(0)));
     assert!(boundaries.iter().any(|event| matches!(
