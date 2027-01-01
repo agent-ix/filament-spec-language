@@ -144,10 +144,10 @@ Run the public guided command on the established mutex/reset fixture and its
 planted-fault variant across the same 30 campaign seeds. Report the shared
 route, seeds, reachable-edge denominator, steps to 95 percent edge coverage,
 fault discovery and shrink time. Preserve misses and incomplete cases in the
-results. Record cold wall time and peak RSS against the 138 ms campaign
-target, with live GraphWalker and Quint controls on the same host. Report
-shrinking separately from the timed campaign. Retain the ordinary seeded
-simulation and statistical distribution controls in FR-1097.
+results. Compare cold wall time with the 138 ms campaign target and record
+peak RSS. Run the live GraphWalker and Quint controls on the same host.
+Report shrinking separately from the timed campaign. Retain the ordinary
+seeded simulation and statistical distribution controls in FR-1097.
 
 ## Dependencies
 
