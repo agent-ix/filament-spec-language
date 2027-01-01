@@ -341,3 +341,160 @@ fn exact_key_store_error(error: ExactKeyAccessError) -> StoreError {
         _ => StoreError::new(StoreErrorCode::KeyMismatch),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::counter::{self, CounterStarts as _};
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    };
+    use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
+    use ix_trace_rs::trace;
+
+    struct PublishDuplicates<'store, 'row, 'r, 's, 'm> {
+        store: &'store mut ProductDiscoveryStore<'r, 's, 'm>,
+        parent: StoreProductStateId,
+        parent_row: RowRef<'row>,
+        misses: usize,
+        published: Option<StoreProductStateId>,
+    }
+
+    impl SuccessorSink for PublishDuplicates<'_, '_, '_, '_, '_> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            ctx: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let step = match event {
+                ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                _ => return Ok(()),
+            };
+            let store = &mut *self.store;
+            let parent = self.parent;
+            let parent_row = self.parent_row;
+            let misses = &mut self.misses;
+            let mut publish = |step: StepRef<'_>| {
+                store
+                    .discover_checked_step(parent, parent_row, step, ctx, |_, _| {
+                        *misses += 1;
+                        Ok::<_, ()>(())
+                    })
+                    .expect("producer step is admitted by its matching parent")
+            };
+            let first = publish(step.clone());
+            let duplicate = publish(step);
+            let id = match first {
+                CheckedStepDiscovery::New(id, ()) => {
+                    assert!(self.published.replace(id).is_none());
+                    id
+                }
+                CheckedStepDiscovery::Existing(id) => id,
+            };
+            assert!(matches!(duplicate, CheckedStepDiscovery::Existing(found) if found == id));
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-9")]
+    fn explicit_row_discovery_deduplicates_real_root_and_step_loans() {
+        let document = counter::document(false);
+        let source = format!(
+            "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+            counter::CONTRACT
+        );
+        let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        let system = with_ctx(|ctx| {
+            ModelSystem::new(subject.simulation, ctx).expect("counter system admits")
+        });
+
+        with_ctx(|ctx| {
+            let root_state = system
+                .try_initial(ctx)
+                .expect("initial states enumerate")
+                .into_iter()
+                .next()
+                .expect("one initial state");
+            let relation = system
+                .borrowed_relation(&root_state, "Safe", ctx)
+                .expect("borrowed relation prepares")
+                .expect("counter rows are admissible");
+            let mut store = ProductDiscoveryStore::new(&relation, 8);
+            let mut root_misses = 0;
+            let (root_id, step_misses, step_id) = relation
+                .with_admitted_root(&root_state, ctx, |root, ctx| {
+                    let row = root.row();
+                    let discovery = store
+                        .discover_root(root, ctx, |_, _| {
+                            root_misses += 1;
+                            Ok::<_, ()>(())
+                        })
+                        .expect("admitted root publishes");
+                    let CheckedStepDiscovery::New(id, ()) = discovery else {
+                        panic!("first root is a miss")
+                    };
+                    let context =
+                        relation.context(fsl_eval::simulation::NativeParentOrdinal(0), row)?;
+                    let mut sink = PublishDuplicates {
+                        store: &mut store,
+                        parent: id,
+                        parent_row: row,
+                        misses: 0,
+                        published: None,
+                    };
+                    relation.expand(
+                        row,
+                        &context,
+                        ctx,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )?;
+                    Ok::<_, RowKeyExpansionError>((id, sink.misses, sink.published))
+                })
+                .expect("first root loan completes");
+            assert_eq!(root_misses, 1);
+            assert_eq!(step_misses, 1);
+            let step_id = step_id.expect("one successful counter step was published");
+            let duplicate = relation
+                .with_admitted_root(&root_state, ctx, |root, ctx| {
+                    let discovery = store
+                        .discover_root(root, ctx, |_, _| {
+                            root_misses += 1;
+                            Ok::<_, ()>(())
+                        })
+                        .expect("duplicate root lookup succeeds");
+                    Ok::<_, RowKeyExpansionError>(discovery)
+                })
+                .expect("duplicate root loan completes");
+            assert!(matches!(
+                duplicate,
+                CheckedStepDiscovery::Existing(found) if found == root_id
+            ));
+            assert_eq!(root_misses, 1, "duplicate root skips its miss hook");
+            let root_row_id = store.row_id(root_id).expect("root row mapping");
+            let step_row_id = store.row_id(step_id).expect("step row mapping");
+            assert_ne!(
+                root_row_id, step_row_id,
+                "distinct counter values have distinct rows"
+            );
+            assert_eq!(store.store().id_at(0).expect("first discovery id"), root_id);
+            assert_eq!(
+                store.store().id_at(1).expect("second discovery id"),
+                step_id
+            );
+            let selected_parent = store
+                .store()
+                .with_predecessor(step_id, |predecessor| predecessor.parent())
+                .expect("selected predecessor history");
+            assert_eq!(selected_parent, Some(root_id));
+        });
+    }
+}
