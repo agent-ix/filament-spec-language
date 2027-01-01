@@ -710,7 +710,7 @@ impl RowField {
 }
 
 /// A read-only view of canonical row bytes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct RowRef<'a> {
     issued: bool,
     bytes: &'a [u8],
@@ -719,6 +719,19 @@ pub struct RowRef<'a> {
     segments: &'a [Vec<u8>],
     payloads: &'a [PayloadEntry],
 }
+
+impl PartialEq for RowRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.issued == other.issued
+            && self.schema == other.schema
+            && self.owner == other.owner
+            && (std::ptr::eq(self.bytes, other.bytes) || self.bytes == other.bytes)
+            && (std::ptr::eq(self.segments, other.segments) || self.segments == other.segments)
+            && (std::ptr::eq(self.payloads, other.payloads) || self.payloads == other.payloads)
+    }
+}
+
+impl Eq for RowRef<'_> {}
 
 /// An owned C1 row snapshot, including its schema-issued payload directory.
 ///
@@ -1253,6 +1266,75 @@ pub enum RowReadError {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn row_ref_equality_keeps_structural_semantics_across_allocations() {
+        let schema = RowSchema::try_new(1, 8).unwrap();
+        let left_header = [7];
+        let same_header = [7];
+        let left_segment = vec![1, 2, 3];
+        let equal_segment = vec![1, 2, 3];
+        let changed_segment = vec![1, 2, 4];
+        let other_owner_segment = vec![1, 2, 3];
+        let location = SegmentSlice {
+            segment: SegmentId::new(42, 0),
+            offset: 0,
+            length: 3,
+        };
+        let payloads = [PayloadEntry {
+            location,
+            schema: None,
+            clocks: vec![],
+        }];
+        let equal_payloads = [PayloadEntry {
+            location,
+            schema: None,
+            clocks: vec![],
+        }];
+        let left_segments = [left_segment];
+        let equal_segments = [equal_segment];
+        let changed_segments = [changed_segment];
+        let other_owner_segments = [other_owner_segment];
+        let other_owner_payloads = [PayloadEntry {
+            location: SegmentSlice {
+                segment: SegmentId::new(43, 0),
+                ..location
+            },
+            schema: None,
+            clocks: vec![],
+        }];
+        let left =
+            RowRef::try_from_parts(&left_header, schema, 42, &left_segments, &payloads, true)
+                .unwrap();
+        let same_owner_copy = RowRef::try_from_parts(
+            &same_header,
+            schema,
+            42,
+            &equal_segments,
+            &equal_payloads,
+            true,
+        )
+        .unwrap();
+        let changed_payload =
+            RowRef::try_from_parts(&same_header, schema, 42, &changed_segments, &payloads, true)
+                .unwrap();
+        let other_owner = RowRef::try_from_parts(
+            &same_header,
+            schema,
+            43,
+            &other_owner_segments,
+            &other_owner_payloads,
+            true,
+        )
+        .unwrap();
+        let different_header = RowRef::try_from_bytes(&[8], schema).unwrap();
+
+        assert_eq!(left, same_owner_copy);
+        assert_ne!(left, changed_payload);
+        assert_ne!(left, other_owner);
+        assert_ne!(left, different_header);
+    }
 
     #[test]
     #[trace("FR-1097-AC-7")]
