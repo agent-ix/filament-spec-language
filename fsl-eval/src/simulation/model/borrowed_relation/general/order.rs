@@ -120,7 +120,11 @@ impl CheckedOrder {
         frame: &Frame<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<u64>, ExpansionFailure> {
-        if invocation.action.can_report_findings()
+        // This proof postpones the row-key demand until the first page.
+        // With siblings, keep those demands in the original semantic pass.
+        if relation.general.actions.len() != 1
+            || invocation.action.bindings.end != 1
+            || relation.general.can_report_findings
             || relation.layout.has_reference_fields()
             || invocation.action.application.declaration.result().is_some()
         {
