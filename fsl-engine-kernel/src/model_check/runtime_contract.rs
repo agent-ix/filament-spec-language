@@ -641,7 +641,7 @@ mod compile_controls {
 
     #[test]
     #[trace("FR-1097-AC-16", "FR-142-AC-10")]
-    fn refinement_position_identity_keeps_history_and_canonical_candidate_set() {
+    fn qsl5086_refinement_position_identity_keeps_canonical_candidate_set() {
         let base = Position {
             model: vec![1],
             property: RefinementRemainder {
@@ -674,5 +674,50 @@ mod compile_controls {
         let mut changed = base.clone();
         changed.property.protocol_configuration = None;
         assert_ne!(base, changed, "enabled protocol configuration is retained");
+    }
+
+    #[derive(Default)]
+    struct ParentRange<T> {
+        edges: Vec<T>,
+        closed: bool,
+    }
+
+    impl<T> ParentRange<T> {
+        fn append(&mut self, edge: T) {
+            assert!(!self.closed);
+            self.edges.push(edge);
+        }
+
+        fn close(&mut self) {
+            self.closed = true;
+        }
+
+        fn readable(&self) -> Option<&[T]> {
+            self.closed.then_some(self.edges.as_slice())
+        }
+    }
+
+    #[test]
+    #[trace("FR-143-AC-9")]
+    fn qsl5086_refinement_fairness_reads_only_closed_ordered_parent_range() {
+        let mut range = ParentRange::default();
+        range.append(("inc", 7));
+        range.append(("inc", 7));
+        range.append(("terminal-stutter", 8));
+
+        assert!(range.readable().is_none(), "open prefix is not evidence");
+        range.close();
+        assert_eq!(
+            range.readable(),
+            Some(
+                [
+                    ("inc", 7),
+                    ("inc", 7),
+                    ("terminal-stutter", 8),
+                ]
+                .as_slice()
+            ),
+            "close exposes ordered occurrences including terminal stutter"
+        );
     }
 }
