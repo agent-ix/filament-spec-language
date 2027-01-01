@@ -75,15 +75,16 @@ pub use prove::{
 };
 #[doc(hidden)]
 pub use prove::{
-    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, OpenedProve, RecoveredProof, RecoveryBinding,
-    RecoveryCommitment, RecoveryLimits, RecoveryRefusal, RecoveryRequest, VerifiedProof,
-};
-pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
-#[doc(hidden)]
-pub use prove::{
     verify_native_prove_terminal, NativeProofError, NativeProofTerminal, NativeTerminalCommitment,
     ProofProjectionLimit, VerifiedNativeProof,
 };
+#[doc(hidden)]
+pub use prove::{
+    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, OpenedProve, RecoveredProof,
+    RecoveryBinding, RecoveryCommitment, RecoveryLimits, RecoveryRefusal, RecoveryRequest,
+    VerifiedProof,
+};
+pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
 pub use request_shape::{request_example, RequestExampleError};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
@@ -109,7 +110,8 @@ use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
 use ix_trace_rs::implements;
 use recording_read_helpers::{
-    finish_recording_acquisition_headers, kernel_record, kernel_stop_details, recording_read_details,
+    finish_recording_acquisition_headers, kernel_record, kernel_stop_details,
+    recording_read_details,
 };
 use settle::Settle;
 use std::{
@@ -1887,10 +1889,7 @@ fn package_read_stop_details(
 ) -> serde_json::Map<String, serde_json::Value> {
     let stop = fsl_foundation::stop_record::wire_at(record, pointer)
         .expect("a portable stop and package pointer serialize as JSON");
-    serde_json::Map::from_iter([(
-        "stop".to_owned(),
-        serde_json::Value::Object(stop),
-    )])
+    serde_json::Map::from_iter([("stop".to_owned(), serde_json::Value::Object(stop))])
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -2664,22 +2663,18 @@ impl RunError {
                     .with_details(Some(package_read_limit_details(limit, None))),
                 ])
             }
-            RunCause::MonitorEmissionLimit { limit, locus } => {
-                OutcomeDocument::new(
-                    operation,
-                    Some(fsl_replay::OutcomeStage::S4),
-                    self.category(),
-                )
-                .with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(limit.kind().catalog_cause()),
-                        Code::StageLimitExceeded.as_str(),
-                        None,
-                        self.outcome_message(),
-                    )
-                    .with_details(Some(monitor_emission_limit_details(limit, *locus))),
-                ])
-            }
+            RunCause::MonitorEmissionLimit { limit, locus } => OutcomeDocument::new(
+                operation,
+                Some(fsl_replay::OutcomeStage::S4),
+                self.category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                Some(limit.kind().catalog_cause()),
+                Code::StageLimitExceeded.as_str(),
+                None,
+                self.outcome_message(),
+            )
+            .with_details(Some(monitor_emission_limit_details(limit, *locus)))]),
             RunCause::MonitorEmissionStop { stop } => {
                 let (code, cause) =
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
@@ -2894,9 +2889,9 @@ impl RunError {
                     ) => {
                         let details = match request.as_ref() {
                             fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
-                                Some(kernel_stop_details(
-                                    &filament_exact::Stop::Cancelled { cause: *cause },
-                                ))
+                                Some(kernel_stop_details(&filament_exact::Stop::Cancelled {
+                                    cause: *cause,
+                                }))
                             }
                             fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
                                 Some(kernel_stop_details(stop))
@@ -2917,11 +2912,12 @@ impl RunError {
                     .with_details(details),
                 ])
             }
-            RunCause::AnalyzeEmission(
-                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
-            ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => {
+            RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::EmitRefused(
+                refusal,
+            )) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => {
                 let stop = filament_exact::Stop::Cancelled { cause: *cause };
-                let (code, _) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
+                let (code, _) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(cancel_cause_name(*cause)),
@@ -5097,7 +5093,9 @@ pub fn prepare_run_with_test_clock(
         ),
         now,
     );
-    deadline.run(|deadline| prepare_selected(request.path, request.limits, &request.overrides, deadline))
+    deadline.run(|deadline| {
+        prepare_selected(request.path, request.limits, &request.overrides, deadline)
+    })
 }
 
 #[implements("FR-287-AC-15")]
@@ -5129,8 +5127,12 @@ fn prepare_selected(
             .map(|mut prepared| {
                 match &mut prepared {
                     PreparedRun::Package(package) => package.deadline = Some(deadline.prepared()),
-                    PreparedRun::TlLowering(lowering) => lowering.deadline = Some(deadline.prepared()),
-                    PreparedRun::Clause(clause) => clause.deadline = Some(deadline.prepared().isolated()),
+                    PreparedRun::TlLowering(lowering) => {
+                        lowering.deadline = Some(deadline.prepared())
+                    }
+                    PreparedRun::Clause(clause) => {
+                        clause.deadline = Some(deadline.prepared().isolated())
+                    }
                     _ => {}
                 }
                 prepared
@@ -5421,7 +5423,11 @@ fn read_filament_clause(
                         program.source.file
                     ),
                 })?;
-            (admitted.identity.clone(), record.name.clone(), admitted.input)
+            (
+                admitted.identity.clone(),
+                record.name.clone(),
+                admitted.input,
+            )
         }
     };
     let owner = format!("ix://{identity}/{record_id}");
@@ -7654,6 +7660,13 @@ fn request<T: wire::RequestKind>(bytes: &[u8]) -> Result<T> {
 
 fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -> Result<T> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    request_from_envelope(envelope, format)
+}
+
+fn request_from_envelope<T: wire::RequestKind>(
+    envelope: wire::Envelope<'_>,
+    format: WireFormat,
+) -> Result<T> {
     if envelope.format != format.as_str() {
         return Err(request_shape::not_read(format, &envelope.format));
     }
@@ -8529,18 +8542,22 @@ pub fn execute_tl_lowering(
     mut prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources.clone();
-    let deadline = prepared.deadline.take().expect("the split route owns its intake deadline");
-    deadline.run(|deadline| {
-        poll_cancel(deadline.cancel())?;
-        publish_run_result(execute_lowering(prepared, deadline.cancel()), deadline)
-    })
-    .map_err(|cause| {
-        Box::new(RunError::new(
-            fsl_replay::Operation::Execute,
-            cause,
-            sources,
-        ))
-    })
+    let deadline = prepared
+        .deadline
+        .take()
+        .expect("the split route owns its intake deadline");
+    deadline
+        .run(|deadline| {
+            poll_cancel(deadline.cancel())?;
+            publish_run_result(execute_lowering(prepared, deadline.cancel()), deadline)
+        })
+        .map_err(|cause| {
+            Box::new(RunError::new(
+                fsl_replay::Operation::Execute,
+                cause,
+                sources,
+            ))
+        })
 }
 
 /// Execute a prepared FR-1039 package call and retain the standard run error
@@ -8923,10 +8940,12 @@ fn read_call(
     spine_call.wire_arguments = wire_arguments;
     spine_call.canonical_values = true;
     spine_call.storage = call.bounds.storage(spine_call.storage);
-    let live = call.live_occurrences().ok_or_else(|| RunCause::ClauseRequest {
-        member: "/call/bounds/live_occurrences".to_owned(),
-        reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
-    })?;
+    let live = call
+        .live_occurrences()
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: "/call/bounds/live_occurrences".to_owned(),
+            reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
+        })?;
     spine_call.live_occurrences = overrides.live_occurrences_over(live);
     Ok(spine_call)
 }

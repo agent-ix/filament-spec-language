@@ -1196,14 +1196,22 @@ fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::An
         }
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
-    super::request_shape::admit(family, bytes)?;
+    let (_, members) = super::request_shape::admit_with_members(family, bytes)?;
     let malformed = |cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     };
-    validate_protocol_options(bytes).map_err(malformed)?;
+    let Object(envelope): Object<wire::Envelope<'_>> =
+        serde_json::from_slice(bytes).map_err(|error| malformed(error.into()))?;
+    let members = match members {
+        Some(members) => members,
+        None => {
+            serde_json::from_str(envelope.request.get()).map_err(|error| malformed(error.into()))?
+        }
+    };
+    validate_protocol_options(&members).map_err(malformed)?;
     let request: wire::AnalyzeRequest =
-        super::request_with_format(bytes, format).map_err(malformed)?;
+        super::request_from_envelope(envelope, format).map_err(malformed)?;
     validate_items(request.items.as_deref())?;
     Ok(request)
 }
@@ -1407,7 +1415,10 @@ fn read_with_capture<'d>(
     let engine_set = read_engine_set(request.engine_set.take())?;
     let evidence_mode = read_evidence_mode(request.evidence.take())?;
     if family == super::request_shape::Family::Generate && evidence_mode.is_checked() {
-        return Err(invalid("evidence", "evidence is an execution-only request member"));
+        return Err(invalid(
+            "evidence",
+            "evidence is an execution-only request member",
+        ));
     }
     let certification = read_certification_override(request.require_certified.take())?;
     if capture.is_some() {
@@ -1767,10 +1778,9 @@ pub(super) fn admit_generate_inputs(
 /// Validate the outer realizability carrier before typed item deserialization.
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
-fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
-    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
-        serde_json::from_str(envelope.request.get())?;
+fn validate_protocol_options(
+    request: &std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+) -> Result<()> {
     let Some(items) = request.get("items") else {
         return Ok(());
     };
@@ -1831,7 +1841,10 @@ pub(super) fn read_evidence_mode(
     match member {
         None => Ok(EvidenceMode::Off),
         Some(serde_json::Value::String(choice)) if choice == "checked" => Ok(EvidenceMode::Checked),
-        Some(_) => Err(invalid("evidence", "evidence must be `checked` when supplied")),
+        Some(_) => Err(invalid(
+            "evidence",
+            "evidence must be `checked` when supplied",
+        )),
     }
 }
 
@@ -2786,6 +2799,35 @@ fn request_provider_options(
 mod engine_selection_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-636-AC-10", "FR-636-AC-11")]
+    fn shared_raw_analyze_members_preserve_protocol_pointers_and_duplicate_errors() {
+        let family = super::super::request_shape::Family::Analyze;
+        let protocol = br#"{
+            "format": "native-analyze/1",
+            "request": {"program": {"source": "test.fsl"}, "items": [
+                {"claim": "Other"},
+                {"claim": "Protocol", "options": {"role_knowledge": false}}
+            ]}
+        }"#;
+        assert!(matches!(
+            decode(protocol, family),
+            Err(RunCause::AnalyzeRequest { member, .. })
+                if member == "/items/1/options/role_knowledge"
+        ));
+
+        let duplicate = br#"{
+            "format": "native-analyze/1",
+            "request": {"program": {"source": "test.fsl"}},
+            "request": {"program": {"source": "test.fsl"}}
+        }"#;
+        assert!(matches!(
+            decode(duplicate, family),
+            Err(RunCause::AnalyzeRequest { member, reason })
+                if member == "request" && reason.contains("duplicate field")
+        ));
+    }
 
     #[test]
     #[trace("FR-255-AC-83")]
