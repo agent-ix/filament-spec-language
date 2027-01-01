@@ -163,6 +163,14 @@ pub(super) fn settle(
             })
         })?;
         if ordinary::holds(bound, &one, exec)? {
+            let extremum = if matches!(claim.scheduler(), ProbScheduler::Every) {
+                Some(match bound {
+                    Bound::AtLeast(_) => Extremum::Min,
+                    Bound::AtMost(_) => Extremum::Max,
+                })
+            } else {
+                None
+            };
             let basis = ProofBasis::ExactValue {
                 value: ordinary::rational(&one, exec)?,
                 entries: vec![ExactEntry {
@@ -172,7 +180,7 @@ pub(super) fn settle(
                     value: ExactOrBounds::Exact {
                         value: ordinary::rational(&one, exec)?,
                     },
-                    extremum: None,
+                    extremum,
                 }],
                 reductions: Vec::new(),
             };
@@ -269,6 +277,7 @@ fn canonical_initials(
 /// Settle the fully decisive multi-root case without building a product graph.
 /// Every expected initial × binding × activation instance must be represented,
 /// within the state budget, and have both its guard and target true.
+#[implements("FR-875-AC-4")]
 fn settle_all_roots(
     system: &ModelSystem<'_>,
     claim: ClaimRef<'_>,

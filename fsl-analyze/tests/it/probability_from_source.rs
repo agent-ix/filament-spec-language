@@ -2994,9 +2994,8 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
 
 /// "Instances": an empty instance set settles `no-instance` before
 /// the profile is admitted, so each out-of-profile form of TC-3211 over an
-/// empty `msgs` population is `no-instance`, not `unsupported`. No
-/// acceptance criterion states this precedence yet; the test is traced to
-/// the requirement.
+/// empty `msgs` population is `no-instance`, not `unsupported`.
+#[trace("FR-875-AC-1")]
 #[test]
 fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     let exact = json!({"claim": "E", "probabilistic": {"evidence": "exact"}});
@@ -3072,7 +3071,7 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
 
 /// Native settlement records every canonical root, and a later undecided
 /// root makes the fast path fall back to the ordinary exact route.
-#[trace("FR-875-AC-1", "FR-875-AC-9")]
+#[trace("FR-875-AC-4")]
 #[test]
 fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     let claim =
@@ -3122,6 +3121,62 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
         );
         assert_eq!(entry["extremum"], "min", "every-scheduler entry: {entry}");
     }
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["instance"]["identity"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["6d", "6e", "6d", "6e"],
+        "each canonical root has both exact instance identities: {all_true}"
+    );
+
+    let duplicate = link_start(&[("m", true), ("n", true)]);
+    let mut repeated: Value = serde_json::from_slice(&duplicate).expect("the duplicate snapshot");
+    repeated["identity"]["identity"] = json!("start-duplicate");
+    let repeated = serde_json::to_vec(&repeated).expect("the repeated snapshot bytes");
+    let duplicate_document = run_from_snapshots(
+        "on-each-duplicate-root",
+        claim,
+        &[duplicate, repeated],
+        json!([{"claim": "AllTrue"}]),
+    );
+    let duplicate_item = &duplicate_document["items"][0];
+    assert!(
+        duplicate_item.is_object(),
+        "duplicate-root settlement: {duplicate_document}"
+    );
+    assert_eq!(label(duplicate_item), "proved", "{duplicate_item}");
+    let duplicate_entries = duplicate_item["record"]["basis"]["entries"]
+        .as_array()
+        .expect("the repeated root settles natively");
+    assert_eq!(
+        duplicate_entries.len(),
+        2,
+        "one deduplicated root: {duplicate_item}"
+    );
+    assert!(
+        duplicate_entries
+            .iter()
+            .all(|entry| entry["initial"] == json!(0)),
+        "duplicate snapshots share canonical root zero: {duplicate_item}"
+    );
+    assert_eq!(
+        duplicate_entries
+            .iter()
+            .map(|entry| entry["instance"]["identity"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["6d", "6e"],
+        "the root retains both exact instance identities: {duplicate_item}"
+    );
+
+    let single = &run_from(
+        "on-each-single-root-extremum",
+        claim,
+        link_start(&[("m", true)]),
+        json!([{"claim": "AllTrue"}]),
+    )["items"][0];
+    assert_eq!(label(single), "proved", "{single}");
+    assert_eq!(single["record"]["basis"]["entries"][0]["extremum"], "min");
 
     let late_first = link_start(&[("a", true), ("z", true)]);
     let mut late_second: Value =
