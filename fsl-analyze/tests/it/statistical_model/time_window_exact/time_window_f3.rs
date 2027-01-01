@@ -44,6 +44,109 @@ fn d2a_timed_quantile_conditions_on_activation() {
     assert_eq!((word.as_str(), value), ("proved", Some(ratio(1, 1))));
 }
 
+#[trace(
+    "TC-709",
+    "FR-203-AC-42",
+    "FR-204-AC-56",
+    "FR-1043-AC-1",
+    "FR-1043-AC-4"
+)]
+#[test]
+fn ordinary_given_timed_quantiles_settle_exact_conditioned_values() {
+    use fsl_replay::{Certification, ProofBasis};
+
+    let mut package: Json = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[
+            ("send", &["phase"]),
+            ("reply", &["phase"]),
+            ("tick", &["phase"]),
+        ],
+    ))
+    .expect("a timed package");
+    package["types"][1]["operations"][0]["params"] =
+        json!([crate::timed_world::boolean_parameter("send", "won")]);
+    let package = serde_json::to_vec(&package).expect("the package writes");
+    // Only the branch through phase 1 activates. It completes at the endpoint
+    // with one step and reward 3. The other branch has a given race past the
+    // endpoint, where the window closes without activation.
+    for (measure, bound, expected) in [
+        ("steps", "<= 1", ratio(1, 1)),
+        ("accumulate cost", ">= 3", ratio(0, 1)),
+    ] {
+        let claim = window_claim(&format!(
+            "quantile 0.75 of ({measure} from holds(c.phase = 1) until holds(c.phase = 2) within 12 ms) {bound}"
+        ));
+        let world = crate::timed_world::world(
+            &package,
+            "profile ev = \"filament.temporal.timed/v1\";\n",
+            &format!(
+                "{}pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ (won and self.phase = 1) or (not won and self.phase = 3) }}\n\
+                 random M::Call::send(won) ~ {{ true: 1, false: 1 }};\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 or self.phase = 3 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 10 ms: 1 }};\n\
+                 pre Tick using v on M::Call::tick {{ self.phase = 2 }}\n\
+                 post Ticked using v on M::Call::tick {{ self.phase = 2 }}\n\
+                 delay M::Call::tick ~ discrete {{ 1 ms: 1 }};\n\
+                 {COSTS}workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::tick = 1; }}\n\
+                 {claim}",
+                crate::timed_world::DENSE
+            ),
+        );
+        let mut ordinary_request = request(&world);
+        ordinary_request.limits.document.bytes = 1;
+        let (ordinary, _ordinary_owner) = analyze(
+            fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
+                fsl_foundation::RequestIndex::new(0),
+                ordinary_request,
+                crate::route::value_limits(),
+                fsl_foundation::evidence::EvidenceMode::Off,
+            ),
+        );
+        let ordinary_terminal = ordinary.terminal().expect("an ordinary terminal");
+        let TerminalValue::Proved {
+            basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+            certification: Certification::Uncertified,
+        } = ordinary_terminal.value().native_value()
+        else {
+            panic!("{measure}: {ordinary:#?}");
+        };
+        assert_eq!(value.value(), &expected);
+        assert!(matches!(
+            entries.as_slice(),
+            [entry] if entry.initial == 0 && entry.binding.is_some() && entry.extremum.is_none()
+        ));
+        assert!(ordinary.exact_probabilistic.is_none());
+        assert!(ordinary_terminal.exact_certificate_document().is_none());
+
+        let (checked, _checked_owner) = settle(&world);
+        let checked_terminal = checked.terminal().expect("a checked terminal");
+        let TerminalValue::Proved {
+            basis: checked_basis,
+            certification: Certification::Certified,
+        } = checked_terminal.value().native_value()
+        else {
+            panic!("{measure}: {checked:#?}");
+        };
+        assert_eq!(basis, checked_basis);
+        let document: Json = serde_json::from_slice(
+            checked_terminal
+                .exact_certificate_document()
+                .expect("the checked ratio document"),
+        )
+        .expect("the ratio document JSON");
+        assert!(document["conditional"]["denominator"]["values"]
+            .as_array()
+            .expect("activation values")
+            .iter()
+            .any(|row| row["value"] == json!({"numerator": "1", "denominator": "2"})));
+    }
+}
+
 #[trace("TC-709", "FR-204-AC-56")]
 #[test]
 fn d2b_timed_quantile_treats_censoring_as_infinite() {

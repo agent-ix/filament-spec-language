@@ -10,6 +10,7 @@ use crate::exact_probabilistic::{
 };
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::temporal::TemporalProfile;
+use fsl_eval::simulation::model::{en5_admission, Admission, DelayClass, TimedSystem};
 use fsl_replay::{
     conditional_measure_probability_certificate, write_measure_probability_certificate,
     MeasurePayoffKind,
@@ -32,6 +33,7 @@ use ix_trace_rs::implements;
 #[implements("FR-203-AC-42", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 #[implements("FR-201-AC-5", "FR-1043-AC-3")]
 #[implements("FR-1043-AC-1", "FR-1043-AC-4")]
+#[implements("FR-204-AC-56")]
 pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -75,13 +77,8 @@ pub(super) fn run<'item>(
         }
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let timed_product = if fsl_eval::simulation::model::TimedSystem::for_subject(
-        &system,
-        claim.subject(),
-        &exec.ctx(),
-    )
-    .is_ok()
-    {
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &exec.ctx()).ok();
+    let timed_product = if timed.is_some() {
         let timed_request = ProductRequest {
             subject: fsl_eval::model_subject::ModelSubject {
                 simulation: simulation.clone(),
@@ -585,7 +582,35 @@ pub(super) fn run<'item>(
         }
     }
     let mut threshold_missed = false;
-    if ordinary_exact && steps_or_reward_quantile && kind == MeasurePayoffKind::Satisfied {
+    let timed_ratio = if !exec.evidence_mode().is_checked()
+        && crate::exact_probabilistic::is_window_quantile(claim)
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        && claim.fairness().is_empty()
+        && !claim.activation().is_each()
+        && lower_product.is_none()
+        && interval.is_none()
+        && single_initial(&product.initial).is_some()
+        && product.kind == crate::exact_probabilistic::ProductKind::Dtmc
+    {
+        match timed.as_ref().filter(|timed| !timed.carries_clocks()) {
+            Some(timed) => match crate::exact_probabilistic::route::conditions(
+                &system, timed, claim, exec,
+            ) {
+                Ok(conditions) => conditions.is_some_and(|conditions| {
+                    conditions.delays == DelayClass::Given
+                        && matches!(en5_admission(conditions), Admission::Digital)
+                }),
+                Err(error) => return build_refusal(ProductRefusal::expansion(error), subject, exec),
+            },
+            None => false,
+        }
+    } else {
+        false
+    };
+    if (ordinary_exact || timed_ratio)
+        && steps_or_reward_quantile
+        && kind == MeasurePayoffKind::Satisfied
+    {
         let denominator = match activation_values(
             &system,
             claim,
@@ -609,8 +634,8 @@ pub(super) fn run<'item>(
             exec,
         ) {
             Ok(RatioOutcome::Proved(basis)) => return ordinary::proof(basis, &system, exec),
-            Ok(RatioOutcome::Missed) => threshold_missed = true,
-            Ok(RatioOutcome::Unsettled) => {}
+            Ok(RatioOutcome::Missed) if ordinary_exact => threshold_missed = true,
+            Ok(RatioOutcome::Missed | RatioOutcome::Unsettled) => {}
             Err(report) => return *report,
         }
     }
