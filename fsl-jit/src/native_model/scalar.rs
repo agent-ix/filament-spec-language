@@ -212,6 +212,10 @@ impl NativeScalarPlan for Plan<'_> {
         emit::visit(self, parent, emit)
     }
 
+    fn supports_invariant(&self) -> bool {
+        self.invariant.is_some()
+    }
+
     fn holds(&self, state: u64) -> Option<bool> {
         let invariant = self.invariant?;
         let bytes = state.to_le_bytes();
