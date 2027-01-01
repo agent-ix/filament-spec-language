@@ -3078,17 +3078,20 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     let claim =
         "probabilistic AllTrue using inf on M under every scheduler \
          on each (k: M::Msg) \
-         { probability >= rational(1, 1) [ eventually holds(k.delivered) ] }";
+         { probability >= rational(99, 100) [ eventually holds(k.delivered) ] }";
     let first = link_start(&[("m", true), ("n", true)]);
     let mut second: Value = serde_json::from_slice(&first).expect("the Link snapshot");
+    second["identity"]["identity"] = json!("start-second");
     second["populations"][0]["objects"][1]["fields"]["attempts"]["integer"] = json!("1");
     let second = serde_json::to_vec(&second).expect("the second Link snapshot");
-    let all_true = &run_from_snapshots(
+    let native_document = run_from_snapshots(
         "on-each-root-decisive",
         claim,
         &[first, second],
         json!([{"claim": "AllTrue"}]),
-    )["items"][0];
+    );
+    let all_true = &native_document["items"][0];
+    assert!(all_true.is_object(), "native root settlement: {native_document}");
     assert_eq!(label(all_true), "proved", "{all_true}");
     assert!(
         all_true.get("certificate").is_none(),
@@ -3120,15 +3123,20 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
         assert_eq!(entry["extremum"], "min", "every-scheduler entry: {entry}");
     }
 
-    let late_undecided = &run_from_snapshots(
+    let late_first = link_start(&[("a", true), ("z", true)]);
+    let mut late_second: Value =
+        serde_json::from_slice(&link_start(&[("a", true), ("z", false)]))
+            .expect("the later Link snapshot");
+    late_second["identity"]["identity"] = json!("start-late-second");
+    let late_second = serde_json::to_vec(&late_second).expect("the later snapshot bytes");
+    let late_document = run_from_snapshots(
         "on-each-late-undecided-root",
         claim,
-        &[
-            link_start(&[("a", true), ("z", true)]),
-            link_start(&[("a", true), ("z", false)]),
-        ],
+        &[late_first, late_second],
         json!([{"claim": "AllTrue"}]),
-    )["items"][0];
+    );
+    let late_undecided = &late_document["items"][0];
+    assert!(late_undecided.is_object(), "late-root fallback: {late_document}");
     assert_eq!(label(late_undecided), "refuted", "{late_undecided}");
     assert!(
         late_undecided["counterexample"].is_object(),

@@ -558,7 +558,6 @@ pub(super) fn values_and_infinite(
                     infinite.push(budget.key(None, &state.model)?)
                 }
                 ExtRational::PlusInfinity => {}
-                ExtRational::MinusInfinity => {}
             }
         }
     } else {
@@ -613,7 +612,6 @@ pub(super) fn values_and_infinite(
                         infinite.push(budget.key(Some(&binding.reference), &state.model)?)
                     }
                     ExtRational::PlusInfinity => {}
-                    ExtRational::MinusInfinity => {}
                 }
             }
         }

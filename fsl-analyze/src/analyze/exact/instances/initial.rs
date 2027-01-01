@@ -309,9 +309,11 @@ fn settle_all_roots(
     for instance in instances.as_slice() {
         let reference = system
             .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
-            .map_err(expansion)
+            .map_err(|record| ProbabilityDocumentError::Stopped(Box::new(record)))
             .map_err(document)?
-            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
+            .map_err(|_| {
+                ProbabilityDocumentError::from(ExactProbabilityGraphError::ExpansionRefused)
+            })
             .map_err(document)?;
         references.push(reference);
     }
