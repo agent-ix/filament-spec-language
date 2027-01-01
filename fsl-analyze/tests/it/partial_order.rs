@@ -965,7 +965,7 @@ pub(crate) fn below_two() -> Vec<por_world::Atom> {
 /// the state is fully expanded, so `bump(q)` is explored. The run returns
 /// `Violated` at `q.v = 2` with the six-step prefix `step, step, bump, step,
 /// step, bump`, which replays; the unreduced run also returns `Violated`.
-#[trace("TC-577", "FR-156-AC-3")]
+#[trace("TC-577", "FR-156-AC-3", "FR-1097-AC-23")]
 #[test]
 fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     let fixture = ring(&["always holds(x.v < 2)"]);
@@ -989,6 +989,39 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         &TestRoot::new().exec(),
     )
     .expect("the footprints derive");
+    let parent = fixture.start();
+    let mut exec = TestRoot::new().exec();
+    let mut successors = system
+        .successors(&parent, &mut exec)
+        .expect("the parent expands")
+        .successors;
+    successors.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let enabled: Vec<_> = successors.iter().map(|(label, _)| label.clone()).collect();
+    let mut discovered = std::collections::BTreeSet::new();
+    let choose = |discovered: &std::collections::BTreeSet<_>, exec: &mut EvalContext<'_>| {
+        let fresh = |label: &ModelTransition| {
+            successors
+                .iter()
+                .filter(|(held, _)| held == label)
+                .all(|(_, target)| !discovered.contains(&system.key(target)))
+        };
+        por.ample(&parent, &enabled, &fresh, exec)
+            .expect("an ample set")
+    };
+    let tentative = choose(&discovered, &mut exec);
+    assert_eq!(
+        tentative.iter().map(operation_of).collect::<Vec<_>>(),
+        ["step"]
+    );
+    // An earlier parent publishes the target after the tentative choice.
+    let (_, target) = successors
+        .iter()
+        .find(|(label, _)| tentative.contains(label))
+        .expect("the tentative successor exists");
+    discovered.insert(system.key(target));
+    assert!(enabled.iter().any(|label| operation_of(label) == "bump"));
+    assert_eq!(choose(&discovered, &mut exec), enabled);
+
     let (states, _) = ample_sets(&system, &por, ring_state, labelled);
     let stored = |state: (i64, i64)| {
         states

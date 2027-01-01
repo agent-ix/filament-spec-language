@@ -696,6 +696,52 @@ the play leaves, observation classes and selected counterexample. Include
 a one-below closure limit and an early storage refusal as separate typed
 outcomes.
 
+## Ordered publication for worker and reduced clients
+
+The migrated callers SHALL use C3 for checked expansion and enforced reads
+and C2 for shared ordered admission. Retire the displaced batch producer
+and discovery path when their last live callers move. A worker may expand
+an immutable parent into bounded private output with worker-local scratch.
+One publisher consumes the contiguous eligible FIFO prefix. It resolves
+parent findings before admitting children, applies semantic search bounds
+in order, assigns discovery identities and retains first provenance.
+Within each parent it preserves unsigned canonical transition bytes, post
+key bytes and original occurrence order. Later completion, cache hits and
+spill do not replace the first committed predecessor.
+
+Reserve bounded staging, merge workspace and descriptor capacity before
+dispatch. The earliest uncommitted parent SHALL have a progress path with
+capacity that later parents cannot exhaust. When an early parent exceeds
+one batch, the coordinator can execute or drain it incrementally in the
+same occurrence order. Later work waits privately under backpressure.
+The publisher settles a failed parent or child at its canonical position
+and discards the uncommitted suffix. Search-bound stops preserve their
+semantic bound and retained prefix. Cancellation, resource failure and
+worker faults retain their own typed disposition without requiring the
+same polling or physical stop point across routes.
+
+When symmetry applies, the publisher uses the canonical product key under
+the admitted group and stabilizer before lookup or freshness checking.
+Retain the inverse transform of the committed predecessor so the witness
+replays on the concrete subject. When partial-order reduction applies,
+derive full enabledness and dependency, visibility and fairness information
+before selecting an ample set. A pruned edge cannot establish deadlock.
+Recheck the FR-156 revisit proviso against the shared store at the parent's publication turn, including
+states discovered by earlier parents at the same depth. If a prepared
+choice has become invalid, apply FR-156 to the now-current discovered set,
+including full expansion when no proper ample set is valid. Worker-local
+freshness is provisional.
+
+Qualify public exact Commit n=12 and n=14 at 1, 2 and 4 workers. Compare
+serial exact counts and ordered planted witnesses, and record complete wall
+time and peak RSS. A qualification control SHALL observe actual concurrent
+execution at widths 2 and 4 on a broad level, independently of the requested
+setting. Exercise a delayed earliest parent with later staging full and an
+oversized result. Require completion or a typed stop. For reduced clients,
+compare the concrete witness and fairness result at the supported widths
+with both memory and spill. Include a later parent whose proposed ample
+successor becomes known when an earlier parent publishes.
+
 ## Compatibility and fallback
 
 Implementations SHALL agree on values, errors, verdicts, findings, canonical
@@ -737,6 +783,10 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-18 | Two identical admitted roots exceed the least transition cap that admits the corresponding one-root realizability fixture. With sufficient budget, they double its play count, preserve the same role strategies, and reproduce the resulting closure on strategy replay. | Test |
 | FR-1097-AC-19 | The migrated public protocol routes report actual shared stepping and store use and preserve semantic results across supported scheduling and retention modes. The displaced plumbing is removed at each caller cutover. | Demonstration and inspection |
 | FR-1097-AC-20 | The history diagnostic cutover preserves recurrence classifications on the FR-226 concrete-label and queue-cycle controls, including a queue-local match whose observable labels differ. | Test |
+| FR-1097-AC-22 | The worker control uses one caller thread at width 1 and distinct overlapping workers at widths 2 and 4. Deliberately reversed completion leaves the returned positions and their typed outcomes in input order. | Test |
+| FR-1097-AC-23 | A ring's invisible successor is ample while its target is fresh. Publishing that target before the choice is used forces reconsideration and retains the visible alternative. | Test |
+| FR-1097-AC-24 | A finite symmetric counter subject retains the same concrete, replayable witness and semantic transition stop across worker requests and memory/spill, under symmetry, partial-order reduction and their admitted combination. | Test |
+| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, the exact Commit counts and witnesses, wall and peak RSS, and bounded progress under delayed completion and full staging. The reduced controls observe commit-time freshness and concrete witness parity. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
 | FR-1097-AC-21 | Refinement product identity retains the ordered concrete/abstract row tuple, history, mapping/alignment identity, canonically state-key-sorted hidden candidate keys, and enabled protocol configuration where applicable. With equal visible rows, changing only history, candidate keys, or mapping identity yields a distinct shared typed position; permuting the same candidate set preserves identity, and repeating the same complete tuple yields the same identity. | Shared `Position` identity control and Test (TC-547) |
 
 ## Dependencies

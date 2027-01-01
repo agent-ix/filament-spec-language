@@ -19,8 +19,8 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_analyze::model_check::{
-    admit, generators, instance_groups, not_preserving, preserves, unoffered, ModelCheckRefusal,
-    SubjectContext, TableForm,
+    admit, check_model, generators, instance_groups, not_preserving, preserves, unoffered,
+    ModelCheckRefusal, ModelCheckRequest, SubjectContext, TableForm,
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{explore_model, ModelSimState, ModelSystem};
@@ -1977,6 +1977,68 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
     let unreduced = run(&world, None, Vec::new(), Reductions::default());
     assert_eq!(violation(&unreduced).prefix.len(), 6);
     assert!(reduced.stats().product_states < unreduced.stats().product_states);
+}
+
+#[trace("FR-1097-AC-24")]
+#[test]
+fn ordered_reduced_witness_and_transition_stop_survive_worker_and_spill_modes() {
+    let stop = "pre Below using v on M::Counter::bump { self.v < 2 }\n\
+                post Up using v on M::Counter::bump { self.v - pre(self.v) = 1 }\n";
+    let world = World::new(shape(true, 2), stop, &[], &[start([0, 0, 0])], &KEYS);
+    let symmetric = symmetry(&[&["a", "b", "c"]]);
+    let combined = Reductions {
+        partial_order: true,
+        ..symmetric.clone()
+    };
+    for reductions in [symmetric, partial_order(), combined] {
+        let run = |workers, spill_memory_ceiling_bytes, max_transitions| {
+            let mut limits = ModelCheckLimits::default();
+            limits.limits.max_transitions = max_transitions;
+            check_model(
+                ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes,
+                    workers,
+                    temporal_clock_selections: &[],
+                    subject: world.subject(),
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits,
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                    reductions: reductions.clone(),
+                },
+                &mut TestRoot::new().exec(),
+            )
+            .expect("the reduction and resource settings are admitted")
+        };
+        let unlimited = ModelCheckLimits::default().limits.max_transitions;
+        let serial = run(1, None, unlimited);
+        assert_eq!(violation(&serial).prefix.len(), 6);
+        for workers in [1, 2, 4] {
+            for spill in [None, Some(64 * 1024)] {
+                let actual = run(workers, spill, unlimited);
+                assert_eq!(violation(&actual), violation(&serial));
+                assert_eq!(actual.stats().product_states, serial.stats().product_states);
+                assert_eq!(actual.stats().product_edges, serial.stats().product_edges);
+                assert!(matches!(
+                    world.replay(violation(&actual).fixture_copy()),
+                    ModelTraceObservation::Reproduced {
+                        value: ModelTraceValue::Truth(false),
+                        trace_position: None
+                    }
+                ));
+
+                let stopped = run(workers, spill, 5);
+                assert!(matches!(
+                    stopped,
+                    ModelCheckOutcome::Stopped { stop, .. }
+                        if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                            && stop.bound == Some(5)
+                ));
+            }
+        }
+    }
 }
 
 /// FR-159-AC-4 (FR-159 "Identity"): over the annotated §7.1 subject, the

@@ -22,7 +22,10 @@ mod worker_determinism_tests {
     }
 
     fn observe_scratch_removal(store: &'static str, path: &std::path::Path) {
-        assert!(!path.exists(), "Scratch::remove has removed its private directory");
+        assert!(
+            !path.exists(),
+            "Scratch::remove has removed its private directory"
+        );
         REMOVED_SCRATCH_DIRECTORIES.with(|removed| removed.borrow_mut().push(store));
     }
 
@@ -321,10 +324,7 @@ mod worker_determinism_tests {
             )
             .expect("the checked spill-backed product and certificate are admitted");
             let (certificate, stats) = match outcome {
-                ModelCheckOutcome::Holds {
-                    certificate,
-                    stats,
-                } => (certificate, stats),
+                ModelCheckOutcome::Holds { certificate, stats } => (certificate, stats),
                 other => panic!(
                     "the checked counter chain must prove; got outcome {:?}",
                     std::mem::discriminant(&other)
@@ -789,26 +789,65 @@ mod worker_determinism_tests {
         assert_eq!(worker_hook.peak_workers.load(Ordering::Relaxed), 2);
     }
 
-    /// FR-167-AC-8: a four-worker successor canonicalization batch occupies
-    /// four workers, and its result slots retain input order.
-    #[trace("FR-167-AC-8")]
+    /// Exercise actual worker overlap and completed slots at each width.
+    #[trace("FR-167-AC-8", "FR-1097-AC-22")]
     #[test]
     fn ordered_parallel_map_uses_each_requested_worker() {
-        let active = Arc::new(AtomicUsize::new(0));
-        let peak = Arc::new(AtomicUsize::new(0));
-        let results = parallel_map((0..4).collect(), 4, {
-            let active = Arc::clone(&active);
-            let peak = Arc::clone(&peak);
-            move |value| {
-                let now = active.fetch_add(1, Ordering::Relaxed) + 1;
-                peak.fetch_max(now, Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                active.fetch_sub(1, Ordering::Relaxed);
-                value * 2
+        use std::time::{Duration, Instant};
+
+        let stop = ModelCheckLimit::MaxCandidates.stop_record(1_200, None);
+        let coordinator = std::thread::current().id();
+        for workers in [1, 2, 4] {
+            let worker_hook = hook(false);
+            WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
+            let threads = Mutex::new(std::collections::HashSet::new());
+            let results = parallel_map((0..workers).collect(), workers, |&position| {
+                let thread = std::thread::current().id();
+                threads.lock().unwrap().insert(thread);
+                if workers == 1 {
+                    assert_eq!(thread, coordinator);
+                } else {
+                    assert_ne!(thread, coordinator);
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    // The last position lets all workers enter before any
+                    // completes. Each other position waits for the actual
+                    // completion records of the higher positions.
+                    while if position + 1 == workers {
+                        worker_hook.active_workers.load(Ordering::Relaxed) != workers
+                    } else {
+                        worker_hook
+                            .completed
+                            .lock()
+                            .unwrap()
+                            .get(&0)
+                            .map_or(0, Vec::len)
+                            < workers - position - 1
+                    } {
+                        assert!(Instant::now() < deadline, "worker {position} stalled");
+                        std::thread::yield_now();
+                    }
+                }
+                if position == 0 {
+                    Err(stop.clone())
+                } else {
+                    Ok(position * 2)
+                }
+            });
+            WORKER_TEST_HOOK.with(|slot| {
+                slot.borrow_mut().take();
+            });
+            assert_eq!(threads.into_inner().unwrap().len(), workers);
+            assert_eq!(results[0], Err(stop.clone()));
+            assert_eq!(
+                results[1..],
+                (1..workers).map(|p| Ok(p * 2)).collect::<Vec<_>>()
+            );
+            if workers > 1 {
+                assert_eq!(worker_hook.peak_workers.load(Ordering::Relaxed), workers);
+                let completed = worker_hook.completed.lock().unwrap();
+                assert_eq!(completed[&0], (0..workers).rev().collect::<Vec<_>>());
             }
-        });
-        assert_eq!(results, vec![0, 2, 4, 6]);
-        assert_eq!(peak.load(Ordering::Relaxed), 4);
+        }
     }
 
     /// FR-126-AC-20: each worker configuration stops on its own named candidate bound.
