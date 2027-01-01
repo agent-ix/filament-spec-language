@@ -5,16 +5,16 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     CheckedStepDiscovery, DiscoveryFrontier, StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::{
-    ExactKeyBackend, ExactKeyView, ExactStateStore, ExactStoreError, MemoryBackend,
+    ExactKeyBackend, ExactStateStore, MemoryBackend, TypedDiscovery,
+    TypedExactKeyBackend, TypedRootDiscovery,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    AdmittedRoot, BorrowedRelation, CanonicalKeyProjection, PackedLayout, RowKeyExpansionError,
+    AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedRowOrigins, StepRef,
 };
-use fsl_eval_kernel::exact_key_index::{exact_key_views_equal, ExactKeyFingerprint};
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, SchemaRows,
 };
@@ -26,14 +26,14 @@ use std::sync::{Arc, Mutex, RwLock};
 mod admission;
 pub use admission::{CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey};
 
-/// Failure from row projection, exact discovery, or a caller's miss hook.
+/// Failure from row ownership, exact discovery, producer custody, or a miss hook.
 #[derive(Debug)]
 pub enum DiscoveryError<E> {
     /// C2 store or C1 row ownership failed.
     Store(StoreError),
     /// C1 row ownership or retention failed.
     Row(ModelRowError),
-    /// The producer could not expand the borrowed row into its canonical key.
+    /// The producer could not retain the emitted step's reference origins.
     Projection(RowKeyExpansionError),
     /// The caller's typed miss hook failed before publication.
     Callback(E),
@@ -300,8 +300,8 @@ impl SchemaRows for ProductRows {
     }
 }
 
-/// Store complete position keys in C2 and retain an authoritative C1 row ID
-/// for each admitted position. Distinct positions may share a C1 row.
+/// Share one C2 discovery/FIFO owner with C1 row custody. Ordinary positions
+/// use the complete C1 row identity; composite consumers may add typed state.
 pub struct ProductDiscoveryStore<
     'relation,
     'system,
@@ -356,7 +356,9 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
     }
 }
 
-impl<B: ExactKeyBackend<Vec<u8>>> ProductDiscoveryStore<'_, '_, '_, B> {
+impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
+    ProductDiscoveryStore<'_, '_, '_, B>
+{
     /// Discover a root and prepare typed caller data only on an exact miss.
     /// The callback runs before C2 publication; its payload is returned only
     /// when the root is newly published, so the caller can commit sidecars.
@@ -367,15 +369,91 @@ impl<B: ExactKeyBackend<Vec<u8>>> ProductDiscoveryStore<'_, '_, '_, B> {
         retain: impl FnOnce(AdmittedRoot<'_>, &mut EvalContext<'_>) -> Result<T, E>,
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
         self.check_root(&root).map_err(DiscoveryError::Store)?;
-        let key = self
-            .producer
-            .project_canonical_key(root.row(), ctx)
-            .map_err(DiscoveryError::Projection)?;
-        self.publish_root(root, &key, ctx, |loan, ctx| {
-            let data = retain(loan, ctx).map_err(DiscoveryError::Callback)?;
-            let owned = key.try_to_vec().map_err(DiscoveryError::Projection)?;
-            Ok((owned, data))
-        })
+        let row = root.row();
+        if row.schema() != self.rows.layout.row_schema() {
+            return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
+        }
+        let existing_row = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let mut callback_error = None;
+        let mut retained_limit = None;
+        let mut charge = 0;
+        let mut row_error = None;
+
+        let discovered = if let Some(row_id) = existing_row {
+            // Every committed C1 row is paired with one committed C2 state.
+            // A C1 hit therefore must hit C2; do not allocate miss sidecars
+            // before proving that exact hit.
+            let fingerprint = row_id_fingerprint(row_id);
+            let row_ids = &self.row_ids;
+            let store = &mut self.store;
+            store.discover_root_by_fingerprint(
+                fingerprint,
+                |id| row_ids.get(id.index()).copied() == Some(row_id),
+                |_, _ordinal| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
+            )
+        } else {
+            let rows = &self.rows;
+            let row_ids = &mut self.row_ids;
+            let origins = &mut self.origins;
+            let allowance = &mut self.allowance;
+            let store = &mut self.store;
+            let result = rows.reserve_admitted(row, |provisional_row_id| {
+                let fingerprint = row_id_fingerprint(provisional_row_id);
+                let discovered = store.discover_root_by_fingerprint(
+                    fingerprint,
+                    |_| false,
+                    |_, _ordinal| {
+                        charge = check_row_retention(allowance, row, &mut retained_limit)?;
+                        row_ids.try_reserve(1).map_err(|_| {
+                            StoreError::allocation(std::mem::size_of::<ModelRowId>())
+                        })?;
+                        origins.try_reserve(1).map_err(|_| {
+                            StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
+                        })?;
+                        let root_origins = root.retain_origins();
+                        let payload = match retain(root, ctx) {
+                            Ok(payload) => payload,
+                            Err(error) => {
+                                callback_error = Some(error);
+                                return Err(StoreError::new(StoreErrorCode::UnknownId));
+                            }
+                        };
+                        Ok((provisional_row_id, root_origins, payload))
+                    },
+                )?;
+                if matches!(discovered, TypedRootDiscovery::Existing(_)) {
+                    return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+                }
+                Ok(discovered)
+            });
+            match result {
+                Ok(inner) => inner,
+                Err(error) => {
+                    row_error = Some(error);
+                    Err(StoreError::new(StoreErrorCode::UnknownId))
+                }
+            }
+        };
+        if let Some(error) = callback_error {
+            return Err(DiscoveryError::Callback(error));
+        }
+        if let Some(error) = row_error {
+            return Err(DiscoveryError::Row(error));
+        }
+        if let Some(limit) = retained_limit {
+            return Err(DiscoveryError::RetainedBytes { limit });
+        }
+        match discovered.map_err(DiscoveryError::Store)? {
+            TypedRootDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
+            TypedRootDiscovery::New(id, _ordinal, (row_id, row_origins, payload)) => {
+                self.record_row(id, Some(row_id), Some(row_origins))
+                    .map_err(DiscoveryError::Store)?;
+                if let Some(allowance) = &mut self.allowance {
+                    allowance.used = allowance.used.saturating_add(charge);
+                }
+                Ok(CheckedStepDiscovery::New(id, payload))
+            }
+        }
     }
 }
 
@@ -387,84 +465,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         Ok(())
-    }
-
-    fn publish_root<Q: ExactKeyView + ?Sized, T, E>(
-        &mut self,
-        root: AdmittedRoot<'_>,
-        key: &Q,
-        ctx: &mut EvalContext<'_>,
-        retain: impl FnOnce(AdmittedRoot<'_>, &mut EvalContext<'_>) -> Result<(K, T), DiscoveryError<E>>,
-    ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>>
-    where
-        K: ExactKeyView + ExactKeyFingerprint,
-    {
-        let row = root.row();
-        let mut root = Some(root);
-        let mut retained = None;
-        let mut payload = None;
-        let mut origins = None;
-        let mut callback_error = None;
-        let mut row_error = None;
-        let mut retained_limit = None;
-        let mut charge = 0;
-        let result = self.store.discover_root_bytes(key, || {
-            charge = check_retention(&self.allowance, row, key, &mut retained_limit)?;
-            let loan = root
-                .take()
-                .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-            let root_origins = loan.retain_origins();
-            let (retained_key, data) = match retain(loan, ctx) {
-                Ok(data) => data,
-                Err(error) => {
-                    callback_error = Some(error);
-                    return Err(StoreError::new(StoreErrorCode::UnknownId));
-                }
-            };
-            verify_retained_key(&retained_key, key)?;
-            self.row_ids
-                .try_reserve(1)
-                .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
-            self.origins
-                .try_reserve(1)
-                .map_err(|_| StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>()))?;
-            let row_id = match self.rows.intern_append(row) {
-                Ok(row_id) => row_id,
-                Err(error) => {
-                    row_error = Some(error);
-                    return Err(row_store_error(error));
-                }
-            };
-            retained = Some(row_id);
-            origins = Some(root_origins);
-            payload = Some(data);
-            Ok(retained_key)
-        });
-        if let Some(error) = callback_error {
-            return Err(error);
-        }
-        if let Some(error) = row_error {
-            return Err(DiscoveryError::Row(error));
-        }
-        if let Some(limit) = retained_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
-        }
-        let result = result.map_err(DiscoveryError::Store)?;
-        if let fsl_engine_kernel::model_check::runtime_contract::Insertion::New(id) = result {
-            self.record_row(id, retained, origins)
-                .map_err(DiscoveryError::Store)?;
-            if let Some(allowance) = &mut self.allowance {
-                allowance.used += charge;
-            }
-            let payload = payload
-                .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
-            return Ok(CheckedStepDiscovery::New(id, payload));
-        }
-        let id = match result {
-            fsl_engine_kernel::model_check::runtime_contract::Insertion::Existing(id) => id,
-            fsl_engine_kernel::model_check::runtime_contract::Insertion::New(_) => unreachable!(),
-        };
-        Ok(CheckedStepDiscovery::Existing(id))
     }
 
     /// Lend one retained parent row, its producer context and a publisher
@@ -602,7 +602,9 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     parent_row: RowRef<'p>,
 }
 
-impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm, B> {
+impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
+    ParentPublisher<'p, 'r, 's, 'm, B>
+{
     /// Publish one successful step issued by the scoped parent visit.
     pub fn discover_checked_step<T, E>(
         &mut self,
@@ -610,155 +612,119 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>>> ParentPublisher<'p, 'r, 's, 'm
         ctx: &mut EvalContext<'_>,
         on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<T, E>,
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
-        let parent_key = self
-            .producer
-            .project_canonical_key(self.parent_row, ctx)
-            .map_err(DiscoveryError::Projection)?;
-        let candidate_key = self
-            .producer
-            .project_canonical_key(step.post_state(), ctx)
-            .map_err(DiscoveryError::Projection)?;
-        let discovered = self.publish_checked_step(
-            step,
-            ctx,
-            &parent_key,
-            &candidate_key,
-            &candidate_key,
-            |step, ctx| {
-                let data = on_miss(step, ctx).map_err(DiscoveryError::Callback)?;
-                let key = candidate_key
-                    .try_to_vec()
-                    .map_err(DiscoveryError::Projection)?;
-                Ok((key, data))
-            },
-        )?;
-        Ok(match discovered {
-            CheckedStepDiscovery::Existing(id) => CheckedStepDiscovery::Existing(id),
-            CheckedStepDiscovery::New(id, (_, data)) => CheckedStepDiscovery::New(id, data),
-        })
-    }
-}
-
-impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The parent, candidate, and physical projection have distinct checks."
-    )]
-    fn publish_checked_step<P: ExactKeyView + ?Sized, Q: ExactKeyView + ?Sized, T, E>(
-        &mut self,
-        step: StepRef<'_>,
-        ctx: &mut EvalContext<'_>,
-        parent_key: &P,
-        candidate_key: &Q,
-        physical_key: &CanonicalKeyProjection,
-        on_miss: impl FnOnce(StepRef<'_>, &mut EvalContext<'_>) -> Result<(K, T), DiscoveryError<E>>,
-    ) -> Result<CheckedStepDiscovery<(ModelRowId, T)>, DiscoveryError<E>>
-    where
-        K: ExactKeyView + ExactKeyFingerprint,
-    {
-        let candidate_row = step.post_state();
-        let callback_step = step.clone();
-        let origin_step = step.clone();
-        if !physical_key.belongs_to(self.relation) {
+        if self.producer.discovery_key() != self.relation {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
         }
-        let mut retained = None;
-        let mut retained_origins = None;
-        let mut callback_error = None;
-        let mut row_error = None;
-        let mut origin_error = None;
-        let mut retained_limit = None;
-        let mut charge = 0;
-        let result = self.store.discover_checked_step(
-            self.parent,
-            parent_key,
-            candidate_key,
-            self.parent_row,
-            step,
-            |_, row| {
-                Ok::<_, std::convert::Infallible>(std::ptr::eq(
-                    row.bytes(),
-                    self.parent_row.bytes(),
-                ))
-            },
-            |_, row| {
-                Ok::<_, std::convert::Infallible>(std::ptr::eq(row.bytes(), candidate_row.bytes()))
-            },
-            |_, _| {
-                charge = check_retention(
-                    self.allowance,
-                    candidate_row,
-                    candidate_key,
-                    &mut retained_limit,
-                )?;
-                self.row_ids
-                    .try_reserve(1)
-                    .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
-                self.origins.try_reserve(1).map_err(|_| {
-                    StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
-                })?;
-                let (key, payload) = match on_miss(callback_step, ctx) {
-                    Ok(payload) => payload,
-                    Err(error) => {
-                        callback_error = Some(error);
-                        return Err(StoreError::new(StoreErrorCode::UnknownId));
-                    }
-                };
-                verify_retained_key(&key, candidate_key)?;
-                let candidate_origins = match origin_step.retain_origins() {
-                    Ok(origins) => origins,
-                    Err(error) => {
-                        origin_error = Some(RowKeyExpansionError::from(error));
-                        return Err(StoreError::new(StoreErrorCode::UnknownId));
-                    }
-                };
-                let row_id = match self.rows.intern_append(candidate_row) {
-                    Ok(row_id) => row_id,
-                    Err(error) => {
-                        row_error = Some(error);
-                        return Err(row_store_error(error));
-                    }
-                };
-                retained = Some(row_id);
-                retained_origins = Some(candidate_origins);
-                Ok((key, (row_id, payload)))
-            },
-        );
-        if let Some(error) = callback_error {
-            return Err(error);
+        let candidate_row = step.clone().post_state();
+        if candidate_row.schema() != self.rows.layout.row_schema() {
+            return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
         }
-        if let Some(error) = row_error {
-            return Err(DiscoveryError::Row(error));
+        let existing_row = self.rows.lookup(candidate_row).map_err(DiscoveryError::Row)?;
+        let mut callback_error = None;
+        let mut origin_error = None;
+        let mut retention_limit = None;
+        let mut charge = 0;
+        let mut row_error = None;
+        let parent = self.parent;
+        let parent_row = self.parent_row;
+
+        let discovered = if let Some(row_id) = existing_row {
+            // As for roots, a retained row is always attached to a C2 ID.
+            // A miss here is an owner invariant failure, not a new row path.
+            let fingerprint = row_id_fingerprint(row_id);
+            let row_ids = &self.row_ids;
+            self.store
+                .discover_step_by_fingerprint(
+                    fingerprint,
+                    parent,
+                    parent_row,
+                    step,
+                    |id| row_ids.get(id.index()).copied() == Some(row_id),
+                    |_| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
+                )
+        } else {
+            let rows = &self.rows;
+            let row_ids = &mut self.row_ids;
+            let retained_origins = &mut self.origins;
+            let allowance = &mut self.allowance;
+            let store = &mut self.store;
+            let callback_step = step.clone();
+            let origin_step = step.clone();
+            let result = rows.reserve_admitted(candidate_row, |provisional_row_id| {
+                let fingerprint = row_id_fingerprint(provisional_row_id);
+                let discovered = store.discover_step_by_fingerprint(
+                    fingerprint,
+                    parent,
+                    parent_row,
+                    step,
+                    |_| false,
+                    |_| {
+                        charge = check_row_retention(
+                            allowance,
+                            candidate_row,
+                            &mut retention_limit,
+                        )?;
+                        row_ids.try_reserve(1).map_err(|_| {
+                            StoreError::allocation(std::mem::size_of::<ModelRowId>())
+                        })?;
+                        retained_origins.try_reserve(1).map_err(|_| {
+                            StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
+                        })?;
+                        let origins = origin_step.retain_origins().map_err(|error| {
+                            origin_error = Some(RowKeyExpansionError::from(error));
+                            StoreError::new(StoreErrorCode::UnknownId)
+                        })?;
+                        let payload = match on_miss(callback_step, ctx) {
+                            Ok(payload) => payload,
+                            Err(error) => {
+                                callback_error = Some(error);
+                                return Err(StoreError::new(StoreErrorCode::UnknownId));
+                            }
+                        };
+                        Ok((provisional_row_id, origins, payload))
+                    },
+                )?;
+                if matches!(discovered, TypedDiscovery::Existing(_)) {
+                    return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+                }
+                Ok(discovered)
+            });
+            match result {
+                Ok(inner) => inner,
+                Err(error) => {
+                    row_error = Some(error);
+                    Err(StoreError::new(StoreErrorCode::UnknownId))
+                }
+            }
+        };
+        if let Some(error) = callback_error {
+            return Err(DiscoveryError::Callback(error));
         }
         if let Some(error) = origin_error {
             return Err(DiscoveryError::Projection(error));
         }
-        if let Some(limit) = retained_limit {
+        if let Some(error) = row_error {
+            return Err(DiscoveryError::Row(error));
+        }
+        if let Some(limit) = retention_limit {
             return Err(DiscoveryError::RetainedBytes { limit });
         }
-        let result = result.map_err(|error| match error {
-            ExactStoreError::Projection(never) => match never {},
-            ExactStoreError::Store(error) => DiscoveryError::Store(error),
-        })?;
-        match result {
-            CheckedStepDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
-            CheckedStepDiscovery::New(id, (row_id, payload)) => {
-                if retained != Some(row_id) {
-                    return Err(DiscoveryError::Store(StoreError::new(
-                        StoreErrorCode::UnknownId,
-                    )));
-                }
-                self.record_row(id, row_id, retained_origins)?;
+        match discovered.map_err(DiscoveryError::Store)? {
+            TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
+            TypedDiscovery::New(id, (row_id, origins, payload)) => {
+                self.record_row(id, row_id, Some(origins))?;
                 if let Some(allowance) = self.allowance {
-                    allowance.used += charge;
+                    allowance.used = allowance.used.saturating_add(charge);
                 }
-                Ok(CheckedStepDiscovery::New(id, (row_id, payload)))
+                Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
     }
+}
 
+impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
     fn record_row<E>(
         &mut self,
         id: StoreProductStateId,
@@ -787,55 +753,39 @@ struct RetainedAllowance {
     used: u64,
 }
 
-/// Check the existing projection and row size before the owner retains either.
-fn check_retention(
-    allowance: &Option<RetainedAllowance>,
-    row: RowRef<'_>,
-    key: &(impl ExactKeyView + ?Sized),
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    if allowance.is_none() {
-        return Ok(0);
-    }
-    let row_bytes = row
-        .retention_bytes()
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-    check_retention_bytes(allowance, row_bytes, key, denied)
+/// Stable index accelerator for the complete ordinary identity: one C1 row.
+/// ProductRows lookup and the retained C1 handle remain authoritative.
+fn row_id_fingerprint(row_id: ModelRowId) -> u64 {
+    let mut value = row_id.owner_id() ^ row_id.offset().rotate_left(32);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
 }
 
-fn check_retention_bytes(
+/// Check only bytes newly retained by C1; no serialized key is stored.
+fn check_row_retention(
     allowance: &Option<RetainedAllowance>,
-    row_bytes: u64,
-    key: &(impl ExactKeyView + ?Sized),
+    row: RowRef<'_>,
     denied: &mut Option<u64>,
 ) -> Result<u64, StoreError> {
     let Some(allowance) = allowance else {
         return Ok(0);
     };
-    let key_bytes = key
-        .exact_len()
-        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
+    let row_bytes = row
+        .retention_bytes()
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
     let charge = row_bytes
-        .checked_add(key_bytes)
-        .and_then(|bytes| bytes.checked_add(super::check::EN1_STATE_OVERHEAD_BYTES));
-    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
+        .checked_add(super::check::EN1_STATE_OVERHEAD_BYTES)
+        .filter(|charge| *charge <= allowance.limit - allowance.used);
+    match charge {
         Some(charge) => Ok(charge),
         None => {
             *denied = Some(allowance.limit);
             Err(StoreError::new(StoreErrorCode::Bound))
         }
-    }
-}
-
-fn verify_retained_key(
-    key: &impl ExactKeyView,
-    query: &(impl ExactKeyView + ?Sized),
-) -> Result<(), StoreError> {
-    if exact_key_views_equal(key, query).map_err(|_| StoreError::new(StoreErrorCode::Read))? {
-        Ok(())
-    } else {
-        Err(StoreError::new(StoreErrorCode::KeyMismatch))
     }
 }
 
@@ -1001,14 +951,6 @@ mod tests {
             assert_eq!(root_misses, 1, "duplicate root skips its miss hook");
             let root_row_id = store.row_id(root_id).expect("root row mapping");
             assert_eq!(store.store().id_at(0).expect("first discovery id"), root_id);
-            let mut first_key_len = 0;
-            store
-                .store()
-                .with_key(step_ids[0], |key| {
-                    first_key_len = key.len();
-                    Ok(())
-                })
-                .expect("first colliding key retained");
             for (ordinal, step_id) in step_ids.iter().copied().enumerate() {
                 assert_eq!(
                     store.store().id_at(ordinal + 1).expect("step discovery ID"),
@@ -1016,15 +958,6 @@ mod tests {
                 );
                 let row_id = store.row_id(step_id).expect("step row mapping");
                 assert_ne!(root_row_id, row_id, "step rows differ from the root");
-                let mut key_len = 0;
-                store
-                    .store()
-                    .with_key(step_id, |key| {
-                        key_len = key.len();
-                        Ok(())
-                    })
-                    .expect("step key retained");
-                assert_eq!(key_len, first_key_len, "collision keys are equal length");
                 let selected_parent = store
                     .store()
                     .with_predecessor(step_id, |predecessor| predecessor.parent())

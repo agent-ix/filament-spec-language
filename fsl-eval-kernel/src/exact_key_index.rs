@@ -327,11 +327,34 @@ pub trait ExactKeyBackend<K> {
     }
 }
 
+/// Handle-only membership operations for a caller-retained typed identity.
+/// Implementations share the byte backend's one collision-safe index and
+/// store only the semantic fingerprint and C2 handle.
+pub trait TypedExactKeyBackend<K> {
+    /// Count of typed IDs published through this backend.
+    fn typed_len(&self) -> usize;
+
+    /// Find a fingerprint candidate using the caller's full identity check.
+    fn lookup_by_fingerprint(
+        &self,
+        fingerprint: u64,
+        equals_retained: &mut dyn FnMut(usize) -> bool,
+    ) -> Result<Option<usize>, ExactKeyAccessError>;
+
+    /// Preallocate index capacity for a miss with this fingerprint.
+    fn reserve_typed_insert(&mut self, fingerprint: u64) -> Result<(), ExactKeyAccessError>;
+
+    /// Publish a handle after lookup and retained-payload staging succeeded.
+    fn insert_by_fingerprint(&mut self, fingerprint: u64, handle: usize) -> Result<(), ExactKeyAccessError>;
+}
+
 /// In-memory backend for exact keys that are also borrowed byte views.
 #[derive(Debug)]
 pub struct MemoryBackend<K> {
     keys: Vec<K>,
     index: ExactKeyIndex,
+    typed_len: usize,
+    typed_mode: bool,
 }
 
 // Tag only the private index handle. The key array and public discovery IDs
@@ -343,6 +366,8 @@ impl<K> Default for MemoryBackend<K> {
         Self {
             keys: Vec::new(),
             index: ExactKeyIndex::default(),
+            typed_len: 0,
+            typed_mode: false,
         }
     }
 }
@@ -357,13 +382,13 @@ impl<K> MemoryBackend<K> {
     /// Number of retained key handles.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.keys.len()
+        if self.typed_mode { self.typed_len } else { self.keys.len() }
     }
 
     /// Whether the backend contains no retained keys.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        if self.typed_mode { self.typed_len == 0 } else { self.keys.is_empty() }
     }
 
     /// Create an in-memory backend with an admitted dense index domain.
@@ -371,6 +396,8 @@ impl<K> MemoryBackend<K> {
         Ok(Self {
             keys: Vec::new(),
             index: ExactKeyIndex::dense(domain_size).map_err(index_access_error)?,
+            typed_len: 0,
+            typed_mode: false,
         })
     }
 
@@ -462,6 +489,8 @@ impl<K> MemoryBackend<K> {
     pub fn clear(&mut self) {
         self.keys.clear();
         self.index.clear();
+        self.typed_len = 0;
+        self.typed_mode = false;
     }
 }
 
@@ -476,7 +505,7 @@ impl ExactKeyFingerprint for ViewFingerprint {
 
 impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend<K> {
     fn len(&self) -> usize {
-        self.keys.len()
+        MemoryBackend::len(self)
     }
 
     fn index_capacity(&self) -> usize {
@@ -487,6 +516,9 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         &self,
         query: &Q,
     ) -> Result<Option<usize>, ExactKeyAccessError> {
+        if self.typed_mode {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
         let fingerprint = ViewFingerprint(exact_key_view_fingerprint(query)?);
         self.index.get_by(
             &fingerprint,
@@ -500,17 +532,10 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         fingerprint: u64,
         mut equals_retained: impl FnMut(usize) -> Result<bool, E>,
     ) -> Result<Option<usize>, ExactKeyProbeError<E>> {
-        let retained_fingerprint = |handle| {
-            if handle & TYPED_INDEX_HANDLE == 0 {
-                return None;
-            }
-            self.keys
-                .get(handle & !TYPED_INDEX_HANDLE)
-                .map(ExactKeyFingerprint::exact_key_fingerprint)
-        };
+        let retained_fingerprint = |handle| (handle & TYPED_INDEX_HANDLE != 0).then_some(fingerprint);
         self.index
             .get_by_handle(fingerprint, retained_fingerprint, |handle| {
-                if retained_fingerprint(handle) == Some(fingerprint) {
+                if handle & TYPED_INDEX_HANDLE != 0 {
                     equals_retained(handle & !TYPED_INDEX_HANDLE)
                 } else {
                     Ok(false)
@@ -521,6 +546,9 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
     }
 
     fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
+        if self.typed_mode {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
         let requested_bytes = self
             .keys
             .len()
@@ -541,7 +569,7 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
     }
 
     fn insert(&mut self, key: K, handle: usize) -> Result<(), ExactKeyAccessError> {
-        if handle != self.keys.len() || handle >= TYPED_INDEX_HANDLE {
+        if self.typed_mode || handle != self.keys.len() || handle >= TYPED_INDEX_HANDLE {
             return Err(ExactKeyAccessError::KeyMismatch);
         }
         self.reserve_insert(1)?;
@@ -575,7 +603,7 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         fingerprint: u64,
         handle: usize,
     ) -> Result<(), ExactKeyAccessError> {
-        if handle != self.keys.len()
+        if self.typed_mode || handle != self.keys.len()
             || handle >= TYPED_INDEX_HANDLE
             || ExactKeyFingerprint::exact_key_fingerprint(&key) != fingerprint
         {
@@ -585,11 +613,13 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
         match self.index.try_insert_by(
             &fingerprint,
             handle | TYPED_INDEX_HANDLE,
-            |_| None::<&K>,
+            |_| None::<&ViewFingerprint>,
             |_, _| Ok::<_, Infallible>(false),
         ) {
             Ok(true) => {
                 self.keys.push(key);
+                self.typed_mode = true;
+                self.typed_len = self.keys.len();
                 Ok(())
             }
             Ok(false) => Err(ExactKeyAccessError::KeyMismatch),
@@ -611,6 +641,51 @@ impl<K: ExactKeyView + ExactKeyFingerprint> ExactKeyBackend<K> for MemoryBackend
 
     fn retained_capacity_bytes(&self) -> usize {
         self.retained_capacity_bytes()
+    }
+}
+
+impl<K> TypedExactKeyBackend<K> for MemoryBackend<K> {
+    fn typed_len(&self) -> usize { self.typed_len }
+
+    fn lookup_by_fingerprint(
+        &self,
+        fingerprint: u64,
+        equals_retained: &mut dyn FnMut(usize) -> bool,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        if !self.typed_mode { return Ok(None); }
+        self.index
+            .get_by_handle(
+                fingerprint,
+                |handle| (handle & TYPED_INDEX_HANDLE != 0).then_some(fingerprint),
+                |handle| Ok::<_, Infallible>(handle & TYPED_INDEX_HANDLE != 0 && equals_retained(handle & !TYPED_INDEX_HANDLE)),
+            )
+            .map(|found| found.map(|handle| handle & !TYPED_INDEX_HANDLE))
+            .map_err(|never| match never {})
+    }
+
+    fn reserve_typed_insert(&mut self, fingerprint: u64) -> Result<(), ExactKeyAccessError> {
+        if !self.typed_mode && !self.keys.is_empty() { return Err(ExactKeyAccessError::KeyMismatch); }
+        self.index.reserve_fingerprint_insert(fingerprint).map_err(index_access_error)?;
+        self.typed_mode = true;
+        Ok(())
+    }
+
+    fn insert_by_fingerprint(&mut self, fingerprint: u64, handle: usize) -> Result<(), ExactKeyAccessError> {
+        if !self.typed_mode || handle != self.typed_len || handle >= TYPED_INDEX_HANDLE {
+            return Err(ExactKeyAccessError::KeyMismatch);
+        }
+        let next_len = self.typed_len.checked_add(1).ok_or(ExactKeyAccessError::KeyMismatch)?;
+        match self.index.try_insert_by(
+            &fingerprint,
+            handle | TYPED_INDEX_HANDLE,
+            |_| None::<&ViewFingerprint>,
+            |_, _| Ok::<_, Infallible>(false),
+        ) {
+            Ok(true) => { self.typed_len = next_len; Ok(()) }
+            Ok(false) => Err(ExactKeyAccessError::KeyMismatch),
+            Err(ExactKeyIndexInsertError::Index(error)) => Err(index_access_error(error)),
+            Err(ExactKeyIndexInsertError::Projection(never)) => match never {},
+        }
     }
 }
 
@@ -875,6 +950,32 @@ impl ExactKeyIndex {
             .map_err(|_| ExactKeyIndexError::Allocation { requested_bytes })
     }
 
+    /// Reserve the collision bucket needed for one fingerprint before a
+    /// typed payload is staged. This keeps dense-index publication infallible.
+    pub fn reserve_fingerprint_insert(&mut self, fingerprint: u64) -> Result<(), ExactKeyIndexError> {
+        let ExactKeyIndexBackend::Dense { slots, overflow } = &mut self.backend else {
+            return self.reserve_sparse_entries(1);
+        };
+        let slot = dense_slot(fingerprint, slots.len()).ok_or(ExactKeyIndexError::InvalidDomain)?;
+        if slots[slot] == 0 { return Ok(()); }
+        let key = Fingerprint(fingerprint);
+        if let Some(bucket) = overflow.get_mut(&key) {
+            bucket.try_reserve(1).map_err(|_| ExactKeyIndexError::Allocation {
+                requested_bytes: bucket.len().saturating_add(1).saturating_mul(std::mem::size_of::<usize>()),
+            })?;
+            return Ok(());
+        }
+        overflow.try_reserve(1).map_err(|_| ExactKeyIndexError::Allocation {
+            requested_bytes: overflow.len().saturating_add(1).saturating_mul(std::mem::size_of::<(Fingerprint, Vec<usize>)>()),
+        })?;
+        let mut bucket = Vec::new();
+        bucket.try_reserve_exact(1).map_err(|_| ExactKeyIndexError::Allocation {
+            requested_bytes: std::mem::size_of::<usize>(),
+        })?;
+        overflow.insert(key, bucket);
+        Ok(())
+    }
+
     /// Remove all handles while retaining the selected backend's capacity.
     pub fn clear(&mut self) {
         match &mut self.backend {
@@ -1058,7 +1159,7 @@ impl ExactKeyIndex {
 mod tests {
     use super::{
         ExactKeyAccessError, ExactKeyBackend, ExactKeyFingerprintBuilder, ExactKeyView,
-        MemoryBackend,
+        MemoryBackend, TypedExactKeyBackend,
     };
 
     struct SplitKey<'a>(&'a [&'a [u8]]);
@@ -1108,14 +1209,21 @@ mod tests {
         let query = SplitKey(chunks);
 
         assert_eq!(backend.lookup(&query).unwrap(), Some(0));
-        assert_eq!(
-            backend
-                .with_key(0, |view| super::exact_key_views_equal(view, &query)
-                    .unwrap())
-                .unwrap(),
-            true
-        );
+        assert!(super::exact_key_views_equal(backend.key_at(0).unwrap(), &query).unwrap());
         assert_eq!(backend.lookup(&b"canonical ke"[..]).unwrap(), None);
+    }
+
+    #[test]
+    fn typed_memory_backend_resolves_fingerprint_collisions_by_external_equality() {
+        let mut backend = MemoryBackend::<Vec<u8>>::new();
+        for handle in 0..80 {
+            backend.reserve_typed_insert(29).unwrap();
+            TypedExactKeyBackend::insert_by_fingerprint(&mut backend, 29, handle).unwrap();
+        }
+        assert_eq!(backend.lookup_by_fingerprint(29, &mut |handle| handle == 63).unwrap(), Some(63));
+        assert_eq!(backend.lookup_by_fingerprint(29, &mut |handle| handle == 99).unwrap(), None);
+        assert_eq!(backend.lookup_by_fingerprint(30, &mut |_| true).unwrap(), None);
+        assert_eq!(backend.len(), 80);
     }
 }
 

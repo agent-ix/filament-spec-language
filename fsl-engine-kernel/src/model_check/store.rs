@@ -10,6 +10,7 @@ pub use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyBackend,
     ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
     ExactKeyProbeError, ExactKeyStorageFailure, ExactKeyView, MemoryBackend,
+    TypedExactKeyBackend,
 };
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
@@ -28,6 +29,21 @@ use fsl_replay_base::model_check::spill::{
 struct StoreQueue {
     frontier: Frontier,
     scratch: Option<Scratch>,
+}
+
+/// Result of typed C2 discovery. The payload is staged by the caller and is
+/// published only after the shared exact index and predecessor commit.
+#[derive(Debug)]
+pub enum TypedDiscovery<T> {
+    Existing(StoreProductStateId),
+    New(StoreProductStateId, T),
+}
+
+/// Result of typed source-root admission, including its source ordinal.
+#[derive(Debug)]
+pub enum TypedRootDiscovery<T> {
+    Existing(StoreProductStateId),
+    New(StoreProductStateId, RootOrdinal, T),
 }
 
 impl StoreQueue {
@@ -1080,6 +1096,92 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
     }
 }
 
+impl<K, B> ExactStateStore<K, B>
+where
+    B: ExactKeyBackend<K> + TypedExactKeyBackend<K>,
+{
+    pub fn lookup_by_fingerprint(
+        &self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> bool,
+    ) -> Result<Option<StoreProductStateId>, StoreError> {
+        self.backend
+            .lookup_by_fingerprint(fingerprint, &mut |index| {
+                equals_retained(StoreProductStateId::new(self.owner, index))
+            })
+            .map(|index| index.map(|index| StoreProductStateId::new(self.owner, index)))
+            .map_err(exact_key_error_to_store)
+    }
+
+    pub fn discover_root_by_fingerprint<T>(
+        &mut self,
+        fingerprint: u64,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> bool,
+        retain: impl FnOnce(StoreProductStateId, RootOrdinal) -> Result<T, StoreError>,
+    ) -> Result<TypedRootDiscovery<T>, StoreError> {
+        let ordinal = RootOrdinal(self.next_root_ordinal);
+        self.next_root_ordinal = self.next_root_ordinal.checked_add(1)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+        if let Some(id) = self.lookup_by_fingerprint(fingerprint, &mut equals_retained)? {
+            return Ok(TypedRootDiscovery::Existing(id));
+        }
+        let index = self.backend.typed_len();
+        if index >= self.max_states { return Err(StoreError::new(StoreErrorCode::Bound)); }
+        let id = StoreProductStateId::new(self.owner, index);
+        self.backend.reserve_typed_insert(fingerprint).map_err(exact_key_error_to_store)?;
+        self.predecessors.try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        let queued = self.queue.as_mut().map(|queue| queue.prepare(index)).transpose()?;
+        let staged = retain(id, ordinal)?;
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(PredecessorRecord::Root(ordinal));
+        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) { queue.commit(prepared); }
+        Ok(TypedRootDiscovery::New(id, ordinal, staged))
+    }
+
+    pub fn discover_step_by_fingerprint<T>(
+        &mut self,
+        fingerprint: u64,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        mut equals_retained: impl FnMut(StoreProductStateId) -> bool,
+        retain: impl FnOnce(StoreProductStateId) -> Result<T, StoreError>,
+    ) -> Result<TypedDiscovery<T>, StoreError> {
+        let parent_index = self.checked_parent_index(parent, parent_row, step)?;
+        if let Some(id) = self.lookup_by_fingerprint(fingerprint, &mut equals_retained)? {
+            return Ok(TypedDiscovery::Existing(id));
+        }
+        let index = self.backend.typed_len();
+        if index >= self.max_states { return Err(StoreError::new(StoreErrorCode::Bound)); }
+        let id = StoreProductStateId::new(self.owner, index);
+        self.backend.reserve_typed_insert(fingerprint).map_err(exact_key_error_to_store)?;
+        self.predecessors.try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        self.predecessor_details.try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>()))?;
+        let queued = self.queue.as_mut().map(|queue| queue.prepare(index)).transpose()?;
+        let staged = retain(id)?;
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step { parent: parent_index, action: None },
+            details: Some(PredecessorDetails {
+                occurrence: step.occurrence(),
+                choice: step.choice(),
+                origin_delta: None,
+                permutation: None,
+            }),
+        };
+        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
+            .map_err(exact_key_error_to_store)?;
+        self.predecessors.push(predecessor.record);
+        if let Some(details) = predecessor.details { self.predecessor_details.push((index, details)); }
+        if let (Some(queue), Some(prepared)) = (&mut self.queue, queued) { queue.commit(prepared); }
+        Ok(TypedDiscovery::New(id, staged))
+    }
+}
+
 fn exact_key_error_to_store(error: ExactKeyAccessError) -> StoreError {
     match error {
         ExactKeyAccessError::Allocation { requested_bytes } => {
@@ -1781,6 +1883,35 @@ mod tests {
     use fsl_replay_base::model_check::spill::SeenSetBackend;
     use ix_trace_rs::trace;
     use std::hash::Hash;
+
+    #[test]
+    fn typed_roots_advance_ordinals_on_exact_hits_and_keep_store_history() {
+        let mut store = ExactStateStore::with_backend(4, MemoryBackend::<Vec<u8>>::new());
+        let TypedRootDiscovery::New(first, RootOrdinal(0), ()) = store
+            .discover_root_by_fingerprint(7, |_| false, |_, _| Ok(()))
+            .unwrap()
+        else {
+            panic!("first typed root must be new");
+        };
+        assert_eq!(first.index(), 0);
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.with_predecessor(first, PredecessorView::root_ordinal).unwrap(), Some(RootOrdinal(0)));
+
+        assert!(matches!(
+            store.discover_root_by_fingerprint(7, |id| id == first, |_, _| panic!("exact hit must not retain" )).unwrap(),
+            TypedRootDiscovery::Existing(id) if id == first
+        ));
+
+        let TypedRootDiscovery::New(second, RootOrdinal(2), ()) = store
+            .discover_root_by_fingerprint(8, |_| false, |_, _| Ok(()))
+            .unwrap()
+        else {
+            panic!("distinct typed root must be new");
+        };
+        assert_eq!(second.index(), 1);
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.with_predecessor(second, PredecessorView::root_ordinal).unwrap(), Some(RootOrdinal(2)));
+    }
 
     struct FingerprintedKey {
         bytes: Vec<u8>,
