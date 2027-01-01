@@ -70,7 +70,8 @@ pub trait NativeScalarPlan: Send + Sync {
         None
     }
     /// Bytes retained by the plan and its immutable tables, excluding code
-    /// and IR already owned by the provider, and shared action key buffers.
+    /// and IR already owned by the provider, and action key buffers which
+    /// the relation accounts for separately.
     /// An unreported allocation cannot be admitted to fused preparation.
     fn retained_fused_bytes(&self) -> Option<u64> {
         None
@@ -253,7 +254,7 @@ impl ModelSystem<'_> {
         let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
             return Ok(None);
         };
-        if !self.retain_fused_plan(relation.plan(), preparation)? {
+        if !Self::retain_fused_plan(relation.plan(), preparation)? {
             return Ok(None);
         }
         check(preparation)?;
@@ -262,7 +263,6 @@ impl ModelSystem<'_> {
 
     #[implements("FR-1070-AC-7")]
     pub(super) fn retain_fused_plan(
-        &self,
         plan: &dyn NativeScalarPlan,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<bool, FusedPrepareError> {
@@ -274,18 +274,8 @@ impl ModelSystem<'_> {
             let action = plan.action(index).ok_or_else(|| {
                 FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into())
             })?;
-            // Each canonical label is unique. Its byte buffer is already
-            // retained if the original model cache holds the same Arc.
-            let cached = self
-                .transition_keys
-                .lock()
-                .expect("transition key cache lock")
-                .entries
-                .get(&action.transition)
-                .is_some_and(|key| Arc::ptr_eq(key, &action.key));
-            if cached {
-                continue;
-            }
+            // Each canonical label is unique. Prepared keys are owned by
+            // this plan and are never inserted into the model cache.
             let allocation = action
                 .key
                 .len()
@@ -462,19 +452,22 @@ impl ModelSystem<'_> {
         receiver_index: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
-        self.bound_action_label(ir, index, receiver_index, Vec::new(), ctx)
+        let transition =
+            self.scalar_action_transition(ir, index, receiver_index, Vec::new(), ctx)?;
+        let key = self.shared_transition_key(&transition)?;
+        Ok(NativeScalarAction { key, transition })
     }
 
     /// Shared label construction for a checked operation and its typed arguments.
     /// This does not search, run a guard, or re-enumerate any frame.
-    pub(super) fn bound_action_label(
+    pub(super) fn scalar_action_transition(
         &self,
         ir: &NativeModelIr,
         index: usize,
         receiver_index: usize,
         arguments: Vec<String>,
         ctx: &EvalContext<'_>,
-    ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
+    ) -> Result<ModelTransition, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
         let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
         let op = ir.operations.get(index).ok_or_else(malformed)?;
@@ -482,15 +475,13 @@ impl ModelSystem<'_> {
             return Err(malformed().into());
         }
         let receiver = self.scalar_receiver_text(ir, receiver_index, ctx)?;
-        let transition = ModelTransition::new(
+        ModelTransition::new(
             op.operation_text.clone(),
             Some(receiver),
             arguments,
             frames::text_limits(),
         )
-        .map_err(ModelKeyError::Transition)?;
-        let key = self.shared_transition_key(&transition)?;
-        Ok(NativeScalarAction { key, transition })
+        .map_err(|error| ModelKeyError::Transition(error).into())
     }
 
     pub(super) fn scalar_receiver_text(

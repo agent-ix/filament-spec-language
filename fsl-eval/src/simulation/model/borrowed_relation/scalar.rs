@@ -119,7 +119,7 @@ impl ModelSystem<'_> {
             if u64::from(plan.action_count()) > self.native_candidate_meter().limit() {
                 return Ok(None);
             }
-            verify_fused_action_order(self, model, plan.as_ref(), ctx)?;
+            verify_action_order(self, model, plan.as_ref(), ctx, false)?;
             None
         } else {
             let domains = super::super::native_export::ResultDomains::new();
@@ -139,7 +139,7 @@ impl ModelSystem<'_> {
                 return Err(stop(BROKEN).into());
             }
             if plan.action_binding(0).is_some() {
-                verify_fused_action_order(self, model, plan.as_ref(), ctx)?;
+                verify_action_order(self, model, plan.as_ref(), ctx, true)?;
                 bind_action_order(plan.as_ref(), &mut bound.actions, ctx)?;
             } else {
                 self.bind_legacy_scalar_order(model, plan.as_ref(), &mut bound.actions, ctx)?;
@@ -160,7 +160,8 @@ impl ModelSystem<'_> {
     }
 
     /// Build the original canonical transition for a frozen finite scalar
-    /// argument tuple. The ranks are in checked operation parameter order.
+    /// argument tuple. The plan owns the key; the model memo remains separate.
+    /// Ranks are in checked operation parameter order.
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     pub fn native_scalar_bound_action(
         &self,
@@ -189,7 +190,16 @@ impl ModelSystem<'_> {
         for (parameter, rank) in parameters.iter().zip(ranks) {
             arguments.push(scalar_argument_text(self, &parameter.domain, *rank, ctx)?);
         }
-        self.bound_action_label(model, operation, receiver, arguments, ctx)
+        let transition =
+            self.scalar_action_transition(model, operation, receiver, arguments, ctx)?;
+        #[cfg(feature = "engine-probe")]
+        self.record_work(super::super::probe::ModelWorkEvent::TransitionEncode, 1);
+        if let Some(probe) = self.input().native_probe() {
+            probe.transition_serialized();
+        }
+        let key =
+            crate::simulation::key::canonical_bytes(&transition, self.identity_limits())?.into();
+        Ok(NativeScalarAction { key, transition })
     }
 
     // Existing general C3 providers can supply only their original label keys.
@@ -234,14 +244,8 @@ fn bind_action_order(
     actions: &mut [bind::Action],
     ctx: &EvalContext<'_>,
 ) -> Result<(), ModelKeyExpansionError> {
-    let mut prior = None;
     for index in 0..actions.len() {
         ctx.bounds().poll()?;
-        let key = &plan.action(index as u32).ok_or_else(|| stop(BROKEN))?.key;
-        if prior.is_some_and(|previous| previous >= key) {
-            return Err(stop(BROKEN).into());
-        }
-        prior = Some(key);
         let binding = plan
             .action_binding(index as u32)
             .ok_or_else(|| stop(BROKEN))?;
@@ -254,11 +258,12 @@ fn bind_action_order(
     Ok(())
 }
 
-fn verify_fused_action_order(
+fn verify_action_order(
     system: &ModelSystem<'_>,
     model: &NativeModelIr,
     plan: &dyn NativeScalarPlan,
     ctx: &EvalContext<'_>,
+    verify_encoded_keys: bool,
 ) -> Result<(), ModelKeyExpansionError> {
     let mut domains = Vec::new();
     domains
@@ -342,6 +347,9 @@ fn verify_fused_action_order(
                 return Err(stop(BROKEN).into());
             }
             remaining /= radix;
+        }
+        if verify_encoded_keys && system.shared_transition_key(&action.transition)? != action.key {
+            return Err(stop(BROKEN).into());
         }
     }
     Ok(())
@@ -716,39 +724,48 @@ mod tests {
                 .is_err());
             actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
             let mut plan = Actions(actions, None);
-            verify_fused_action_order(&system, &model, &plan, ctx).unwrap();
-            assert!(!system
-                .retain_fused_plan(&plan, &mut ByteCeiling(0))
-                .unwrap());
+            verify_action_order(&system, &model, &plan, ctx, false).unwrap();
+            assert!(!ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(0)).unwrap());
             plan.1 = Some(128);
             let mut bytes = 128;
-            for (_, action) in &mut plan.0 {
-                action.key = Arc::from(action.key.as_ref());
+            for (_, action) in &plan.0 {
                 let header = std::mem::size_of::<[usize; 2]>();
                 let alignment = std::mem::align_of::<usize>();
                 bytes += (header + action.key.len()).next_multiple_of(alignment) as u64;
             }
             let mut exact = ByteCeiling(bytes);
-            assert!(system.retain_fused_plan(&plan, &mut exact).unwrap());
+            assert!(ModelSystem::retain_fused_plan(&plan, &mut exact).unwrap());
             assert_eq!(exact.0, 0);
             assert!(matches!(
-                system.retain_fused_plan(&plan, &mut ByteCeiling(bytes - 1)),
+                ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(bytes - 1)),
                 Err(FusedPrepareError::Preparation(
                     NativeModelPreparationError::Compile(
                         NativeKernelCompileError::PreparationStopped
                     )
                 ))
             ));
+            {
+                let cache = system.transition_keys.lock().unwrap();
+                assert!(plan
+                    .0
+                    .iter()
+                    .all(|(_, action)| !cache.entries.contains_key(&action.transition)));
+            }
+            verify_action_order(&system, &model, &plan, ctx, true).unwrap();
+            let canonical_key = std::mem::replace(&mut plan.0[0].1.key, Arc::from([]));
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_ok());
+            assert!(verify_action_order(&system, &model, &plan, ctx, true).is_err());
+            plan.0[0].1.key = canonical_key;
             plan.0.swap(0, 1);
-            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
             plan.0.swap(0, 1);
             let (first, second) = plan.0.split_at_mut(1);
             std::mem::swap(&mut first[0].0, &mut second[0].0);
-            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
             let (first, second) = plan.0.split_at_mut(1);
             std::mem::swap(&mut first[0].0, &mut second[0].0);
             plan.0[1].0 = plan.0[0].0;
-            assert!(verify_fused_action_order(&system, &model, &plan, ctx).is_err());
+            assert!(verify_action_order(&system, &model, &plan, ctx, false).is_err());
         });
     }
 }
