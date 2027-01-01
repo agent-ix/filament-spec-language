@@ -48,7 +48,6 @@ use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
     check_model_retaining_system_with_accounting_and_route,
-    check_model_with_stutter_closure_with_accounting_and_route,
     manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
@@ -633,49 +632,20 @@ fn settle_model_item_inner(
         _ => None,
     };
     let mut execution_class = None;
-    let checked = if claim_context.is_some() {
-        check_model_retaining_system_with_accounting_and_route(
-            request,
-            stutter_closure,
-            evidence_mode,
-            &retained,
-            packing_workspace_bytes,
-            &mut accounting,
-            &mut execution_class,
-            &mut exec,
-        )
-    } else {
-        check_model_with_stutter_closure_with_accounting_and_route(
-            request,
-            stutter_closure,
-            evidence_mode,
-            &retained,
-            packing_workspace_bytes,
-            &mut accounting,
-            &mut execution_class,
-            &mut exec,
-        )
-    };
+    let checked = check_model_retaining_system_with_accounting_and_route(
+        request,
+        stutter_closure,
+        evidence_mode,
+        &retained,
+        packing_workspace_bytes,
+        &mut accounting,
+        &mut execution_class,
+        &mut exec,
+    );
     let explored = checked.as_ref().ok().map(|run| run.outcome.stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok(run) => {
-                let outcome = run.outcome;
-                let system = run.system;
-                let (outcome, confirm_finding) = match outcome {
-                    ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
-                        if fingerprinted => (
-                            ModelCheckOutcome::Violated { counterexample, stats },
-                            true,
-                        ),
-                    outcome => (outcome, false),
-                };
-                let bound = BoundModelOutcome {
-                    subject: bound_subject,
-                    claim: bound_claim,
-                    outcome: RuntimeOutcome::Exploration(outcome),
-                    confirm_finding,
-                };
                 let mut settlement = ModelRuntimeSettlement {
                     clocks,
                     stutter_closure,
@@ -686,8 +656,47 @@ fn settle_model_item_inner(
                     exec: &mut exec,
                     phases,
                 };
-                let record =
-                    fsl_replay::RuntimeSettlement::settle(&mut settlement, bound, evidence_mode);
+                let (record, system) = match run.into_bound_outcome() {
+                    Ok(bound) => {
+                        let (subject, claim, system, outcome) = bound.into_parts();
+                        let record = settlement.settle_outcome(
+                            Some(subject),
+                            claim,
+                            outcome,
+                            evidence_mode,
+                            false,
+                        );
+                        (record, Some(system))
+                    }
+                    Err(run) => {
+                        let (outcome, system) = run.into_legacy_parts();
+                        let (outcome, confirm_finding) = match outcome {
+                            ModelCheckOutcome::ViolatedUnchecked {
+                                counterexample,
+                                stats,
+                            } if fingerprinted => (
+                                ModelCheckOutcome::Violated {
+                                    counterexample,
+                                    stats,
+                                },
+                                true,
+                            ),
+                            outcome => (outcome, false),
+                        };
+                        let bound = BoundModelOutcome {
+                            subject: bound_subject,
+                            claim: bound_claim,
+                            outcome: RuntimeOutcome::Exploration(outcome),
+                            confirm_finding,
+                        };
+                        let record = fsl_replay::RuntimeSettlement::settle(
+                            &mut settlement,
+                            bound,
+                            evidence_mode,
+                        );
+                        (record, system)
+                    }
+                };
                 let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),

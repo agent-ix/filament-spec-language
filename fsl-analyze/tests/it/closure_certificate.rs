@@ -2902,7 +2902,7 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
     for (vault, empty) in [(Vault::Secure, false), (Vault::Leaky, true)] {
         let world = World::new(vault, false, &STARTS, declaration);
         let explored = world.explore_witness();
-        let (index, member) = explored
+        let (index, _) = explored
             .graph
             .states()
             .iter()
@@ -2913,12 +2913,13 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
             })
             .expect("the product reaches the expected witness set");
         assert!(explored.states[index].components.is_empty());
+        let id = explored.graph.id_at(index).expect("retained product ID");
         let key = ProductStateKey(StateKey::from_canonical_bytes(
-            member
-                .key
-                .as_ref()
-                .expect("exact graph retains keys")
-                .clone(),
+            explored
+                .graph
+                .canonical_key(id)
+                .expect("read retained key")
+                .expect("exact graph retains keys"),
         ));
         let bytes = serde_json::to_vec(&key).expect("serialize actual product key");
         let read: serde_json::Value = serde_json::from_slice(&bytes).expect("read key document");
@@ -2958,17 +2959,15 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
     let leaky = World::new(Vault::Leaky, false, &STARTS, &declaration);
     let explored = leaky.explore();
     proof.reduction = None;
-    *product_members_mut(&mut proof) = explored
-        .graph
-        .states()
-        .iter()
-        .map(|member| {
+    *product_members_mut(&mut proof) = (0..explored.graph.states().len())
+        .map(|index| {
+            let id = explored.graph.id_at(index).expect("retained product ID");
             ProductStateKey(StateKey::from_canonical_bytes(
-                member
-                    .key
-                    .as_ref()
-                    .expect("exact graph retains keys")
-                    .clone(),
+                explored
+                    .graph
+                    .canonical_key(id)
+                    .expect("read retained key")
+                    .expect("exact graph retains keys"),
             ))
         })
         .collect();

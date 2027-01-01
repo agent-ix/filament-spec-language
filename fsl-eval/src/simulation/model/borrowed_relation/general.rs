@@ -742,7 +742,7 @@ impl BorrowedRelation<'_, '_> {
         summary.finding = finding;
         loop {
             let (mut edges, more) = window.drain();
-            let Some(last) = edges.pop() else { break };
+            let Some(last) = edges.pop_last() else { break };
             for edge in edges {
                 self.replay_candidate(parent, context, eval, out, sink, edge.ordinal, Some(&edge))?;
             }
@@ -1398,21 +1398,21 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                 }
                 Distribution::Scan { window, .. } => {
                     if transition.is_none() {
-                        *transition = Some(
-                            action_label(system, invocation)
-                                .encode(eval)
-                                .map_err(construction_stop)?,
-                        );
+                        *transition =
+                            Some(action_label(system, invocation).encode(eval).map_err(
+                                |error| super::canonical::expansion_failure(error.into()),
+                            )?);
                     }
                     let post = self
                         .relation
                         .canonical_key_bytes(post, eval)
                         .map_err(super::canonical::expansion_failure)?;
-                    window.insert(order::EdgeKey {
-                        transition: transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
+                    window.insert(
+                        transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
                         post,
                         ordinal,
-                    })?;
+                        eval,
+                    )?;
                 }
                 Distribution::Replay {
                     sink,
@@ -1507,7 +1507,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         };
         let label = action_label(self.relation.system, invocation)
             .resolve(eval)
-            .map_err(construction_stop)?;
+            .map_err(|error| super::canonical::expansion_failure(error.into()))?;
         let state_key = candidate
             .map(|row| self.relation.canonical_key_bytes(row, eval))
             .transpose()
@@ -2124,9 +2124,10 @@ impl StepLoan<'_> {
             .transpose()?;
         let ranks = action.ranks(self.invocation.rank);
         let effects = try_collect(self.effects.updates())?;
+        let post_state = layout.canonical_row_view(self.post).map_err(read_failure)?;
         let step = StepRef {
             parent,
-            post_state: self.post,
+            post_state,
             operation: &action.application.key,
             receiver: Some(&action.receiver),
             arguments: &arguments,

@@ -32,6 +32,7 @@ mod scripted_tests;
 pub use fsl_engine_kernel::model_check::{
     fair_summary, fair_walk, false_extension, graph, instance_end, product, reduce, scc,
 };
+mod discovery_outcome;
 mod hyper;
 mod initial;
 mod liveness;
@@ -61,7 +62,8 @@ pub use check::check_protocol_finalizing;
 pub use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_model_with_native_preparation_limits, check_protocol,
-    check_protocol_constrained, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_protocol_constrained, ModelCheckRequest, ModelCheckRequestIdentity, ModelCheckRun,
+    ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
@@ -79,6 +81,9 @@ pub use check::{
 };
 #[cfg(feature = "test-support")]
 pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
+pub use discovery_outcome::{
+    ModelBoundOutcome, ModelDiscoveryHistory, ModelWitnessEnd, ModelWitnessError,
+};
 use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 #[cfg(test)]
 use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
@@ -118,7 +123,9 @@ pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
 #[cfg(feature = "engine-probe")]
-pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
+pub use probe::{
+    probe_ordered_discovery, ModelCheckProbe, ModelCheckProbeSnapshot, OrderedDiscoveryCounts,
+};
 pub use product::{
     Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
     PropertyComponent,

@@ -188,22 +188,6 @@ impl ExactKeyFingerprint for ProductKeyView<'_> {
     }
 }
 
-/// Materialize the exact retained key only after the C2 lookup misses.
-pub(super) fn retain_key(view: &ProductKeyView<'_>) -> Result<Vec<u8>, ExactKeyAccessError> {
-    let length = usize::try_from(view.exact_len()?).map_err(|_| ExactKeyAccessError::Read)?;
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length)
-        .map_err(|_| ExactKeyAccessError::Allocation {
-            requested_bytes: length,
-        })?;
-    view.visit(&mut |chunk| {
-        bytes.extend_from_slice(chunk);
-        Ok(())
-    })?;
-    Ok(bytes)
-}
-
 /// Reconstruct the model-key component from a retained composite C2 key.
 /// Only that component is materialized, and only when a witness or certificate
 /// needs it; the node itself retains the store-issued ID.
@@ -459,7 +443,7 @@ mod tests {
         );
         let mut store = ExactStateStore::<Vec<u8>>::new(4);
         let Insertion::New(idle_id) = store
-            .discover_root_bytes(&idle_key, || Ok(retain_key(&idle_key).expect("valid key")))
+            .discover_root_bytes(&idle_key, || Ok(idle_key.retain_bytes().expect("valid key")))
             .unwrap()
         else {
             panic!("first composite is a new root");
@@ -483,7 +467,7 @@ mod tests {
         assert_eq!(store.lookup_bytes(&open_key).unwrap(), None);
 
         let Insertion::New(open_id) = store
-            .discover_root_bytes(&open_key, || Ok(retain_key(&open_key).expect("valid key")))
+            .discover_root_bytes(&open_key, || Ok(open_key.retain_bytes().expect("valid key")))
             .unwrap()
         else {
             panic!("a distinct residual is a separate product state");
@@ -491,7 +475,7 @@ mod tests {
         assert_ne!(idle_id, open_id);
         let violation = store
             .discover_successor_by(idle_id, Some(7), &occurrence_one, || {
-                Ok((retain_key(&occurrence_one).expect("valid key"), ()))
+                Ok((occurrence_one.retain_bytes().expect("valid key"), ()))
             })
             .unwrap();
         let CheckedStepDiscovery::New(violation_id, ()) = violation else {
@@ -531,7 +515,7 @@ mod tests {
             fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
         );
         let Insertion::New(spilled_id) = spilled
-            .discover_root_bytes(&idle_key, || Ok(retain_key(&idle_key).expect("valid key")))
+            .discover_root_bytes(&idle_key, || Ok(idle_key.retain_bytes().expect("valid key")))
             .unwrap()
         else {
             panic!("spilled composite is a new root");
@@ -574,7 +558,7 @@ mod tests {
             fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
         );
         let Insertion::New(id) = store
-            .discover_root_bytes(&key, || Ok(retain_key(&key).expect("valid product key")))
+            .discover_root_bytes(&key, || Ok(key.retain_bytes().expect("valid product key")))
             .unwrap()
         else {
             panic!("the spill control inserts a root");

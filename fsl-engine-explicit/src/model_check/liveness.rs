@@ -222,6 +222,7 @@ pub(super) fn check<'a>(
     let without_system = |outcome| super::check::ModelCheckRun {
         outcome,
         system: None,
+        binding: None,
         execution_class: None,
     };
     let ModelCheckItem::Clause { clause, letters } = request.item else {
@@ -375,6 +376,7 @@ pub(super) fn check<'a>(
     settle_stop(outcome, ctx).map(|outcome| super::check::ModelCheckRun {
         outcome,
         system: Some(system),
+        binding: None,
         execution_class: *execution_class,
     })
 }

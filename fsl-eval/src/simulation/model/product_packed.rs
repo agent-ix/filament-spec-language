@@ -132,8 +132,14 @@ pub(super) mod test_support {
     pub enum ProductRouteBoundary {
         /// Entry to the checked product.
         Entered,
+        /// The common C2 director selected the next FIFO parent.
+        OrderedParent(usize),
         /// A discovered row is about to be expanded.
         BeforeExpansion(usize),
+        /// The shared FIFO lent a retained row to the borrowed relation.
+        BorrowedParent(usize),
+        /// Partial-order reduction removed at least one enabled transition.
+        ReductionPruned { before: usize, after: usize },
         /// Transition count immediately before an attempted edge.
         BeforeTransition(usize),
         /// Return from the checked product.

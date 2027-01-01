@@ -16,9 +16,9 @@ use ix_trace_rs::implements;
 
 use super::graph::RetainedSuccessor;
 use super::runtime_contract::{
-    next_store_owner, CandidateDiscovery, CheckedStepDiscovery, Insertion, Predecessor,
-    PredecessorDetails, PredecessorRecord, PredecessorView, RetainedPredecessorStep, RootOrdinal,
-    StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    next_store_owner, CandidateDiscovery, CheckedStepDiscovery, DiscoveryFrontier, Insertion,
+    Predecessor, PredecessorDetails, PredecessorRecord, PredecessorView, RetainedPredecessorStep,
+    RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_replay_base::model_check::spill::{
     Frontier, PreparedFrontierPush, Scratch, SpillStorageError,
@@ -182,6 +182,17 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
     #[must_use]
     pub fn backend_len(&self) -> usize {
         self.backend.len()
+    }
+
+    /// Maximum number of distinct states accepted by this store.
+    #[must_use]
+    pub const fn max_states(&self) -> usize {
+        self.max_states
+    }
+
+    /// Stable discovery position after checking that this store owns the ID.
+    pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
+        self.validate_backend_id(id)
     }
 
     /// Current capacity of the primary membership index for any backend.
@@ -977,12 +988,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         self.backend.len() == 0
     }
 
-    /// Maximum number of distinct states accepted by this store.
-    #[must_use]
-    pub const fn max_states(&self) -> usize {
-        self.max_states
-    }
-
     /// Estimate the core arrays needed to retain `max_states` exact entries.
     /// Key payload allocations are excluded; callers with owned heap-backed
     /// keys add their bounded payload size to this preflight.
@@ -1025,11 +1030,6 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         };
         Self::planned_retained_capacity_bytes(max_states)?
             .checked_add(capacity.checked_mul(payload_bytes_per_entry)?)
-    }
-
-    /// Stable discovery position after checking that this store owns the ID.
-    pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
-        self.validate_id(id)
     }
 
     /// Discover a successful checked model step. The borrowed parent must be
@@ -1518,6 +1518,19 @@ where
             )?;
         }
         Ok(())
+    }
+}
+
+impl<K, B: ExactKeyBackend<K>> DiscoveryFrontier for ExactStateStore<K, B> {
+    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError> {
+        self.queued_at(0)
+    }
+
+    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError> {
+        if self.queued_at(0)? != Some(parent) {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        self.dequeue().map(|_| ())
     }
 }
 

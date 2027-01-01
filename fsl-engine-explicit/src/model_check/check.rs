@@ -108,10 +108,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CandidateDiscovery, CheckedStepDiscovery, ExecutedRouteClass, Insertion, StateStore,
-    StoreError, StoreErrorCode, StoreProductStateId,
+    CheckedStepDiscovery, ExecutedRouteClass, Insertion, StoreError, StoreErrorCode,
+    StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactStateStore};
+use fsl_engine_kernel::model_check::store::{ExactKeyAccessError, ExactKeyView};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -122,11 +122,9 @@ use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
-use fsl_eval::simulation::model::NativeScalarPlan;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
-    GuardStop, ModelFinding, ModelSimState, ModelSystem, NativeScalarRelation,
-    PackedProductDirectory, ProtocolDefinition, TerminalClass,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -137,16 +135,13 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
-use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
-};
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
     Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
-use fsl_eval::simulation::{NativeParentOrdinal, StateKey, StateKeyError};
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_eval_kernel::row_view::RowRef;
@@ -181,9 +176,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
-#[cfg(feature = "engine-probe")]
-mod borrowed_checkpoint;
 mod lanes;
+mod ordered_discovery;
 mod ordered_frontier;
 mod ordered_witness;
 mod product;
@@ -191,7 +185,7 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
+use super::graph::{CandidateAdmission, GraphIdentityStore, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::native_prepare::{
     self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
@@ -611,15 +605,6 @@ enum NodeIdentity {
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
 
-type ProductStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
-
-fn new_product_store(max_states: usize, spill_memory_ceiling_bytes: Option<u64>) -> ProductStore {
-    let mut store =
-        ExactStateStore::with_backend(max_states, SeenSetBackend::new(spill_memory_ceiling_bytes));
-    store.start_queue(spill_memory_ceiling_bytes);
-    store
-}
-
 fn preserve_existing_uncounted_edge<T>(
     edges: &mut Vec<(usize, usize, T)>,
     edge: Option<(usize, T)>,
@@ -954,26 +939,63 @@ fn published_budget(ctx: &EvalContext<'_>) -> Budget {
 /// A model outcome paired with the actual runtime selected by the instance
 /// fold. An earlier retry that does not replace a refutation retains its owner.
 #[implements("FR-127-AC-23")]
-#[doc(hidden)]
 pub struct ModelCheckRun<'a> {
-    /// The result of the explicit-state run.
-    #[doc(hidden)]
+    /// Result established by the selected model runtime.
     pub outcome: ModelCheckOutcome,
-    /// The admitted system retained for analyzer-side settlement.
-    #[doc(hidden)]
+    /// Admitted system for legacy clause projection.
     pub system: Option<ModelSystem<'a>>,
-    /// The explicit-state route the producer actually selected, when a route ran.
-    #[doc(hidden)]
+    pub(super) binding: Option<RunSettlementBinding<'a>>,
+    /// Execution observed by the selected model runtime.
     pub execution_class: Option<ExecutedRouteClass>,
 }
 
-impl ModelCheckRun<'_> {
-    #[implements("FR-127-AC-23")]
-    fn without_system(outcome: ModelCheckOutcome) -> Self {
+pub(super) struct RunSettlementBinding<'a> {
+    subject: Option<ModelSubject<'a>>,
+    claim: CheckItem<'a>,
+    selected_witness: bool,
+}
+
+impl<'a> ModelCheckRun<'a> {
+    pub(super) fn legacy(outcome: ModelCheckOutcome, system: Option<ModelSystem<'a>>) -> Self {
         Self {
             outcome,
-            system: None,
+            system,
+            binding: None,
             execution_class: None,
+        }
+    }
+
+    pub(super) fn without_system(outcome: ModelCheckOutcome) -> Self {
+        Self::legacy(outcome, None)
+    }
+
+    /// Consume the ordinary result with the admitted runtime, if there was one.
+    pub fn into_legacy_parts(self) -> (ModelCheckOutcome, Option<ModelSystem<'a>>) {
+        (self.outcome, self.system)
+    }
+
+    /// Consume the explorer-issued result for C6. An unbound route returns
+    /// the original run with its admitted runtime intact.
+    #[implements("FR-127-AC-22")]
+    pub fn into_bound_outcome(self) -> Result<super::ModelBoundOutcome<'a>, Self> {
+        match self {
+            Self {
+                outcome,
+                system: Some(system),
+                binding:
+                    Some(RunSettlementBinding {
+                        subject: Some(subject),
+                        claim,
+                        ..
+                    }),
+                ..
+            } => Ok(super::ModelBoundOutcome::from_exploration(
+                subject,
+                Some(claim),
+                system,
+                fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
+            )),
+            run => Err(run),
         }
     }
 }
@@ -1086,6 +1108,7 @@ pub fn check_model_with_stutter_closure_with_accounting_and_route(
     .map(|run| ModelCheckRun {
         outcome: run.outcome,
         system: None,
+        binding: None,
         execution_class: run.execution_class,
     })
 }
@@ -1131,7 +1154,13 @@ fn check_model_with_probe<'a>(
         ctx,
     );
     settle_run(result, ctx).map(|mut run| {
-        run.outcome = run.outcome.with_evidence_mode(evidence);
+        if run
+            .binding
+            .as_ref()
+            .is_none_or(|binding| !binding.selected_witness)
+        {
+            run.outcome = run.outcome.with_evidence_mode(evidence);
+        }
         run.execution_class = combine_execution_classes(run.execution_class, *execution_class);
         run
     })
@@ -1194,7 +1223,7 @@ fn decide_model<'a>(
         }
     }
     if !request.reductions.is_empty() {
-        return first_refuted_instance(request.limits, |cap, limits, listed| {
+        let run = first_refuted_instance(request.limits, |cap, limits, listed| {
             check_reduced(
                 &request,
                 evidence,
@@ -1206,10 +1235,11 @@ fn decide_model<'a>(
                 execution_class,
                 ctx,
             )
-        });
+        })?;
+        return Ok(bind_exact_run(request, evidence, run));
     }
     let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
-    first_refuted_instance(request.limits, |cap, limits, listed| {
+    let run = first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
             evidence,
@@ -1220,14 +1250,37 @@ fn decide_model<'a>(
             packing_workspace_bytes,
             &mut native_meter,
             #[cfg(feature = "engine-probe")]
-            native_limits,
-            #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
             execution_class,
             ctx,
         )
-    })
+    })?;
+    Ok(bind_exact_run(request, evidence, run))
+}
+
+#[implements("FR-127-AC-22")]
+fn bind_exact_run<'a>(
+    request: ModelCheckRequest<'a>,
+    evidence: EvidenceMode,
+    mut run: ModelCheckRun<'a>,
+) -> ModelCheckRun<'a> {
+    if run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked() {
+        let claim = ModelCheckRequest::check_item(&request.item, None);
+        run.binding = match (run.binding, claim) {
+            (Some(mut binding), _) => {
+                binding.subject = Some(request.subject);
+                Some(binding)
+            }
+            (None, Some(claim)) => Some(RunSettlementBinding {
+                subject: Some(request.subject),
+                claim,
+                selected_witness: false,
+            }),
+            (None, None) => None,
+        };
+    }
+    run
 }
 
 /// FR-125: the reported instance of a refuted item is the first refuted
@@ -1367,12 +1420,14 @@ fn combine_runs_with_earlier<'a>(
                 outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
                 system: outcome.system,
                 execution_class,
+                binding: outcome.binding,
             })
         }
         Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
             outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
             system: outcome.system,
             execution_class,
+            binding: outcome.binding,
         }),
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
@@ -1499,7 +1554,6 @@ fn check_safety<'a>(
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_meter: &mut PreparationMeter<'_>,
-    #[cfg(feature = "engine-probe")] native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1522,6 +1576,7 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
+    let mut binding = None;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
@@ -1593,64 +1648,16 @@ fn check_safety<'a>(
         if let Some(cap) = cap {
             instances.truncate(cap);
         }
-        let mut run = Run {
-            accounting,
-            evidence,
-            system: &system,
-            native_expander: None,
-            independent_evidence: system.input().independent_evidence_requested(),
-            #[cfg(feature = "test-support")]
-            initial_counts: None,
-            fairness: item.fairness(),
-            reducer: Some(&system),
-            item: &item,
-            workers: request.workers,
-            limits,
-            max_depth: request.max_depth,
-            fingerprint: request.fingerprint,
-            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-            product_store: new_product_store(
-                limits.limits.max_states,
-                request.spill_memory_ceiling_bytes,
-            ),
-            fingerprint_key_inputs: 0,
-            max_candidates,
-            #[cfg(feature = "engine-probe")]
-            probe,
-            resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
-                Setting::AnalysisRetainedBytes
-            ))),
-            nodes: Vec::new(),
-            reconstructions: Vec::new(),
-            canonical: Vec::new(),
-            uncounted_edges: Vec::new(),
-            enabled: BTreeMap::new(),
-            edges: 0,
-            stutter_edges: 0,
-            horizon_cut: false,
-            first_bad: None,
-            deferred_local: BTreeMap::new(),
-            shared_names: BTreeSet::new(),
-            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
-            lanes: LaneStore::default(),
-            lane_limit: max_automaton_states,
-            group: SymmetryGroup::default(),
-            constraint: None,
-            boundary: 0,
-            chooser: None,
-            reduction_applied: false,
-            memory_bound: None,
-            bound_limited: BTreeSet::new(),
-            message_bound: None,
-            message_bound_limited: BTreeSet::new(),
-            instance_bound: None,
-            instance_limited: BTreeSet::new(),
+        let monitor = Monitor::bad_prefix(automaton, max_automaton_states)
+            .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?;
+        let admission_stats = || RunStats {
+            automaton_states: widen(monitor.automaton().state_count()),
+            ..initial_admission_stats(&system)
         };
         if let Some(source) = root_cancelled {
             return Ok(ModelCheckOutcome::Stopped {
                 stop: StopRecord::interruption(source),
-                stats: run.stats(),
+                stats: admission_stats(),
             });
         }
         // A clause settles the typed empty claim here (FR-125-AC-13); an item
@@ -1658,826 +1665,138 @@ fn check_safety<'a>(
         if let Some(empty) = empty {
             return Ok(ModelCheckOutcome::Undecided {
                 cause: empty_cause(empty),
-                stats: run.stats(),
+                stats: admission_stats(),
             });
         }
         if no_initial {
+            binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
+                RunSettlementBinding {
+                    subject: None,
+                    claim,
+                    selected_witness: false,
+                }
+            });
             return Ok(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInitialState,
-                stats: run.stats(),
+                stats: admission_stats(),
             });
         }
         if item.instance_count() == 0 {
             return Ok(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInstance,
-                stats: run.stats(),
+                stats: admission_stats(),
             });
         }
-        #[cfg(feature = "engine-probe")]
-        if let Ok(cap) = std::env::var("QSL_5107_BORROWED_CHECKPOINT") {
-            let Item::Invariant { name } = &item else {
-                return Err(fault("borrowed-checkpoint-requires-invariant"));
-            };
-            if request.workers != 1 || run.independent_evidence {
-                return Err(fault("borrowed-checkpoint-route-unavailable"));
-            }
-            let (cap, compilation) = match cap.strip_prefix("compiled:") {
-                Some(cap) => (cap, Some(native_limits)),
-                None => (cap.as_str(), None),
-            };
-            let cap: usize = cap.parse().map_err(|_| fault("borrowed-checkpoint-cap"))?;
-            let mut probe_limits = limits.limits;
-            probe_limits.max_states = probe_limits.max_states.min(cap);
-            return borrowed_checkpoint::measure(&system, name, probe_limits, compilation, ctx)
-                .map_err(|error| {
-                    eprintln!("QSL-5107 checkpoint stopped: {error}");
-                    match error {
-                        borrowed_checkpoint::CheckpointError::Refusal(refusal) => refusal,
-                        borrowed_checkpoint::CheckpointError::Diagnostic(_) => {
-                            fault("borrowed-checkpoint-incomplete")
-                        }
-                    }
-                });
-        }
-        match native_prepare::prepare(request, &system, native_meter, ctx)
-            .map_err(native_preparation_refusal)?
-        {
-            NativePreparationRoute::Native => {
-                run.native_expander = Some(ModelSystem::materialize_native_expansion);
-            }
-            NativePreparationRoute::Unsupported { .. } | NativePreparationRoute::Reference => {
-                // Direct native preparation exposes the typed refusal. The
-                // EN-1 router instead selects the exact reference explorer for
-                // any model outside the admitted native profile.
-            }
-        }
-        if request.workers == 1
-            && request.max_depth.is_none()
-            && request.spill_memory_ceiling_bytes.is_none()
-            && request.fingerprint.is_none()
-            && limits == ModelCheckLimits::default()
-        {
-            if let Item::Invariant { name } = &item {
-                match native_scalar_invariant(
-                    &system,
-                    name,
-                    limits.limits,
-                    request.subject.simulation.limits.expansion.max_candidates,
-                    execution_class,
-                    ctx,
-                ) {
-                    Ok(Some(outcome)) => return Ok(outcome),
-                    Ok(None) => {}
-                    Err(refusal) => return Err(refusal),
-                }
-            }
-        }
-        record_execution_class(execution_class, ExecutedRouteClass::General);
-        run.decide(&instances, ctx)
+        let native = matches!(
+            native_prepare::prepare(request, &system, native_meter, ctx)
+                .map_err(native_preparation_refusal)?,
+            NativePreparationRoute::Native
+        );
+        let (outcome, selected_binding) = ordered_discovery::decide_safety(
+            request,
+            &system,
+            &item,
+            &instances,
+            limits,
+            evidence,
+            native,
+            retained,
+            execution_class,
+            ctx,
+            || Run {
+                accounting,
+                evidence,
+                system: &system,
+                native_expander: native.then_some(ModelSystem::materialize_native_expansion),
+                independent_evidence: system.input().independent_evidence_requested(),
+                #[cfg(feature = "test-support")]
+                initial_counts: None,
+                fairness: item.fairness(),
+                reducer: Some(&system),
+                item: &item,
+                workers: request.workers,
+                limits,
+                max_depth: request.max_depth,
+                fingerprint: request.fingerprint,
+                spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                product_store: GraphIdentityStore::with_backend(
+                    limits.limits.max_states,
+                    SeenSetBackend::new(request.spill_memory_ceiling_bytes),
+                ),
+                fingerprint_key_inputs: 0,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe,
+                resident: Resident::capacity_owner(retained.held_bound(
+                    fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+                )),
+                nodes: Vec::new(),
+                reconstructions: Vec::new(),
+                canonical: Vec::new(),
+                uncounted_edges: Vec::new(),
+                enabled: BTreeMap::new(),
+                edges: 0,
+                stutter_edges: 0,
+                horizon_cut: false,
+                first_bad: None,
+                deferred_local: BTreeMap::new(),
+                shared_names: BTreeSet::new(),
+                monitor,
+                lanes: LaneStore::default(),
+                lane_limit: max_automaton_states,
+                group: SymmetryGroup::default(),
+                constraint: None,
+                boundary: 0,
+                chooser: None,
+                reduction_applied: false,
+                memory_bound: None,
+                bound_limited: BTreeSet::new(),
+                message_bound: None,
+                message_bound_limited: BTreeSet::new(),
+                instance_bound: None,
+                instance_limited: BTreeSet::new(),
+            },
+        )?;
+        binding = selected_binding;
+        Ok(outcome)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
         execution_class: *execution_class,
+        binding,
     })
 }
 
-/// Consume the producer's one-worker packed scalar relation for the exact
-/// untimed, single-invariant profile. `Ok(None)` selects the general explorer
-/// before publishing any result; producer stops and allocations stay typed.
-#[implements("FR-127-AC-23")]
-fn native_scalar_invariant(
-    system: &ModelSystem<'_>,
-    invariant: &str,
-    limits: fsl_eval::simulation::ExplorationLimits,
-    candidate_limit: u64,
-    execution_class: &mut Option<ExecutedRouteClass>,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
-    let mut roots = system.initial_for_search(limits.max_states, None, None, None);
-    let first_root = match roots.next_with(ctx) {
-        Some(Ok(root)) => root,
-        Some(Err(refusal)) => {
-            return native_scalar_initial_refusal(
-                refusal,
-                ctx,
-                system.max_candidates(),
-                initial_admission_stats(system),
-            )
-        }
-        None => {
-            return Ok(Some(ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::NoInitialState,
-                stats: RunStats::default(),
-            }));
-        }
-    };
-    let relation = match system.native_scalar_relation(&first_root, invariant, ctx) {
-        Ok(Some(relation)) => relation,
-        Ok(None) => return Ok(None),
-        Err(error) => return Err(native_scalar_plan_refusal(error)),
-    };
-    let plan = relation.plan();
-    let mut store = ExactStateStore::for_relation(limits.max_states, relation.discovery_key());
-    let mut frontier = Vec::new();
-    let mut depths = Vec::new();
-    let mut witness_path = Vec::new();
-    let mut witness_prefix = Vec::new();
-    let mut scratch = ScalarScratch::new(ctx)?;
-    let mut first_bad = None;
-    let mut pending_root = Some(first_root);
-    loop {
-        let explored = store.len();
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(explored),
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let root = match pending_root.take() {
-            Some(root) => root,
-            None => match roots.next_with(ctx) {
-                Some(Ok(root)) => root,
-                Some(Err(refusal)) => {
-                    return native_scalar_initial_refusal(
-                        refusal,
-                        ctx,
-                        system.max_candidates(),
-                        RunStats {
-                            product_states: widen(store.len()),
-                            ..RunStats::default()
-                        },
-                    )
-                }
-                None => break,
-            },
-        };
-        let root_word = if explored == 0 {
-            plan.root()
-        } else {
-            let root_plan = match system.native_scalar_plan(&root, invariant, ctx) {
-                Ok(Some(plan)) => plan,
-                Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
-                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                    return native_scalar_expansion_outcome(
-                        failure,
-                        ctx,
-                        system.max_candidates(),
-                        RunStats {
-                            product_states: widen(explored),
-                            ..RunStats::default()
-                        },
-                    )
-                }
-                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                    fsl_eval::simulation::model::ModelKeyError::Stopped(record),
-                )) => {
-                    return Ok(Some(native_scalar_key_stop(
-                        record,
-                        RunStats {
-                            product_states: widen(explored),
-                            ..RunStats::default()
-                        },
-                    )))
-                }
-                Err(error) => return Err(native_scalar_plan_refusal(error)),
-            };
-            if root_plan.key_bits() != plan.key_bits()
-                || root_plan.action_count() != plan.action_count()
-            {
-                return Err(fault("native-scalar-root-profile-mismatch"));
-            }
-            root_plan.root()
-        };
-        let root_bytes = root_word.to_le_bytes();
-        let existing = store
-            .lookup(&root_bytes[..])
-            .map_err(native_scalar_store_refusal)?;
-        if let Some(probe) = system.input().native_probe() {
-            probe.scalar_probes(1);
-        }
-        let next_states = if existing.is_none() {
-            if store.len() >= limits.max_states {
-                return Ok(Some(scalar_limit_outcome(
-                    ModelCheckLimit::MaxStates,
-                    widen(limits.max_states),
-                    RunStats::default(),
-                )));
-            }
-            scratch.grow_one(&mut frontier, limits.max_states)?;
-            scratch.grow_one(&mut depths, limits.max_states)?;
-            Some(
-                store
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?,
-            )
-        } else {
-            None
-        };
-        let mut store_admission_failure = None;
-        let insertion = store
-            .discover_root(&root_bytes[..], || {
-                let Some(next_states) = next_states else {
-                    return Err(StoreError::new(StoreErrorCode::UnknownId));
-                };
-                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
-                    store_admission_failure = Some(refusal);
-                    return Err(StoreError::allocation(0));
-                }
-                scalar_copy_key(&root_bytes)
-            })
-            .map_err(|error| {
-                store_admission_failure
-                    .take()
-                    .unwrap_or_else(|| native_scalar_store_refusal(error))
-            })?;
-        if let Insertion::New(id) = insertion {
-            let index = store
-                .discovery_ordinal(id)
-                .map_err(native_scalar_store_refusal)?;
-            if index != depths.len() || frontier.len() != depths.len() {
-                return Err(fault("native-scalar-store-order-mismatch"));
-            }
-            frontier.push(id);
-            depths.push(0);
-            record_execution_class(execution_class, ExecutedRouteClass::Compiled);
-            match plan.holds(root_word) {
-                Some(true) => {}
-                Some(false) => {
-                    first_bad = Some(id);
-                    break;
-                }
-                None => return Err(fault("native-scalar-invariant-provider-failed")),
-            }
-        }
-    }
-    if store.is_empty() {
-        return Err(fault("admitted-native-scalar-search-has-a-root"));
-    }
-
-    let mut edges = 0_u64;
-    let mut deepest = 0_u64;
-    let mut at = 0_usize;
-    while at < frontier.len() {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: deepest,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let parent_id = *frontier
-            .get(at)
-            .ok_or_else(|| fault("native-scalar-frontier-parent-missing"))?;
-        if first_bad == Some(parent_id) {
-            return scalar_invariant_violation(
-                system,
-                &relation,
-                &store,
-                &depths,
-                parent_id,
-                edges,
-                deepest,
-                &mut witness_path,
-                &mut witness_prefix,
-                &mut scratch,
-                limits.max_states,
-                ctx,
-            );
-        }
-        // Root and prior FIFO findings precede work limits. The producer's
-        // action count is the complete operation-position ceiling; check it
-        // only when that parent's turn is reached.
-        if u64::from(plan.action_count()) > candidate_limit {
-            return Ok(Some(scalar_limit_outcome(
-                ModelCheckLimit::MaxCandidates,
-                candidate_limit,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        // The sole admitted invariant is a total state finding and was
-        // evaluated at discovery. Once pending, finish the ordered producer
-        // walk without admitting later successors; the FIFO prefix decides.
-        if let Some(source) = scalar_cancel_cause(ctx) {
-            return Ok(Some(scalar_cancelled_outcome(
-                source,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        let parent_bytes = native_scalar_store_row_bytes(
-            &store,
-            parent_id,
-            "native-scalar-parent-width-mismatch",
-        )?;
-        let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
-            .map_err(|_| fault("native-scalar-parent-schema-mismatch"))?;
-        let parent_ordinal = NativeParentOrdinal(
-            u128::try_from(
-                store
-                    .discovery_ordinal(parent_id)
-                    .map_err(native_scalar_store_refusal)?,
-            )
-            .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?,
-        );
-        let context = relation
-            .context(parent_ordinal, parent_row)
-            .map_err(|failure| ModelCheckRefusal::StateUnobservable(failure))?;
-        let row_width = relation.schema().byte_len();
-        if row_width != 8 {
-            return Err(fault("native-scalar-row-width-is-not-one-word"));
-        }
-        let mut expansion_bytes = [0_u8; 8];
-        let mut expansion_scratch = ExpansionScratch::new(&mut expansion_bytes);
-        let mut sink = NativeScalarStoreSink {
-            system,
-            plan,
-            store: &mut store,
-            parent: parent_id,
-            parent_row,
-            parent_index: at,
-            max_states: limits.max_states,
-            max_transitions: limits.max_transitions,
-            queue: &mut frontier,
-            depths: &mut depths,
-            first_bad: &mut first_bad,
-            edges: &mut edges,
-            deepest: &mut deepest,
-            scratch: &mut scratch,
-            search_stop: None,
-            scratch_failure: None,
-            provider_fault: false,
-        };
-        let expansion =
-            relation.expand(parent_row, &context, ctx, &mut expansion_scratch, &mut sink);
-        let search_stop = sink.search_stop;
-        let scratch_failure = sink.scratch_failure.take();
-        let provider_fault = sink.provider_fault;
-        drop(sink);
-        if let Some(error) = scratch_failure {
-            return Err(error);
-        }
-        if provider_fault {
-            return Err(fault("native-scalar-provider-returned-malformed-row"));
-        }
-        if let Some((limit, bound)) = search_stop {
-            return Ok(Some(scalar_limit_outcome(
-                limit,
-                bound,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        let summary = match expansion {
-            Ok(summary) => summary,
-            Err(failure) => {
-                return native_scalar_expansion_outcome(
-                    failure,
-                    ctx,
-                    system.max_candidates(),
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: deepest,
-                        ..RunStats::default()
-                    },
-                )
-            }
-        };
-        if first_bad.is_none() && summary.candidates > candidate_limit {
-            return Ok(Some(scalar_limit_outcome(
-                ModelCheckLimit::MaxCandidates,
-                candidate_limit,
-                RunStats {
-                    product_states: widen(store.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
-        at += 1;
-    }
-
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    Ok(Some(ModelCheckOutcome::HoldsReduced {
-        reductions: Vec::new(),
-        stats: RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    }))
-}
-
-struct NativeScalarStoreSink<'a, 'm, 'r> {
-    system: &'a ModelSystem<'m>,
-    plan: &'a dyn NativeScalarPlan,
-    store: &'a mut ExactStateStore<Vec<u8>>,
-    parent: StoreProductStateId,
-    parent_row: RowRef<'r>,
-    parent_index: usize,
-    max_states: usize,
-    max_transitions: usize,
-    queue: &'a mut Vec<StoreProductStateId>,
-    depths: &'a mut Vec<u64>,
-    first_bad: &'a mut Option<StoreProductStateId>,
-    edges: &'a mut u64,
-    deepest: &'a mut u64,
-    scratch: &'a mut ScalarScratch,
-    search_stop: Option<(ModelCheckLimit, u64)>,
-    scratch_failure: Option<ModelCheckRefusal>,
-    provider_fault: bool,
-}
-
-impl NativeScalarStoreSink<'_, '_, '_> {
-    fn stop_for(&mut self, limit: ModelCheckLimit, bound: u64) -> ExpansionFailure {
-        self.search_stop = Some((limit, bound));
-        ExpansionFailure::Stopped(limit.stop_record(bound, None))
-    }
-
-    fn record_storage_failure(&mut self, error: ModelCheckRefusal) -> ExpansionFailure {
-        let failure = match &error {
-            ModelCheckRefusal::StateUnobservable(failure) => failure.clone(),
-            _ => ExpansionFailure::allocation(0),
-        };
-        self.scratch_failure = Some(error);
-        failure
-    }
-
-    fn expansion_for_store_error(&mut self, error: StoreError) -> ExpansionFailure {
-        if error.code == StoreErrorCode::Allocation {
-            return self.record_storage_failure(ModelCheckRefusal::StateUnobservable(
-                ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
-            ));
-        }
-        self.provider_fault = true;
-        ExpansionFailure::fault(CatalogCode::new(
-            "runtime_invariant",
-            "native-scalar-store-rejected-producer-step",
-        ))
-    }
-
-    fn enabled(
-        &mut self,
-        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let post_state = step.post_state();
-        let existing = self
-            .store
-            .lookup(post_state.bytes())
-            .map_err(|error| self.expansion_for_store_error(error))?;
-        if let Some(probe) = self.system.input().native_probe() {
-            probe.scalar_probes(1);
-        }
-        if self.first_bad.is_some() {
-            return Ok(());
-        }
-        if *self.edges >= u64::try_from(self.max_transitions).unwrap_or(u64::MAX) {
-            return Err(self.stop_for(ModelCheckLimit::MaxTransitions, widen(self.max_transitions)));
-        }
-        *self.edges = self.edges.saturating_add(1);
-        if existing.is_some() {
-            return Ok(());
-        }
-        if self.store.len() >= self.max_states {
-            return Err(self.stop_for(ModelCheckLimit::MaxStates, widen(self.max_states)));
-        }
-        let Some(next_states) = self.store.len().checked_add(1) else {
-            self.provider_fault = true;
-            return Err(ExpansionFailure::fault(CatalogCode::new(
-                "runtime_invariant",
-                "native-scalar-store-capacity-overflow",
-            )));
-        };
-        for result in [
-            self.scratch.grow_one(self.queue, self.max_states),
-            self.scratch.grow_one(self.depths, self.max_states),
-        ] {
-            if let Err(error) = result {
-                return Err(self.record_storage_failure(error));
-            }
-        }
-        let mut store_admission_failure = None;
-        let (store, scratch) = (&mut self.store, &mut self.scratch);
-        let insertion = store
-            .discover_step(
-                self.parent,
-                self.parent_row.bytes(),
-                post_state.bytes(),
-                self.parent_row,
-                step,
-                || {
-                    if let Err(refusal) = scratch.admit_store_capacity(next_states) {
-                        store_admission_failure = Some(refusal);
-                        return Err(StoreError::allocation(0));
-                    }
-                    scalar_copy_key(post_state.bytes())
-                },
-            )
-            .map_err(|error| match store_admission_failure.take() {
-                Some(refusal) => self.record_storage_failure(refusal),
-                None => self.expansion_for_store_error(error),
-            })?;
-        if let Insertion::New(id) = insertion {
-            let index = self
-                .store
-                .discovery_ordinal(id)
-                .map_err(|error| self.expansion_for_store_error(error))?;
-            if index != self.depths.len() || self.queue.len() != self.depths.len() {
-                self.provider_fault = true;
-                return Err(ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-store-order-mismatch",
-                )));
-            }
-            let parent_depth = *self.depths.get(self.parent_index).ok_or_else(|| {
-                ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-parent-depth-missing",
-                ))
-            })?;
-            let depth = parent_depth.saturating_add(1);
-            self.queue.push(id);
-            self.depths.push(depth);
-            *self.deepest = (*self.deepest).max(depth);
-            let word = u64::from_le_bytes(post_state.bytes().try_into().map_err(|_| {
-                ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-successor-width-mismatch",
-                ))
-            })?);
-            match self.plan.holds(word) {
-                Some(true) => {}
-                Some(false) => *self.first_bad = Some(id),
-                None => {
-                    self.provider_fault = true;
-                    return Err(ExpansionFailure::fault(CatalogCode::new(
-                        "runtime_invariant",
-                        "native-scalar-invariant-provider-failed",
-                    )));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl SuccessorSink for NativeScalarStoreSink<'_, '_, '_> {
-    type Error = ExpansionFailure;
-
-    fn observe(
-        &mut self,
-        event: ExpansionEvent<'_>,
-        _eval: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<(), Self::Error> {
-        match event {
-            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
-                self.enabled(step)
-            }
-            ExpansionEvent::Disabled { .. } => Ok(()),
-            ExpansionEvent::Finding { .. }
-            | ExpansionEvent::Undefined { .. }
-            | ExpansionEvent::Refused { .. } => {
-                self.provider_fault = true;
-                Err(ExpansionFailure::fault(CatalogCode::new(
-                    "runtime_invariant",
-                    "native-scalar-relation-emitted-unadmitted-event",
-                )))
-            }
-        }
-    }
-}
-
-fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let mut key = Vec::new();
-    key.try_reserve_exact(bytes.len())
-        .map_err(|_| StoreError::allocation(bytes.len()))?;
-    key.extend_from_slice(bytes);
-    Ok(key)
-}
-
-fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
-    match error.code {
-        StoreErrorCode::Allocation => ModelCheckRefusal::StateUnobservable(
-            ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
-        ),
-        StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
-        StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
-        StoreErrorCode::Read => fault("native-scalar-store-read-failed"),
-        StoreErrorCode::Write => fault("native-scalar-store-write-failed"),
-        StoreErrorCode::KeyMismatch => fault("native-scalar-store-key-mismatch"),
-        StoreErrorCode::UnknownId => fault("native-scalar-store-id-not-owned"),
-    }
-}
-
-fn native_scalar_store_row_bytes(
-    store: &ExactStateStore<Vec<u8>>,
-    id: StoreProductStateId,
-    refusal_code: &'static str,
-) -> Result<[u8; 8], ModelCheckRefusal> {
-    let mut row = [0_u8; 8];
-    let mut length = 0_usize;
-    store
-        .with_key(id, |chunk| {
-            let end = length
-                .checked_add(chunk.len())
-                .ok_or(fsl_eval_kernel::exact_key_index::ExactKeyAccessError::Read)?;
-            let output = row
-                .get_mut(length..end)
-                .ok_or(fsl_eval_kernel::exact_key_index::ExactKeyAccessError::Read)?;
-            output.copy_from_slice(chunk);
-            length = end;
-            Ok(())
-        })
-        .map_err(native_scalar_store_refusal)?;
-    if length != row.len() {
-        return Err(fault(refusal_code));
-    }
-    Ok(row)
-}
-
-fn native_scalar_plan_refusal(
-    error: fsl_eval::simulation::model::ModelKeyExpansionError,
-) -> ModelCheckRefusal {
-    match error {
-        fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure) => {
-            ModelCheckRefusal::StateUnobservable(failure)
-        }
-        fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => {
-            ModelCheckRefusal::KeyConstruction(error)
-        }
-    }
-}
-
-fn native_scalar_initial_refusal(
+fn model_initial_refusal(
     refusal: InitialStateRefusal,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
     stats: RunStats,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     match refusal {
-        InitialStateRefusal::OverBudget(limit) => Ok(Some(scalar_limit_outcome(
+        InitialStateRefusal::OverBudget(limit) => Ok(scalar_limit_outcome(
             ModelCheckLimit::MaxStates,
             widen(limit),
             stats,
-        ))),
+        )),
         InitialStateRefusal::Encoding(refusal) => Err(refusal.into()),
         InitialStateRefusal::Construction(refusal) => Err(ModelCheckRefusal::Protocol(refusal)),
         InitialStateRefusal::Expansion(failure) => {
-            native_scalar_expansion_outcome(failure, ctx, max_candidates, stats)
+            model_expansion_outcome(failure, ctx, max_candidates, stats)
         }
     }
 }
 
-fn native_scalar_expansion_outcome(
+fn model_expansion_outcome(
     failure: ExpansionFailure,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
     stats: RunStats,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     match expansion_stopped(failure.clone(), ctx, max_candidates)? {
-        Some(stop) => Ok(Some(ModelCheckOutcome::Stopped { stop, stats })),
+        Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
         None => Err(ModelCheckRefusal::StateUnobservable(failure)),
-    }
-}
-
-fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutcome {
-    ModelCheckOutcome::Stopped {
-        stop: record,
-        stats,
-    }
-}
-
-struct ScalarScratch {
-    lease: StorageLease,
-    bytes: u64,
-    store_bytes: u64,
-}
-
-impl ScalarScratch {
-    fn new(ctx: &EvalContext<'_>) -> Result<Self, ModelCheckRefusal> {
-        Ok(Self {
-            lease: ctx.builder().reserve(0).map_err(stopped_refusal)?,
-            bytes: 0,
-            store_bytes: 0,
-        })
-    }
-
-    /// Admit the shared store's planned retained-capacity increase before a
-    /// new key can grow its arrays or index. Key payloads are eight-byte rows
-    /// in this scalar relation; allocator metadata is outside logical storage.
-    fn admit_store_capacity(&mut self, next_states: usize) -> Result<(), ModelCheckRefusal> {
-        let bytes = fsl_engine_kernel::model_check::store::ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(
-            next_states,
-            std::mem::size_of::<u64>(),
-        )
-            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
-        let planned_store_bytes =
-            u64::try_from(bytes).map_err(|_| fault("native-scalar-store-capacity-overflow"))?;
-        if planned_store_bytes <= self.store_bytes {
-            return Ok(());
-        }
-        let additional = planned_store_bytes - self.store_bytes;
-        let planned_total = self
-            .bytes
-            .checked_add(additional)
-            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
-        self.lease.resize(planned_total).map_err(stopped_refusal)?;
-        self.bytes = planned_total;
-        self.store_bytes = planned_store_bytes;
-        Ok(())
-    }
-
-    /// Grow one retained vector under a single live-storage lease. The lease
-    /// changes before `try_reserve_exact`; allocator failure releases the
-    /// just-admitted increment and remains a typed allocation refusal.
-    fn grow_one<T>(&mut self, items: &mut Vec<T>, maximum: usize) -> Result<(), ModelCheckRefusal> {
-        let needed = items
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        if needed <= items.capacity() {
-            return Ok(());
-        }
-        if needed > maximum {
-            return Err(fault("native-scalar-retained-capacity-exceeded"));
-        }
-        let old_capacity = items.capacity();
-        let doubled = old_capacity.checked_mul(2).unwrap_or(maximum);
-        let target_capacity = needed
-            .max(if old_capacity == 0 { 4 } else { doubled })
-            .min(maximum);
-        let additional_capacity = target_capacity
-            .checked_sub(old_capacity)
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let requested_bytes = additional_capacity
-            .checked_mul(std::mem::size_of::<T>())
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let planned_total = self
-            .bytes
-            .checked_add(
-                u64::try_from(requested_bytes)
-                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
-            )
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        self.lease.resize(planned_total).map_err(stopped_refusal)?;
-        if items
-            .try_reserve_exact(target_capacity.saturating_sub(items.len()))
-            .is_err()
-        {
-            self.lease.resize(self.bytes).map_err(stopped_refusal)?;
-            return Err(ModelCheckRefusal::StateUnobservable(
-                ExpansionFailure::allocation(requested_bytes),
-            ));
-        }
-        let actual_capacity = items.capacity();
-        let actual_bytes = actual_capacity
-            .checked_sub(old_capacity)
-            .and_then(|capacity| capacity.checked_mul(std::mem::size_of::<T>()))
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        let actual_total = self
-            .bytes
-            .checked_add(
-                u64::try_from(actual_bytes)
-                    .map_err(|_| fault("native-scalar-retained-overflow"))?,
-            )
-            .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-        self.lease.resize(actual_total).map_err(stopped_refusal)?;
-        self.bytes = actual_total;
-        Ok(())
     }
 }
 
@@ -2486,203 +1805,6 @@ fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> 
         stop: limit.stop_record(bound, None),
         stats,
     }
-}
-
-fn scalar_cancel_cause(ctx: &EvalContext<'_>) -> Option<filament_exact::CancelCause> {
-    let cancel = ctx.bounds().cancel();
-    cancel.poll().then(|| cancel.cause()).flatten()
-}
-
-fn scalar_cancelled_outcome(
-    source: filament_exact::CancelCause,
-    stats: RunStats,
-) -> ModelCheckOutcome {
-    ModelCheckOutcome::Stopped {
-        stop: *cancelled_stop(source),
-        stats,
-    }
-}
-
-fn scalar_cancelled(ctx: &EvalContext<'_>, stats: RunStats) -> Option<ModelCheckOutcome> {
-    scalar_cancel_cause(ctx).map(|source| scalar_cancelled_outcome(source, stats))
-}
-
-fn scalar_invariant_violation(
-    system: &ModelSystem<'_>,
-    relation: &NativeScalarRelation<'_>,
-    store: &ExactStateStore<Vec<u8>>,
-    depths: &[u64],
-    at: StoreProductStateId,
-    edges: u64,
-    deepest: u64,
-    path: &mut Vec<StoreProductStateId>,
-    prefix: &mut Vec<ModelStep>,
-    scratch: &mut ScalarScratch,
-    max_states: usize,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: deepest,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    let at_index = store
-        .discovery_ordinal(at)
-        .map_err(native_scalar_store_refusal)?;
-    let witness_depth = *depths
-        .get(at_index)
-        .ok_or_else(|| fault("native-scalar-witness-depth-missing"))?;
-    path.clear();
-    let mut index = at;
-    let initial_state = loop {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: witness_depth,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let (root, step) = store
-            .with_predecessor(index, |predecessor| {
-                (
-                    predecessor.root_ordinal(),
-                    predecessor
-                        .step()
-                        .map(|step| (step.parent, step.occurrence)),
-                )
-            })
-            .map_err(native_scalar_store_refusal)?;
-        if let Some((parent, _)) = step {
-            scratch.grow_one(path, max_states)?;
-            path.push(index);
-            index = parent;
-            continue;
-        }
-        let root = root.ok_or_else(|| fault("native-scalar-witness-root-missing"))?;
-        break usize::try_from(root.0)
-            .map_err(|_| fault("native-scalar-witness-root-index-overflow"))?;
-    };
-    path.reverse();
-    prefix.clear();
-    if path.len() > max_states {
-        return Err(fault("native-scalar-witness-capacity-exceeded"));
-    }
-    for child in path.iter().copied() {
-        if let Some(outcome) = scalar_cancelled(
-            ctx,
-            RunStats {
-                product_states: widen(store.len()),
-                product_edges: edges,
-                depth: witness_depth,
-                ..RunStats::default()
-            },
-        ) {
-            return Ok(Some(outcome));
-        }
-        let (parent, occurrence) = store
-            .with_predecessor(child, |predecessor| {
-                predecessor
-                    .step()
-                    .map(|step| (step.parent, step.occurrence))
-            })
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-witness-action-missing"))?;
-        let parent_ordinal = u128::try_from(
-            store
-                .discovery_ordinal(parent)
-                .map_err(native_scalar_store_refusal)?,
-        )
-        .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?;
-        let action = relation
-            .retained_label(NativeParentOrdinal(parent_ordinal), occurrence)
-            .map_err(ModelCheckRefusal::StateUnobservable)?;
-        let row = native_scalar_store_row_bytes(
-            store,
-            child,
-            "native-scalar-witness-row-width-mismatch",
-        )?;
-        let post_state = match system.native_scalar_state_key(u64::from_le_bytes(row), ctx) {
-            Ok(Some(key)) => key,
-            Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
-            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
-                match native_scalar_expansion_outcome(
-                    failure,
-                    ctx,
-                    system.max_candidates(),
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: witness_depth,
-                        ..RunStats::default()
-                    },
-                )? {
-                    Some(outcome) => return Ok(Some(outcome)),
-                    None => return Err(fault("native-scalar-witness-key-not-a-stop")),
-                }
-            }
-            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(record),
-            )) => {
-                return Ok(Some(native_scalar_key_stop(
-                    record,
-                    RunStats {
-                        product_states: widen(store.len()),
-                        product_edges: edges,
-                        depth: witness_depth,
-                        ..RunStats::default()
-                    },
-                )))
-            }
-            Err(error) => return Err(native_scalar_plan_refusal(error)),
-        };
-        scratch.grow_one(prefix, max_states.saturating_sub(1))?;
-        prefix.push(ModelStep {
-            transition: action.transition.clone(),
-            post_state,
-            delay: None,
-        });
-    }
-    if let Some(outcome) = scalar_cancelled(
-        ctx,
-        RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: witness_depth,
-            ..RunStats::default()
-        },
-    ) {
-        return Ok(Some(outcome));
-    }
-    Ok(Some(ModelCheckOutcome::Violated {
-        counterexample: Box::new(TemporalCounterexample {
-            initial_state,
-            prefix: std::mem::take(prefix),
-            over_binding: None,
-            fairness: Vec::new(),
-            kind: CounterexampleKind::Formula,
-            lasso: None,
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        }),
-        stats: RunStats {
-            product_states: widen(store.len()),
-            product_edges: edges,
-            depth: witness_depth,
-            ..RunStats::default()
-        },
-    }))
 }
 
 #[cfg(test)]
@@ -2910,7 +2032,7 @@ mod native_scalar_contract_tests {
             max_depth: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            product_store: new_product_store(16, None),
+            product_store: GraphIdentityStore::with_backend(16, SeenSetBackend::new(None)),
             fingerprint_key_inputs: 0,
             max_candidates: u64::MAX,
             #[cfg(feature = "engine-probe")]
@@ -3063,67 +2185,6 @@ mod native_scalar_contract_tests {
         let mut edges = vec![(0, 1, "first")];
         preserve_existing_uncounted_edge(&mut edges, Some((1, "cycle")), 0);
         assert_eq!(edges, [(0, 1, "first"), (1, 0, "cycle")]);
-    }
-
-    #[test]
-    fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(
-            filament_exact::ValueLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-            },
-            cancel,
-        );
-        let mut ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: 0,
-                builder_bytes: 0,
-            },
-        );
-        let mut scratch = ScalarScratch::new(&ctx).expect("zero-sized lease is admitted");
-        let mut retained = Vec::<u64>::new();
-        let refusal = scratch
-            .grow_one(&mut retained, 1)
-            .expect_err("the first capacity growth exceeds the builder budget");
-        assert!(matches!(
-            refusal,
-            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(record))
-                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-        ));
-        assert_eq!(
-            retained.capacity(),
-            0,
-            "storage is refused before allocation"
-        );
-    }
-
-    #[test]
-    fn native_scalar_key_stop_keeps_admitted_run_stats() {
-        let record = StopRecord::interruption(filament_exact::CancelCause::Requested);
-        let outcome = native_scalar_key_stop(
-            record.clone(),
-            RunStats {
-                product_states: 4,
-                product_edges: 3,
-                depth: 2,
-                ..RunStats::default()
-            },
-        );
-        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
-            panic!("a key stop remains a stopped outcome");
-        };
-        assert_eq!(stop, record);
-        assert_eq!(stats.product_states, 4);
-        assert_eq!(stats.product_edges, 3);
-        assert_eq!(stats.depth, 2);
     }
 }
 
@@ -4313,9 +3374,9 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
-            product_store: new_product_store(
+            product_store: GraphIdentityStore::with_backend(
                 self.limits.limits.max_states,
-                self.spill_memory_ceiling_bytes,
+                SeenSetBackend::new(self.spill_memory_ceiling_bytes),
             ),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
@@ -4378,7 +3439,7 @@ impl ProtocolRun<'_> {
                 stats: run.stats(),
             });
         }
-        let outcome = match run.decide(self.instances, ctx) {
+        let outcome = match ordered_discovery::settle_materialized(&mut run, self.instances, ctx) {
             Err(ModelCheckRefusal::Protocol(refusal)) => {
                 construction_refusal(refusal, ctx, self.max_candidates)
             }
@@ -4705,9 +3766,9 @@ fn check_reduced<'a>(
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                product_store: new_product_store(
+                product_store: GraphIdentityStore::with_backend(
                     limits.limits.max_states,
-                    request.spill_memory_ceiling_bytes,
+                    SeenSetBackend::new(request.spill_memory_ceiling_bytes),
                 ),
                 fingerprint_key_inputs: 0,
                 max_candidates,
@@ -4745,7 +3806,7 @@ fn check_reduced<'a>(
             };
             run.capture_search_entry();
             record_execution_class(execution_class, ExecutedRouteClass::General);
-            let explored = run.explore(ctx);
+            let explored = ordered_discovery::explore_materialized(&mut run, ctx);
             total = sum(total, run.stats());
             let halt = match explored {
                 Err(halt) => halt,
@@ -4911,6 +3972,7 @@ fn check_reduced<'a>(
     outcome.map(|outcome| ModelCheckRun {
         outcome,
         system: Some(system),
+        binding: None,
         execution_class: *execution_class,
     })
 }
@@ -5812,9 +4874,6 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
     }
 }
 
-type RetainDirectory<S, T> = fn(&S, &mut T, &T, usize) -> Option<PackedProductDirectory>;
-type CloneRestored<S, T> = fn(&S, &mut T, &mut T, &mut PackedProductDirectory) -> T;
-
 type NativeExpansion<S> =
     Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
 
@@ -5846,7 +4905,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    product_store: ProductStore,
+    product_store: GraphIdentityStore,
     fingerprint_key_inputs: u64,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -6582,20 +5641,6 @@ where
         }
     }
 
-    /// An unreduced run's outcome: explore, then settle what it found. Under
-    /// the trivial group the path to a violation is already concrete, so no
-    /// expansion runs that could stop.
-    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-225-AC-4")]
-    fn decide(
-        &mut self,
-        instances: &[Instance],
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
-        self.capture_search_entry();
-        let outcome = self.decide_inner(instances, ctx);
-        self.finish_search(outcome)
-    }
-
     #[implements("FR-126-AC-35")]
     fn finish_search<T>(
         &mut self,
@@ -6615,12 +5660,12 @@ where
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7")]
-    fn decide_inner(
+    fn settle_explored(
         &mut self,
+        explored: Step<()>,
         instances: &[Instance],
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
-        let explored = self.explore(ctx);
         if explored.is_ok() {
             if self.reachability_is_exhaustive() {
                 if let Some(shape) = self.deferred_local_shape()? {
@@ -6829,6 +5874,8 @@ where
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
+        self.product_store
+            .start_queue(self.spill_memory_ceiling_bytes);
         self.poll(ctx)?;
         let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
@@ -6917,9 +5964,6 @@ where
         })?;
         let before = vec![start; self.item.instance_count()];
         for (index, (state, permutation)) in initial {
-            if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                break;
-            }
             let key = product::Original(self.system.visited_state_key(
                 &state,
                 self.limits.identity,
@@ -6942,301 +5986,246 @@ where
         Ok(())
     }
 
-    /// The breadth-first first phase.
-    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-    fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
-        self.seed_frontier(ctx)?;
-        drive_fifo(|| {
-            if self
-                .product_store
-                .queued_at(0)
-                .map_err(product_store_error)?
-                .is_none()
-            {
-                return Ok(false);
+    /// Read, settle and publish the product of one director-selected parent.
+    fn publish_parent(
+        &mut self,
+        parent: StoreProductStateId,
+        prefetched: Option<IndexedExpansion<S::TransitionId, S::State>>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<()> {
+        let at = parent.index();
+        let (state, expanded) = match prefetched {
+            Some((position, state, expansion)) if position == at => (state, Some(expansion)),
+            Some(_) => return Err(fault("worker-results-preserve-breadth-first-order").into()),
+            None => (self.state_at(at, ctx)?, None),
+        };
+        if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
+            self.nodes[at].state = None;
+        }
+        if self.spill_memory_ceiling_bytes.is_some()
+            && !self.nodes[at]
+                .depth
+                .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH)
+        {
+            // Keep sparse exact-spill checkpoints after expansion so
+            // descendants can restore from the nearest ancestor;
+            // other nodes retain only their on-disk identity and
+            // parent link.
+            self.reconstructions[at] = None;
+        }
+        self.poll(ctx)?;
+        if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
+            && !self.has_unresolved_local_access()
+        {
+            if let Some((_, violation)) = self.first_bad.take() {
+                return Err(Finish::Violated(violation).into());
             }
-            let (one, many);
-            let batch_positions: &[usize] =
-                if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
-                    let id = self
-                        .product_store
-                        .queued_at(0)
-                        .map_err(product_store_error)?
-                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?;
-                    one = [id.index()];
-                    &one
-                } else {
-                    many = self
-                        .product_store
-                        .queued_front(self.workers.max(1))
-                        .map_err(product_store_error)?
-                        .into_iter()
-                        .map(StoreProductStateId::index)
-                        .collect::<Vec<_>>();
-                    &many
-                };
-            let mut expanded_batch = if self.native_expander.is_some() {
-                None
-            } else {
-                Some(self.expand_batch(batch_positions, ctx)?.into_iter())
+        }
+        if let Some(violation) = self.system.loop_proof_violation(&state) {
+            let target = match self.item {
+                Item::LoopInvariant { repeat } => (repeat, LoopProofObligation::Invariant),
+                Item::LoopTermination { repeat } => (repeat, LoopProofObligation::Termination),
+                _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
             };
-            for &expected in batch_positions {
-                let (at, state, expanded) = match &mut expanded_batch {
-                    Some(batch) => {
-                        let (position, state, expansion) = batch
-                            .next()
-                            .ok_or_else(|| fault("every-queued-expansion-has-a-result"))?;
-                        (position, state, Some(expansion))
-                    }
-                    None => (expected, self.state_at(expected, ctx)?, None),
-                };
-                let queued = self
-                    .product_store
-                    .dequeue()
-                    .map_err(product_store_error)?
-                    .map(StoreProductStateId::index);
-                if at != expected || queued != Some(at) {
-                    return Err(fault("worker-results-preserve-breadth-first-order").into());
-                }
-                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].step.is_some() {
-                    self.nodes[at].state = None;
-                }
-                if self.spill_memory_ceiling_bytes.is_some()
-                    && !self.nodes[at]
-                        .depth
-                        .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH)
-                {
-                    // Keep sparse exact-spill checkpoints after expansion so
-                    // descendants can restore from the nearest ancestor;
-                    // other nodes retain only their on-disk identity and
-                    // parent link.
-                    self.reconstructions[at] = None;
-                }
-                self.poll(ctx)?;
-                if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
-                    && !self.has_unresolved_local_access()
-                {
-                    if let Some((_, violation)) = self.first_bad.take() {
-                        return Err(Finish::Violated(violation).into());
-                    }
-                }
-                if let Some(violation) = self.system.loop_proof_violation(&state) {
-                    let target = match self.item {
-                        Item::LoopInvariant { repeat } => (repeat, LoopProofObligation::Invariant),
-                        Item::LoopTermination { repeat } => {
-                            (repeat, LoopProofObligation::Termination)
-                        }
-                        _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
-                    };
-                    if *target.0 != violation.repeat {
-                        return Err(fault("loop-proof-failure-names-requested-repeat").into());
-                    }
-                    use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                    let failure = match &violation.failure {
-                        Failure::InvariantFalse => LoopProofFailure::InvariantFalse,
-                        Failure::Undefined => LoopProofFailure::Undefined,
-                        Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
-                        Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
-                        Failure::FamilyIncomplete(cause) => {
-                            return Err(Finish::Incomplete(
-                                IncompleteCause::SharedFamilySemanticIncomplete(
-                                    std::sync::Arc::clone(cause),
-                                ),
-                            )
-                            .into());
-                        }
-                        Failure::EvaluationRefused => {
-                            return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
-                        }
-                    };
-                    return Err(Finish::violated(
-                        CounterexampleKind::LoopProof(LoopProofCounterexample {
-                            repeat: violation.repeat.index(),
-                            obligation: target.1,
-                            failure,
-                        }),
-                        at,
-                        None,
+            if *target.0 != violation.repeat {
+                return Err(fault("loop-proof-failure-names-requested-repeat").into());
+            }
+            use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
+            let failure = match &violation.failure {
+                Failure::InvariantFalse => LoopProofFailure::InvariantFalse,
+                Failure::Undefined => LoopProofFailure::Undefined,
+                Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
+                Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
+                Failure::FamilyIncomplete(cause) => {
+                    return Err(Finish::Incomplete(
+                        IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(
+                            cause,
+                        )),
                     )
                     .into());
                 }
-                // FR-158: a boundary state is never expanded, stutter-extended
-                // or classified as a deadlock.
-                if self.nodes[at].boundary {
-                    continue;
+                Failure::EvaluationRefused => {
+                    return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
                 }
-                let (expansion, cut) = if let Some(expand) = self.native_expander {
-                    let expansion =
-                        expand(self.system, &state, ctx).map_err(|error| match error {
-                            NativeExpansionError::Semantic(stop) => {
-                                self.expansion_stop(stop.failure, ctx)
-                            }
-                            NativeExpansionError::Provider(stop) => {
-                                ModelCheckRefusal::NativeProvider(stop).into()
-                            }
-                        })?;
-                    (expansion, Cut::default())
-                } else {
-                    match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
-                        Ok(expanded) => expanded,
-                        Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
-                    }
-                };
-                self.record_weak_access_classification(&expansion.findings)?;
-                self.contracts(at, &expansion.findings, ctx)?;
-                if cut.memory {
-                    self.bound_limited.insert(self.node_identity(at)?);
-                    // ADR-025 MB-3: a state whose only enabled steps are cut
-                    // stores is a boundary state: never stutter-extended and
-                    // never a deadlock.
-                    if expansion.successors.is_empty() {
-                        continue;
-                    }
+            };
+            return Err(Finish::violated(
+                CounterexampleKind::LoopProof(LoopProofCounterexample {
+                    repeat: violation.repeat.index(),
+                    obligation: target.1,
+                    failure,
+                }),
+                at,
+                None,
+            )
+            .into());
+        }
+        // FR-158: a boundary state is never expanded, stutter-extended
+        // or classified as a deadlock.
+        if self.nodes[at].boundary {
+            return Ok(());
+        }
+        let (expansion, cut) = if let Some(expand) = self.native_expander {
+            let expansion = expand(self.system, &state, ctx).map_err(|error| match error {
+                NativeExpansionError::Semantic(stop) => self.expansion_stop(stop.failure, ctx),
+                NativeExpansionError::Provider(stop) => {
+                    ModelCheckRefusal::NativeProvider(stop).into()
                 }
-                if cut.messages {
-                    self.message_bound_limited.insert(self.node_identity(at)?);
-                    if expansion.successors.is_empty() {
-                        continue;
-                    }
+            })?;
+            (expansion, Cut::default())
+        } else {
+            match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
+                Ok(expanded) => expanded,
+                Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
+            }
+        };
+        self.record_weak_access_classification(&expansion.findings)?;
+        self.contracts(at, &expansion.findings, ctx)?;
+        if cut.memory {
+            self.bound_limited.insert(self.node_identity(at)?);
+            // ADR-025 MB-3: a state whose only enabled steps are cut
+            // stores is a boundary state: never stutter-extended and
+            // never a deadlock.
+            if expansion.successors.is_empty() {
+                return Ok(());
+            }
+        }
+        if cut.messages {
+            self.message_bound_limited.insert(self.node_identity(at)?);
+            if expansion.successors.is_empty() {
+                return Ok(());
+            }
+        }
+        // ADR-027 AE-4: an instance-limited state is never terminal. With
+        // no expanded successor it is a boundary state, as MB-3's is:
+        // never closed, stutter-extended or a deadlock.
+        if cut.instances {
+            self.instance_limited.insert(self.node_identity(at)?);
+            if expansion.successors.is_empty() {
+                return Ok(());
+            }
+        }
+        if matches!(self.item, Item::Deadlock) {
+            let after = self.deadlock_letter(at, &state, &expansion, cut, ctx)?;
+            self.nodes[at].monitor = std::iter::once(after).collect();
+        }
+        if self.chooser.is_none()
+            && matches!(
+                self.item,
+                Item::Clause {
+                    uncounted: Some(_),
+                    ..
                 }
-                // ADR-027 AE-4: an instance-limited state is never terminal. With
-                // no expanded successor it is a boundary state, as MB-3's is:
-                // never closed, stutter-extended or a deadlock.
-                if cut.instances {
-                    self.instance_limited.insert(self.node_identity(at)?);
-                    if expansion.successors.is_empty() {
-                        continue;
-                    }
-                }
-                if matches!(self.item, Item::Deadlock) {
-                    let after = self.deadlock_letter(at, &state, &expansion, cut, ctx)?;
-                    self.nodes[at].monitor = std::iter::once(after).collect();
-                }
-                if self.chooser.is_none()
-                    && matches!(
-                        self.item,
-                        Item::Clause {
-                            uncounted: Some(_),
-                            ..
-                        }
-                    )
-                {
-                    let enabled = expansion
-                        .successors
-                        .iter()
-                        .map(|(transition, _)| transition.clone())
-                        .collect();
-                    self.enabled.insert(at, enabled);
-                }
-                let terminal = expansion.successors.is_empty();
-                if terminal {
-                    self.close(at)?;
-                }
-                if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                    continue;
-                }
-                let mut steps = Vec::with_capacity(expansion.successors.len());
-                for (transition, state) in expansion.successors {
-                    let order = self
-                        .system
-                        .encoded_transition_key(&transition, self.limits.identity)?;
-                    let (state, permutation) = self.canonical(state, ctx)?;
-                    let key = product::Original(self.system.visited_state_key(
-                        &state,
-                        self.limits.identity,
-                        ctx,
-                    )?);
-                    steps.push((order, key, Some(transition), state, permutation));
-                }
-                steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-                if terminal && self.stutters() {
-                    let key = product::Original(self.system.visited_state_key(
-                        &state,
-                        self.limits.identity,
-                        ctx,
-                    )?);
-                    steps.push((
-                        Vec::new(),
-                        key,
-                        None,
-                        state.clone(),
-                        Permutation::identity(),
-                    ));
-                }
-                let depth = self.nodes[at].depth;
-                let before = self.nodes[at].monitor.clone();
-                if self.max_depth.is_some_and(|horizon| depth >= horizon) {
-                    // A terminal stutter that coalesces with an explored product
-                    // state leaves nothing unexplored.
-                    let unexplored = match steps.pop() {
-                        Some((_, key, None, state, permutation)) => {
-                            let node = Node {
-                                state: Some(Box::new(state)),
-                                identity: NodeIdentity::Memory(Vec::new()),
-                                depth: depth.saturating_add(1),
-                                distance: self.distance_after(at, None),
-                                parent: Some(
-                                    self.product_store.id_at(at).map_err(product_store_error)?,
-                                ),
-                                step: Some(ParentStep::Stutter),
-                                initial_index: self.nodes[at].initial_index,
-                                monitor: SmallVec::new(),
-                                permutation,
-                                boundary: false,
-                            };
-                            let (after, canonical, bad) = self.advance(&node, &before, ctx)?;
-                            self.count_candidate()?;
-                            let product = self.product(&key, &after, node.distance, &canonical);
-                            let known = self.lookup_product(product)?;
-                            bad.is_some() || known.is_none()
-                        }
-                        Some(_) => true,
-                        None => false,
-                    };
-                    self.horizon_cut |= unexplored;
-                    continue;
-                }
-                let mut reads = self
-                    .ample(at, &state, &before, &mut steps, ctx)?
-                    .into_iter();
-                for (order, key, transition, state, permutation) in steps {
-                    #[cfg(feature = "test-support")]
-                    fsl_eval::simulation::model::record_product_boundary(
-                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(
-                            self.edges,
-                        ),
-                    );
-                    if self.edges >= self.limits.limits.max_transitions {
-                        return Err(Self::stopped(
-                            ModelCheckLimit::MaxTransitions,
-                            widen(self.limits.limits.max_transitions),
-                        )
-                        .into());
-                    }
-                    self.edges += 1;
-                    if transition.is_none() {
-                        self.stutter_edges += 1;
-                    }
+            )
+        {
+            let enabled = expansion
+                .successors
+                .iter()
+                .map(|(transition, _)| transition.clone())
+                .collect();
+            self.enabled.insert(at, enabled);
+        }
+        let terminal = expansion.successors.is_empty();
+        if terminal {
+            self.close(at)?;
+        }
+        if self.first_bad.is_some() && !self.has_unresolved_local_access() {
+            return Ok(());
+        }
+        let mut steps = Vec::with_capacity(expansion.successors.len());
+        for (transition, state) in expansion.successors {
+            let order = self
+                .system
+                .encoded_transition_key(&transition, self.limits.identity)?;
+            let (state, permutation) = self.canonical(state, ctx)?;
+            let key = product::Original(self.system.visited_state_key(
+                &state,
+                self.limits.identity,
+                ctx,
+            )?);
+            steps.push((order, key, Some(transition), state, permutation));
+        }
+        steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        if terminal && self.stutters() {
+            let key = product::Original(self.system.visited_state_key(
+                &state,
+                self.limits.identity,
+                ctx,
+            )?);
+            steps.push((
+                Vec::new(),
+                key,
+                None,
+                state.clone(),
+                Permutation::identity(),
+            ));
+        }
+        let depth = self.nodes[at].depth;
+        let before = self.nodes[at].monitor.clone();
+        if self.max_depth.is_some_and(|horizon| depth >= horizon) {
+            // A terminal stutter that coalesces with an explored product
+            // state leaves nothing unexplored.
+            let unexplored = match steps.pop() {
+                Some((_, key, None, state, permutation)) => {
                     let node = Node {
                         state: Some(Box::new(state)),
                         identity: NodeIdentity::Memory(Vec::new()),
                         depth: depth.saturating_add(1),
-                        distance: self.distance_after(at, transition.as_ref()),
+                        distance: self.distance_after(at, None),
                         parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
-                        step: Some(transition.into()),
+                        step: Some(ParentStep::Stutter),
                         initial_index: self.nodes[at].initial_index,
                         monitor: SmallVec::new(),
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten(), ctx)?;
-                    if self.first_bad.is_some() && !self.has_unresolved_local_access() {
-                        break;
-                    }
+                    let (after, canonical, bad) = self.advance(&node, &before, ctx)?;
+                    self.count_candidate()?;
+                    let product = self.product(&key, &after, node.distance, &canonical);
+                    let known = self.lookup_product(product)?;
+                    bad.is_some() || known.is_none()
                 }
+                Some(_) => true,
+                None => false,
+            };
+            self.horizon_cut |= unexplored;
+            return Ok(());
+        }
+        let mut reads = self
+            .ample(at, &state, &before, &mut steps, ctx)?
+            .into_iter();
+        for (order, key, transition, state, permutation) in steps {
+            #[cfg(feature = "test-support")]
+            fsl_eval::simulation::model::record_product_boundary(
+                fsl_eval::simulation::model::ProductRouteBoundary::BeforeTransition(self.edges),
+            );
+            if self.edges >= self.limits.limits.max_transitions {
+                return Err(Self::stopped(
+                    ModelCheckLimit::MaxTransitions,
+                    widen(self.limits.limits.max_transitions),
+                )
+                .into());
             }
-            Ok(true)
-        })?;
+            self.edges += 1;
+            if transition.is_none() {
+                self.stutter_edges += 1;
+            }
+            let node = Node {
+                state: Some(Box::new(state)),
+                identity: NodeIdentity::Memory(Vec::new()),
+                depth: depth.saturating_add(1),
+                distance: self.distance_after(at, transition.as_ref()),
+                parent: Some(self.product_store.id_at(at).map_err(product_store_error)?),
+                step: Some(transition.into()),
+                initial_index: self.nodes[at].initial_index,
+                monitor: SmallVec::new(),
+                permutation,
+                boundary: false,
+            };
+            self.create(key, node, &before, reads.next().flatten(), ctx)?;
+            if self.first_bad.is_some() && !self.has_unresolved_local_access() {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -7329,6 +6318,15 @@ where
             )
             .map_err(|stop| self.expansion_stop(stop, ctx))?;
         self.reduction_applied |= chosen.len() < enabled.len();
+        #[cfg(feature = "test-support")]
+        if chosen.len() < enabled.len() {
+            fsl_eval::simulation::model::record_product_boundary(
+                fsl_eval::simulation::model::ProductRouteBoundary::ReductionPruned {
+                    before: enabled.len(),
+                    after: chosen.len(),
+                },
+            );
+        }
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {
@@ -7909,6 +6907,19 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.step.is_some() {
             node.state = None;
         }
+        let query = product::ProductKeyView::new_with_violation(
+            self.product(&key, &node.monitor, node.distance, &canonical),
+            self.fingerprint,
+            path_specific_violation.then_some(u64::try_from(self.nodes.len()).unwrap_or(u64::MAX)),
+        );
+        let retained_bytes = query
+            .exact_len()
+            .map_err(product_key_error)
+            .map_err(product_store_error)?
+            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        if !self.resident.reserve_capacity(retained_bytes) {
+            return Err(self.retained_capacity_stop());
+        }
         let at: usize = self.nodes.len();
         self.nodes
             .try_reserve(1)
@@ -7943,19 +6954,12 @@ where
             probe.product_state();
             probe.model_key(&key);
         }
-        let query = product::ProductKeyView::new_with_violation(
-            self.product(&key, &node.monitor, node.distance, &canonical),
-            self.fingerprint,
-            path_specific_violation.then_some(u64::try_from(at).unwrap_or(u64::MAX)),
-        );
+        let retain = || query.retain_bytes().map_err(product_key_error);
         let store_id = match node.parent {
             Some(parent) => {
                 match self
                     .product_store
-                    .discover_successor_by(parent, Some(at), &query, || {
-                        let key = product::retain_key(&query).map_err(product_key_error)?;
-                        Ok((key, ()))
-                    })
+                    .discover_successor_by(parent, Some(at), &query, || Ok((retain()?, ())))
                     .map_err(product_store_error)?
                 {
                     CheckedStepDiscovery::New(id, ()) => id,
@@ -7966,9 +6970,7 @@ where
             }
             None => match self
                 .product_store
-                .discover_root_bytes(&query, || {
-                    product::retain_key(&query).map_err(product_key_error)
-                })
+                .discover_root_bytes(&query, retain)
                 .map_err(product_store_error)?
             {
                 Insertion::New(id) => id,

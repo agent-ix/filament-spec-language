@@ -2,6 +2,8 @@
 //! Bind the canonical state key projection to the same prepared C3 relation.
 
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
+use fsl_foundation::diagnostic::{CatalogCode, EncodingRefusal};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::implements;
 
 use super::super::{
@@ -10,8 +12,8 @@ use super::super::{
 };
 use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
-use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
 use filament_canonical::{Error, Sink};
+use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
 
 /// Segmented canonical row-key output from one prepared borrowed relation.
 /// C2 can compare this view without joining it into a contiguous `Vec`.
@@ -72,6 +74,29 @@ pub(super) fn expansion_failure(error: RowKeyExpansionError) -> ExpansionFailure
     match error {
         RowKeyExpansionError::Key(ModelKeyError::Stopped(record)) => {
             ExpansionFailure::Stopped(record)
+        }
+        RowKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested,
+        })) => ExpansionFailure::allocation(requested),
+        RowKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(limit))) => {
+            let amount = u64::try_from(limit.actual())
+                .map(filament_exact::Needed::Exact)
+                .unwrap_or(filament_exact::Needed::AtLeast(u64::MAX));
+            ExpansionFailure::Stopped(
+                StopRecord::limit(
+                    StopCause::InputLimit,
+                    limit.setting().name(),
+                    limit.configured_bound(),
+                    StopNeeded {
+                        amount,
+                        unit: StopUnit::Bytes,
+                    },
+                )
+                .expect("canonical input-byte bounds always name their setting"),
+            )
+        }
+        RowKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::NoEncoding(_))) => {
+            ExpansionFailure::fault(CatalogCode::new("invalid_runtime_input", "invalid-value"))
         }
         RowKeyExpansionError::Expansion(RowExpansionFailure::Expansion(failure)) => failure,
         RowKeyExpansionError::Expansion(RowExpansionFailure::Layout(error)) => error
@@ -170,5 +195,40 @@ struct Discard;
 impl Sink for Discard {
     fn write_bytes(&mut self, _: &[u8]) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-101-AC-11", "FR-1097-AC-9")]
+    fn ordering_keys_preserve_input_bound_and_allocation() {
+        let refused = LimitExceeded::new(Setting::IdentityInputBytes, 64, 65);
+        let bound =
+            expansion_failure(ModelKeyError::Encoding(EncodingRefusal::Limit(refused)).into());
+        let ExpansionFailure::Stopped(record) = bound else {
+            panic!("an identity byte bound is a typed input stop");
+        };
+        assert_eq!(record.cause, StopCause::InputLimit);
+        assert_eq!(record.setting, Some(Setting::IdentityInputBytes.name()));
+        assert_eq!(record.bound, Some(64));
+        assert_eq!(
+            record.needed,
+            Some(StopNeeded {
+                amount: filament_exact::Needed::Exact(65),
+                unit: StopUnit::Bytes
+            })
+        );
+        assert_eq!(
+            expansion_failure(
+                ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: 128 }).into()
+            ),
+            ExpansionFailure::allocation(128)
+        );
     }
 }

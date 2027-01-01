@@ -902,7 +902,7 @@ fn mixed_frame_fixture(invariant: &str) -> World {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1070-AC-14", "FR-1097-AC-9")]
 fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
     use crate::simulation::runtime_contract::RetainedObservation;
 
@@ -985,9 +985,10 @@ fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() 
                 let next = relation
                     .retained_context(NativeParentOrdinal(index as u128 + 1), child)
                     .unwrap();
+                let after = next.parent_origins.unwrap();
+                assert!(after.shares_storage_with(before));
                 assert_eq!(
-                    next.parent_origins
-                        .unwrap()
+                    after
                         .field_reference_origins(node, "a", &identity)
                         .unwrap()
                         .population(),

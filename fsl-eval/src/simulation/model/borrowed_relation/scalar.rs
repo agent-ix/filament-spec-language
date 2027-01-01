@@ -4,10 +4,11 @@
 
 use super::super::{NativeCandidateMeter, NativeScalarAction, NativeScalarPlan};
 use super::{
-    bind, issue_context, next_binding, stop, ActionKernel, ActionOccurrence, Arc, EvalContext,
-    ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary, ModelKeyExpansionError,
-    ModelSimState, ModelSystem, NativeModelIr, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
-    ObservationContext, RowRef, StepRef, SuccessorSink, TransitionLabel, BROKEN,
+    bind, issue_context, next_binding, stop, ActionKernel, ActionOccurrence, Arc, BorrowedRelation,
+    EvalContext, ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary,
+    ModelKeyExpansionError, ModelSimState, ModelSystem, NativeModelIr, NativeParentOrdinal,
+    NativeRank, NativeRowOrdinal, ObservationContext, RowRef, StepRef, SuccessorSink,
+    TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::BorrowedRelationKey;
 use fsl_eval_kernel::row_view::RowSchema;
@@ -131,6 +132,30 @@ impl TransitionLabel for NativeScalarAction {
     }
 }
 
+impl<'s> BorrowedRelation<'s, '_> {
+    /// Select scalar action production for the same checked discovery relation.
+    /// All admitted snapshots must share the immutable set of live receivers.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn prepare_scalar_expansion(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<NativeScalarRelation<'s>>, ModelKeyExpansionError> {
+        if self.system.initial_domain || !self.system.native_fixed_population_preflight() {
+            return Ok(None);
+        }
+        let Some(mut scalar) = self.system.native_scalar_relation(root, invariant, ctx)? else {
+            return Ok(None);
+        };
+        if !triomphe::Arc::ptr_eq(&self.layout, &scalar.layout) {
+            return Err(stop(BROKEN).into());
+        }
+        scalar.binding = self.binding;
+        Ok(Some(scalar))
+    }
+}
+
 impl NativeScalarRelation<'_> {
     /// Authority for a store created for this exact relation.
     pub fn discovery_key(&self) -> BorrowedRelationKey {
@@ -145,6 +170,21 @@ impl NativeScalarRelation<'_> {
     /// Use the same admitted plan for the root, membership and observations.
     pub fn plan(&self) -> &dyn NativeScalarPlan {
         self.plan.as_ref()
+    }
+
+    /// Check the prepared invariant on a successor issued by this provider.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-10")]
+    pub fn step_holds(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        if !step.is_successor_of(self.discovery_key(), step.parent, parent) {
+            return Err(stop(BROKEN));
+        }
+        let bytes = step.post_state().bytes().try_into().map_err(|_| stop(BROKEN))?;
+        let word = u64::from_le_bytes(bytes);
+        self.plan.holds(word).ok_or_else(|| stop(BROKEN))
     }
 
     /// Check the parent and bind one expansion to this exact loan.
@@ -202,6 +242,7 @@ impl ActionKernel for NativeScalarRelation<'_> {
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let word = u64::from_le_bytes(parent.bytes().try_into().map_err(|_| stop(BROKEN))?);
+        sink.preflight_complete(eval)?;
         let mut meter = NativeCandidateMeter {
             position: 0,
             limit: self.limit,

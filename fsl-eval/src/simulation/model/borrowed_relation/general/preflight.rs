@@ -311,13 +311,14 @@ impl StagedStep {
     ) -> Result<(), S::Error> {
         let step = &**staged;
         let action = relation.general.action_at(step.binding)?;
-        let post_state = step
+        let post = step
             .post
             .as_ref()
             .map(|row| row.row().map_err(|_| stop(BROKEN)))
             .transpose()?
             .unwrap_or(parent);
         let layout = &*relation.layout;
+        let post_state = layout.canonical_row_view(post).map_err(read_failure)?;
         let loans = try_collect(
             step.arguments
                 .iter()
@@ -444,6 +445,178 @@ mod tests {
         merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
         assert!(matches!(verdict, Verdict::False));
         assert!(ctx.builder().reserve(bytes).is_ok());
+    }
+
+    #[test]
+    #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
+    fn compiled_and_interpreted_successors_share_the_bounded_ordered_window() {
+        use filament_exact::{StorageBudget, StorageClass};
+
+        let window = super::super::order::WINDOW_EDGES;
+        let fanout = window + 3;
+        let package = "test/ordered-successors";
+        let digit = format!("ix://{package}/Digit");
+        let fixture = World::new(&Model {
+            package,
+            object: "Node",
+            population: "nodes",
+            key: "x",
+            integers: vec![("Digit", 0, i64::try_from(fanout - 1).unwrap())],
+            fields: vec![("x", digit.clone())],
+            operations: vec![
+                Operation {
+                    name: "bind",
+                    parameters: vec![("n", digit)],
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "blocked",
+                    parameters: Vec::new(),
+                    modifies: Vec::new(),
+                },
+                Operation {
+                    name: "write",
+                    parameters: Vec::new(),
+                    modifies: vec!["x"],
+                },
+            ],
+            body: "invariant Live using v on M::Node at current { self.x = self.x }\n\
+                pre Blocked using v on M::Node::blocked { false }"
+                .to_owned(),
+            initial: json!({"x": {"integer": "0"}}),
+        });
+
+        struct Capture<'a, 's, 'm> {
+            relation: &'a BorrowedRelation<'s, 'm>,
+            parent: RowRef<'a>,
+            preflight_complete: bool,
+            rejected: usize,
+            first_edge_live: Option<u64>,
+            keys: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal)>,
+            arguments: Vec<(u128, NativeRowOrdinal)>,
+            choices: Vec<(u128, NativeRowOrdinal)>,
+        }
+
+        impl SuccessorSink for Capture<'_, '_, '_> {
+            type Error = ExpansionFailure;
+
+            fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
+                assert!(!self.preflight_complete);
+                self.preflight_complete = true;
+                Ok(())
+            }
+
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                eval: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                assert!(self.preflight_complete);
+                let step = match event {
+                    ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+                    ExpansionEvent::Disabled { .. } => {
+                        self.rejected += 1;
+                        return Ok(());
+                    }
+                    other => panic!("unexpected fixture event: {other:?}"),
+                };
+                assert!(step.is_successor_of(
+                    self.relation.discovery_key(),
+                    self.parent,
+                    NativeParentOrdinal(0),
+                ));
+                assert!(step.bound_choice().prepared.is_none());
+                step.post_state().check_publication().unwrap();
+                self.first_edge_live.get_or_insert(eval.builder().live());
+                let ordinal = step.occurrence().ordinal();
+                self.keys.push((
+                    step.encode_transition(eval).unwrap(),
+                    self.relation
+                        .canonical_key_bytes(step.post_state(), eval)
+                        .unwrap(),
+                    ordinal,
+                ));
+                match step.argument_ranks() {
+                    [NativeRank::Present(rank)] => self.arguments.push((*rank, ordinal)),
+                    [] => {
+                        let NativeRank::Present(rank) = step.choice() else {
+                            panic!("the write must preserve its original frame choice");
+                        };
+                        self.choices.push((rank, ordinal));
+                    }
+                    _ => panic!("unexpected fixture argument ranks"),
+                }
+                Ok(())
+            }
+        }
+
+        let [compiled, interpreted] = crate::simulation::test_route::with_ctx(|ctx| {
+            [false, true].map(|interpreted| {
+                let system = fixture.system();
+                let root = initial(&system);
+                let relation = if interpreted {
+                    system.interpreted_borrowed_relation(&root, "Live", ctx)
+                } else {
+                    system.borrowed_relation(&root, "Live", ctx)
+                }
+                .unwrap()
+                .unwrap();
+                assert_eq!(relation.general.compiled_count() > 0, !interpreted);
+                let row = relation.root().row_view().unwrap();
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let storage = StorageBudget::new(StorageClass::Builder, 512 * 1024);
+                let mut eval = EvalContext::route_root_with_owner(ctx.bounds(), storage.clone());
+                let mut sink = Capture {
+                    relation: &relation,
+                    parent: row,
+                    preflight_complete: false,
+                    rejected: 0,
+                    first_edge_live: None,
+                    keys: Vec::new(),
+                    arguments: Vec::new(),
+                    choices: Vec::new(),
+                };
+                let summary = relation
+                    .expand(
+                        row,
+                        &context,
+                        &mut eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert!(summary.enabled);
+                assert!(!summary.finding);
+                assert_eq!(summary.candidates, (2 * fanout + 1) as u64);
+                assert_eq!(sink.rejected, 1);
+                assert_eq!(sink.keys.len(), 2 * fanout);
+                assert!(sink.keys.windows(2).all(|pair| pair[0] < pair[1]));
+                let key_bytes: usize = sink
+                    .keys
+                    .iter()
+                    .take(window)
+                    .map(|(transition, post, _)| transition.len() + post.len())
+                    .sum();
+                assert!(sink.first_edge_live.unwrap() >= filament_exact::length_amount(key_bytes));
+                for mut ranks in [sink.arguments, sink.choices] {
+                    ranks.sort_unstable();
+                    assert_eq!(
+                        ranks.iter().map(|(rank, _)| *rank).collect::<Vec<_>>(),
+                        (0..fanout as u128).collect::<Vec<_>>()
+                    );
+                    assert!(ranks.windows(2).all(|pair| pair[0].1 < pair[1].1));
+                }
+                (storage, summary, sink.keys)
+            })
+        });
+        let (compiled_ledger, compiled_summary, compiled_keys) = compiled;
+        let (interpreted_ledger, interpreted_summary, interpreted_keys) = interpreted;
+        assert_eq!(compiled_summary, interpreted_summary);
+        assert_eq!(compiled_keys, interpreted_keys);
+        drop(fixture);
+        for storage in [compiled_ledger, interpreted_ledger] {
+            assert_eq!(storage.live(), 0);
+        }
     }
 
     #[test]

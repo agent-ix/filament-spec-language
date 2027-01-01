@@ -3,11 +3,54 @@
 
 use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
 use ix_trace_rs::implements;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
+
+/// Counts from the ordered borrowed discovery path that actually ran.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OrderedDiscoveryCounts {
+    /// The chosen action producer used the prepared scalar specialization.
+    pub scalar_specialized: bool,
+    /// Distinct positions in the shared C2 store.
+    pub states: u64,
+    /// Candidate positions consumed by completed producer visits.
+    pub positions: u64,
+    /// Successful transitions, including duplicate targets.
+    pub transitions: u64,
+}
+
+thread_local! {
+    static ORDERED_DISCOVERY: Cell<Option<Option<OrderedDiscoveryCounts>>> = const { Cell::new(None) };
+}
+
+/// Observe one borrowed discovery run on this thread through the public command.
+/// Absence means the borrowed route did not run to closure.
+#[implements("FR-127-AC-23")]
+pub fn probe_ordered_discovery<R>(run: impl FnOnce() -> R) -> (R, Option<OrderedDiscoveryCounts>) {
+    struct Restore(Option<Option<OrderedDiscoveryCounts>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ORDERED_DISCOVERY.set(self.0);
+        }
+    }
+    let restore = Restore(ORDERED_DISCOVERY.replace(Some(None)));
+    let result = run();
+    let counts = ORDERED_DISCOVERY.get().flatten();
+    drop(restore);
+    (result, counts)
+}
+
+pub(super) fn ordered_discovery_requested() -> bool {
+    ORDERED_DISCOVERY.get().is_some()
+}
+
+pub(super) fn ordered_discovery_completed(counts: OrderedDiscoveryCounts) {
+    ORDERED_DISCOVERY.set(Some(Some(counts)));
+}
 
 /// Counters observed inside one model-check run.
 #[derive(Default)]

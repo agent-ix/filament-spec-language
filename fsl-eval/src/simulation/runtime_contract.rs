@@ -971,7 +971,7 @@ pub struct ExpansionSummary {
     pub finding: bool,
 }
 
-/// Receives each successor in canonical candidate order.
+/// Receives parent findings and ordered candidate emissions.
 pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
@@ -981,7 +981,10 @@ pub trait SuccessorSink {
         Ok(())
     }
 
-    /// Observe one event in canonical candidate order.
+    /// Observe one event from the current parent. Successful emissions are
+    /// ordered by unsigned canonical transition bytes, canonical post-state
+    /// bytes, then original occurrence. Each event carries its original
+    /// candidate position regardless of when it is emitted.
     #[implements("FR-1097-AC-9")]
     fn observe(
         &mut self,
@@ -992,7 +995,7 @@ pub trait SuccessorSink {
 
 /// Executes a prepared action from a borrowed row and complete context.
 pub trait ActionKernel: Send + Sync {
-    /// Enumerate parent findings first, then candidate events in canonical order.
+    /// Enumerate parent findings first, then lend the ordered candidate events.
     #[implements("FR-1097-AC-9")]
     fn expand<S: SuccessorSink>(
         &self,

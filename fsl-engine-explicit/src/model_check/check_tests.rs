@@ -536,6 +536,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(earlier),
+                    binding: None,
                     execution_class: None,
                 },
                 ModelCheckRun {
@@ -544,6 +545,7 @@ mod worker_determinism_tests {
                         stats: Default::default(),
                     },
                     system: Some(kept),
+                    binding: None,
                     execution_class: None,
                 },
             )

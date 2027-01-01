@@ -1757,8 +1757,10 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-226-AC-13")]
+#[trace("FR-1070-AC-1", "FR-226-AC-13", "FR-1097-AC-8")]
 fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
+    use fsl_engine_kernel::model_check::runtime_contract::{CandidateDiscovery, Insertion};
+    use fsl_engine_kernel::model_check::store::ExactStateStore;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -2012,6 +2014,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
     let mut successors_checked = 0;
+    let mut discovered = ExactStateStore::<Vec<u8>>::new(materialized.successors.len());
     let mut child = None;
     let mut inherited = None;
     let mut pages = Vec::new();
@@ -2087,10 +2090,16 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             let (concrete, _) = system
                 .state_key(expected, system.identity_limits(), &delta_ctx)
                 .unwrap();
-            assert!(
-                key.bytes().eq(concrete),
-                "canonical successor identity differs"
-            );
+            let existing = discovered.lookup_projection(concrete.as_slice()).unwrap();
+            let id = match (
+                discovered.discover_root_bytes(&key, || Ok(concrete)).unwrap(),
+                existing,
+            ) {
+                (Insertion::New(id), None) => id,
+                (Insertion::Existing(id), Some(expected)) if id == expected => id,
+                other => panic!("projection and canonical bytes chose different states: {other:?}"),
+            };
+            assert_eq!(discovered.lookup_projection(&key).unwrap(), Some(id));
             if row.writes.is_empty() {
                 assert!(origin_page.deltas().is_empty());
                 let adopted = page
@@ -3996,8 +4005,8 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        2,
-        "the provider admitted a scalar plan"
+        1,
+        "both admitted roots share one checked scalar provider"
     );
     assert_eq!(
         probe
@@ -4103,8 +4112,13 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3", "FR-126-AC-5")]
 fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
+    check_scalar_fifo_cancellation(0);
+    check_scalar_fifo_cancellation(1);
+}
+
+fn check_scalar_fifo_cancellation(initial: i64) {
     let model = Model {
         package: "test/native-scalar-cancel",
         alias: "M",
@@ -4120,7 +4134,8 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
             modifies: &["v"],
         }],
     };
-    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let fields = [("v", initial)];
+    let cell: [Object<'_>; 1] = [("x", &fields)];
     let world = World::new(
         model,
         concat!(
@@ -4171,7 +4186,7 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
         &mut ctx,
     )
     .expect("the cancelled scalar search returns a typed outcome");
-    let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, stats } = outcome else {
         panic!("the provider cancellation is not a semantic stop or verdict: {outcome:?}");
     };
     assert_eq!(
@@ -4179,6 +4194,7 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
         fsl_foundation::stop_record::StopCause::Cancelled
     );
     assert_eq!(stop.setting, None);
+    assert_eq!(stats.product_edges, u64::from(initial == 0));
     assert_eq!(*probe.route.lock().unwrap(), ["native"]);
     assert_eq!(probe.plans.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(
@@ -4775,7 +4791,8 @@ fn compare_borrowed_positions(
     struct Edges<'a, 'b> {
         ctx: &'a EvalContext<'b>,
         edges: Vec<(Vec<u8>, Vec<u8>)>,
-        positions: u128,
+        positions: BTreeSet<u128>,
+        enabled: Vec<u128>,
         disabled: Vec<fsl_eval::simulation::runtime_contract::ActionOccurrence>,
     }
     impl SuccessorSink for Edges<'_, '_> {
@@ -4806,12 +4823,12 @@ fn compare_borrowed_positions(
                         step.encode_transition(self.ctx).unwrap().to_vec(),
                         step.post_state().bytes().to_vec(),
                     ));
+                    self.enabled.push(step.occurrence().ordinal().0);
                     step.occurrence()
                 }
                 other => panic!("unexpected Commit event {other:?}"),
             };
-            assert_eq!(occurrence.ordinal().0, self.positions);
-            self.positions += 1;
+            assert!(self.positions.insert(occurrence.ordinal().0));
             Ok(())
         }
     }
@@ -4846,8 +4863,9 @@ fn compare_borrowed_positions(
         let mut actual = Edges {
             ctx: &keys,
             edges: Vec::new(),
+            enabled: Vec::new(),
             disabled: Vec::new(),
-            positions: 0,
+            positions: BTreeSet::new(),
         };
         packed
             .with_row_view(|row| {
@@ -4876,7 +4894,7 @@ fn compare_borrowed_positions(
                         })
                         .unwrap();
                 }
-                assert_eq!(actual.positions, 0);
+                assert!(actual.positions.is_empty());
                 let context = relation.context(ordinal, row).unwrap();
                 let mut choices = Vec::new();
                 relation
@@ -4892,15 +4910,22 @@ fn compare_borrowed_positions(
                     assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
                 }
                 assert_eq!(summary.candidates, positions as u64);
-                assert_eq!(actual.positions, positions as u128);
+                assert!(actual.positions.iter().copied().eq(0..positions as u128));
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
                 assert_eq!(choices.len(), actual.edges.len());
-                for (choice, expected) in choices.into_iter().zip(&actual.edges) {
+                for choice in choices {
+                    let original_position = choice.occurrence().ordinal().0;
+                    let expected = &actual.edges[actual
+                        .enabled
+                        .iter()
+                        .position(|position| *position == original_position)
+                        .expect("the original occurrence was published")];
                     let mut single = Edges {
                         ctx: &keys,
                         edges: Vec::new(),
+                        enabled: Vec::new(),
                         disabled: Vec::new(),
-                        positions: choice.occurrence().ordinal().0,
+                        positions: BTreeSet::new(),
                     };
                     let selected = relation
                         .execute_choice(
@@ -4912,6 +4937,7 @@ fn compare_borrowed_positions(
                         )
                         .unwrap();
                     assert_eq!(selected.candidates, 1);
+                    assert_eq!(single.positions, BTreeSet::from([original_position]));
                     assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));
                     let retained = relation
                         .retained_label(choice.occurrence(), ordinal, &keys)
@@ -4943,6 +4969,8 @@ fn compare_borrowed_positions(
         assert_eq!(actual.edges, expected);
     }
     assert_eq!(seen.len(), expected_states);
+    drop(relation);
+    drop(other);
 
     let original = system.initial_states(&ctx).unwrap()[0].clone();
     let independent =
