@@ -175,9 +175,9 @@ impl<'a> ClaimExpansions<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
-    /// Let the systems built from this input and its clones over `packages` and
-    /// `snapshots` keep their expansions for each other: see
-    /// [`ModelSystem::sharing_expansions`].
+    /// Let systems built from this input and its clones over `packages` and
+    /// `snapshots` reuse compatible root admission and keep expansions for
+    /// each other. Checkers have their own admission and expansion custody.
     #[must_use]
     #[implements("FR-126-AC-36")]
     pub fn with_claim_expansions(

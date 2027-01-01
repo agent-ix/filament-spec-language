@@ -50,6 +50,9 @@ struct PreparedSubject<'a> {
     types: &'a filament_semantic_value::declaration::TypeEnvironment,
     source: Option<&'a fsl_package::CheckedPackage>,
     package: Option<&'a filament_contract_model::CheckedPackageV2>,
+    package_world: Option<Arc<fsl_package_read::BareWorld>>,
+    selected_models: &'a [filament_checked::model::domain_package::DomainPackageRef],
+    source_models: &'a [fsl_semantics::model::domain_package::DomainPackage],
     clock_declarations:
         Option<&'a fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     clock_places: Vec<clock_size::SelectedPlace<'a>>,
@@ -75,12 +78,21 @@ impl<'a> SubjectPreparation<'a> {
         storage: &StorageBudget,
         admit: impl FnOnce() -> Result<AdmittedRoots, AdmissionFailure>,
     ) -> Result<AdmittedRoots, AdmissionFailure> {
+        let package_world = input
+            .package_owner()
+            .map(|owner| owner.refinement_world_owner());
         let mut prepared = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = prepared.as_ref() {
             if Arc::ptr_eq(&held.normalized, normalized)
                 && std::ptr::eq(held.types, input.types)
                 && same_owner(held.source, input.source_package())
                 && same_owner(held.package, input.admitted_package())
+                && same_owner(
+                    held.package_world.as_deref(),
+                    package_world.map(Arc::as_ref),
+                )
+                && std::ptr::eq(held.selected_models, input.model_selections)
+                && std::ptr::eq(held.source_models, input.source_packages)
                 && same_owner(held.clock_declarations, input.clock_declarations)
                 && held.clock_places.len() == clock_places.len()
                 && held
@@ -112,6 +124,9 @@ impl<'a> SubjectPreparation<'a> {
             types: input.types,
             source: input.source_package(),
             package: input.admitted_package(),
+            package_world: package_world.cloned(),
+            selected_models: input.model_selections,
+            source_models: input.source_packages,
             clock_declarations: input.clock_declarations,
             clock_places: clock_places.to_vec(),
             initial: request.initial.clone(),
