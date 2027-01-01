@@ -350,8 +350,14 @@ pub(super) fn verify_action_order(
             }
             remaining /= radix;
         }
-        if verify_encoded_keys && system.shared_transition_key(&action.transition)? != action.key {
-            return Err(stop(BROKEN).into());
+        if verify_encoded_keys {
+            let expected = crate::simulation::key::canonical_bytes(
+                &action.transition,
+                system.identity_limits(),
+            )?;
+            if expected.as_slice() != action.key.as_ref() {
+                return Err(stop(BROKEN).into());
+            }
         }
     }
     Ok(())

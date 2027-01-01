@@ -295,7 +295,15 @@ impl<'s> BorrowedRelation<'s, '_> {
         if !self.system.native_scalar_matches(model) {
             return Err(broken());
         }
-        scalar::verify_action_order(self.system, model, plan.as_ref(), eval, false)
+        let preparation_stopped = |_| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                super::NativeKernelCompileError::PreparationStopped,
+            ))
+        };
+        for _ in 0..plan.action_count() {
+            meter.visit().map_err(preparation_stopped)?;
+        }
+        scalar::verify_action_order(self.system, model, plan.as_ref(), eval, true)
             .map_err(FusedPrepareError::Binding)?;
         let Some(positions) = self
             .general
@@ -309,11 +317,7 @@ impl<'s> BorrowedRelation<'s, '_> {
         }
         meter
             .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
-            .map_err(|_| {
-                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-                    super::NativeKernelCompileError::PreparationStopped,
-                ))
-            })?;
+            .map_err(preparation_stopped)?;
         check_fused_preparation(meter)?;
         self.general.install_packed_positions(positions);
         Ok(coverage)
