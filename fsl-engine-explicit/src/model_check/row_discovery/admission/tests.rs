@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::{cell::Cell, rc::Rc};
+
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
 };
@@ -12,35 +14,15 @@ use crate::counter::{self, CounterStarts as _};
 
 use super::*;
 
-struct CheckAdmission<'a, 'p, 'r, 's, 'm> {
-    publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm>,
-    parent_key: &'a [u8],
-    admitted_model: Option<Vec<u8>>,
-    rejected_other_model: bool,
-}
+type Key = CompositeRowKey<Vec<u8>>;
+type MemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<'p, 'r, 's, 'm, MemoryBackend<Key>, Key>;
 
-impl CheckAdmission<'_, '_, '_, '_, '_> {
-    fn reject(&mut self, step: StepRef<'_>, ctx: &mut EvalContext<'_>) {
-        let row_count = self.publisher.rows.row_arenas.lock().unwrap().len();
-        let position_count = self.publisher.store.backend_len();
-        let result: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> = self
-            .publisher
-            .with_product_step(step, ctx, |model, mut publisher, ctx| {
-                let query: Vec<_> = model.bytes().chain([3]).collect();
-                assert!(publisher.lookup(&query).unwrap().is_none());
-                publisher.discover(self.parent_key, &query, ctx, |_| {
-                    panic!("denied composite cannot retain a post")
-                })
-            });
-        assert!(
-            matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound)
-        );
-        assert_eq!(self.publisher.store.backend_len(), position_count);
-        assert_eq!(
-            self.publisher.rows.row_arenas.lock().unwrap().len(),
-            row_count
-        );
-    }
+struct CheckAdmission<'a, 'p, 'r, 's, 'm> {
+    publisher: &'a mut MemoryPublisher<'p, 'r, 's, 'm>,
+    parent: StoreProductStateId,
+    parent_row: ModelRowId,
+    admitted: Option<StoreProductStateId>,
+    rejected_other_model: bool,
 }
 
 impl SuccessorSink for CheckAdmission<'_, '_, '_, '_, '_> {
@@ -54,63 +36,239 @@ impl SuccessorSink for CheckAdmission<'_, '_, '_, '_, '_> {
         let ExpansionEvent::Enabled(step) = event else {
             return Ok(());
         };
-        if self.publisher.store.max_states() == 2 {
-            self.reject(step, ctx);
-            self.rejected_other_model = true;
-            return Ok(());
-        }
-        if let Some(admitted) = &self.admitted_model {
-            let another_model = self
-                .publisher
-                .with_product_step(step, ctx, |model, _, _| {
-                    Ok::<_, DiscoveryError<()>>(!model.bytes().eq(admitted.iter().copied()))
-                })
-                .unwrap();
-            if another_model {
-                self.reject(step, ctx);
-                self.rejected_other_model = true;
-            }
-            return Ok(());
-        }
+        let positions = self.publisher.store.backend_len();
+        let physical = self.publisher.rows.row_arenas.lock().unwrap().len();
+        let capacity = self.publisher.store.max_states();
+        let published = self.publisher.with_product_step(step, ctx, |mut publisher, ctx| {
+            assert_eq!(publisher.step().occurrence(), step.occurrence());
+            // This remainder names the pending parent only on the parent's
+            // physical row. A changing step must never resolve to that ID.
+            let current = publisher.lookup(&[4]).unwrap();
+            assert_ne!(current, Some(self.parent));
 
-        let admitted = self
-            .publisher
-            .with_product_step(step, ctx, |model, mut publisher, ctx| {
-                let mut row = None;
-                let mut position = None;
-                for binding in [1, 2] {
-                    assert_eq!(publisher.step().occurrence(), step.occurrence());
-                    let query: Vec<_> = model.bytes().chain([binding]).collect();
-                    assert!(publisher.lookup(&query).unwrap().is_none());
-                    let result = publisher.discover(self.parent_key, &query, ctx, |_| {
-                        Ok::<_, ()>((query.clone(), ()))
-                    })?;
-                    let CheckedStepDiscovery::New(id, (physical, ())) = result else {
-                        panic!("distinct binding needs its own position");
-                    };
-                    assert_ne!(position, Some(id));
-                    assert_eq!(*row.get_or_insert(physical), physical);
-                    position = Some(id);
+            if let Some(admitted) = self.admitted {
+                if publisher.lookup(&[2]).unwrap() == Some(admitted) {
+                    return Ok(None);
                 }
-                let duplicate: Vec<_> = model.bytes().chain([2]).collect();
-                assert_eq!(publisher.lookup(&duplicate).unwrap(), position);
-                let duplicate: CheckedStepDiscovery<(_, ())> = publisher.discover(self.parent_key, &duplicate, ctx, |_| {
-                    panic!("a composite hit needs no preparation")
-                })?;
-                assert!(matches!(duplicate, CheckedStepDiscovery::Existing(id) if Some(id) == position));
-                let denied: Vec<_> = model.bytes().chain([3]).collect();
-                let denied: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> = publisher
-                    .discover(self.parent_key, &denied, ctx, |_| panic!("a bound denies this other binding"));
+            }
+            assert!(current.is_none());
+            if self.admitted.is_some() || capacity == 2 {
+                let denied: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> =
+                    publisher.discover(&[4], ctx, |_| panic!("a denied composite cannot retain a post"));
                 assert!(matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound));
-                Ok::<_, DiscoveryError<()>>(model.bytes().collect())
-            }).unwrap();
-        self.admitted_model = Some(admitted);
+                self.rejected_other_model = true;
+                return Ok(None);
+            }
+
+            let first = publisher.discover(&[4], ctx, |_| Ok::<_, ()>((vec![4], ())))?;
+            let CheckedStepDiscovery::New(first, (row, ())) = first else {
+                panic!("the parent's remainder on the actual post row is a new identity");
+            };
+            assert_ne!(first, self.parent);
+            assert_ne!(row, self.parent_row);
+            let second = publisher.discover(&[2], ctx, |_| Ok::<_, ()>((vec![2], ())))?;
+            let CheckedStepDiscovery::New(second, (other, ())) = second else {
+                panic!("a distinct remainder needs its own position");
+            };
+            assert_ne!(first, second);
+            assert_eq!(row, other);
+            assert_eq!(publisher.lookup(&[4]).unwrap(), Some(first));
+            let duplicate: CheckedStepDiscovery<(_, ())> = publisher.discover(&[2], ctx, |_| {
+                panic!("a complete composite hit needs no preparation")
+            })?;
+            assert!(matches!(duplicate, CheckedStepDiscovery::Existing(id) if id == second));
+            let denied: Result<CheckedStepDiscovery<(_, ())>, DiscoveryError<()>> =
+                publisher.discover(&[3], ctx, |_| panic!("the full owner denies another remainder"));
+            assert!(matches!(denied, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Bound));
+            Ok::<_, DiscoveryError<()>>(Some(second))
+        }).unwrap();
+        if let Some(published) = published {
+            self.admitted = Some(published);
+        } else {
+            assert_eq!(self.publisher.store.backend_len(), positions);
+            assert_eq!(
+                self.publisher.rows.row_arenas.lock().unwrap().len(),
+                physical
+            );
+        }
         Ok(())
     }
 }
 
+#[derive(Default)]
+struct FailingInsert {
+    keys: MemoryBackend<Key>,
+    refuse: Rc<Cell<bool>>,
+}
+
+impl ExactKeyBackend<Key> for FailingInsert {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn lookup<Q: ExactKeyView + ?Sized>(
+        &self,
+        query: &Q,
+    ) -> Result<Option<usize>, ExactKeyAccessError> {
+        self.keys.lookup(query)
+    }
+
+    fn reserve_insert(&mut self, additional: usize) -> Result<(), ExactKeyAccessError> {
+        self.keys.reserve_insert(additional)
+    }
+
+    fn insert(&mut self, key: Key, id: usize) -> Result<(), ExactKeyAccessError> {
+        if self.refuse.get() {
+            return Err(ExactKeyAccessError::Write);
+        }
+        self.keys.insert(key, id)
+    }
+
+    fn visit_key<V>(&self, id: usize, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.keys.visit_key(id, visitor)
+    }
+
+    fn retained_capacity_bytes(&self) -> usize {
+        self.keys.retained_capacity_bytes()
+    }
+}
+
+struct CheckFailedPublication<'a, 'p, 'r, 's, 'm> {
+    publisher: &'a mut ParentPublisher<'p, 'r, 's, 'm, FailingInsert, Key>,
+    refused: bool,
+}
+
+impl SuccessorSink for CheckFailedPublication<'_, '_, '_, '_, '_> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        let ExpansionEvent::Enabled(step) = event else {
+            return Ok(());
+        };
+        let result = self
+            .publisher
+            .with_product_step(step, ctx, |mut publisher, ctx| {
+                publisher.discover(&[0], ctx, |_| Ok::<_, ()>((vec![0], ())))
+            });
+        assert!(
+            matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Write)
+        );
+        self.refused = true;
+        assert_eq!(self.publisher.store.backend_len(), 1);
+        assert_eq!(self.publisher.row_ids.len(), 1);
+        assert_eq!(self.publisher.origins.len(), 1);
+        assert_eq!(self.publisher.rows.row_arenas.lock().unwrap().len(), 1);
+        assert_eq!(self.publisher.rows.arenas.lock().unwrap().len(), 1);
+        Ok(())
+    }
+}
+
+fn failed_insert_keeps_custody_unchanged(
+    relation: &BorrowedRelation<'_, '_>,
+    start: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+) {
+    let backend = FailingInsert::default();
+    let refuse = Rc::clone(&backend.refuse);
+    let mut store = ProductDiscoveryStore::with_backend(relation, 4, backend, None);
+
+    refuse.set(true);
+    let result = relation
+        .with_admitted_root(start, ctx, |root, ctx| {
+            Ok(store.discover_product_root(root, &[0], ctx, |_, _| Ok::<_, ()>((vec![0], ()))))
+        })
+        .unwrap();
+    assert!(
+        matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::Write)
+    );
+    assert_eq!(store.store().backend_len(), 0);
+    assert!(store.row_ids.is_empty());
+    assert!(store.origins.is_empty());
+    assert!(store.rows.row_arenas.lock().unwrap().is_empty());
+    assert!(store.rows.arenas.lock().unwrap().is_empty());
+
+    refuse.set(false);
+    let root = relation
+        .with_admitted_root(start, ctx, |root, ctx| {
+            Ok(store
+                .discover_product_root(root, &[0], ctx, |_, _| Ok::<_, ()>((vec![0], ())))
+                .unwrap())
+        })
+        .unwrap();
+    let CheckedStepDiscovery::New(root, ()) = root else {
+        panic!("root published after refusal")
+    };
+    refuse.set(true);
+    store
+        .with_parent(root, |row, context, publisher| {
+            let mut sink = CheckFailedPublication {
+                publisher,
+                refused: false,
+            };
+            relation.expand(
+                row,
+                &context,
+                ctx,
+                &mut ExpansionScratch::new(&mut []),
+                &mut sink,
+            )?;
+            assert!(sink.refused);
+            Ok::<_, ExpansionFailure>(())
+        })
+        .unwrap();
+}
+
+struct WrongFingerprint(Vec<u8>);
+
+impl ExactKeyView for WrongFingerprint {
+    fn visit_chunks<V>(&self, visitor: &mut V) -> Result<(), ExactKeyAccessError>
+    where
+        V: FnMut(&[u8]) -> Result<(), ExactKeyAccessError>,
+    {
+        self.0.visit_chunks(visitor)
+    }
+
+    fn exact_len(&self) -> Result<u64, ExactKeyAccessError> {
+        self.0.exact_len()
+    }
+}
+
+impl ExactKeyFingerprint for WrongFingerprint {
+    fn exact_key_fingerprint(&self) -> u64 {
+        exact_key_view_fingerprint(self).unwrap() ^ 1
+    }
+}
+
+fn mismatched_fingerprint_retains_no_root(
+    relation: &BorrowedRelation<'_, '_>,
+    start: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+) {
+    let mut store = CompositeDiscoveryStore::<WrongFingerprint>::new_composite(relation, 1);
+    let result = relation
+        .with_admitted_root(start, ctx, |root, ctx| {
+            Ok(store.discover_product_root(root, &[0], ctx, |_, _| {
+                Ok::<_, ()>((WrongFingerprint(vec![0]), ()))
+            }))
+        })
+        .unwrap();
+    assert!(
+        matches!(result, Err(DiscoveryError::Store(error)) if error.code == StoreErrorCode::KeyMismatch)
+    );
+    assert_eq!(store.store().backend_len(), 0);
+    assert!(store.rows.row_arenas.lock().unwrap().is_empty());
+    assert!(store.rows.arenas.lock().unwrap().is_empty());
+}
+
 #[test]
-#[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-196-AC-8", "FR-203-AC-14")]
+#[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
 fn composite_admission_gates_physical_row_publication() {
     let document = counter::document(false);
     let source = format!(
@@ -128,42 +286,43 @@ fn composite_admission_gates_physical_row_publication() {
             .borrowed_relation(&start, "Safe", ctx)
             .unwrap()
             .unwrap();
+
         for (limit, physical_count) in [(2, 1), (4, 2)] {
-            let mut store = ProductDiscoveryStore::new_composite(&relation, limit);
-            let (root, mut draw_key) = relation
+            let mut store = CompositeDiscoveryStore::new_composite(&relation, limit);
+            let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
-                    let model = relation.project_canonical_key(root.row(), ctx)?;
-                    let query: Vec<_> = model.bytes().chain([0]).collect();
-                    let found = store
-                        .discover_product_root(root, &query, ctx, |_, _| {
-                            Ok::<_, ()>((query.clone(), ()))
-                        })
-                        .unwrap();
-                    let CheckedStepDiscovery::New(id, ()) = found else {
-                        panic!("new composite root")
-                    };
-                    Ok((id, query))
+                    Ok(store
+                        .discover_product_root(root, &[0], ctx, |_, _| Ok::<_, ()>((vec![0], ())))
+                        .unwrap())
                 })
                 .unwrap();
-            *draw_key.last_mut().unwrap() = 4;
+            let CheckedStepDiscovery::New(root, ()) = root else {
+                panic!("new composite root")
+            };
             let draw = store
                 .with_parent(root, |_, _, publisher| {
-                    publisher
-                        .discover_alias(&draw_key, ctx, |_| Ok::<_, ()>((draw_key.clone(), ())))
+                    publisher.discover_alias(&[4], ctx, |_| Ok::<_, ()>((vec![4], ())))
                 })
                 .unwrap();
             let CheckedStepDiscovery::New(draw, (draw_row, ())) = draw else {
-                panic!("pending draw occupies its own composite position");
+                panic!("the alias occupies its own composite position");
             };
             assert_eq!(store.store().backend_len(), 2);
             assert_eq!(store.row_id(root).unwrap(), draw_row);
             assert_eq!(store.rows.row_arenas.lock().unwrap().len(), 1);
+            let root_bytes = store
+                .with_retained_row(root, |row| row.bytes().to_vec())
+                .unwrap();
+            assert!(store
+                .with_retained_row(draw, |row| row.bytes() == root_bytes)
+                .unwrap());
             store
                 .with_parent(draw, |row, context, publisher| {
                     let mut sink = CheckAdmission {
                         publisher,
-                        parent_key: &draw_key,
-                        admitted_model: None,
+                        parent: draw,
+                        parent_row: draw_row,
+                        admitted: None,
                         rejected_other_model: false,
                     };
                     relation.expand(
@@ -180,5 +339,7 @@ fn composite_admission_gates_physical_row_publication() {
             assert_eq!(store.store().backend_len(), limit);
             assert_eq!(store.rows.row_arenas.lock().unwrap().len(), physical_count);
         }
+        failed_insert_keeps_custody_unchanged(&relation, &start, ctx);
+        mismatched_fingerprint_retains_no_root(&relation, &start, ctx);
     });
 }

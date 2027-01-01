@@ -28,6 +28,11 @@ impl ModelRowId {
         self.index
     }
 
+    /// Opaque arena identity for in-process exact membership.
+    pub const fn owner_id(self) -> u64 {
+        self.owner
+    }
+
     fn belongs_to(self, owner: u64) -> bool {
         self.owner == owner
     }
@@ -198,6 +203,50 @@ pub struct ModelRowArena {
     hash: fn(&[u8]) -> u64,
 }
 
+struct StagedModelRow {
+    record: RowRecord,
+    hash: u64,
+    new_bucket: Option<Vec<u64>>,
+    checkpoint: segments::RowStorageCheckpoint,
+}
+
+/// Exclusive reservation for the C1 portion of one admitted discovery.
+#[must_use]
+pub struct ModelRowReservation<'a> {
+    arena: &'a mut ModelRowArena,
+    id: ModelRowId,
+    staged: Option<StagedModelRow>,
+}
+
+impl ModelRowReservation<'_> {
+    /// The exact arena-issued identity for the reserved C1 row.
+    pub fn id(&self) -> ModelRowId {
+        self.id
+    }
+
+    /// Publish the row after C2 has accepted the same identity.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    pub fn commit(mut self) -> ModelRowId {
+        if let Some(staged) = self.staged.take() {
+            self.arena.rows.push(staged.record);
+            self.arena
+                .buckets
+                .entry(staged.hash)
+                .or_insert_with(|| staged.new_bucket.expect("the index bucket was reserved"))
+                .push(self.id.index);
+        }
+        self.id
+    }
+}
+
+impl Drop for ModelRowReservation<'_> {
+    fn drop(&mut self) {
+        if let Some(staged) = self.staged.take() {
+            self.arena.rollback_row_storage(staged.checkpoint);
+        }
+    }
+}
+
 impl Default for ModelRowArena {
     fn default() -> Self {
         Self::try_new().expect("model row arena owner id is available")
@@ -249,13 +298,29 @@ impl ModelRowArena {
     /// been reserved.
     #[implements("FR-1097-AC-7")]
     pub fn intern(&mut self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+        Ok(self.reserve_row(row)?.commit())
+    }
+
+    /// Stage an admitted row in this arena. Its future ID is available for
+    /// the caller's atomic C2 publication; dropping the reservation releases
+    /// unpublished row and payload storage.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    pub fn reserve_row(
+        &mut self,
+        row: RowRef<'_>,
+    ) -> Result<ModelRowReservation<'_>, ModelRowError> {
         row.check_publication()?;
         let schema = row.schema();
         let hash = self.row_hash(row);
         if let Some(index) = self.find_index(row, schema, hash) {
-            return Ok(ModelRowId {
+            let id = ModelRowId {
                 owner: self.owner,
                 index,
+            };
+            return Ok(ModelRowReservation {
+                arena: self,
+                id,
+                staged: None,
             });
         }
 
@@ -270,7 +335,7 @@ impl ModelRowArena {
         self.buckets
             .try_reserve(usize::from(!self.buckets.contains_key(&hash)))
             .map_err(|_| ModelRowError::Allocation)?;
-        let mut new_bucket = if let Some(indices) = self.buckets.get_mut(&hash) {
+        let new_bucket = if let Some(indices) = self.buckets.get_mut(&hash) {
             indices
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?;
@@ -282,21 +347,35 @@ impl ModelRowArena {
                 .map_err(|_| ModelRowError::Allocation)?;
             Some(indices)
         };
-        let header = self.append_row(row)?;
-        self.rows.push(RowRecord {
+        let checkpoint = self.checkpoint_row_storage();
+        let header = match self.append_contents(row) {
+            Ok(header) => header,
+            Err(error) => {
+                self.rollback_row_storage(checkpoint);
+                return Err(error);
+            }
+        };
+        let record = RowRecord {
             issued: row.issued_by_layout(),
             schema,
             header,
             payload_start,
             payload_count: row.payload_count(),
-        });
-        self.buckets
-            .entry(hash)
-            .or_insert_with(|| new_bucket.take().unwrap_or_default())
-            .push(index);
-        Ok(ModelRowId {
+        };
+        let id = ModelRowId {
             owner: self.owner,
             index,
+        };
+        let staged = StagedModelRow {
+            record,
+            hash,
+            new_bucket,
+            checkpoint,
+        };
+        Ok(ModelRowReservation {
+            arena: self,
+            id,
+            staged: Some(staged),
         })
     }
 

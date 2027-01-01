@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 mod admission;
-pub use admission::CheckedProductPublisher;
+pub use admission::{CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey};
 
 /// Failure from row projection, exact discovery, or a caller's miss hook.
 #[derive(Debug)]
@@ -71,12 +71,61 @@ impl ProductRows {
             .ok_or(ModelRowError::UnknownRow)
     }
 
-    fn register_row(
+    /// Probe exact C1 equality with the existing arena indexes.
+    #[implements("FR-1097-AC-7")]
+    fn lookup(&self, row: RowRef<'_>) -> Result<Option<ModelRowId>, ModelRowError> {
+        if row.schema() != self.layout.row_schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        row.check_publication()?;
+        let arenas = self.arenas.lock().map_err(|_| ModelRowError::UnknownRow)?;
+        for arena in arenas.iter() {
+            let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
+            if let Some(id) = owner.find(row)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Stage one admitted miss without registering its row. The owner
+    /// commits the C1 reservation only after the callback publishes C2.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
+    fn reserve_admitted<T, E>(
         &self,
-        id: ModelRowId,
-        arena: Arc<RwLock<ModelRowArena>>,
-    ) -> Result<(), ModelRowError> {
-        let segment_owner = id_owner_hint(&arena)?;
+        row: RowRef<'_>,
+        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+    ) -> Result<Result<T, E>, ModelRowError> {
+        if row.schema() != self.layout.row_schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        let mut arenas = self.arenas.lock().map_err(|_| ModelRowError::UnknownRow)?;
+        for arena in arenas.iter() {
+            if let Ok(mut owner) = arena.try_write() {
+                return self.publish_reserved(arena, &mut owner, row, publish);
+            }
+        }
+        arenas
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        let arena = Arc::new(RwLock::new(ModelRowArena::try_new()?));
+        let result = {
+            let mut owner = arena.write().map_err(|_| ModelRowError::UnknownRow)?;
+            self.publish_reserved(&arena, &mut owner, row, publish)?
+        };
+        if result.is_ok() {
+            arenas.push(arena);
+        }
+        Ok(result)
+    }
+
+    fn publish_reserved<T, E>(
+        &self,
+        arena: &Arc<RwLock<ModelRowArena>>,
+        owner: &mut ModelRowArena,
+        row: RowRef<'_>,
+        publish: impl FnOnce(ModelRowId) -> Result<T, E>,
+    ) -> Result<Result<T, E>, ModelRowError> {
         let mut rows = self
             .row_arenas
             .lock()
@@ -89,65 +138,26 @@ impl ProductRows {
         segments
             .try_reserve(1)
             .map_err(|_| ModelRowError::Allocation)?;
-        rows.insert(id, Arc::clone(&arena));
-        segments.insert(segment_owner, arena);
-        Ok(())
+        let reservation = owner.reserve_row(row)?;
+        let result = publish(reservation.id());
+        if result.is_ok() {
+            let id = reservation.commit();
+            rows.insert(id, Arc::clone(arena));
+            segments.insert(id.owner_id(), Arc::clone(arena));
+        }
+        Ok(result)
     }
 
-    fn reserve_registration(&self) -> Result<(), ModelRowError> {
-        self.row_arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)?;
-        self.segment_arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)
+    fn intern_admitted(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+        self.reserve_admitted(row, Ok::<_, std::convert::Infallible>)
+            .map(|result| result.unwrap_or_else(|never| match never {}))
     }
 
     fn intern_append(&self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .clone();
-        for arena in &arenas {
-            if let Ok(owner) = arena.try_read() {
-                if let Some(id) = owner.find(row)? {
-                    drop(owner);
-                    self.register_row(id, Arc::clone(arena))?;
-                    return Ok(id);
-                }
-            }
+        match self.lookup(row)? {
+            Some(id) => Ok(id),
+            None => self.intern_admitted(row),
         }
-        for arena in arenas {
-            if let Ok(mut owner) = arena.try_write() {
-                self.reserve_registration()?;
-                let id = owner.intern(row)?;
-                drop(owner);
-                self.register_row(id, Arc::clone(&arena))?;
-                return Ok(id);
-            }
-        }
-
-        let mut owner = ModelRowArena::try_new()?;
-        self.reserve_registration()?;
-        self.arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .try_reserve(1)
-            .map_err(|_| ModelRowError::Allocation)?;
-        let id = owner.intern(row)?;
-        let arena = Arc::new(RwLock::new(owner));
-        self.register_row(id, arena)?;
-        let arena = self.arena_for_row(id)?;
-        self.arenas
-            .lock()
-            .map_err(|_| ModelRowError::UnknownRow)?
-            .push(arena);
-        Ok(id)
     }
 
     fn with_row<R>(
@@ -178,11 +188,6 @@ impl ProductRows {
         })?
         .map_err(|_| ModelRowError::WrongSchema)
     }
-}
-
-fn id_owner_hint(arena: &Arc<RwLock<ModelRowArena>>) -> Result<u64, ModelRowError> {
-    let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
-    Ok(owner.owner_id())
 }
 
 impl CanonicalSegments for ProductRows {
@@ -311,20 +316,6 @@ pub struct ProductDiscoveryStore<
     allowance: Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
-}
-
-impl<'relation, 'system, 'model, K>
-    ProductDiscoveryStore<'relation, 'system, 'model, MemoryBackend<K>, K>
-where
-    MemoryBackend<K>: ExactKeyBackend<K>,
-{
-    /// Bind a complete composite identity to the same C2/C1 discovery owner.
-    pub fn new_composite(
-        producer: &'relation BorrowedRelation<'system, 'model>,
-        max_states: usize,
-    ) -> Self {
-        Self::with_backend(producer, max_states, MemoryBackend::new(), None)
-    }
 }
 
 impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'model> {
@@ -539,6 +530,18 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             .get(ordinal)
             .copied()
             .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))
+    }
+
+    /// Lend the C1 row attached to an actual C2 discovery for witness output.
+    #[implements("FR-1097-AC-8")]
+    pub(crate) fn with_retained_row<R>(
+        &self,
+        id: StoreProductStateId,
+        visit: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, StoreError> {
+        self.rows
+            .with_row(self.row_id(id)?, visit)
+            .map_err(row_store_error)
     }
 
     /// Borrow the C2 store that owns the same selected discovery history.

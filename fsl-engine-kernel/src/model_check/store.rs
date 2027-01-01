@@ -520,17 +520,7 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         ParentKey: ExactKeyView + ?Sized,
         CandidateKey: ExactKeyView + ?Sized,
     {
-        let parent_index = self.validate_backend_id(parent)?;
-        let relation = self
-            .relation
-            .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        if !step.is_successor_of(
-            relation,
-            parent_row,
-            fsl_eval::simulation::NativeParentOrdinal(parent_index as u128),
-        ) {
-            return Err(StoreError::new(StoreErrorCode::UnknownId).into());
-        }
+        let parent_index = self.checked_parent_index(parent, parent_row, step)?;
         let parent_index_from_key = self
             .backend
             .lookup(parent_key)
@@ -543,6 +533,58 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
         }
+        self.publish_checked_step(parent, step, candidate, retain)
+            .map_err(ExactStoreError::Store)
+    }
+
+    /// Publish a key assembled by the C1 publisher from the authenticated
+    /// post row's arena identity and its complete logical remainder.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn discover_checked_row<Q: ExactKeyView + ?Sized, T>(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        candidate: &Q,
+        retain: impl FnOnce(&Self, StoreProductStateId) -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
+    where
+        K: ExactKeyView + ExactKeyFingerprint,
+    {
+        self.checked_parent_index(parent, parent_row, step)?;
+        self.publish_checked_step(parent, step, candidate, retain)
+    }
+
+    fn checked_parent_index(
+        &self,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+    ) -> Result<usize, StoreError> {
+        let parent_index = self.validate_backend_id(parent)?;
+        let relation = self
+            .relation
+            .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
+        if !step.is_successor_of(
+            relation,
+            parent_row,
+            fsl_eval::simulation::NativeParentOrdinal(parent_index as u128),
+        ) {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        Ok(parent_index)
+    }
+
+    fn publish_checked_step<Q: ExactKeyView + ?Sized, T>(
+        &mut self,
+        parent: StoreProductStateId,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        candidate: &Q,
+        retain: impl FnOnce(&Self, StoreProductStateId) -> Result<(K, T), StoreError>,
+    ) -> Result<CheckedStepDiscovery<T>, StoreError>
+    where
+        K: ExactKeyView + ExactKeyFingerprint,
+    {
         if let Some(index) = self
             .backend
             .lookup(candidate)
@@ -553,14 +595,14 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
             )));
         }
         if self.backend.len() >= self.max_states {
-            return Err(StoreError::new(StoreErrorCode::Bound).into());
+            return Err(StoreError::new(StoreErrorCode::Bound));
         }
         let candidate_fingerprint =
             exact_key_view_fingerprint(candidate).map_err(exact_key_error_to_store)?;
         let predecessor = Predecessor {
             owner: self.owner,
             record: PredecessorRecord::Step {
-                parent: parent_index,
+                parent: parent.index(),
                 action: None,
             },
             details: Some(PredecessorDetails {
@@ -572,37 +614,30 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
         };
         self.backend
             .reserve_insert(1)
-            .map_err(exact_key_error_to_store)
-            .map_err(ExactStoreError::Store)?;
+            .map_err(exact_key_error_to_store)?;
         self.predecessors
             .try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))
-            .map_err(ExactStoreError::Store)?;
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
         if predecessor.details.is_some() {
-            self.predecessor_details
-                .try_reserve(1)
-                .map_err(|_| {
-                    StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
-                })
-                .map_err(ExactStoreError::Store)?;
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
         }
         let index = self.backend.len();
         let queue_push = self
             .queue
             .as_mut()
             .map(|queue| queue.prepare(index))
-            .transpose()
-            .map_err(ExactStoreError::Store)?;
-        let (retained, prepared) = retain(self, parent).map_err(ExactStoreError::Store)?;
+            .transpose()?;
+        let (retained, prepared) = retain(self, parent)?;
         if ExactKeyFingerprint::exact_key_fingerprint(&retained) != candidate_fingerprint
             || !exact_key_views_equal(&retained, candidate).map_err(exact_key_error_to_store)?
         {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
         self.backend
             .insert(retained, index)
-            .map_err(exact_key_error_to_store)
-            .map_err(ExactStoreError::Store)?;
+            .map_err(exact_key_error_to_store)?;
         self.predecessors.push(predecessor.record);
         if let Some(details) = predecessor.details {
             self.predecessor_details.push((index, details));
