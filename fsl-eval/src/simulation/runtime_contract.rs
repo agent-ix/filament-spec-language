@@ -11,7 +11,7 @@ use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
-use filament_exact::{FieldValue, ObjectReference, Value};
+use filament_exact::{FieldValue, ObjectReference, StorageLease, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
@@ -471,11 +471,60 @@ impl<'a> ObservationContext<'a> {
     }
 }
 
+/// A row buffer with custody of its graph payload's Builder charge.
+#[derive(Debug)]
+pub(super) struct CheckedRowBuffer {
+    row: RowBuffer,
+    graph_lease: Option<StorageLease>,
+}
+
+impl CheckedRowBuffer {
+    pub(super) fn new() -> Self {
+        Self {
+            row: RowBuffer::new(),
+            graph_lease: None,
+        }
+    }
+
+    pub(super) fn try_row(
+        &self,
+        schema: RowSchema,
+    ) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
+        self.row.try_row(schema)
+    }
+
+    pub(super) fn as_slice(&self) -> &[u8] {
+        self.row.as_slice()
+    }
+
+    /// Discard graph bytes before returning their reservation to the request.
+    pub(super) fn clear_graph_component(&mut self) {
+        if self.graph_lease.is_some() {
+            self.row.clear();
+            self.graph_lease = None;
+        }
+    }
+
+    /// Replace the row under the existing owner. The writer clears ordinary
+    /// partial output and this buffer clears any charged output on failure.
+    pub(super) fn write<E>(
+        &mut self,
+        write: impl FnOnce(&mut RowBuffer, &mut Option<StorageLease>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.clear_graph_component();
+        let result = write(&mut self.row, &mut self.graph_lease);
+        if result.is_err() {
+            self.clear_graph_component();
+        }
+        result
+    }
+}
+
 /// Reusable worker-owned scratch for one action expansion.
 #[derive(Debug)]
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
-    pub(super) successor: RowBuffer,
+    pub(super) successor: CheckedRowBuffer,
     pub(super) frame_arms: FrameArmWorkspace,
     pub(super) fixed_stage: FixedStageWorkspace,
 }
@@ -486,7 +535,7 @@ impl<'a> ExpansionScratch<'a> {
     pub fn new(bytes: &'a mut [u8]) -> Self {
         Self {
             bytes,
-            successor: RowBuffer::new(),
+            successor: CheckedRowBuffer::new(),
             frame_arms: FrameArmWorkspace::default(),
             fixed_stage: FixedStageWorkspace::default(),
         }

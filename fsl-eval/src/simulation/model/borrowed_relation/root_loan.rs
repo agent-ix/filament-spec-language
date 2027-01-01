@@ -3,12 +3,12 @@
 
 use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
+use crate::simulation::runtime_contract::CheckedRowBuffer;
 use crate::simulation::runtime_contract::{
     BorrowedRelationKey, ObservationContext, RetainedObservation, RetainedRowOrigins, RowLayout,
     RowLayoutError,
 };
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
-use fsl_eval_kernel::row_view::RowBuffer;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
@@ -164,7 +164,7 @@ impl BorrowedRelation<'_, '_> {
                 .row_view()
                 .map_err(|_| super::stop(super::BROKEN))?
         } else {
-            packed = RowBuffer::new();
+            packed = CheckedRowBuffer::new();
             self.layout.encode_borrowed(initial, &mut packed, ctx)?;
             packed
                 .try_row(self.layout.schema())

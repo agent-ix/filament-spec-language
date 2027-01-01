@@ -12,7 +12,7 @@ use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
+use fsl_eval_kernel::row_view::{RowObject, ValueRef};
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -39,7 +39,7 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{
-    ChoiceGroupEvent, ObservationPhase, PreparedAction, RowLayout, StepEffects,
+    CheckedRowBuffer, ChoiceGroupEvent, ObservationPhase, PreparedAction, RowLayout, StepEffects,
 };
 use crate::simulation::{
     NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
@@ -1177,7 +1177,10 @@ impl BorrowedRelation<'_, '_> {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            order.publish(self, parent, context, &mut scratch.successor, eval, sink)?;
+            let published =
+                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
+            scratch.successor.clear_graph_component();
+            published?;
         }
         record_action_flags(&self.action_execution, COMPLETED_STAGED);
         Ok(summary)
@@ -1382,7 +1385,10 @@ impl BorrowedRelation<'_, '_> {
                     observations: &observations,
                     revisited,
                 };
-                traversal.invocation(invocation, packed, &members, out, frame_arms, eval)?;
+                let invoked =
+                    traversal.invocation(invocation, packed, &members, out, frame_arms, eval);
+                out.clear_graph_component();
+                invoked?;
                 if traversal.distribution.finished_target() {
                     return Ok(traversal.summary);
                 }
@@ -2223,7 +2229,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         invocation: Invocation<'_>,
         packed: Option<(&PackedPositions<'_>, &packed_positions::Position<'_>)>,
         live: &[Member<'_>],
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         frame_arms: &mut lowering::FrameArmScratch,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {

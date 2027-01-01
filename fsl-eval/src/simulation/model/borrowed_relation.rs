@@ -34,8 +34,8 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, BoundChoice, ChoiceGroupEvent, ExpansionEvent,
-    ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
+    ActionKernel, ActionOccurrence, BoundChoice, CheckedRowBuffer, ChoiceGroupEvent,
+    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
     RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
 use fsl_eval_kernel::row_view::RowRef;
@@ -691,7 +691,7 @@ fn checked_write(
     layout: &PackedLayout,
     parent: RowRef<'_>,
     effects: &[RowUpdate<'_>],
-    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     checked_write_sequence(
@@ -709,18 +709,11 @@ fn checked_write_sequence<'a>(
     parent: RowRef<'_>,
     effects: impl Iterator<Item = RowUpdate<'a>> + Clone,
     effect_count: usize,
-    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     layout
-        .apply_update_sequence(
-            parent,
-            effects,
-            effect_count,
-            out,
-            eval.bounds(),
-            Some(eval.builder()),
-        )
+        .apply_update_sequence(parent, effects, effect_count, out, eval)
         .map_err(|error| match error.code {
             RowLayoutErrorCode::Stopped => error
                 .stop

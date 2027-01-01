@@ -129,7 +129,7 @@ impl MembershipRun {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'a>,
         values: &mut Scratch<FieldValue>,
-        out: &'a mut RowBuffer,
+        out: &'a mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
     ) -> Result<RowRef<'a>, ExpansionFailure> {
         if self.membership.is_empty() && self.fields.is_empty() {
@@ -501,7 +501,7 @@ impl CheckedOrder {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -770,7 +770,7 @@ impl Delivery<'_, '_, '_, '_> {
         &mut self,
         same_label: &[usize],
         stored: &[Entry],
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -880,7 +880,7 @@ impl Delivery<'_, '_, '_, '_> {
         &self,
         step: PageStep,
         values: &mut Scratch<FieldValue>,
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {

@@ -15,7 +15,7 @@ use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
     CollectionType, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer,
     IntegerArithmetic, MapType, ObjectReference, OptionValue, OriginalDeclarationKey, Outcome,
-    PhysicalStop, Stop, StorageBox, StorageBudget, Value, ValueType,
+    PhysicalStop, Stop, StorageBox, StorageBudget, StorageLease, Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape as PackedCompositeShape;
 use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
@@ -32,6 +32,7 @@ use fsl_semantics::model::state::{
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
 
+use super::super::runtime_contract::CheckedRowBuffer;
 use super::sim_state::PackedStateMetadata;
 use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
@@ -89,6 +90,11 @@ struct GraphRowComponent {
     id: RowComponentId,
     relationships: Vec<DeclarationKey>,
     references: Vec<ObjectReference>,
+}
+
+struct GraphRowWrite<'a> {
+    builder: &'a StorageBudget,
+    lease: &'a mut Option<StorageLease>,
 }
 
 pub(super) struct RowGraph<'a> {
@@ -460,7 +466,7 @@ pub struct PackedModelState {
 #[derive(Clone, Debug)]
 enum PackedStateData {
     Fixed(Vec<u8>),
-    Complete(SharedArc<RowBuffer>),
+    Complete(SharedArc<CheckedRowBuffer>),
 }
 
 impl PackedModelState {
@@ -3748,7 +3754,7 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        self.apply_update_sequence(
+        self.apply_update_sequence_fields(
             parent,
             updates.iter().copied(),
             updates.len(),
@@ -3763,9 +3769,32 @@ impl PackedLayout {
         parent: RowRef<'_>,
         updates: impl Iterator<Item = super::super::runtime_contract::RowUpdate<'a>> + Clone,
         update_count: usize,
+        out: &mut CheckedRowBuffer,
+        eval: &crate::context::EvalContext<'_>,
+    ) -> Result<(), PackedLayoutEncodeError> {
+        out.write(|buffer, graph_lease| {
+            self.apply_update_sequence_fields(
+                parent,
+                updates,
+                update_count,
+                buffer,
+                eval.bounds(),
+                Some(GraphRowWrite {
+                    builder: eval.builder(),
+                    lease: graph_lease,
+                }),
+            )
+        })
+    }
+
+    fn apply_update_sequence_fields<'a>(
+        &self,
+        parent: RowRef<'_>,
+        updates: impl Iterator<Item = super::super::runtime_contract::RowUpdate<'a>> + Clone,
+        update_count: usize,
         out: &mut RowBuffer,
         bounds: &Bounds,
-        builder: Option<&StorageBudget>,
+        graph_write: Option<GraphRowWrite<'_>>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -3791,7 +3820,7 @@ impl PackedLayout {
             let graph = match &self.schema.graph_component {
                 Some(component) => Some((
                     component,
-                    builder.ok_or_else(|| {
+                    graph_write.ok_or_else(|| {
                         RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain)
                     })?,
                 )),
@@ -4343,8 +4372,8 @@ impl PackedLayout {
             let canonical =
                 self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
             *out = canonical;
-            if let Some((component, builder)) = graph {
-                self.update_graph_component(component, parent, updates, out, bounds, builder)?;
+            if let Some((component, write)) = graph {
+                self.update_graph_component(component, parent, updates, out, bounds, write)?;
             }
             self.schema
                 .payload_issuer
@@ -4366,7 +4395,7 @@ impl PackedLayout {
         updates: impl Iterator<Item = super::super::runtime_contract::RowUpdate<'a>> + Clone,
         out: &mut RowBuffer,
         bounds: &Bounds,
-        builder: &StorageBudget,
+        write: GraphRowWrite<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -4387,9 +4416,10 @@ impl PackedLayout {
                 .component(component.id)
                 .map_err(Self::row_error)?
                 .bytes();
-            return self.append_graph_component(component, out, bytes, builder);
+            return self.append_graph_component(component, out, bytes, write);
         }
 
+        let builder = write.builder;
         let index_bytes = creates
             .checked_add(removes)
             .and_then(|count| count.checked_mul(std::mem::size_of::<u32>()))
@@ -4421,7 +4451,7 @@ impl PackedLayout {
             .state
             .update(&created, &removed, bounds, builder)?;
         drop((created, removed, indices_lease));
-        self.append_graph_component(component, out, &bytes, builder)
+        self.append_graph_component(component, out, &bytes, write)
     }
 
     #[implements("FR-1097-AC-7")]
@@ -4430,13 +4460,15 @@ impl PackedLayout {
         component: &GraphRowComponent,
         out: &mut RowBuffer,
         bytes: &[u8],
-        builder: &StorageBudget,
+        write: GraphRowWrite<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
-        let _copy = graph_component::reserve_bytes(builder, bytes.len())?;
+        let lease = graph_component::reserve_bytes(write.builder, bytes.len())?;
         self.schema
             .payload_issuer
             .push_component(out, component.id, bytes)
-            .map_err(Into::into)
+            .map_err(PackedLayoutEncodeError::from)?;
+        *write.lease = Some(lease);
+        Ok(())
     }
 
     /// Logical byte length of a packed state, excluding row-arena alignment.
@@ -5239,7 +5271,7 @@ impl PackedLayout {
     ) -> Result<PackedModelState, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         eval.bounds().poll().map_err(RowLayoutError::stopped)?;
-        let mut buffer = RowBuffer::new();
+        let mut buffer = CheckedRowBuffer::new();
         self.encode_borrowed(state, &mut buffer, eval)?;
         let owner = SharedArc::try_new(buffer)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
@@ -6077,21 +6109,31 @@ impl PackedLayout {
     pub(super) fn encode_borrowed(
         &self,
         state: &ModelSimState,
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         eval: &crate::context::EvalContext<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::RowLayout;
-        if self.schema.graph_component.is_none() {
-            return self.encode(state, out, eval.bounds());
-        }
-        self.encode_packed_fields(state, out, eval.bounds(), Some(eval.builder()))?;
-        match out.try_row(self.schema.row) {
-            Ok(_) => Ok(()),
-            Err(error) => {
-                out.clear();
-                Err(error.into())
+        out.write(|buffer, graph_lease| {
+            if self.schema.graph_component.is_none() {
+                return self.encode(state, buffer, eval.bounds());
             }
-        }
+            self.encode_packed_fields(
+                state,
+                buffer,
+                eval.bounds(),
+                Some(GraphRowWrite {
+                    builder: eval.builder(),
+                    lease: graph_lease,
+                }),
+            )?;
+            match buffer.try_row(self.schema.row) {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    buffer.clear();
+                    Err(error.into())
+                }
+            }
+        })
     }
 
     fn encode_packed_fields(
@@ -6099,7 +6141,7 @@ impl PackedLayout {
         state: &ModelSimState,
         out: &mut RowBuffer,
         bounds: &Bounds,
-        builder: Option<&StorageBudget>,
+        graph_write: Option<GraphRowWrite<'_>>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = |code| RowLayoutError::new(code);
@@ -6110,7 +6152,7 @@ impl PackedLayout {
         let graph = match &self.schema.graph_component {
             Some(component) => Some((
                 component,
-                builder.ok_or_else(|| fail(RowLayoutErrorCode::UnsupportedDomain))?,
+                graph_write.ok_or_else(|| fail(RowLayoutErrorCode::UnsupportedDomain))?,
             )),
             None => None,
         };
@@ -6248,7 +6290,7 @@ impl PackedLayout {
         }
         out.try_extend_from_slice(&writer.bytes)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-        if let Some((component, builder)) = graph {
+        if let Some((component, write)) = graph {
             let present = self
                 .schema
                 .populations
@@ -6266,9 +6308,9 @@ impl PackedLayout {
                 },
                 |reference| component.reference_ordinal(reference),
                 bounds,
-                builder,
+                write.builder,
             )?;
-            self.append_graph_component(component, out, &bytes, builder)?;
+            self.append_graph_component(component, out, &bytes, write)?;
         }
         self.schema
             .payload_issuer
@@ -8506,6 +8548,56 @@ mod tests {
     use filament_exact::FloatType;
     use fsl_eval_kernel::row_view::ValueRef;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-4", "FR-1097-AC-7", "FR-1097-AC-9")]
+    fn graph_payload_stays_charged_through_row_custody() {
+        use crate::simulation::sampled::world::{initial, Model, World, BOOLEAN};
+        use serde_json::json;
+
+        let world = World::new(&Model {
+            package: "test/graph-row-charge",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: Vec::new(),
+            fields: vec![("ready", BOOLEAN.into())],
+            operations: Vec::new(),
+            body: String::new(),
+            initial: json!({"ready": {"boolean": true}}),
+        });
+        let system = world.system();
+        let initial = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let layout = system.graph_packed_layout(eval).unwrap().unwrap();
+            let component = layout.schema.graph_component.as_ref().unwrap().id;
+            let baseline = eval.builder().live();
+            let root = layout.pack_borrowed_root(&initial, eval).unwrap();
+            let shared = root.clone();
+            let row = shared.row_view().unwrap();
+            let graph_bytes = row.component(component).unwrap().bytes();
+            let charge = u64::try_from(graph_bytes.len()).unwrap();
+            assert!(charge > 0);
+            assert_eq!(eval.builder().live(), baseline + charge);
+            drop(root);
+            assert_eq!(eval.builder().live(), baseline + charge);
+
+            let mut successor = CheckedRowBuffer::new();
+            for _ in 0..2 {
+                layout
+                    .apply_update_sequence(row, std::iter::empty(), 0, &mut successor, eval)
+                    .unwrap();
+                let view = successor.try_row(layout.schema.row).unwrap();
+                assert_eq!(view.component(component).unwrap().bytes(), graph_bytes);
+                assert_eq!(eval.builder().live(), baseline + 2 * charge);
+            }
+            successor.clear_graph_component();
+            assert!(successor.as_slice().is_empty());
+            assert_eq!(eval.builder().live(), baseline + charge);
+            drop(shared);
+            assert_eq!(eval.builder().live(), baseline);
+        });
+    }
 
     /// Runs `run` under the fixture bounds and storage.
     fn roomy<R>(run: impl FnOnce(&Bounds, &StorageBudget) -> R) -> R {
