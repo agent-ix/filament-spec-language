@@ -381,6 +381,11 @@ and its origin custody SHALL be created by that relation as one occurrence;
 public fields SHALL not permit a caller to combine a post-state from one
 candidate with the operation or origin of another. Interpreted occurrences
 SHALL use the same prepared-relation owner as compiled occurrences.
+`StepRef::is_successor_of_context` SHALL authenticate the parent-role
+`ObservationContext` using its sealed relation and visit, original canonical
+row loan, and publication ordinal. A separately issued context for the same
+row and ordinal SHALL fail authentication. The visit authority SHALL stay
+private to the producer.
 Step each demanded occurrence once from the borrowed parent and complete
 observation context. Preserve its candidate rank and original occurrence
 independently of emitted and committed edge ordinals, including equal
