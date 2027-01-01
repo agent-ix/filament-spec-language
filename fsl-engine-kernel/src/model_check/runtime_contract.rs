@@ -467,6 +467,11 @@ pub trait RowProduct: Send + Sync {
     type State: Eq + Hash + Send + Sync;
     /// Product-specific transition metadata, excluded from state identity.
     type Edge;
+    /// Product-owned metadata for the current semantic visit, such as its
+    /// position, progress, activation, and closure.
+    type Visit<'a>
+    where
+        Self: 'a;
     /// Checked C4 reader and its evaluation loan for the current callback.
     type Reader<'a, 'bounds>
     where
@@ -488,6 +493,7 @@ pub trait RowProduct: Send + Sync {
     fn initial<S, E>(
         &self,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
         reader: &mut Self::Reader<'_, '_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
@@ -501,6 +507,7 @@ pub trait RowProduct: Send + Sync {
         &self,
         state: &Self::State,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
         reader: &mut Self::Reader<'_, '_>,
     ) -> Result<Self::Reading, Self::Error>;
 
@@ -517,6 +524,7 @@ pub trait RowProduct: Send + Sync {
         &self,
         state: &Self::State,
         reading: &Self::Reading,
+        visit: &Self::Visit<'_>,
         summary: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
         enabled: &Self::Enabled,
         sink: &mut S,
@@ -527,11 +535,16 @@ pub trait RowProduct: Send + Sync {
 
     /// Advance and emit zero or more successor property states in order.
     #[implements("FR-1097-AC-11")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the row, product visit, and checked reader carry independent inputs"
+    )]
     fn advance<S, E>(
         &self,
         state: &Self::State,
         steps: Self::Steps<'_>,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
         reader: &mut Self::Reader<'_, '_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
@@ -590,6 +603,7 @@ mod compile_controls {
             impl RowProduct for $name {
                 type State = $state;
                 type Edge = ();
+                type Visit<'a> = &'a [u64];
                 type Reader<'a, 'bounds>
                     = ()
                 where
@@ -601,6 +615,7 @@ mod compile_controls {
                     &self,
                     _: &Self::State,
                     _: &ObservationContext<'_>,
+                    _: &Self::Visit<'_>,
                     _: &mut (),
                 ) -> Result<(), Self::Error> {
                     Ok(())
@@ -616,6 +631,7 @@ mod compile_controls {
                     &self,
                     _: &Self::State,
                     _: &Self::Reading,
+                    _: &Self::Visit<'_>,
                     _: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
                     _: &Self::Enabled,
                     _: &mut S,
@@ -631,6 +647,7 @@ mod compile_controls {
                 fn initial<S, E>(
                     &self,
                     _context: &ObservationContext<'_>,
+                    _visit: &Self::Visit<'_>,
                     _reader: &mut (),
                     _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
@@ -647,6 +664,7 @@ mod compile_controls {
                     _state: &Self::State,
                     _steps: Self::Steps<'_>,
                     _context: &ObservationContext<'_>,
+                    _visit: &Self::Visit<'_>,
                     _reader: &mut (),
                     _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,

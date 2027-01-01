@@ -274,12 +274,13 @@ impl<'a, P: RowProduct> RowProductParent<'a, P> {
         product: &'a P,
         state: &'a P::State,
         context: &ObservationContext<'_>,
+        visit: &P::Visit<'_>,
         reader: &mut P::Reader<'_, '_>,
     ) -> Result<Self, P::Error> {
         Ok(Self {
             product,
             state,
-            reading: product.classify(state, context, reader)?,
+            reading: product.classify(state, context, visit, reader)?,
             enabled: P::Enabled::default(),
         })
     }
@@ -292,11 +293,16 @@ impl<'a, P: RowProduct> RowProductParent<'a, P> {
 
     /// Offer every branch of the checked steps to the scoped sink in emission order.
     #[implements("FR-1097-AC-11")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the checked step, witness occurrence, and product visit carry independent inputs"
+    )]
     pub fn advance<T: Clone, S, E>(
         &self,
         steps: P::Steps<'_>,
         occurrence: T,
         context: &ObservationContext<'_>,
+        visit: &P::Visit<'_>,
         reader: &mut P::Reader<'_, '_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
@@ -309,6 +315,7 @@ impl<'a, P: RowProduct> RowProductParent<'a, P> {
             self.state,
             steps,
             context,
+            visit,
             reader,
             scratch,
             &mut |state, property| {
@@ -329,6 +336,7 @@ impl<'a, P: RowProduct> RowProductParent<'a, P> {
     pub fn finish<T, S, E>(
         self,
         summary: &ExpansionSummary,
+        visit: &P::Visit<'_>,
         sink: &mut S,
     ) -> Result<Option<CompletedProductParent<P>>, E>
     where
@@ -341,6 +349,7 @@ impl<'a, P: RowProduct> RowProductParent<'a, P> {
         self.product.finish_parent(
             self.state,
             &self.reading,
+            visit,
             summary,
             &self.enabled,
             &mut |state, stutter| {

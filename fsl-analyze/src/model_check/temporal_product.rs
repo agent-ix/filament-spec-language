@@ -116,7 +116,7 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
     pub(crate) fn visit(
         &self,
         previous: Option<&TemporalState>,
-        visit: TemporalProductVisit<'_>,
+        visit: &TemporalProductVisit<'_>,
         context: &ObservationContext<'_>,
         reader: &mut BorrowedPredicateReader<'_, '_, 's, 'm>,
         cells: &mut Vec<AtomCell>,
@@ -170,7 +170,7 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
     pub(crate) fn advance<S, E>(
         &self,
         state: &TemporalState,
-        visit: TemporalProductVisit<'_>,
+        visit: &TemporalProductVisit<'_>,
         context: &ObservationContext<'_>,
         reader: &mut BorrowedPredicateReader<'_, '_, 's, 'm>,
         cells: &mut Vec<AtomCell>,
@@ -222,23 +222,28 @@ mod tests {
     use crate::shared_world::ModelDocuments;
     use crate::test_context::TestRoot;
 
+    const ROOT_POSITION: u64 = 7;
+    const SUCCESSOR_POSITION: u64 = 9;
+
     struct Branchless;
 
     impl RowProduct for Branchless {
         type State = ();
         type Edge = ();
+        type Visit<'a> = TemporalProductVisit<'a>;
         type Reader<'a, 'bounds>
             = ()
         where
             'bounds: 'a;
         type Enabled = Vec<ActionOccurrence>;
-        type Reading = ();
+        type Reading = u64;
         type Steps<'a> = [StepRef<'a>; 1];
         type Error = Infallible;
 
         fn initial<S, E>(
             &self,
             _: &ObservationContext<'_>,
+            visit: &Self::Visit<'_>,
             _: &mut (),
             _: &mut ProductScratch<'_>,
             sink: &mut S,
@@ -247,6 +252,9 @@ mod tests {
             S: ProductPositionSink<(), E>,
             E: From<Infallible>,
         {
+            assert_eq!(visit.position, ROOT_POSITION);
+            assert!(visit.counted_edge && visit.active);
+            assert_eq!(visit.closure, TemporalClosure::Open);
             sink.emit(())
         }
 
@@ -254,9 +262,13 @@ mod tests {
             &self,
             _: &(),
             _: &ObservationContext<'_>,
+            visit: &Self::Visit<'_>,
             _: &mut (),
-        ) -> Result<(), Infallible> {
-            Ok(())
+        ) -> Result<u64, Infallible> {
+            assert_eq!(visit.position, ROOT_POSITION);
+            assert!(!visit.active);
+            assert_eq!(visit.closure, TemporalClosure::Open);
+            Ok(visit.position)
         }
 
         fn record_enabled(
@@ -273,6 +285,7 @@ mod tests {
             _: &(),
             _: Self::Steps<'_>,
             _: &ObservationContext<'_>,
+            visit: &Self::Visit<'_>,
             _: &mut (),
             _: &mut ProductScratch<'_>,
             _: &mut S,
@@ -281,13 +294,17 @@ mod tests {
             S: ProductEdgeSink<(), (), E>,
             E: From<Infallible>,
         {
+            assert_eq!(visit.position, SUCCESSOR_POSITION);
+            assert!(!visit.counted_edge && !visit.active);
+            assert_eq!(visit.closure, TemporalClosure::Open);
             Ok(())
         }
 
         fn finish_parent<S, E>(
             &self,
             _: &(),
-            _: &(),
+            reading: &u64,
+            visit: &Self::Visit<'_>,
             summary: &ExpansionSummary,
             enabled: &Self::Enabled,
             sink: &mut S,
@@ -297,6 +314,9 @@ mod tests {
             E: From<Infallible>,
         {
             assert_eq!(summary.enabled, !enabled.is_empty());
+            assert_eq!(*reading, ROOT_POSITION);
+            assert_eq!(visit.position, ROOT_POSITION);
+            assert_eq!(visit.closure == TemporalClosure::Finite, !summary.enabled);
             // A consumer that mistakes zero branches for deadlock asks for both.
             sink.emit((), ProductStutter::Terminal(()))
         }
@@ -320,11 +340,18 @@ mod tests {
                 self.parent.record_enabled(step).unwrap();
                 let occurrence = step.occurrence();
                 let context = self.relation.step_observation_context(self.ordinal, step)?;
+                let visit = TemporalProductVisit {
+                    position: SUCCESSOR_POSITION,
+                    counted_edge: false,
+                    active: false,
+                    closure: TemporalClosure::Open,
+                };
                 self.parent
                     .advance(
                         [step],
                         occurrence,
                         &context,
+                        &visit,
                         &mut (),
                         &mut ProductScratch::new(&mut []),
                         &mut |(),
@@ -372,8 +399,23 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let mut discovery = ProductDiscoveryStore::new(&relation, 1);
+            let root_visit = TemporalProductVisit {
+                position: ROOT_POSITION,
+                counted_edge: true,
+                active: true,
+                closure: TemporalClosure::Open,
+            };
             let CheckedStepDiscovery::New(root, ()) = relation
                 .with_admitted_root(&initial, &mut eval, |root, eval| {
+                    Branchless
+                        .initial(
+                            &root.observation_context(),
+                            &root_visit,
+                            &mut (),
+                            &mut ProductScratch::new(&mut []),
+                            &mut |()| Ok::<_, Infallible>(()),
+                        )
+                        .unwrap();
                     Ok(discovery
                         .discover_root(root, eval, |_, _| Ok::<_, Infallible>(()))
                         .unwrap())
@@ -386,11 +428,21 @@ mod tests {
                 NativeParentOrdinal(discovery.store().discovery_ordinal(root).unwrap() as u128);
             discovery
                 .with_parent(root, |row, context, _| {
+                    let parent_visit = TemporalProductVisit {
+                        active: false,
+                        ..root_visit
+                    };
                     let mut sink = RawProductSink {
                         relation: &relation,
                         ordinal,
-                        parent: RowProductParent::read(&Branchless, &(), &context, &mut ())
-                            .unwrap(),
+                        parent: RowProductParent::read(
+                            &Branchless,
+                            &(),
+                            &context,
+                            &parent_visit,
+                            &mut (),
+                        )
+                        .unwrap(),
                     };
                     let summary = relation
                         .expand(
@@ -404,14 +456,19 @@ mod tests {
                     assert_eq!(summary.enabled, expected_enabled);
                     assert!(!summary.finding);
                     let mut published = Vec::new();
-                    let result = sink.parent.finish(&summary, &mut |(),
-                                                                    edge: RowProductEdge<
-                        ActionOccurrence,
-                        (),
-                    >| {
+                    let finish_visit = TemporalProductVisit {
+                        closure: if expected_enabled {
+                            TemporalClosure::Open
+                        } else {
+                            TemporalClosure::Finite
+                        },
+                        ..parent_visit
+                    };
+                    let mut publish = |(), edge: RowProductEdge<ActionOccurrence, ()>| {
                         published.push(edge.transition);
                         Ok::<_, CompletionFailure>(())
-                    });
+                    };
+                    let result = sink.parent.finish(&summary, &finish_visit, &mut publish);
                     if expected_enabled {
                         assert!(matches!(
                             result,
@@ -509,7 +566,7 @@ mod tests {
             relation
                 .with_admitted_root(&initial, &mut eval, |root, eval| {
                     let context = root.observation_context();
-                    let visit = || TemporalProductVisit {
+                    let visit = TemporalProductVisit {
                         position: 0,
                         counted_edge: true,
                         active: true,
@@ -518,7 +575,7 @@ mod tests {
                     let mut cells = vec![AtomCell::Known(false)];
                     let refused = product.visit(
                         None,
-                        visit(),
+                        &visit,
                         &context,
                         &mut foreign.predicate_reader(eval),
                         &mut cells,
@@ -529,10 +586,26 @@ mod tests {
                         Err(TemporalProductError::Read(TemporalRowError::Observation(_)))
                     ));
                     assert!(cells.is_empty());
+                    let outside_extent = TemporalProductVisit {
+                        position: 1,
+                        ..visit
+                    };
+                    let out_of_order = product.visit(
+                        None,
+                        &outside_extent,
+                        &context,
+                        &mut relation.predicate_reader(eval),
+                        &mut cells,
+                        &cancel,
+                    );
+                    assert!(matches!(
+                        out_of_order,
+                        Err(TemporalProductError::Temporal(TemporalError::PositionOrder))
+                    ));
                     let admitted = product
                         .visit(
                             None,
-                            visit(),
+                            &visit,
                             &context,
                             &mut relation.predicate_reader(eval),
                             &mut cells,
@@ -586,7 +659,7 @@ mod tests {
             let context = self
                 .relation
                 .step_observation_context(NativeParentOrdinal(0), step)?;
-            let visit = || TemporalProductVisit {
+            let visit = TemporalProductVisit {
                 position: 1,
                 counted_edge: true,
                 active: false,
@@ -595,7 +668,7 @@ mod tests {
             let mut cells = Vec::new();
             let error = self.product.advance(
                 self.state,
-                visit(),
+                &visit,
                 &context,
                 &mut self.foreign.predicate_reader(eval),
                 &mut cells,
@@ -617,7 +690,7 @@ mod tests {
 
             let error = self.product.advance(
                 self.state,
-                visit(),
+                &visit,
                 &context,
                 &mut self.relation.predicate_reader(eval),
                 &mut cells,
@@ -628,7 +701,7 @@ mod tests {
 
             self.product.advance(
                 self.state,
-                visit(),
+                &visit,
                 &context,
                 &mut self.relation.predicate_reader(eval),
                 &mut cells,
@@ -734,7 +807,7 @@ mod tests {
                 let states = product
                     .visit(
                         None,
-                        start,
+                        &start,
                         &root.observation_context(),
                         &mut relation.predicate_reader(eval),
                         &mut Vec::new(),
