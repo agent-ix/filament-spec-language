@@ -187,6 +187,7 @@ fn ordinary_settlement_selected(
 }
 
 impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
+    #[implements("FSpec-FR-520-AC-28")]
     fn settle_outcome(
         &mut self,
         subject: Option<ModelSubject<'a>>,
@@ -201,6 +202,14 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
             RuntimeOutcome::Exhaustive { stats } => ModelCheckOutcome::HoldsUnchecked { stats },
             RuntimeOutcome::FiniteInduction { depth } => {
                 return Ok(fsl_replay::settle_model_check_induction(depth, &self.limits));
+            }
+            RuntimeOutcome::NativeFiniteInduction { .. } => {
+                if mode.is_checked() {
+                    return Err(bound_outcome_fault("native-induction-on-checked-route"));
+                }
+                return Ok(fsl_replay::settle_model_check_native_induction(
+                    &self.limits,
+                ));
             }
         };
 
@@ -314,11 +323,12 @@ mod runtime_settlement_tests {
     use super::*;
     use fsl_foundation::evidence::EvidenceMode;
     use ix_trace_rs::trace;
+    use std::num::NonZeroU64;
 
     fn settle_outcome(
         outcome: RuntimeOutcome,
         mode: EvidenceMode,
-    ) -> fsl_replay::ModelCheckRecord {
+    ) -> Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError> {
         let cancel = Cancel::new();
         let root = super::super::RouteRoot::new(
             fsl_replay_base::test_support::scalar_limits(),
@@ -338,9 +348,7 @@ mod runtime_settlement_tests {
             exec: &mut exec,
             phases: None,
         };
-        settlement
-            .settle_outcome(None, None, outcome, mode, false)
-            .expect("the C6 result settles")
+        settlement.settle_outcome(None, None, outcome, mode, false)
     }
 
     #[test]
@@ -351,7 +359,8 @@ mod runtime_settlement_tests {
                 stats: fsl_replay::RunStats::default(),
             },
             EvidenceMode::Checked,
-        );
+        )
+        .expect("exact closure remains settled when checking is unavailable");
         assert!(matches!(
             record.value(),
             fsl_replay::TerminalValue::Proved {
@@ -369,10 +378,11 @@ mod runtime_settlement_tests {
     fn finite_induction_settles_without_search_counts() {
         let record = settle_outcome(
             RuntimeOutcome::FiniteInduction {
-                depth: std::num::NonZeroU64::MIN,
+                depth: NonZeroU64::MIN,
             },
             EvidenceMode::Off,
-        );
+        )
+        .expect("generic induction settles");
         assert!(matches!(
             record.value(),
             fsl_replay::TerminalValue::Proved {
@@ -382,6 +392,46 @@ mod runtime_settlement_tests {
         ));
         assert_eq!(record.exploration(), None);
         assert!(!record.evidence_checked());
+    }
+
+    fn native_induction_outcome() -> RuntimeOutcome {
+        RuntimeOutcome::NativeFiniteInduction {
+            rounds: NonZeroU64::new(2).unwrap(),
+            final_obligations: NonZeroU64::new(5).unwrap(),
+            preservation_obligations: NonZeroU64::new(3).unwrap(),
+        }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-22", "FSpec-FR-520-AC-28")]
+    fn native_induction_settles_ordinary_without_exploration_or_evidence() {
+        let record = settle_outcome(native_induction_outcome(), EvidenceMode::Off)
+            .expect("native induction settles the ordinary result");
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::FiniteInduction,
+                certification: fsl_replay::Certification::Uncertified,
+            }
+        ));
+        assert_eq!(record.basis(), fsl_replay::SettlementBasis::ClosedScope);
+        assert_eq!(record.method(), fsl_replay::FINITE_INDUCTION);
+        assert_eq!(record.exploration(), None);
+        assert_eq!(record.depth(), None);
+        assert!(!record.evidence_checked());
+    }
+
+    #[test]
+    #[trace("FR-127-AC-22")]
+    fn checked_settlement_rejects_ordinary_native_induction_result() {
+        let Err(error) = settle_outcome(native_induction_outcome(), EvidenceMode::Checked) else {
+            panic!("checked settlement accepted an ordinary native induction result");
+        };
+        assert!(matches!(
+            error.replay_refusal(),
+            Some(ReplayRefusal::Fault(fault))
+                if fault.invariant() == "native-induction-on-checked-route"
+        ));
     }
 }
 
@@ -705,7 +755,9 @@ fn settle_model_item_inner(
                     Ok(record) => record,
                     Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
                 };
-                record.method = method;
+                if record.method() != fsl_replay::FINITE_INDUCTION {
+                    record.method = method;
+                }
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, owner, &exec)?;
                     if let Some(constraint) = &constraint {

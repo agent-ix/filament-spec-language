@@ -184,7 +184,10 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     for (limit, value) in &model.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    let method = if model.method() == fsl_replay::K_INDUCTION {
+    let method = if matches!(
+        model.method(),
+        fsl_replay::K_INDUCTION | fsl_replay::FINITE_INDUCTION
+    ) {
         AccountingMethod::Induction
     } else {
         exploration_method(model.value())
@@ -215,6 +218,31 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::exploration_method;
+
+    #[test]
+    #[trace("FR-621-AC-37", "FSpec-FR-520-AC-28")]
+    fn native_induction_records_method_without_search_depth() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_foundation::RequestIndex;
+        use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+        let root = TestRoot::new();
+        let exec = root.exec();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: u64::MAX,
+        });
+        let record = fsl_replay::settle_model_check_native_induction(
+            &fsl_replay::ModelCheckLimits::default(),
+        );
+        let mut accounting =
+            ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result)
+                .expect("result accounting starts empty");
+        super::model_parameters(&mut accounting, &record, &mut owner, &exec)
+            .expect("native induction metadata admits without exploration");
+        accounting.validate_native().expect("valid native metadata");
+        assert_eq!(accounting.method(), Some(AccountingMethod::Induction));
+        assert_eq!(accounting.max_depth(), None);
+    }
 
     #[test]
     #[trace("FR-621-AC-37")]
