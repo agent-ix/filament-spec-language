@@ -19,6 +19,34 @@ use super::*;
 type Key = CompositeRowKey<Vec<u8>>;
 type MemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<'p, 'r, 's, 'm, MemoryBackend<Key>, Key>;
 
+#[test]
+#[trace("FR-1097-AC-8")]
+fn empty_composite_remainder_uses_the_same_exact_row_bytes() {
+    let schema = RowSchema::try_new(1, 8).unwrap();
+    let mut arena = ModelRowArena::new();
+    arena
+        .intern(RowRef::try_from_bytes(&[0], schema).unwrap())
+        .unwrap();
+    let row = arena
+        .intern(RowRef::try_from_bytes(&[1], schema).unwrap())
+        .unwrap();
+    assert_ne!(row.offset(), 0);
+
+    let key = CompositeRowKey::new(row, []);
+    let bytes = key.as_ref();
+    assert_eq!(bytes.len(), 16);
+    assert_eq!(bytes[..8], row.owner_id().to_le_bytes());
+    assert_eq!(bytes[8..], row.offset().to_le_bytes());
+    assert_eq!(key.exact_len().unwrap(), bytes.len() as u64);
+    let mut visited = Vec::new();
+    key.visit_chunks(&mut |chunk| {
+        visited.extend_from_slice(chunk);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(visited.as_slice(), bytes);
+}
+
 struct RejectWrongVisit<'a, 'p, 'r, 's, 'm> {
     publisher: &'a mut MemoryPublisher<'p, 'r, 's, 'm>,
     rejected: bool,
