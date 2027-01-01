@@ -105,9 +105,11 @@ candidate domain in the existing checked ranker's order. The receiver loan
 SHALL use the shared population, object key, and effective type order.
 The model SHALL distinguish a complete empty domain from an incomplete
 domain or a stopped rank preparation. Incomplete reference coverage SHALL
-refuse reference-dependent ranks without suppressing independently complete
-domains. A loan SHALL refuse descriptors issued by another model owner,
-including a separately admitted copy of the same model.
+refuse a rank when a missing population can supply a reference conforming
+to a target in the checked type, including nested targets. Unrelated domain
+gaps SHALL leave complete ranks available. A loan SHALL refuse descriptors
+issued by another model owner, including a separately admitted copy of the
+same model.
 
 ### C2 exact identity and transactional publication
 

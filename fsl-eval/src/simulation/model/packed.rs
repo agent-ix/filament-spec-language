@@ -1155,6 +1155,17 @@ pub(super) fn checked_type_has_references(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     bounds: &Bounds,
 ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+    checked_type_any_reference(value_type, types, bounds, |_| Ok(true))
+}
+
+pub(super) fn checked_type_any_reference(
+    value_type: &ValueType,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    bounds: &Bounds,
+    mut matches: impl FnMut(
+        &EffectiveId,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError>,
+) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
     use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
     use filament_semantic_value::declaration::CompositeShape;
     let mut pending = Vec::new();
@@ -1166,7 +1177,11 @@ pub(super) fn checked_type_has_references(
     while let Some(current) = pending.pop() {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         match current {
-            ValueType::Reference(_) => return Ok(true),
+            ValueType::Reference(target) => {
+                if matches(target)? {
+                    return Ok(true);
+                }
+            }
             ValueType::Option(inner) => {
                 pending
                     .try_reserve(1)

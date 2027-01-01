@@ -173,6 +173,11 @@ fn finite_domain_loan_distinguishes_empty_incomplete_foreign_and_cancelled() {
             parameters: vec![
                 ("known", "ix://test/finite-domain-coverage/Cell".into()),
                 ("empty", "ix://test/finite-domain-coverage/Dormant".into()),
+                ("maybe", "ix://test/finite-domain-coverage/Dormant".into()),
+                (
+                    "maybe_known",
+                    "ix://test/finite-domain-coverage/Cell".into(),
+                ),
             ],
             modifies: Vec::new(),
         }],
@@ -180,6 +185,11 @@ fn finite_domain_loan_distinguishes_empty_incomplete_foreign_and_cancelled() {
         initial: json!({"mark": {"boolean": false}}),
     };
     let fixture = World::with_population(&model, &[], |document| {
+        for index in [2, 3] {
+            let parameter = &mut document["types"][0]["operations"][0]["params"][index];
+            parameter["presence"] = json!("optional");
+            parameter["nullable"] = json!(true);
+        }
         let mut dormant = document["types"][0].clone();
         set_identity(&mut dormant, &model.ident("Dormant"));
         dormant["fields"] = json!([]);
@@ -259,10 +269,24 @@ fn finite_domain_loan_distinguishes_empty_incomplete_foreign_and_cancelled() {
             ranks.rank(known, eval).unwrap(),
             FiniteValueDomain::Unavailable(FiniteDomainUnavailable::ReceiverUniverse)
         ));
-        let (_, empty) = complete_action.arguments().nth(1).unwrap();
-        let empty = ranked(&complete_ranks, empty, eval);
+        let (_, incomplete_empty) = arguments.next().unwrap();
+        let (_, complete_empty) = complete_action.arguments().nth(1).unwrap();
+        let empty = ranked(&ranks, incomplete_empty, eval);
         assert!(empty.is_empty());
         assert!(empty.nth(0, eval).unwrap().is_none());
+        assert!(ranked(&complete_ranks, complete_empty, eval).is_empty());
+        let (_, maybe) = arguments.next().unwrap();
+        let maybe = ranked(&ranks, maybe, eval);
+        assert_eq!(maybe.len(), 1);
+        assert!(matches!(
+            maybe.nth(0, eval).unwrap(),
+            Some(Value::Option(value)) if value.payload().is_none()
+        ));
+        let (_, maybe_known) = arguments.next().unwrap();
+        assert!(matches!(
+            ranks.rank(maybe_known, eval).unwrap(),
+            FiniteValueDomain::Unavailable(FiniteDomainUnavailable::ReceiverUniverse)
+        ));
         assert!(matches!(
             complete_ranks
                 .rank(foreign_cell.fields().next().unwrap().1, eval)

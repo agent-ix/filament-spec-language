@@ -5,12 +5,14 @@
 use std::ops::Range;
 
 use filament_exact::StorageLease;
+use fsl_semantics::model::clock_reference::is_clock_type;
 use fsl_semantics::model::state::StatePopulation;
 use ix_trace_rs::implements;
 
+use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 use super::claim_preparation::LayoutReferences;
 use super::domain::Domain;
-use super::packed::reference_population;
+use super::packed::{checked_type_any_reference, reference_population};
 use super::{
     BoundActionRef, DeclarationKey, EffectiveId, EvalContext, ExpansionFailure,
     ModelKeyExpansionError, ModelSystem, ObjectReference, OperationEffect, StateField, Stop, Value,
@@ -114,7 +116,8 @@ struct ReceiverPool<'model> {
 
 struct PopulationRanks<'model> {
     population: &'model DeclarationKey,
-    interval: Option<Range<usize>>,
+    interval: Range<usize>,
+    complete: bool,
 }
 
 impl ModelSystem<'_> {
@@ -371,16 +374,11 @@ impl<'model> FiniteDomainRanks<'model> {
             .pool
             .as_ref()
             .ok_or(FiniteDomainUnavailable::ReceiverUniverse)?;
-        let key = &population.population.key;
-        let index = pool
-            .ranges
-            .binary_search_by(|entry| entry.population.cmp(key))
-            .map_err(|_| FiniteDomainUnavailable::ReceiverUniverse)?;
-        let interval = pool.ranges[index]
-            .interval
-            .clone()
+        let entry = pool
+            .population(&population.population.key)
+            .filter(|entry| entry.complete)
             .ok_or(FiniteDomainUnavailable::ReceiverUniverse)?;
-        Ok(&pool.references[interval])
+        Ok(&pool.references[entry.interval.clone()])
     }
 
     /// Resolve the descriptor through the same checked ranker as C3.
@@ -393,23 +391,20 @@ impl<'model> FiniteDomainRanks<'model> {
         descriptor: FiniteDomainRef<'model>,
         eval: &EvalContext<'_>,
     ) -> Result<FiniteValueDomain<'model>, ModelKeyExpansionError> {
-        use super::super::runtime_contract::RowLayoutErrorCode;
-
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         if !std::ptr::eq(self.system, descriptor.system) {
             return Ok(FiniteValueDomain::Unavailable(
                 FiniteDomainUnavailable::ForeignOwner,
             ));
         }
-        let references = if let Some(pool) = self.pool.as_ref().filter(|pool| pool.complete) {
-            pool.references.as_slice()
-        } else {
-            match super::packed::checked_type_has_references(
+        if !self.pool.as_ref().is_some_and(|pool| pool.complete) {
+            match checked_type_any_reference(
                 descriptor.value_type(),
                 self.system.types,
                 eval.bounds(),
+                |target| self.missing_reference_ranks(target, eval),
             ) {
-                Ok(false) => &[],
+                Ok(false) => {}
                 Ok(true) => {
                     return Ok(FiniteValueDomain::Unavailable(
                         FiniteDomainUnavailable::ReceiverUniverse,
@@ -429,7 +424,11 @@ impl<'model> FiniteDomainRanks<'model> {
                     ));
                 }
             }
-        };
+        }
+        let references = self
+            .pool
+            .as_ref()
+            .map_or(&[][..], |pool| pool.references.as_slice());
         let domain = match descriptor.source {
             DomainSource::Field(key, field) => self
                 .system
@@ -452,6 +451,59 @@ impl<'model> FiniteDomainRanks<'model> {
             len,
             _descriptor: descriptor,
         }))
+    }
+
+    fn missing_reference_ranks(
+        &self,
+        target: &EffectiveId,
+        eval: &EvalContext<'_>,
+    ) -> Result<bool, RowLayoutError> {
+        if is_clock_type(target) {
+            // The checked ranker supplies clock references independently.
+            return Ok(false);
+        }
+        let bounds = eval.bounds();
+        let storage = eval.builder();
+        for population in &self.system.populations {
+            bounds.poll().map_err(RowLayoutError::stopped)?;
+            let mut references = &[][..];
+            if let Some(pool) = &self.pool {
+                if let Some(entry) = pool.population(&population.key) {
+                    if entry.complete {
+                        continue;
+                    }
+                    references = &pool.references[entry.interval.clone()];
+                }
+            }
+            let expected = self.system.universes.get(&population.key).map(Vec::len);
+            for member in &population.member_types {
+                let identity = self
+                    .system
+                    .model
+                    .type_identity(member)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if !self
+                    .system
+                    .types
+                    .conforms(&identity, target, bounds, storage)
+                    .map_err(RowLayoutError::stopped)?
+                {
+                    continue;
+                }
+                let Some(expected) = expected else {
+                    return Ok(true);
+                };
+                let mut count = 0;
+                for reference in references {
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
+                    count += usize::from(reference.object_type() == &identity);
+                }
+                if count != expected {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -487,6 +539,14 @@ impl FiniteValueRanks<'_> {
 }
 
 impl<'model> ReceiverPool<'model> {
+    fn population(&self, key: &DeclarationKey) -> Option<&PopulationRanks<'model>> {
+        let index = self
+            .ranges
+            .binary_search_by(|entry| entry.population.cmp(key))
+            .ok()?;
+        self.ranges.get(index)
+    }
+
     fn new(
         system: &'model ModelSystem<'_>,
         source: &LayoutReferences,
@@ -545,7 +605,8 @@ impl<'model> ReceiverPool<'model> {
                 .and_then(|keys| keys.len().checked_mul(population.member_types.len()));
             ranges.push(PopulationRanks {
                 population: key,
-                interval: (expected == Some(end - start)).then_some(start..end),
+                interval: start..end,
+                complete: expected == Some(end - start),
             });
         }
         ranges.sort_unstable_by_key(|entry| entry.population);
@@ -553,7 +614,7 @@ impl<'model> ReceiverPool<'model> {
             eval.bounds().poll()?;
             references.push(reference.clone());
         }
-        let complete = ranges.iter().all(|entry| entry.interval.is_some());
+        let complete = ranges.iter().all(|entry| entry.complete);
         Ok(Self {
             references,
             ranges,
