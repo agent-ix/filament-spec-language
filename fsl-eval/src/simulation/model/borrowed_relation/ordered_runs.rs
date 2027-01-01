@@ -78,23 +78,19 @@ impl OrderedRuns {
     pub(super) const WORKSPACE_BYTES: usize =
         std::mem::size_of::<Self>() + TILE_ROWS * std::mem::size_of::<u64>() + 2 * WINDOW;
 
-    pub(super) fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
+    /// Try to open a run before moving any entries out of memory.
+    pub(super) fn try_new(eval: &EvalContext<'_>) -> Option<Self> {
         #[cfg(test)]
         if SCRATCH_DENIED.get() {
-            return Err(spill_error());
+            return None;
         }
-        let records = tempfile::tempfile().map_err(spill_failure)?;
-        let workspace = eval
-            .builder()
-            .reserve(Self::WORKSPACE_BYTES as u64)
-            .map_err(ExpansionFailure::from_stop)?;
+        let workspace = eval.builder().reserve(Self::WORKSPACE_BYTES as u64).ok()?;
+        let records = tempfile::tempfile().ok()?;
         let mut pending = Vec::new();
-        pending
-            .try_reserve_exact(TILE_ROWS)
-            .map_err(|_| ExpansionFailure::allocation(TILE_ROWS * std::mem::size_of::<u64>()))?;
+        pending.try_reserve_exact(TILE_ROWS).ok()?;
         #[cfg(test)]
         RUNS_OPENED.set(RUNS_OPENED.get() + 1);
-        Ok(Self {
+        Some(Self {
             records,
             end: 0,
             pending,

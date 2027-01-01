@@ -30,6 +30,7 @@ struct StagedFinding {
 
 pub(super) enum Event {
     Enabled(TicketArc<StagedStep>),
+    Rejected(ActionOccurrence, Option<Arc<ClauseOutcome>>),
     CompleteGroup {
         binding: u128,
         arguments: Vec<(String, Value)>,
@@ -140,6 +141,7 @@ impl Preflight {
                         prepared: Some(step),
                     });
                 }
+                Event::Rejected(..) => {}
                 Event::CompleteGroup { binding, arguments } => {
                     let action = prepared.action_at(binding)?;
                     visit(
@@ -169,16 +171,18 @@ impl Preflight {
             .label(relation)?
             .encode(eval)
             .map_err(|error| canonical::expansion_failure(error.into()))?;
-        let held = usize::try_from(step._lease.bytes()).unwrap_or(usize::MAX);
-        let held = held.saturating_add(label.len());
         let successful = self.successful.get_or_insert_with(OrderedSuccessors::new);
-        if self.runs.is_none() && successful.needs_run(held, eval) {
-            let mut runs = StepRuns::new(OrderedRuns::new(eval)?);
-            let tile = std::mem::replace(successful, OrderedSuccessors::new());
-            for (label, _, step) in tile.into_unsorted() {
-                runs.push(&step, &label, relation, parent, eval)?;
+        // The staged step already owns its builder charge. Scratch headroom
+        // can prompt a run, while an in-memory push charges only the new entry.
+        if self.runs.is_none() && successful.needs_run(label.len(), eval) {
+            if let Some(runs) = OrderedRuns::try_new(eval) {
+                let mut runs = StepRuns::new(runs);
+                let tile = std::mem::replace(successful, OrderedSuccessors::new());
+                for (label, _, step) in tile.into_unsorted() {
+                    runs.push(&step, &label, relation, parent, eval)?;
+                }
+                self.runs = Some(runs);
             }
-            self.runs = Some(runs);
         }
         if let Some(runs) = &mut self.runs {
             runs.push(&step, &label, relation, parent, eval)
@@ -488,6 +492,7 @@ fn reserve(bytes: usize, ctx: &EvalContext<'_>) -> Result<StorageLease, Expansio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::runtime_contract::ActionKernel;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
     use crate::simulation::{StateKey, TransitionSystem};
@@ -649,12 +654,9 @@ mod tests {
                     assert_eq!(
                         result
                             .as_ref()
-                            .expect_err("the builder capacity requires scratch")
-                            .catalog_code(),
-                        fsl_foundation::diagnostic::CatalogCode::new(
-                            "resource_exhausted",
-                            "candidate-order-run-storage",
-                        )
+                            .expect_err("the available builder capacity cannot hold the parent")
+                            .limit(),
+                        Some(ExpansionLimit::Storage(StorageClass::Builder)),
                     );
                     assert!(captured.arguments.is_empty() && captured.choices.is_empty());
                     assert_eq!(take_opened_for_test(), 0);
@@ -673,6 +675,48 @@ mod tests {
                     let position =
                         |rank| sequence.iter().find(|(value, _)| *value == rank).unwrap().1;
                     assert!(position(10) > position(2));
+                }
+
+                if maximum == 10 {
+                    let mut steps = Vec::new();
+                    relation
+                        .visit_choices(&context, &mut eval, |_, choice| {
+                            let step = choice.prepared.unwrap();
+                            if !step.arguments.is_empty() && steps.len() < 2 {
+                                steps.push(step);
+                            }
+                            Ok(())
+                        })
+                        .unwrap();
+                    let [first, second]: [TicketArc<StagedStep>; 2] =
+                        steps.try_into().ok().unwrap();
+                    let label_len = |step: &StagedStep| {
+                        step.label(&relation).unwrap().encode(&eval).unwrap().len()
+                    };
+                    assert_eq!(label_len(&first), label_len(&second));
+                    let expected = [first.occurrence.ordinal(), second.occurrence.ordinal()];
+
+                    let mut preflight = Preflight::default();
+                    let live = eval.builder().live();
+                    preflight.enabled(first, &relation, row, &mut eval).unwrap();
+                    let entry_bytes = eval.builder().live() - live;
+                    let headroom = eval.builder().bound() - eval.builder().live();
+                    // Leave space for the second entry and no space for scratch headroom.
+                    let pressure = eval.builder().reserve(headroom - entry_bytes).unwrap();
+                    with_scratch_denied_for_test(true, || {
+                        preflight.enabled(second, &relation, row, &mut eval)
+                    })
+                    .unwrap();
+                    assert_eq!(eval.builder().live(), eval.builder().bound());
+                    assert!(preflight.runs.is_none());
+                    drop(pressure);
+
+                    let mut captured = Capture::default();
+                    preflight
+                        .publish(&relation, row, &context, &mut eval, &mut captured)
+                        .unwrap();
+                    assert_eq!(captured.arguments, [(0, expected[0]), (1, expected[1])]);
+                    assert!(captured.choices.is_empty());
                 }
             }
         });
