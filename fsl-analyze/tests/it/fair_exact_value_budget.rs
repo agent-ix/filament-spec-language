@@ -348,7 +348,7 @@ fn a_partial_fair_product_settles_no_precision_budget() {
     }
 }
 
-#[trace("FR-1041-AC-9", "FR-1042-AC-11")]
+#[trace("FR-1041-AC-9", "FR-1042-AC-11", "FR-203-AC-9")]
 #[test]
 fn ordinary_partial_fair_reachability_keeps_only_a_sound_lower_bound() {
     let world = World::new(&prob_world::fair_retry_weighted(
@@ -362,26 +362,32 @@ fn ordinary_partial_fair_reachability_keeps_only_a_sound_lower_bound() {
              under every scheduler fair strong W::go on origin \
              { probability >= rational(1,3) [ eventually holds(w.g) ] }",
     ));
-    let mut proof = world.request("Partial", ModelCheckLimits::default());
-    proof.limits.model.limits.max_states = 3;
-    let ordinary = settle_fair_request(proof, EvidenceMode::Off);
-    let terminal = ordinary.terminal().expect("the fair lower proof settles");
-    let TerminalValue::Proved {
-        basis:
-            ProofBasis::ValueBounds {
-                lower,
-                upper: fsl_replay::ExactBound::Finite(upper),
-                exploration: fsl_replay::BoundsExploration::Partial,
-                ..
-            },
-        certification: fsl_replay::Certification::Uncertified,
-    } = terminal.value().native_value()
-    else {
-        panic!("ordinary fair lower proof: {terminal:?}");
-    };
-    assert_eq!(lower.value(), &ratio(1, 3));
-    assert_eq!(upper.value(), &ratio(1, 1));
-    assert!(terminal.exact_certificate_document().is_none());
+    for (bits, expected_lower) in [(2, ratio(1, 3)), (1, ratio(21_845, 65_536))] {
+        let mut proof = world.request("Partial", ModelCheckLimits::default());
+        proof.limits.model.limits.max_states = 3;
+        proof.limits.max_rational_bits = bits;
+        proof.limits.max_precision_bits = 16;
+        let ordinary = settle_fair_request(proof, EvidenceMode::Off);
+        let terminal = ordinary.terminal().expect("the fair lower proof settles");
+        let TerminalValue::Proved {
+            basis:
+                ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    entries,
+                    ..
+                },
+            certification: fsl_replay::Certification::Uncertified,
+        } = terminal.value().native_value()
+        else {
+            panic!("ordinary fair lower proof: {terminal:?}");
+        };
+        assert_eq!(lower.value(), &expected_lower);
+        assert_eq!(upper.value(), &ratio(1, 1));
+        assert_eq!(entries.len(), 1);
+        assert!(terminal.exact_certificate_document().is_none());
+    }
 
     let mut stopped = world.request("NeedsStates", ModelCheckLimits::default());
     stopped.limits.model.limits.max_states = 3;

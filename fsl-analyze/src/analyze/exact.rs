@@ -4684,9 +4684,9 @@ struct Built {
     monitor: Option<PropertyMonitor>,
 }
 
-/// Take the build's product, or settle the build that has none: an activation
-/// frontier, an undefined read, or a partial product no refutation covers.
-#[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+/// Take the build's product or settle its early outcome. An ordinary bounded
+/// lower proof uses the rejecting completion once any early finding is handled.
+#[implements("FR-203-AC-8", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn resolve_build(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4748,7 +4748,13 @@ fn resolve_build(
                         return stop(report);
                     }
                 }
-                return stop(max_states_limit(&limits, subject, exec));
+                let ordinary_bounded_lower = bounded_formula.is_some()
+                    && !shape.bounded_fair
+                    && matches!(shape.bound, Bound::AtLeast(_))
+                    && !exec.evidence_mode().is_checked();
+                if !ordinary_bounded_lower {
+                    return stop(max_states_limit(&limits, subject, exec));
+                }
             }
             (product, Some(lower_product), unique_draw_successors, monitor)
         }
@@ -4874,6 +4880,7 @@ struct Solution {
 
 /// Solve the claim's objective over the prepared product by its form: the fair
 /// minimum, the bounded formula, or the unbounded reachability family.
+#[implements("FR-203-AC-23", "FR-203-AC-24", "FSpec-FR-411-AC-8")]
 fn solve(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4892,6 +4899,14 @@ fn solve(
     let states = prep.product.states.len();
     solution.values.truncate(states);
     solution.policy.truncate(states);
+    if let Some(interval) = &mut solution.interval {
+        let solved_states = prep.solve_product().states.len();
+        if interval.lower.len() != solved_states || interval.upper.len() != solved_states {
+            return stop(broken());
+        }
+        interval.lower.truncate(states);
+        interval.upper.truncate(states);
+    }
     Ok(solution)
 }
 
@@ -4988,11 +5003,10 @@ fn solve_bounded(
     let subject = cx.subject();
     let bound = shape.bound;
     let bounded_fair = shape.bounded_fair;
-    let product = &prep.product;
     let mut interval: Option<Interval> = None;
     let outcome = if bounded_fair {
         crate::exact_probabilistic::decide_fair_bounded_event(
-            product,
+            &prep.product,
             bound,
             accounting::bounded_solver(accounting, &limits),
             cx.exec,
@@ -5000,7 +5014,7 @@ fn solve_bounded(
         .map(|result| result.outcome)
     } else {
         crate::exact_probabilistic::decide_bounded_event_observing_sparse_work(
-            product,
+            prep.solve_product(),
             bound,
             accounting::bounded_solver(accounting, &limits),
             cx.exec,

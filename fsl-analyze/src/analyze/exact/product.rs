@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Build, solve and settle the complete or partial probability product.
 
-use filament_checked::model::probabilistic::{Bound, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::{Bound, ProbForm};
 use filament_exact::{Cancel, Rational};
 use fsl_replay::{
     ExactProbabilityCertificate, ProbabilisticCounterexample, ProbabilityDocumentError,
@@ -157,30 +157,29 @@ pub(super) fn run_product<'a>(
     }
     if ordinary && holds {
         let _validation = AnalyzePhase::ExactValidation.begin(phases);
-        let native = match ordinary_partial_admitted(&cx, &shape, &prep, admitted.system.as_ref()) {
-            Ok(native) => native,
+        match ordinary_partial_admitted(&cx, &shape, &prep, admitted.system.as_ref()) {
+            Ok(true) => {}
+            Ok(false) => return max_states_limit(&cx.limits, cx.subject(), exec),
             Err(report) => return *report,
-        };
-        if native {
-            let values = match solution.interval.as_ref() {
-                Some(interval) => OrdinaryValues::Interval(interval),
-                None => OrdinaryValues::Product(&solution.values),
-            };
-            return match ordinary_product_proof(
-                &cx,
-                &shape,
-                &prep,
-                admitted.system.as_ref(),
-                monitor,
-                values,
-                start,
-            ) {
-                Ok(report) => report,
-                Err(report) => *report,
-            };
         }
+        let values = match solution.interval.as_ref() {
+            Some(interval) => OrdinaryValues::Interval(interval),
+            None => OrdinaryValues::Product(&solution.values),
+        };
+        return match ordinary_product_proof(
+            &cx,
+            &shape,
+            &prep,
+            admitted.system.as_ref(),
+            monitor,
+            values,
+            start,
+        ) {
+            Ok(report) => report,
+            Err(report) => *report,
+        };
     }
-    let check = exec.evidence_mode().is_checked() || (holds && prep.lower_product.is_some());
+    let check = exec.evidence_mode().is_checked();
     let sys = match ClaimSystem::admit(&cx, admitted.system, check, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,
@@ -233,10 +232,10 @@ pub(super) fn run_product<'a>(
     settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
 }
 
-/// Keep the checked partial route when the represented source falls outside
-/// its lower-proof profile. The completion retains the mass and cost of each
-/// omitted draw at the objective's least continuation.
-#[implements("FR-1041-AC-9", "FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+/// Establish when the built lower completion justifies an ordinary result.
+/// At its rejecting sink, reachability and safety contribute zero, and
+/// first-hit rewards retain the cost of the draw before stopping.
+#[implements("FR-1041-AC-9", "FR-1042-AC-11", "FR-203-AC-42", "FSpec-FR-411-AC-8")]
 fn ordinary_partial_admitted(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -249,20 +248,16 @@ fn ordinary_partial_admitted(
     let Bound::AtLeast(threshold) = shape.bound else {
         return Ok(false);
     };
-    let eventual = matches!(
-        cx.claim.form(),
-        ProbForm::Reach {
-            target: ReachTarget::Eventually(_),
-            ..
-        }
-    );
-    if eventual && !shape.fair_eventual {
+    if shape.bounded_formula.is_some() {
+        return Ok(!shape.bounded_fair);
+    }
+    if !shape.fair_eventual && matches!(cx.claim.form(), ProbForm::Reach { .. }) {
         return Ok(true);
     }
     if !prep.unique_draw_successors {
         return Ok(false);
     }
-    if eventual && shape.fair_eventual {
+    if shape.fair_eventual {
         let one = cx.exec.one().map_err(|failure| {
             Box::new(match failure {
                 super::Fail::Stopped(record) => super::stopped(&record),

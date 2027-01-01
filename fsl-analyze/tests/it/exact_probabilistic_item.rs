@@ -596,6 +596,52 @@ fn ordinary_partial_reachability_keeps_the_rejecting_completion_lower_bound() {
     assert!(terminal.exact_certificate_document().is_none());
 }
 
+#[trace("FR-203-AC-8", "FR-203-AC-9", "FSpec-FR-411-AC-8")]
+#[test]
+fn ordinary_partial_formula_uses_the_rejecting_completion_without_evidence() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Partial using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n\
+         probabilistic NeedsStates using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }",
+    ));
+    let mut request = world.request("Partial", ModelCheckLimits::default());
+    request.limits.model.limits.max_states = 3;
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    let terminal = record.terminal().expect("the bounded lower proof settles");
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Finite(upper),
+                exploration: fsl_replay::BoundsExploration::Partial,
+                entries,
+                ..
+            },
+        certification: Certification::Uncertified,
+    } = terminal.value().native_value()
+    else {
+        panic!("ordinary partial formula: {terminal:?}");
+    };
+    assert_eq!(lower.value(), &ratio(17, 20));
+    assert_eq!(upper.value(), &ratio(1, 1));
+    assert_eq!(entries.len(), 1);
+    assert!(terminal.exact_certificate_document().is_none());
+
+    let mut request = world.request("NeedsStates", ModelCheckLimits::default());
+    request.limits.model.limits.max_states = 3;
+    request.limits.document.bytes = 1;
+    let record = settle_request_with_evidence(request, EvidenceMode::Off);
+    let terminal = record.terminal().expect("an inconclusive lower proof stops");
+    assert!(matches!(
+        terminal.value().incomplete_cause(),
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(3)
+    ));
+}
+
 #[trace("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 #[test]
 fn ordinary_partial_step_quantile_retains_shifted_bounds() {
