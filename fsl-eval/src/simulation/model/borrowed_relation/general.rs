@@ -48,6 +48,7 @@ pub(super) struct PreparedActions<'s> {
     actions: Vec<ActionBinding<'s>>,
     frame_stride: u128,
     has_frame_arms: bool,
+    can_report_findings: bool,
 }
 
 /// Reusable worker storage for the prepared simultaneous frame solver.
@@ -329,10 +330,12 @@ impl<'s> PreparedActions<'s> {
             }
         }
         let has_frame_arms = actions.iter().any(|action| action.alternatives.is_some());
+        let can_report_findings = actions.iter().any(ActionBinding::can_report_findings);
         Ok(Some(Self {
             actions,
             frame_stride,
             has_frame_arms,
+            can_report_findings,
         }))
     }
 
@@ -868,28 +871,54 @@ impl BorrowedRelation<'_, '_> {
         sink: &mut S,
     ) -> Result<ExpansionSummary, S::Error> {
         self.prepare_general_workspace(parent, context, eval, scratch)?;
-        let mut findings = preflight::Preflight::default();
-        self.traverse_general(
-            parent,
-            context,
-            eval,
-            scratch,
-            Distribution::<S>::Findings(&mut findings),
-        )?;
-        let finding = findings.publish_findings(eval, sink)?;
-        drop(findings);
         let mut window = order::EdgeWindow::default();
-        let mut summary = self.traverse_general(
-            parent,
-            context,
-            eval,
-            scratch,
-            Distribution::Stage {
-                window: &mut window,
-                rejected: Some(&mut *sink),
-            },
-        )?;
-        summary.finding = finding;
+        let summary = if self.general.can_report_findings {
+            let mut findings = preflight::Preflight::default();
+            let mut rejections = preflight::RejectionWindow::default();
+            let mut summary = self.traverse_general::<S>(
+                parent,
+                context,
+                eval,
+                scratch,
+                Distribution::Stage {
+                    window: Some(&mut window),
+                    findings: Some(&mut findings),
+                    rejected: Rejections::Deferred(&mut rejections),
+                    reselection: false,
+                },
+            )?;
+            summary.finding = findings.publish_findings(eval, sink)?;
+            drop(findings);
+            while rejections.publish(eval, sink)? {
+                self.traverse_general::<S>(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    Distribution::Stage {
+                        window: None,
+                        findings: None,
+                        rejected: Rejections::Deferred(&mut rejections),
+                        reselection: true,
+                    },
+                )?;
+            }
+            summary
+        } else {
+            sink.preflight_complete(eval)?;
+            self.traverse_general(
+                parent,
+                context,
+                eval,
+                scratch,
+                Distribution::Stage {
+                    window: Some(&mut window),
+                    findings: None,
+                    rejected: Rejections::Immediate(&mut *sink),
+                    reselection: false,
+                },
+            )?
+        };
         loop {
             let (mut edges, more) = window.drain();
             let Some(last) = edges.pop_last() else { break };
@@ -923,8 +952,10 @@ impl BorrowedRelation<'_, '_> {
                 eval,
                 scratch,
                 Distribution::Stage {
-                    window: &mut window,
-                    rejected: None,
+                    window: Some(&mut window),
+                    findings: None,
+                    rejected: Rejections::Ignore,
+                    reselection: true,
                 },
             )?;
         }
@@ -993,14 +1024,6 @@ impl BorrowedRelation<'_, '_> {
         let out = &mut scratch.successor;
         let frame_arms = &mut scratch.frame_arms.inner;
         let prepared = &self.general;
-        if distribution.only_findings()
-            && !prepared
-                .actions
-                .iter()
-                .any(ActionBinding::can_report_findings)
-        {
-            return Ok(ExpansionSummary::default());
-        }
         let mut traversal = Traversal {
             relation: self,
             parent,
@@ -1029,9 +1052,6 @@ impl BorrowedRelation<'_, '_> {
             None => &prepared.actions,
         };
         for action in actions {
-            if traversal.distribution.only_findings() && !action.can_report_findings() {
-                continue;
-            }
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let active = self
                 .layout
@@ -1065,7 +1085,7 @@ impl BorrowedRelation<'_, '_> {
                 if !live_arguments {
                     continue;
                 }
-                traversal.candidates.advance(eval)?;
+                traversal.charge_attempt(eval)?;
                 let invocation = Invocation {
                     action,
                     frame: action.frame(self.root_limits == *eval.bounds().limits()),
@@ -1177,13 +1197,14 @@ impl Invocation<'_> {
 }
 
 // The choice-group consumer deliberately retains its full group. Expansion
-// first collects only canonical findings, then lends one current successor.
+// Grouped, exhaustive and selected delivery share the same invocation walk.
 enum Distribution<'a, S> {
     Choices(&'a mut preflight::Preflight),
-    Findings(&'a mut preflight::Preflight),
     Stage {
-        window: &'a mut order::EdgeWindow,
-        rejected: Option<&'a mut S>,
+        window: Option<&'a mut order::EdgeWindow>,
+        findings: Option<&'a mut preflight::Preflight>,
+        rejected: Rejections<'a, S>,
+        reselection: bool,
     },
     Selected {
         sink: &'a mut S,
@@ -1192,9 +1213,21 @@ enum Distribution<'a, S> {
     },
 }
 
+enum Rejections<'a, S> {
+    Immediate(&'a mut S),
+    Deferred(&'a mut preflight::RejectionWindow),
+    Ignore,
+}
+
 impl<S> Distribution<'_, S> {
-    fn only_findings(&self) -> bool {
-        matches!(self, Self::Findings(_))
+    fn reselecting(&self) -> bool {
+        matches!(
+            self,
+            Self::Stage {
+                reselection: true,
+                ..
+            }
+        )
     }
 
     fn ordinal(&self) -> Option<u128> {
@@ -1232,6 +1265,14 @@ struct Traversal<'a, 's, 'm, 'output, S> {
 }
 
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
+    fn charge_attempt(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        if self.distribution.reselecting() {
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)
+        } else {
+            self.candidates.advance(eval)
+        }
+    }
+
     fn occurrence(&self, ordinal: u128) -> ActionOccurrence {
         ActionOccurrence::general(
             self.relation.binding,
@@ -1375,7 +1416,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     let choice = selected.unwrap_or(local);
                     let ordinal = start.checked_add(choice).ok_or_else(|| stop(BROKEN))?;
                     local += 1;
-                    self.candidates.advance(eval)?;
+                    self.charge_attempt(eval)?;
                     self.summary.candidates += 1;
                     if arms
                         .as_ref()
@@ -1494,7 +1535,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         let mut rejected = None;
         for rank in 0..count {
             if result.is_some() {
-                self.candidates.advance(eval)?;
+                self.charge_attempt(eval)?;
             }
             let selected_result = match ordered {
                 Some(values) => values
@@ -1564,7 +1605,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
                     preflight.event(preflight::Event::Enabled(step), eval)?;
                 }
-                Distribution::Stage { window, .. } => {
+                Distribution::Stage {
+                    window: Some(window),
+                    ..
+                } => {
                     if transition.is_none() {
                         *transition =
                             Some(action_label(system, invocation).encode(eval).map_err(
@@ -1633,7 +1677,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         *sink,
                     )?;
                 }
-                Distribution::Findings(_) => return Ok(()),
+                Distribution::Stage { window: None, .. } => {}
             }
             self.summary.enabled = true;
             return Ok(());
@@ -1649,12 +1693,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let occurrence = occurrence.disabled();
         match &mut self.distribution {
-            Distribution::Choices(_) | Distribution::Findings(_) => Ok(()),
+            Distribution::Choices(_) | Distribution::Selected { .. } => Ok(()),
             Distribution::Stage {
-                rejected: Some(sink),
+                rejected: Rejections::Immediate(sink),
                 ..
             } => observe_rejection(occurrence, reason.as_deref(), eval, *sink),
-            Distribution::Stage { rejected: None, .. } | Distribution::Selected { .. } => Ok(()),
+            Distribution::Stage {
+                rejected: Rejections::Deferred(window),
+                ..
+            } => Ok(window.stage(occurrence, reason, eval)?),
+            Distribution::Stage {
+                rejected: Rejections::Ignore,
+                ..
+            } => Ok(()),
         }
     }
 
@@ -1667,15 +1718,22 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
         eval: &EvalContext<'_>,
     ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
         let preflight = match &mut self.distribution {
-            Distribution::Choices(preflight) | Distribution::Findings(preflight) => preflight,
+            Distribution::Choices(preflight)
+            | Distribution::Stage {
+                findings: Some(preflight),
+                ..
+            } => preflight,
             Distribution::Stage {
-                rejected: Some(_), ..
+                rejected: Rejections::Immediate(_) | Rejections::Deferred(_),
+                ..
             } => {
                 return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));
             }
-            Distribution::Stage { rejected: None, .. } | Distribution::Selected { .. } => {
-                return Ok(None)
+            Distribution::Stage {
+                rejected: Rejections::Ignore,
+                ..
             }
+            | Distribution::Selected { .. } => return Ok(None),
         };
         let label = action_label(self.relation.system, invocation)
             .resolve(eval)

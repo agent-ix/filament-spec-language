@@ -15,6 +15,64 @@ pub(super) struct Preflight {
     events: Vec<(Event, StorageLease)>,
 }
 
+/// Source-ordered disabled and partial events awaiting the parent barrier.
+#[derive(Default)]
+pub(super) struct RejectionWindow {
+    events: Scratch<StagedRejection>,
+    after: Option<NativeRowOrdinal>,
+    more: bool,
+}
+
+struct StagedRejection {
+    occurrence: ActionOccurrence,
+    reason: Option<Arc<ClauseOutcome>>,
+    _lease: Option<StorageLease>,
+}
+
+impl RejectionWindow {
+    pub(super) fn stage(
+        &mut self,
+        occurrence: ActionOccurrence,
+        reason: Option<Arc<ClauseOutcome>>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if self
+            .after
+            .is_some_and(|after| occurrence.ordinal().0 <= after.0)
+        {
+            return Ok(());
+        }
+        if self.events.len() == order::WINDOW_EDGES {
+            self.more = true;
+            return Ok(());
+        }
+        let lease = reason
+            .as_deref()
+            .map(|reason| reserve(retained::arc_allocation(reason), eval))
+            .transpose()?;
+        self.events.push(
+            StagedRejection {
+                occurrence,
+                reason,
+                _lease: lease,
+            },
+            eval,
+        )
+    }
+
+    pub(super) fn publish<S: SuccessorSink>(
+        &mut self,
+        eval: &mut EvalContext<'_>,
+        sink: &mut S,
+    ) -> Result<bool, S::Error> {
+        for event in self.events.drain() {
+            observe_rejection(event.occurrence, event.reason.as_deref(), eval, sink)?;
+            self.after = Some(event.occurrence.ordinal());
+        }
+        Ok(std::mem::take(&mut self.more))
+    }
+}
+
 struct StagedFinding {
     occurrence: ActionOccurrence,
     finding: ContractFinding,
