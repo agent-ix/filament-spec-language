@@ -1153,6 +1153,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                     &mut frame_digits,
                     eval,
                 )?;
+                let mut transition = None;
                 while let Some(choice_ranks) = choices.next() {
                     // A seek supplies digits at the selected rank, while
                     // local still counts the preceding membership frames.
@@ -1219,6 +1220,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, S> {
                         &frame.references,
                         ordinal,
                         choice,
+                        &mut transition,
                         eval,
                     )?;
                     if selected.is_some() {

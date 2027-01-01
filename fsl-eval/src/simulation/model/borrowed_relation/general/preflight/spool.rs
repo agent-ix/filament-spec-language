@@ -43,8 +43,8 @@ impl StepRuns {
     ) -> Result<(), ExpansionFailure> {
         let post = step.post_row(parent)?;
         let mut packet = Packet::new(eval)?;
-        packet.number(step.binding)?;
-        packet.number(step.choice)?;
+        packet.wide_number(step.binding)?;
+        packet.wide_number(step.choice)?;
         packet.push(&[u8::from(step.unchanged), u8::from(step.post.is_some())])?;
         let mut clocks = Vec::new();
         let mut custody_bytes = std::mem::size_of::<Option<Custody>>();
@@ -161,6 +161,10 @@ impl Packet {
         self.push(&n.to_le_bytes())
     }
 
+    fn wide_number(&mut self, n: u128) -> Result<(), ExpansionFailure> {
+        self.push(&n.to_le_bytes())
+    }
+
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), ExpansionFailure> {
         self.number(bytes.len())?;
         self.push(bytes)
@@ -248,6 +252,10 @@ impl<'a> Record<'a> {
         ))
     }
 
+    fn wide_number(&mut self) -> Result<u128, ExpansionFailure> {
+        Ok(u128::from_le_bytes(self.take(16)?.try_into().unwrap()))
+    }
+
     fn bytes(&mut self) -> Result<&'a [u8], ExpansionFailure> {
         let count = self.number()?;
         self.take(count)
@@ -329,8 +337,8 @@ fn reopen(
 ) -> Result<StagedStep, ExpansionFailure> {
     let _lease = reserve(payload.len(), eval)?;
     let mut record = Record(payload);
-    let binding = record.number()?;
-    let choice = record.number()?;
+    let binding = record.wide_number()?;
+    let choice = record.wide_number()?;
     let unchanged = record.boolean()?;
     let mut row = None;
     if record.boolean()? {
