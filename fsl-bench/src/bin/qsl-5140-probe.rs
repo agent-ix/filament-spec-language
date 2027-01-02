@@ -171,7 +171,7 @@ fn output(
     limits: &CommandLimits,
     mode: Mode,
 ) -> Result<ResultOutput, ProbeError> {
-    let phases = RefCell::new(Vec::new());
+    let mut phases = RefCell::new(Vec::new());
     let observe = |event: AnalyzePhaseObservation| {
         phases.borrow_mut().push(json!({
             "phase": format!("{:?}", event.phase),
@@ -232,6 +232,18 @@ fn output(
 }
 
 #[cfg(feature = "engine-probe")]
+fn fraction(value: &filament_exact::Rational) -> Option<String> {
+    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+    let storage = fsl_bench::route::builder();
+    let numerator = value.numerator().to_decimal_text(&bounds, &storage).ok()?;
+    let denominator = value
+        .denominator()
+        .to_decimal_text(&bounds, &storage)
+        .ok()?;
+    Some(format!("{}/{}", numerator.as_str(), denominator.as_str()))
+}
+
+#[cfg(feature = "engine-probe")]
 fn statistical_basis(basis: &fsl_replay::statistical::StatisticalBasis) -> Value {
     use fsl_replay::statistical::StatisticalMethod;
 
@@ -250,11 +262,11 @@ fn statistical_basis(basis: &fsl_replay::statistical::StatisticalBasis) -> Value
         "test_count": basis.tests,
         "delay_grid_bits": basis.delay_grid_bits,
         "confidence": {
-            "alpha": basis.confidence.alpha().to_string(),
-            "beta": basis.confidence.beta().to_string(),
-            "iota": basis.confidence.indifference().to_string(),
-            "alpha_per_test": basis.alpha_per_test.to_string(),
-            "beta_per_test": basis.beta_per_test.to_string(),
+            "alpha": fraction(basis.confidence.alpha()),
+            "beta": fraction(basis.confidence.beta()),
+            "iota": fraction(basis.confidence.indifference()),
+            "alpha_per_test": fraction(&basis.alpha_per_test),
+            "beta_per_test": fraction(&basis.beta_per_test),
             "coverage": format!("{:?}", basis.coverage),
         },
     })
@@ -275,7 +287,7 @@ fn statistical_outcome(outcome: &fsl_replay::statistical::StatisticalOutcome) ->
                         "samples": test.samples,
                         "draws": test.draws,
                         "decision": format!("{:?}", test.decision),
-                        "estimate": test.estimate.as_ref().map(ToString::to_string),
+                        "estimate": test.estimate.as_ref().and_then(fraction),
                     })
                 })
                 .collect();
@@ -284,7 +296,7 @@ fn statistical_outcome(outcome: &fsl_replay::statistical::StatisticalOutcome) ->
                     "status": "completed",
                     "basis": statistical_basis(&verdict.basis),
                     "decision": format!("{:?}", verdict.decision),
-                    "estimate": verdict.estimate.as_ref().map(ToString::to_string),
+                    "estimate": verdict.estimate.as_ref().and_then(fraction),
                     "tests": tests,
                 }),
                 &verdict.provenance,
