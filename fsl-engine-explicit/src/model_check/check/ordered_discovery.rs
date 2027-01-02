@@ -978,43 +978,38 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     ctx: &mut EvalContext<'_>,
     materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
-    let compiled = system.input().native_kernel_compiler().is_some();
-    if request.fingerprint.is_none()
-        && (!evidence.is_checked()
-            || (compiled && !system.input().independent_evidence_requested()))
+    if let (Item::Invariant { name }, Some(claim)) =
+        (item, ModelCheckRequest::check_item(&request.item, None))
     {
-        if let (Item::Invariant { name }, Some(claim)) =
-            (item, ModelCheckRequest::check_item(&request.item, None))
-        {
-            if let Some((outcome, binding)) = decide_borrowed_invariant(
-                system,
-                claim,
-                name,
-                limits,
-                request.max_depth,
-                request.spill_memory_ceiling_bytes,
-                retained.held_bound(fsl_foundation::held_setting!(
-                    Setting::AnalysisRetainedBytes
-                )),
-                native_meter,
-                native_execution_limits,
-                execution_class,
-                #[cfg(feature = "engine-probe")]
-                probe::generic_fixed_stride_requested(request_index),
-                ctx,
-            )? {
-                let outcome = match outcome {
-                    ModelCheckOutcome::HoldsUnchecked { stats } if evidence.is_checked() => {
-                        ModelCheckOutcome::HoldsReduced {
-                            reductions: Vec::new(),
-                            stats,
-                        }
-                    }
-                    outcome => outcome,
-                };
-                return Ok((outcome, Some(binding)));
+        let (outcome, binding) = decide_borrowed_invariant(
+            system,
+            claim,
+            name,
+            limits,
+            request.max_depth,
+            request.spill_memory_ceiling_bytes,
+            retained.held_bound(fsl_foundation::held_setting!(
+                Setting::AnalysisRetainedBytes
+            )),
+            native_meter,
+            native_execution_limits,
+            execution_class,
+            #[cfg(feature = "engine-probe")]
+            probe::generic_fixed_stride_requested(request_index),
+            ctx,
+        )?;
+        let outcome = match outcome {
+            ModelCheckOutcome::HoldsUnchecked { stats }
+                if request.fingerprint.is_none() && evidence.is_checked() =>
+            {
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: Vec::new(),
+                    stats,
+                }
             }
-        }
+            outcome => outcome,
+        };
+        return Ok((outcome, Some(binding)));
     }
     record_execution_class(execution_class, ExecutedRouteClass::General);
     let mut run = materialized();
@@ -1132,13 +1127,13 @@ fn decide_borrowed_invariant<'a>(
     execution_class: &mut Option<ExecutedRouteClass>,
     #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<(ModelCheckOutcome, RunSettlementBinding<'a>)>, ModelCheckRefusal> {
+) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
     let execution_budget = NativeExecutionBudget::new(native_execution_limits);
     let discovered = Cell::new(0);
     let roots = match SearchRoots::open(system, limits, &discovered, ctx) {
         Ok(Some(roots)) => roots,
         Ok(None) => {
-            return Ok(Some((
+            return Ok((
                 ModelCheckOutcome::Undecided {
                     cause: UndecidedCause::NoInitialState,
                     stats: initial_admission_stats(system),
@@ -1147,10 +1142,10 @@ fn decide_borrowed_invariant<'a>(
                     claim,
                     selected_witness: false,
                 },
-            )))
+            ))
         }
         Err(error) => {
-            return Ok(Some((
+            return Ok((
                 model_initial_refusal(
                     error,
                     ctx,
@@ -1161,12 +1156,24 @@ fn decide_borrowed_invariant<'a>(
                     claim,
                     selected_witness: false,
                 },
-            )))
+            ))
         }
     };
     let compiled = system.input().native_kernel_compiler().is_some();
+    let mut prepare_native = compiled;
     let prepared = if compiled {
-        system.borrowed_relation(&roots.first, invariant, ctx)
+        match system.borrowed_relation(&roots.first, invariant, ctx) {
+            Ok(Some(relation)) => Ok(Some(relation)),
+            Ok(None)
+            | Err(
+                NativeIrExportError::Unsupported { .. }
+                | NativeIrExportError::UnrepresentableLayout,
+            ) => {
+                prepare_native = false;
+                system.interpreted_borrowed_relation(&roots.first, invariant, ctx)
+            }
+            Err(error) => Err(error),
+        }
     } else {
         system.interpreted_borrowed_relation(&roots.first, invariant, ctx)
     };
@@ -1175,9 +1182,13 @@ fn decide_borrowed_invariant<'a>(
         Ok(None)
         | Err(
             NativeIrExportError::Unsupported { .. } | NativeIrExportError::UnrepresentableLayout,
-        ) => return Ok(None),
+        ) => {
+            return Err(ModelCheckRefusal::StateUnobservable(discovery_fault(
+                "ordinary-invariant-producer-unavailable",
+            )))
+        }
         Err(NativeIrExportError::Model(error) | NativeIrExportError::Meter(error)) => {
-            return Ok(Some((
+            return Ok((
                 model_expansion_outcome(
                     error,
                     ctx,
@@ -1188,13 +1199,13 @@ fn decide_borrowed_invariant<'a>(
                     claim,
                     selected_witness: false,
                 },
-            )));
+            ));
         }
         Err(NativeIrExportError::Admission(error)) => {
             return Err(ModelCheckRefusal::Admission(Box::new(error)))
         }
     };
-    if compiled {
+    if prepare_native {
         prepare_invariant_relation(
             &mut relation,
             &roots.first,
@@ -1209,7 +1220,7 @@ fn decide_borrowed_invariant<'a>(
             .checked_add(super::product::WORKSPACE)
             .is_none_or(|needed| needed > ceiling)
         {
-            return Ok(Some((
+            return Ok((
                 ModelCheckOutcome::Stopped {
                     stop: ModelCheckLimit::SpillMemoryBytes.stop_record(ceiling, None),
                     stats: initial_admission_stats(system),
@@ -1218,7 +1229,7 @@ fn decide_borrowed_invariant<'a>(
                     claim,
                     selected_witness: false,
                 },
-            )));
+            ));
         }
         let adapter = ProductDiscoveryStore::with_backend(
             &relation,
@@ -1259,7 +1270,7 @@ fn decide_borrowed_invariant<'a>(
             ctx,
         )
     }?;
-    Ok(Some(outcome))
+    Ok(outcome)
 }
 
 fn prepare_invariant_relation(
