@@ -231,8 +231,7 @@ impl AnalyzeReadContext<'_> {
             artifact,
             claim: claim_name,
         };
-        let storage = funding.retain_names(&names)?;
-        Ok(RecordingAttachment::from_projection(result, names, storage))
+        Ok(RecordingAttachment::from_projection(result, names))
     }
 }
 
@@ -524,33 +523,6 @@ impl<'a> ProjectionFunding<'a> {
         Ok(text)
     }
 
-    fn retain_names(&self, names: &RecordingNames) -> Result<StorageLease, AnalyzeReadError> {
-        let bytes = [
-            &names.source,
-            &names.package,
-            &names.subject,
-            &names.method_provider,
-            &names.run,
-            &names.artifact,
-            &names.claim,
-        ]
-        .into_iter()
-        .try_fold(0_u64, |total, name| {
-            total.checked_add(filament_exact::length_amount(name.capacity()))
-        })
-        .ok_or_else(|| {
-            self.stopped(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }))
-        })?;
-        let mut lease = self
-            .held
-            .borrow_mut()
-            .take()
-            .ok_or(AnalyzeReadError::Context("/attachment/storage"))?;
-        lease.resize(bytes).map_err(|stop| self.stopped(stop))?;
-        Ok(lease)
-    }
 }
 
 struct ProjectionReservation<'p, 'a>(&'p ProjectionFunding<'a>);

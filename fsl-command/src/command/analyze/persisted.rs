@@ -434,23 +434,7 @@ impl<'a> AnalyzeCompute<'a> {
         let bounds = read_bounds(self.value, self.cancel);
         let ctx = read_ctx(&bounds);
         let prepared_document = if has_recording {
-            Some(
-                crate::command::output::PreparedAnalyzeDocument::prepare(
-                    &self.selection,
-                    &ctx,
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "recording_result_owner",
-                    },
-                )
-                .map_err(|failure| {
-                    Box::new(RunError::new(
-                        fsl_replay::Operation::Analyze,
-                        RunCause::RecordingResultRead(AnalyzeReadError::NativePrefix(failure)),
-                        self.sources.clone(),
-                    ))
-                })?,
-            )
+            Some(crate::command::output::PreparedAnalyzeDocument::prepare())
         } else {
             None
         };
