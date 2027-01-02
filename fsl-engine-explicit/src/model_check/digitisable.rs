@@ -187,28 +187,32 @@ pub fn digitisation_decline(
             }
         }
     }
-    let mut spanned = Vec::with_capacity(counted.len());
-    for (id, two_sided, nested) in counted {
-        let span = facts.formula_span(id).ok_or(NO_SPAN)?;
-        spanned.push((span, two_sided, nested));
-    }
-    spanned.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
-    // Occurrences with one span are read together.
-    let mut before = 0_usize;
-    for group in spanned.chunk_by(|left, right| left.0 == right.0) {
-        let rule = if before + group.len() > 1 {
-            Some(NotDigitisableRule::SecondBoundedOperator)
-        } else if group.iter().any(|(_, two_sided, _)| *two_sided) {
-            Some(NotDigitisableRule::TwoSidedInterval)
-        } else if group.iter().any(|(.., nested)| *nested) {
-            Some(NotDigitisableRule::NestedBoundedOperator)
-        } else {
-            None
-        };
-        if let (Some(rule), Some((span, ..))) = (rule, group.first()) {
-            return Ok(Some(NotDigitisable { rule, span: *span }));
+    // Package formulas carry the same intervals without source spans.
+    // A span is needed only to name an actual digitisation refusal.
+    if counted.len() > 1 || counted.iter().any(|(_, two_sided, nested)| *two_sided || *nested) {
+        let mut spanned = Vec::with_capacity(counted.len());
+        for (id, two_sided, nested) in counted {
+            let span = facts.formula_span(id).ok_or(NO_SPAN)?;
+            spanned.push((span, two_sided, nested));
         }
-        before += group.len();
+        spanned.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
+        // Occurrences with one span are read together.
+        let mut before = 0_usize;
+        for group in spanned.chunk_by(|left, right| left.0 == right.0) {
+            let rule = if before + group.len() > 1 {
+                Some(NotDigitisableRule::SecondBoundedOperator)
+            } else if group.iter().any(|(_, two_sided, _)| *two_sided) {
+                Some(NotDigitisableRule::TwoSidedInterval)
+            } else if group.iter().any(|(.., nested)| *nested) {
+                Some(NotDigitisableRule::NestedBoundedOperator)
+            } else {
+                None
+            };
+            if let (Some(rule), Some((span, ..))) = (rule, group.first()) {
+                return Ok(Some(NotDigitisable { rule, span: *span }));
+            }
+            before += group.len();
+        }
     }
     // (f): a disabled constrained operation can be a strict clock region the
     // integer grid misses.
