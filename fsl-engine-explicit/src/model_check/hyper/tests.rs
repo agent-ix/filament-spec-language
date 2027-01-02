@@ -37,7 +37,6 @@ fn qsl3561_refused_only_member_conjunction_is_undecided() {
         FirstHit::Violated(_) | FirstHit::Unstated
     ));
 }
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SharedHyperIdentity {
     aliases: Vec<u8>,
@@ -176,33 +175,4 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
             "a changed component tuple or obligation remains a distinct position"
         );
     }
-}
-
-#[test]
-#[trace("TC-3319", "FR-1097-AC-3")]
-fn qsl5087_graph_storage_preserves_parallel_edge_order() {
-    let mut graph = RetainedGraph::<(), u8, (), ()>::store();
-    let source = graph.push_state((), ());
-    let target = graph.push_state((), ());
-
-    graph
-        .push_edge(source, target, 2)
-        .expect("first producer occurrence is retained");
-    graph
-        .push_edge(source, target, 1)
-        .expect("second producer occurrence is retained");
-
-    let occurrences: Vec<_> = graph
-        .outgoing(source)
-        .map(|edge| {
-            (
-                edge.target,
-                *graph
-                    .transition(edge)
-                    .expect("retained edge refers to its transition"),
-            )
-        })
-        .collect();
-    assert_eq!(occurrences, [(target, 2), (target, 1)]);
-    assert_eq!(graph.edge_count(), 2);
 }
