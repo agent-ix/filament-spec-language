@@ -23,6 +23,7 @@ use fsl_eval_kernel::model_rows::{
     ModelRowSourceWitness, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
+use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 use ix_trace_rs::implements;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -32,6 +33,7 @@ pub use admission::{
     CheckedProductPublisher, CompositeDiscoveryStore, CompositeRowKey, PreparedRootBatch,
     PreparedStepPublisher, ProductRootPublisher,
 };
+use admission::{FingerprintMembership, OrdinaryProbe};
 
 /// Failure from row ownership, exact discovery, producer custody, or a miss hook.
 #[derive(Debug)]
@@ -494,6 +496,7 @@ pub struct ProductDiscoveryStore<
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
     origin_publisher: Option<RetainedOriginPublisher>,
+    fingerprint: Option<FingerprintMembership>,
 }
 
 impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'model> {
@@ -526,6 +529,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             relation,
             producer,
             origin_publisher,
+            fingerprint: None,
         }
     }
 
@@ -550,10 +554,24 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
 impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
     ProductDiscoveryStore<'_, '_, '_, B>
 {
+    /// Select explicit approximate identity before ordinary root admission.
+    #[implements("FR-126-AC-33")]
+    pub(crate) fn with_fingerprint(mut self, options: Option<FingerprintOptions>) -> Self {
+        self.fingerprint = options.map(FingerprintMembership::new);
+        self
+    }
+
+    /// Count completed fingerprint inputs, including hits and admission refusals.
+    pub(crate) fn fingerprint_key_inputs(&self) -> u64 {
+        self.fingerprint
+            .as_ref()
+            .map_or(0, FingerprintMembership::inputs)
+    }
+
     /// Discover a root and prepare typed caller data only on an exact miss.
     /// The callback runs before C2 publication; its payload is returned only
     /// when the root is newly published, so the caller can commit sidecars.
-    #[implements("FR-1097-AC-8", "FR-203-AC-14")]
+    #[implements("FR-126-AC-33", "FR-1097-AC-8", "FR-203-AC-14")]
     pub fn discover_root<T, E>(
         &mut self,
         root: AdmittedRoot<'_>,
@@ -565,23 +583,28 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
         if row.schema() != self.rows.layout.row_schema() {
             return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
         }
-        let existing_row = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let probe = OrdinaryProbe::lookup(
+            &mut self.fingerprint,
+            &self.rows,
+            &self.store,
+            self.producer,
+            row,
+            ctx,
+        )?;
         let mut callback_error = None;
         let mut retained_limit = None;
         let mut charge = 0;
         let mut row_error = None;
         let mut cancelled = None;
 
-        let discovered = if let Some(row_id) = existing_row {
-            // Every committed C1 row is paired with one committed C2 state.
-            // A C1 hit therefore must hit C2; do not allocate miss sidecars
-            // before proving that exact hit.
-            let fingerprint = row_id_fingerprint(row_id);
+        let discovered = if let Some(fingerprint) = probe.hit_fingerprint() {
+            // A retained candidate must hit C2 without allocating sidecars.
             let row_ids = &self.row_ids;
+            let digests = &self.fingerprint;
             let store = &mut self.store;
             store.discover_root_by_fingerprint(
                 fingerprint,
-                |id| row_ids.get(id.index()).copied() == Some(row_id),
+                |id| probe.matches(id, row_ids, digests),
                 |_, _ordinal| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
             )
         } else {
@@ -590,18 +613,24 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
             let row_ids = &mut self.row_ids;
             let origins = &mut self.origins;
             let allowance = &mut self.allowance;
+            let digests = &mut self.fingerprint;
             let store = &mut self.store;
             let origin_publisher = &mut self.origin_publisher;
             let c2_len = store.backend_len();
             let result = rows.reserve_admitted(row, |slot| {
                 let provisional_row_id = slot.id();
-                let fingerprint = row_id_fingerprint(provisional_row_id);
+                let fingerprint = probe.vacant_fingerprint(provisional_row_id);
                 let discovered = store.discover_root_by_fingerprint(
                     fingerprint,
                     |_| false,
                     |id, _ordinal| {
                         reserve_c1_sidecars(c2_len, id, row_ids, origins)?;
-                        charge = check_row_retention(allowance, row, &mut retained_limit)?;
+                        charge = probe.reserve_retention(
+                            digests,
+                            row,
+                            allowance,
+                            &mut retained_limit,
+                        )?;
                         let root_origins =
                             prepare_root_origins(origin_publisher, &root, slot.source_witness())?;
                         let payload = match retain(root, ctx) {
@@ -661,6 +690,7 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                     &mut self.row_ids,
                     &mut self.origins,
                 );
+                probe.commit(&mut self.fingerprint);
                 if let Some(allowance) = &mut self.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
                 }
@@ -710,6 +740,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             relation: relation_key,
             producer: relation,
             origin_publisher,
+            fingerprint,
         } = self;
         let result = rows
             .with_pinned_row(row_id, |arena, parent_row| {
@@ -735,6 +766,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     relation: *relation_key,
                     producer: relation,
                     origin_publisher,
+                    fingerprint,
                     parent,
                     parent_row,
                     parent_context: context,
@@ -805,6 +837,7 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     origins: &'p mut Vec<RetainedRowOrigins>,
     allowance: &'p mut Option<RetainedAllowance>,
     origin_publisher: &'p mut Option<RetainedOriginPublisher>,
+    fingerprint: &'p mut Option<FingerprintMembership>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
@@ -854,7 +887,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
     ParentPublisher<'p, 'r, 's, 'm, B>
 {
     /// Publish one successful step issued by the scoped parent visit.
-    #[implements("FR-1097-AC-8", "FR-203-AC-14")]
+    #[implements("FR-126-AC-33", "FR-1097-AC-8", "FR-203-AC-14")]
     pub fn discover_checked_step<T, E>(
         &mut self,
         step: StepRef<'_>,
@@ -875,10 +908,14 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         if candidate_row.schema() != self.rows.layout.row_schema() {
             return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
         }
-        let existing_row = self
-            .rows
-            .lookup(candidate_row)
-            .map_err(DiscoveryError::Row)?;
+        let probe = OrdinaryProbe::lookup(
+            self.fingerprint,
+            self.rows,
+            self.store,
+            self.producer,
+            candidate_row,
+            ctx,
+        )?;
         let mut callback_error = None;
         let mut origin_error = None;
         let mut retention_limit = None;
@@ -888,17 +925,15 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         let parent = self.parent;
         let parent_row = self.parent_row;
 
-        let discovered = if let Some(row_id) = existing_row {
-            // As for roots, a retained row is always attached to a C2 ID.
-            // A miss here is an owner invariant failure, not a new row path.
-            let fingerprint = row_id_fingerprint(row_id);
+        let discovered = if let Some(fingerprint) = probe.hit_fingerprint() {
             let row_ids = &self.row_ids;
+            let digests = &self.fingerprint;
             self.store.discover_step_by_fingerprint(
                 fingerprint,
                 parent,
                 parent_row,
                 step,
-                |id| row_ids.get(id.index()).copied() == Some(row_id),
+                |id| probe.matches(id, row_ids, digests),
                 |_| Err(StoreError::new(StoreErrorCode::KeyMismatch)),
             )
         } else {
@@ -907,6 +942,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             let row_ids = &mut self.row_ids;
             let retained_origins = &mut self.origins;
             let allowance = &mut self.allowance;
+            let digests = &mut self.fingerprint;
             let store = &mut self.store;
             let origin_publisher = &mut self.origin_publisher;
             let c2_len = store.backend_len();
@@ -914,7 +950,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             let origin_step = step.clone();
             let result = rows.reserve_admitted(candidate_row, |slot| {
                 let provisional_row_id = slot.id();
-                let fingerprint = row_id_fingerprint(provisional_row_id);
+                let fingerprint = probe.vacant_fingerprint(provisional_row_id);
                 let discovered = store.discover_step_by_fingerprint(
                     fingerprint,
                     parent,
@@ -923,8 +959,12 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                     |_| false,
                     |id| {
                         reserve_c1_sidecars(c2_len, id, row_ids, retained_origins)?;
-                        charge =
-                            check_row_retention(allowance, candidate_row, &mut retention_limit)?;
+                        charge = probe.reserve_retention(
+                            digests,
+                            candidate_row,
+                            allowance,
+                            &mut retention_limit,
+                        )?;
                         let origins = prepare_step_origins(
                             origin_publisher,
                             origin_step,
@@ -985,6 +1025,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedDiscovery::New(id, (row_id, origins, payload)) => {
                 commit_c1_sidecars(id, row_id, origins, &mut self.row_ids, &mut self.origins);
+                probe.commit(self.fingerprint);
                 if let Some(allowance) = self.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
                 }
@@ -1083,12 +1124,14 @@ mod tests {
         ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
     };
     use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
+    use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
     struct PublishDuplicates<'publisher, 'p, 'r, 's, 'm> {
         publisher: &'publisher mut ParentPublisher<'p, 'r, 's, 'm>,
         misses: usize,
         published: Vec<StoreProductStateId>,
+        observed: u64,
     }
 
     struct RejectWrongVisit<'publisher, 'p, 'r, 's, 'm> {
@@ -1143,6 +1186,7 @@ mod tests {
             };
             let first = publish(step.clone());
             let duplicate = publish(step);
+            self.observed += 1;
             let id = match first {
                 CheckedStepDiscovery::New(id, ()) => {
                     self.published.push(id);
@@ -1158,6 +1202,19 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-8", "FR-1097-AC-9")]
     fn explicit_row_discovery_deduplicates_real_root_and_step_loans() {
+        row_discovery_deduplicates(None);
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33")]
+    fn fingerprint_row_discovery_counts_authenticated_roots_and_steps() {
+        let seed = FingerprintSeed::from_hex(&"dd".repeat(32)).expect("valid fingerprint seed");
+        for bits in [FingerprintBits::Bits64, FingerprintBits::Bits128] {
+            row_discovery_deduplicates(Some(FingerprintOptions { bits, seed }));
+        }
+    }
+
+    fn row_discovery_deduplicates(fingerprint: Option<FingerprintOptions>) {
         let document = counter::document(false);
         let source = format!(
             "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
@@ -1196,7 +1253,9 @@ mod tests {
                 relation: relation.discovery_key(),
                 producer: &relation,
                 origin_publisher: relation.graph_origin_publisher(),
-            };
+                fingerprint: None,
+            }
+            .with_fingerprint(fingerprint);
             let mut root_misses = 0;
             let root_id = relation
                 .with_admitted_root(&root_state, ctx, |root, ctx| {
@@ -1216,6 +1275,7 @@ mod tests {
             let root_origins = store.origins[0].clone();
             let mut step_misses = 0;
             let mut step_ids = Vec::new();
+            let mut step_inputs = 0;
             store
                 .with_parent(root_id, |row, context, publisher| {
                     let other_visit = relation
@@ -1245,6 +1305,7 @@ mod tests {
                         publisher,
                         misses: 0,
                         published: Vec::new(),
+                        observed: 0,
                     };
                     relation.expand(
                         row,
@@ -1254,6 +1315,7 @@ mod tests {
                         &mut sink,
                     )?;
                     step_misses = sink.misses;
+                    step_inputs = 2 * sink.observed;
                     step_ids.extend(sink.published);
                     Ok::<_, ExpansionFailure>(())
                 })
@@ -1279,6 +1341,11 @@ mod tests {
                 CheckedStepDiscovery::Existing(found) if found == root_id
             ));
             assert_eq!(root_misses, 1, "duplicate root skips its miss hook");
+            assert_eq!(
+                store.fingerprint_key_inputs(),
+                fingerprint.map_or(0, |_| 2 + step_inputs),
+                "only authenticated roots and steps contribute fingerprint inputs",
+            );
             let root_row_id = store.row_id(root_id).expect("root row mapping");
             assert_eq!(store.store().id_at(0).expect("first discovery id"), root_id);
             for (ordinal, step_id) in step_ids.iter().copied().enumerate() {

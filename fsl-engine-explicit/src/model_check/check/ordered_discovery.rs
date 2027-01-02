@@ -5,6 +5,7 @@ use std::cell::Cell;
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::graph::RetainedTransitionSystem;
+use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_engine_kernel::model_check::runtime_contract::{
     CheckedStepDiscovery, ExecutedRouteClass, RootOrdinal, StoreError, StoreErrorCode,
     StoreProductStateId,
@@ -12,6 +13,7 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::{
     ExactKeyBackend, ExactStateStore, TypedExactKeyBackend,
 };
+use fsl_eval::automaton::SafetyState;
 use fsl_eval::simulation::model::{
     compiled_rows::ActionExecution, AdmittedRoot, BorrowedRelation, ClauseOutcome,
     FusedPrepareError, ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
@@ -27,24 +29,27 @@ use fsl_eval::simulation::{
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_eval_kernel::row_view::RowRef;
-use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_eval_kernel::model_rows::ModelRowError;
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::native_execution_limits::{
     NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
     ResidentUsage,
 };
-use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
-use fsl_replay_base::model_check::item::{CheckItem, Instance};
+use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
+use fsl_replay_base::model_check::item::{CheckItem, Instance, Translation};
 use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
-use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProofCertificate};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::proof_result::proof_certificate::{
+    ClosureCertificate, ProductStateRef, ProofCertificate,
+};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use ix_trace_rs::implements;
 
@@ -319,8 +324,16 @@ impl SelectedDiscovery {
             .map_err(ModelWitnessError::Allocation)?;
         for (parent, occurrence, child) in edges {
             poll_witness(ctx.bounds())?;
-            let parent = NativeParentOrdinal(parent.index() as u128);
-            let transition = relation.retained_label(occurrence, parent, ctx)?.transition;
+            let transition = adapter
+                .with_retained_row(parent, |row| {
+                    relation.retained_label_at(
+                        occurrence,
+                        NativeParentOrdinal(parent.index() as u128),
+                        row,
+                        ctx,
+                    )
+                })??
+                .transition;
             steps.push(ModelStep {
                 transition,
                 post_state: read_state_key(adapter, relation, ctx, child)?,
@@ -467,9 +480,7 @@ struct RootPublisher<'borrow, 'relation, 's, 'm, B> {
     selected: Option<PendingFinding>,
 }
 
-impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
-    RootPublisher<'_, '_, '_, '_, B>
-{
+impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>> RootPublisher<'_, '_, '_, '_, B> {
     #[implements("FR-1097-AC-10")]
     fn observe(
         &mut self,
@@ -571,10 +582,7 @@ where
         false
     }
 
-    fn resize_producer(
-        &mut self,
-        usage: ResidentUsage,
-    ) -> Result<(), ExpansionFailure> {
+    fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
         self.producer_lease
             .resize(usage)
             .map_err(|stop| ExpansionFailure::Stopped(*stop))
@@ -784,9 +792,7 @@ impl<
                         parent_task_descriptors: 1,
                         ..ResidentUsage::default()
                     })
-                    .map_err(|stop| {
-                        DiscoveryFailure::from(ExpansionFailure::Stopped(*stop))
-                    })?;
+                    .map_err(|stop| DiscoveryFailure::from(ExpansionFailure::Stopped(*stop)))?;
                 #[cfg(feature = "test-support")]
                 fsl_eval::simulation::model::record_product_boundary(
                     fsl_eval::simulation::model::ProductRouteBoundary::BorrowedParent(index),
@@ -952,12 +958,10 @@ fn discovery_prefix(
     OrderedDiscoveryCounts {
         completed: false,
         scalar_specialized: relation.scalar_specialized(),
-        direct: observed.then(|| {
-            packed_direct || delivery.as_ref().is_some_and(|value| value.direct)
-        }),
-        staged: observed.then(|| {
-            packed_staged || delivery.as_ref().is_some_and(|value| value.staged)
-        }),
+        direct: observed
+            .then(|| packed_direct || delivery.as_ref().is_some_and(|value| value.direct)),
+        staged: observed
+            .then(|| packed_staged || delivery.as_ref().is_some_and(|value| value.staged)),
         row_stride_bytes: delivery
             .as_ref()
             .map_or_else(|| layout.packed_row_bytes(), |value| value.row_stride_bytes),
@@ -984,18 +988,24 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     native_meter: &mut PreparationMeter<'_>,
     native_execution_limits: NativeExecutionLimitsV1,
     retained: &Budget,
+    mut accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     #[cfg(feature = "engine-probe")] request_index: Option<u64>,
     ctx: &mut EvalContext<'_>,
-    materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
+    materialized: impl FnOnce(
+        Option<&'capture mut Result<ItemAccounting, AccountingError>>,
+    ) -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
     if let Item::Invariant { name } = item {
+        let confirm_fingerprint_findings = request.fingerprint.is_some() && accounting.is_some();
         let claim = ModelCheckRequest::check_item(&request.item, None)
             .ok_or_else(|| fault("invariant-has-checked-claim"))?;
         let (outcome, binding) = decide_borrowed_invariant(
             system,
             claim,
             name,
+            instances,
+            request.fingerprint,
             limits,
             request.max_depth,
             request.spill_memory_ceiling_bytes,
@@ -1004,27 +1014,38 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
             )),
             native_meter,
             native_execution_limits,
+            accounting.as_deref_mut(),
+            request.fingerprint.is_none()
+                && evidence.is_checked()
+                && system.input().independent_evidence_requested(),
             execution_class,
             #[cfg(feature = "engine-probe")]
             probe::generic_fixed_stride_requested(request_index),
             ctx,
         )?;
+        let outcome = if confirm_fingerprint_findings {
+            match outcome {
+                ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                } => ModelCheckOutcome::ViolatedUnchecked {
+                    counterexample,
+                    stats,
+                },
+                outcome => outcome,
+            }
+        } else {
+            outcome
+        };
         let outcome = match outcome {
             ModelCheckOutcome::HoldsUnchecked { stats }
-                if request.fingerprint.is_none() && evidence.is_checked() =>
+                if request.fingerprint.is_none()
+                    && evidence.is_checked()
+                    && !system.input().independent_evidence_requested() =>
             {
-                if system.input().independent_evidence_requested() {
-                    ModelCheckOutcome::Holds {
-                        certificate: ProofCertificate::Closure(ClosureCertificate {
-                            states: Vec::new(),
-                        }),
-                        stats,
-                    }
-                } else {
-                    ModelCheckOutcome::HoldsReduced {
-                        reductions: Vec::new(),
-                        stats,
-                    }
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: Vec::new(),
+                    stats,
                 }
             }
             outcome => outcome,
@@ -1032,7 +1053,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
         return Ok((outcome, Some(binding)));
     }
     record_execution_class(execution_class, ExecutedRouteClass::General);
-    let mut run = materialized();
+    let mut run = materialized(accounting);
     settle_materialized(&mut run, instances, ctx).map(|outcome| (outcome, None))
 }
 
@@ -1138,16 +1159,32 @@ fn decide_borrowed_invariant<'a>(
     system: &ModelSystem<'_>,
     claim: CheckItem<'a>,
     invariant: &str,
+    instances: &[Instance],
+    fingerprint: Option<FingerprintOptions>,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     spill: Option<u64>,
     retained_limit: u64,
     native_meter: &mut PreparationMeter<'_>,
     native_execution_limits: NativeExecutionLimitsV1,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    independent_evidence: bool,
     execution_class: &mut Option<ExecutedRouteClass>,
     #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
+    if let Some(accounting) = accounting.as_deref_mut() {
+        fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
+            record.set_limit("max_candidates", system.max_candidates())?;
+            if let Some(bytes) = spill {
+                record.set_spill_memory_ceiling(bytes)?;
+            }
+            if let Some(options) = fingerprint {
+                record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 0)?;
+            }
+            Ok(())
+        });
+    }
     let execution_budget = NativeExecutionBudget::new(native_execution_limits);
     let discovered = Cell::new(0);
     let roots = match SearchRoots::open(system, limits, &discovered, ctx) {
@@ -1203,9 +1240,23 @@ fn decide_borrowed_invariant<'a>(
         | Err(
             NativeIrExportError::Unsupported { .. } | NativeIrExportError::UnrepresentableLayout,
         ) => {
-            return Err(ModelCheckRefusal::StateUnobservable(discovery_fault(
-                "ordinary-invariant-producer-unavailable",
-            )))
+            prepare_native = false;
+            match system.residual_borrowed_relation(&roots.first, invariant, ctx) {
+                Ok(relation) => relation,
+                Err(ExpansionFailure::Stopped(stop)) => {
+                    return Ok((
+                        ModelCheckOutcome::Stopped {
+                            stop,
+                            stats: initial_admission_stats(system),
+                        },
+                        RunSettlementBinding {
+                            claim,
+                            selected_witness: false,
+                        },
+                    ));
+                }
+                Err(error) => return Err(ModelCheckRefusal::StateUnobservable(error)),
+            }
         }
         Err(NativeIrExportError::Model(error) | NativeIrExportError::Meter(error)) => {
             return Ok((
@@ -1257,7 +1308,8 @@ fn decide_borrowed_invariant<'a>(
             SeenSetBackend::new(spill),
             spill,
         )
-        .with_retained_limit(retained_limit);
+        .with_retained_limit(retained_limit)
+        .with_fingerprint(fingerprint);
         settle_rows(
             system,
             &relation,
@@ -1267,6 +1319,10 @@ fn decide_borrowed_invariant<'a>(
             max_depth,
             &execution_budget,
             claim,
+            instances,
+            fingerprint,
+            accounting.as_deref_mut(),
+            independent_evidence,
             execution_class,
             #[cfg(feature = "engine-probe")]
             OrderedDiscoveryStorage::SpillCapable,
@@ -1274,7 +1330,8 @@ fn decide_borrowed_invariant<'a>(
         )
     } else {
         let adapter = ProductDiscoveryStore::new(&relation, limits.limits.max_states)
-            .with_retained_limit(retained_limit);
+            .with_retained_limit(retained_limit)
+            .with_fingerprint(fingerprint);
         settle_rows(
             system,
             &relation,
@@ -1284,6 +1341,10 @@ fn decide_borrowed_invariant<'a>(
             max_depth,
             &execution_budget,
             claim,
+            instances,
+            fingerprint,
+            accounting.as_deref_mut(),
+            independent_evidence,
             execution_class,
             #[cfg(feature = "engine-probe")]
             OrderedDiscoveryStorage::Memory,
@@ -1355,6 +1416,10 @@ fn settle_rows<
     max_depth: Option<usize>,
     budget: &NativeExecutionBudget,
     claim: CheckItem<'a>,
+    instances: &[Instance],
+    fingerprint: Option<FingerprintOptions>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    independent_evidence: bool,
     execution_class: &mut Option<ExecutedRouteClass>,
     #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
@@ -1371,6 +1436,16 @@ fn settle_rows<
         storage,
         ctx,
     );
+    let fingerprint_key_inputs = adapter.fingerprint_key_inputs();
+    if let (Some(options), Some(accounting)) = (fingerprint, accounting.as_deref_mut()) {
+        fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
+            record.add_fingerprint_key_inputs(
+                options.bits.get(),
+                &options.seed.bytes(),
+                fingerprint_key_inputs,
+            )
+        });
+    }
     if let Some(executed) = relation.action_execution() {
         record_execution_class(
             execution_class,
@@ -1398,15 +1473,90 @@ fn settle_rows<
         run.bind(claim, system, ctx, relation, &adapter)
             .map_err(witness_refusal)
     });
+    let settled = outcome.and_then(|(mut result, binding)| {
+        if let Some(options) = fingerprint {
+            result = match result {
+                ModelCheckOutcome::HoldsUnchecked { stats } => {
+                    ModelCheckOutcome::FingerprintComplete {
+                        fingerprint_bits: options.bits.get(),
+                        fingerprint_seed: options.seed.bytes(),
+                        fingerprint_key_inputs,
+                        stats,
+                    }
+                }
+                outcome => outcome,
+            };
+        } else if independent_evidence {
+            result = match result {
+                ModelCheckOutcome::HoldsUnchecked { stats } => ModelCheckOutcome::Holds {
+                    certificate: ProofCertificate::Closure(invariant_closure_certificate(
+                        &adapter, relation, instances, ctx,
+                    )?),
+                    stats,
+                },
+                outcome => outcome,
+            };
+        }
+        Ok((result, binding))
+    });
     let close = adapter.close().map_err(product_store_error);
-    let outcome = outcome?;
+    let (result, binding) = settled?;
     close?;
     #[cfg(feature = "engine-probe")]
+    let completed = matches!(
+        &result,
+        ModelCheckOutcome::HoldsUnchecked { .. }
+            | ModelCheckOutcome::Holds { .. }
+            | ModelCheckOutcome::FingerprintComplete { .. }
+    );
+    #[cfg(feature = "engine-probe")]
     if let Some(mut counts) = observed {
-        counts.completed = matches!(&outcome.0, ModelCheckOutcome::HoldsUnchecked { .. });
+        counts.completed = completed;
         probe::ordered_discovery_completed(counts);
     }
-    Ok(outcome)
+    Ok((result, binding))
+}
+
+#[implements("FR-338-AC-27", "FR-951-AC-1")]
+fn invariant_closure_certificate<B: ExactKeyBackend<Vec<u8>>>(
+    adapter: &ProductDiscoveryStore<'_, '_, '_, B>,
+    relation: &BorrowedRelation<'_, '_>,
+    instances: &[Instance],
+    ctx: &EvalContext<'_>,
+) -> Result<ClosureCertificate, ModelCheckRefusal> {
+    let store = adapter.store();
+    let capacity = store
+        .backend_len()
+        .checked_mul(instances.len())
+        .ok_or_else(|| fault("invariant-certificate-capacity"))?;
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(capacity)
+        .map_err(|_| fault("invariant-certificate-allocation"))?;
+    let mut carried_keys = Vec::new();
+    carried_keys
+        .try_reserve_exact(instances.len())
+        .map_err(|_| fault("invariant-certificate-allocation"))?;
+    for instance in instances {
+        let key = match &instance.translation {
+            Translation::Safety(translation) => translation.key(SafetyState::Carried)?,
+            _ => return Err(fault("invariant-certificate-safety-instance")),
+        };
+        carried_keys.push(key);
+    }
+    for index in 0..store.backend_len() {
+        let id = store.id_at(index).map_err(product_store_error)?;
+        let model_state = read_state_key(adapter, relation, ctx, id).map_err(witness_refusal)?;
+        for automaton_state in &carried_keys {
+            states.push(ProductStateRef {
+                model_state: model_state.clone(),
+                automaton_state: automaton_state.clone(),
+            });
+        }
+    }
+    states.sort();
+    states.dedup();
+    Ok(ClosureCertificate { states })
 }
 
 fn witness_refusal(error: ModelWitnessError) -> ModelCheckRefusal {

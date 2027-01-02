@@ -1184,7 +1184,7 @@ fn check_model_with_probe<'a>(
     native_limits: NativePreparationLimits,
     native_execution_limits: NativeExecutionLimitsV1,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1322,12 +1322,11 @@ fn bind_exact_run<'a>(
 ) -> ModelCheckRun<'a> {
     let eligible = run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked();
     if eligible && run.binding.is_none() {
-        run.binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
-            RunSettlementBinding {
+        run.binding =
+            ModelCheckRequest::check_item(&request.item, None).map(|claim| RunSettlementBinding {
                 claim,
                 selected_witness: false,
-            }
-        });
+            });
     }
     run.settlement_subject = Some(if eligible && run.binding.is_some() {
         RunSettlementSubject::Bound(request.subject)
@@ -1601,7 +1600,7 @@ fn restat(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-127-AC-23")]
-fn check_safety<'a>(
+fn check_safety<'a, 'capture>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
     cap: Option<usize>,
@@ -1612,7 +1611,7 @@ fn check_safety<'a>(
     native_meter: &mut PreparationMeter<'_>,
     native_execution_limits: NativeExecutionLimitsV1,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1743,6 +1742,11 @@ fn check_safety<'a>(
                 stats: admission_stats(),
             });
         }
+        #[cfg(feature = "engine-probe")]
+        let request_index = accounting
+            .as_deref()
+            .and_then(|accounting| accounting.as_ref().ok())
+            .map(ItemAccounting::request_index);
         let (outcome, selected_binding) = ordered_discovery::decide_safety(
             request,
             &system,
@@ -1753,14 +1757,12 @@ fn check_safety<'a>(
             native_meter,
             native_execution_limits,
             retained,
+            accounting,
             execution_class,
             #[cfg(feature = "engine-probe")]
-            accounting
-                .as_deref()
-                .and_then(|accounting| accounting.as_ref().ok())
-                .map(ItemAccounting::request_index),
+            request_index,
             ctx,
-            || Run {
+            |accounting| Run {
                 accounting,
                 evidence,
                 system: &system,
