@@ -105,11 +105,12 @@ impl std::fmt::Debug for FrameArmWorkspace {
 }
 
 impl FrameArmWorkspace {
-    #[implements("FR-1097-AC-9")]
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
     fn prepare(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         eval: &EvalContext<'_>,
+        mut admit: impl FnMut(u128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         if !relation.general.has_frame_arms || relation.root_limits != *eval.bounds().limits() {
             if self.owner.is_some() {
@@ -140,7 +141,7 @@ impl FrameArmWorkspace {
                 .iter()
                 .filter_map(|action| action.alternatives.as_ref())
             {
-                self.inner.reserve(arms, eval)?;
+                self.inner.reserve(arms, eval, &mut admit)?;
             }
             self.relation = Some(relation.binding);
         }
@@ -950,6 +951,11 @@ impl BorrowedRelation<'_, '_> {
                 .as_ref()
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
+            if scratch.frame_arms.owner.is_some() {
+                scratch.frame_arms = FrameArmWorkspace::default();
+                scratch.successor = CheckedRowBuffer::new();
+                sink.resize_producer(scratch.fixed_stage.retained_usage())?;
+            }
             if plan.plan.fixed_root().is_some() {
                 record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
@@ -1002,7 +1008,52 @@ impl BorrowedRelation<'_, '_> {
             }
         }
         record_action_flags(&self.action_execution, ENTERED_STAGED);
-        scratch.frame_arms.prepare(self, eval)?;
+        if scratch.fixed_stage.owner.is_some() {
+            scratch.fixed_stage = FixedStageWorkspace::default();
+        }
+        let mut usage = ResidentUsage {
+            candidate_tile_rows: 1,
+            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
+            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
+            ..ResidentUsage::default()
+        };
+        sink.resize_producer(usage)?;
+        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
+            usage.merge_workspace_bytes = bytes;
+            sink.resize_producer(usage)
+        });
+        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
+        let reconciled = sink.resize_producer(usage);
+        prepared?;
+        reconciled?;
+        let result = self.expand_staged(
+            parent,
+            context,
+            eval,
+            scratch,
+            sink,
+            observes_disabled,
+            &mut owner,
+            usage,
+        );
+        let released = sink.resize_producer(usage);
+        let summary = result?;
+        released?;
+        Ok(summary)
+    }
+
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn expand_staged<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+        observes_disabled: bool,
+        owner: &mut ParentCursor,
+        mut usage: ResidentUsage,
+    ) -> Result<ExpansionSummary, S::Error> {
         let mut order = order::CheckedOrder::default();
         let finding_bearing = self.general.can_report_findings;
         let mut findings = preflight::Preflight::default();
@@ -1019,6 +1070,8 @@ impl BorrowedRelation<'_, '_> {
             &self.general,
             self.predicates.has_compiled_preconditions(),
             eval,
+            &mut usage,
+            sink,
         )?;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         let stage_limit = free / 2;
@@ -1042,7 +1095,7 @@ impl BorrowedRelation<'_, '_> {
                     stage_limit,
                     stage_retained: &mut stage_retained,
                 },
-                &mut owner,
+                owner,
             );
             match result {
                 Ok(summary) => break summary,
@@ -1069,7 +1122,7 @@ impl BorrowedRelation<'_, '_> {
             ];
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
-                if matches!(result_policy, ResultPolicy::AllResults) {
+                if matches!(owner.result_policy, ResultPolicy::AllResults) {
                     projection.distinguish_results();
                 }
                 loop {
@@ -1085,7 +1138,7 @@ impl BorrowedRelation<'_, '_> {
                                 projection,
                                 observes_disabled,
                             },
-                            &mut owner,
+                            owner,
                         )
                     };
                     if projection.rank_only() {
@@ -1184,7 +1237,7 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
     ) -> Result<(), ExpansionFailure> {
         self.validate_general_parent(parent, context)?;
-        scratch.frame_arms.prepare(self, eval)
+        scratch.frame_arms.prepare(self, eval, |_| Ok(()))
     }
 
     fn validate_general_parent(

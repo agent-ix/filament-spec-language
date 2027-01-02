@@ -548,15 +548,60 @@ pub(super) struct FrameArmScratch {
 }
 
 impl FrameArmScratch {
+    pub(super) fn resident_bytes(&self) -> u128 {
+        u128::from(self.bindings.retained_bytes())
+            + u128::from(self.anchors.retained_bytes())
+            + u128::from(self.ranks.retained_bytes())
+            + u128::from(self.arm_ends.retained_bytes())
+    }
+
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
     pub(super) fn reserve(
         &mut self,
         plan: &PreparedFrameArms<'_>,
         ctx: &EvalContext<'_>,
+        mut admit: impl FnMut(u128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        self.bindings.reserve(plan.max_operands, ctx)?;
-        self.anchors.reserve(plan.max_operands, ctx)?;
-        self.ranks.reserve(plan.max_ranks, ctx)?;
-        self.arm_ends.reserve(plan.arms.len(), ctx)
+        fn grow<T>(
+            buffer: &mut Scratch<T>,
+            needed: usize,
+            ctx: &EvalContext<'_>,
+            live: &mut u128,
+            admit: &mut impl FnMut(u128) -> Result<(), ExpansionFailure>,
+        ) -> Result<(), ExpansionFailure> {
+            let original = u128::from(buffer.retained_bytes());
+            let result = buffer.reserve_admitted(needed, ctx, |new| admit(*live + u128::from(new)));
+            let retained = u128::from(buffer.retained_bytes());
+            *live = *live - original + retained;
+            result?;
+            if retained != original {
+                admit(*live)?;
+            }
+            Ok(())
+        }
+        let mut live = self.resident_bytes();
+        grow(
+            &mut self.bindings,
+            plan.max_operands,
+            ctx,
+            &mut live,
+            &mut admit,
+        )?;
+        grow(
+            &mut self.anchors,
+            plan.max_operands,
+            ctx,
+            &mut live,
+            &mut admit,
+        )?;
+        grow(&mut self.ranks, plan.max_ranks, ctx, &mut live, &mut admit)?;
+        grow(
+            &mut self.arm_ends,
+            plan.arms.len(),
+            ctx,
+            &mut live,
+            &mut admit,
+        )
     }
 }
 
@@ -822,7 +867,7 @@ pub(super) fn solve_arms<'a>(
             }
         }
     }
-    scratch.reserve(alternatives, ctx)?;
+    scratch.reserve(alternatives, ctx, |_| Ok(()))?;
     scratch.arm_ends.clear();
     let mut rank_end = 0;
     'arms: for arm in &alternatives.arms {

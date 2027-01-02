@@ -111,12 +111,24 @@ impl<T> Scratch<T> {
         needed: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        self.reserve_admitted(needed, ctx, |_| Ok(()))
+    }
+
+    /// Admit the complete replacement while the previous vector is still live.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    pub(super) fn reserve_admitted(
+        &mut self,
+        needed: usize,
+        ctx: &EvalContext<'_>,
+        admit: impl FnOnce(u64) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
         let capacity = self.values.capacity();
         if needed <= capacity {
             return Ok(());
         }
         let capacity = capacity.saturating_mul(2).max(needed).max(4);
         let requested = storage_bytes::<T>(capacity)?;
+        admit(requested)?;
         let previous = self.lease.as_ref().map_or(0, StorageLease::bytes);
         let peak = previous.checked_add(requested).ok_or_else(size_failure)?;
         let lease = match &mut self.lease {
