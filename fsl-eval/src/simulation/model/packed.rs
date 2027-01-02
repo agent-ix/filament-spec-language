@@ -38,6 +38,7 @@ use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
 /// Typed refusal from encoding a checked state into its canonical row.
 pub type PackedLayoutEncodeError = super::super::runtime_contract::RowLayoutError;
+type AdmitRowPayload<'a> = dyn FnMut(usize) -> Result<(), PackedLayoutEncodeError> + 'a;
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -3406,6 +3407,7 @@ impl PackedLayout {
         pending: RowRef<'_>,
         changed_payloads: &[(usize, u64)],
         bounds: &Bounds,
+        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
@@ -3492,6 +3494,7 @@ impl PackedLayout {
                                     payload,
                                     value_type,
                                 )?;
+                                admit_payload(payload.len() + std::mem::size_of_val(clocks))?;
                                 let location = self
                                     .schema
                                     .payload_issuer
@@ -3794,6 +3797,7 @@ impl PackedLayout {
             out,
             bounds,
             None,
+            &mut |_| Ok(()),
         )
     }
 
@@ -3804,6 +3808,7 @@ impl PackedLayout {
         update_count: usize,
         out: &mut CheckedRowBuffer,
         eval: &crate::context::EvalContext<'_>,
+        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         out.write(|buffer, graph_lease| {
             self.apply_update_sequence_fields(
@@ -3816,6 +3821,7 @@ impl PackedLayout {
                     builder: eval.builder(),
                     lease: graph_lease,
                 }),
+                admit_payload,
             )
         })
     }
@@ -3828,6 +3834,7 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         graph_write: Option<GraphRowWrite<'_>>,
+        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -4227,6 +4234,11 @@ impl PackedLayout {
                 }
             }
 
+            let mut pending_payload = 0usize;
+            let mut admit_pending = |bytes| {
+                pending_payload += bytes;
+                admit_payload(pending_payload)
+            };
             for (index, (update, target)) in updates.clone().zip(&targets).enumerate() {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
@@ -4287,6 +4299,10 @@ impl PackedLayout {
                                 })?;
                                 let encoded = self
                                     .payload_for_typed_value(value, value_type, ordinal, bounds)?;
+                                admit_pending(
+                                    encoded.bytes.len()
+                                        + std::mem::size_of_val(&encoded.clocks[..]),
+                                )?;
                                 let location = self
                                     .schema
                                     .payload_issuer
@@ -4367,12 +4383,10 @@ impl PackedLayout {
                                 let ordinal = u32::try_from(field_index).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let mut payload = Vec::new();
-                                payload.try_reserve_exact(6).map_err(|_| {
-                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                                })?;
-                                payload.extend_from_slice(&ordinal.to_le_bytes());
-                                payload.push(22);
+                                let mut payload = [0; 5];
+                                payload[..4].copy_from_slice(&ordinal.to_le_bytes());
+                                payload[4] = 22;
+                                admit_pending(payload.len())?;
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
@@ -4402,11 +4416,31 @@ impl PackedLayout {
             let source = out
                 .try_row(self.schema.row)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-            let canonical =
-                self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
+            let mut canonical_payload = 0usize;
+            let canonical = self.canonicalize_pending_payloads(
+                parent,
+                source,
+                &changed_payloads,
+                bounds,
+                &mut |bytes| {
+                    canonical_payload += bytes;
+                    admit_payload(pending_payload + canonical_payload)
+                },
+            )?;
             *out = canonical;
+            if pending_payload != 0 {
+                admit_payload(canonical_payload)?;
+            }
             if let Some((component, write)) = graph {
-                self.update_graph_component(component, parent, updates, out, bounds, write)?;
+                self.update_graph_component(
+                    component,
+                    parent,
+                    updates,
+                    out,
+                    bounds,
+                    write,
+                    &mut |bytes| admit_payload(canonical_payload + bytes),
+                )?;
             }
             self.schema
                 .payload_issuer
@@ -4429,6 +4463,7 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         write: GraphRowWrite<'_>,
+        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -4449,6 +4484,7 @@ impl PackedLayout {
                 .component(component.id)
                 .map_err(Self::row_error)?
                 .bytes();
+            admit_payload(bytes.len())?;
             return self.append_graph_component(component, out, bytes, write);
         }
 
@@ -4484,6 +4520,7 @@ impl PackedLayout {
             .state
             .update(&created, &removed, bounds, builder)?;
         drop((created, removed, indices_lease));
+        admit_payload(bytes.len())?;
         self.append_graph_component(component, out, &bytes, write)
     }
 
@@ -8572,7 +8609,14 @@ mod tests {
             let mut successor = CheckedRowBuffer::new();
             for _ in 0..2 {
                 layout
-                    .apply_update_sequence(row, std::iter::empty(), 0, &mut successor, eval)
+                    .apply_update_sequence(
+                        row,
+                        std::iter::empty(),
+                        0,
+                        &mut successor,
+                        eval,
+                        &mut |_| Ok(()),
+                    )
                     .unwrap();
                 let view = successor.try_row(layout.schema.row).unwrap();
                 assert_eq!(view.component(component).unwrap().bytes(), graph_bytes);

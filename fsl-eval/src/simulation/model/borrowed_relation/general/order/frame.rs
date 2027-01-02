@@ -335,6 +335,7 @@ impl CheckedFrame {
         values: &mut Scratch<FieldValue>,
         out: &mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
+        admit_payload: impl FnMut(usize) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         values.clear();
         let mut rank = u128::from(choice);
@@ -388,7 +389,15 @@ impl CheckedFrame {
             .len()
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
-        checked_write_sequence(&relation.layout, parent, updates, count, out, eval)
+        checked_write_sequence(
+            &relation.layout,
+            parent,
+            updates,
+            count,
+            out,
+            eval,
+            admit_payload,
+        )
     }
 }
 

@@ -1872,6 +1872,118 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
 }
 
 #[test]
+#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
+fn residual_candidate_admits_indirect_payload_before_publication() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+    };
+
+    struct Sink<'a> {
+        lease: ResidentLease<'a>,
+        observed: usize,
+        peak_request: u128,
+    }
+
+    impl SuccessorSink for Sink<'_> {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn producer_room(&self) -> Option<ResidentUsage> {
+            Some(self.lease.available())
+        }
+
+        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+            self.peak_request = self.peak_request.max(usage.candidate_tile_bytes);
+            self.lease
+                .resize(usage)
+                .map_err(|record| ExpansionFailure::Stopped(*record))
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("expected the checked write as a successor");
+            };
+            let post = step.post_state();
+            assert!(post.payload_at(0).unwrap().len() > post.bytes().len());
+            self.observed += 1;
+            Ok(())
+        }
+    }
+
+    let package = "test/residual-candidate-payload";
+    let world = World::new(&Model {
+        package,
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Level", 0, 9_000_000_000_000_000_000)],
+        fields: vec![("value", format!("ix://{package}/Level"))],
+        operations: vec![Operation {
+            name: "widen",
+            parameters: Vec::new(),
+            modifies: vec!["value"],
+        }],
+        body: "invariant TypeOK using v on M::Cell at current { self.value >= 0 }
+               post Widen using v on M::Cell::widen { self.value = 9000000000000000000 }"
+            .into(),
+        initial: json!({"value": {"integer": "0"}}),
+    });
+    let system = world.system();
+    let initial = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .residual_borrowed_relation(&initial, "TypeOK", eval)
+            .unwrap();
+        let root = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(0), root).unwrap();
+        let fixed_bytes = root.bytes().len() as u64;
+        let small_payload = root.payload_at(0).unwrap().len() as u64;
+        let mut scratch = ExpansionScratch::new(&mut []);
+        for (limit, allowed) in [(fixed_bytes + small_payload, false), (4096, true)] {
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                candidate_tile_bytes: limit,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut sink = Sink {
+                lease: budget.reserve(ResidentUsage::default()).unwrap(),
+                observed: 0,
+                peak_request: 0,
+            };
+            let result = relation.expand(root, &context, eval, &mut scratch, &mut sink);
+            if allowed {
+                assert!(result.unwrap().enabled);
+                assert_eq!(sink.observed, 1);
+            } else {
+                let Err(ExpansionFailure::Stopped(record)) = result else {
+                    panic!("expected a native candidate tile refusal");
+                };
+                assert_eq!(
+                    NativeExecutionLimit::from_stop(&record),
+                    Some(NativeExecutionLimit::CandidateTileBytes)
+                );
+                assert_eq!(sink.observed, 0);
+                assert!(sink.peak_request > u128::from(limit));
+                assert!(scratch
+                    .successor
+                    .try_row(relation.layout.row_schema())
+                    .is_err());
+            }
+            assert_eq!(
+                sink.lease.available().candidate_tile_bytes,
+                u128::from(limit - fixed_bytes)
+            );
+        }
+    });
+}
+
+#[test]
 #[trace("FR-1097-AC-9", "FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
 fn residual_first_result_uses_checked_order_for_declared_and_inferred_domains() {
     use fsl_foundation::native_execution_limits::{

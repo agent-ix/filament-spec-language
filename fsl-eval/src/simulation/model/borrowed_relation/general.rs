@@ -1341,6 +1341,7 @@ impl BorrowedRelation<'_, '_> {
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
+            candidate_payload_bytes: 0,
             execution: ActionObservation {
                 reported: &self.action_execution,
                 entered: 0,
@@ -1451,8 +1452,10 @@ impl BorrowedRelation<'_, '_> {
                 };
                 let invoked =
                     traversal.invocation(invocation, packed, &members, out, frame_arms, eval);
+                let released = traversal.release_candidate_payloads(out);
                 out.clear_graph_component();
                 invoked?;
+                released?;
                 if traversal.distribution.finished_target() {
                     return Ok(traversal.summary);
                 }
@@ -1684,6 +1687,40 @@ enum Distribution<'a, S> {
 }
 
 impl<S: SuccessorSink> Distribution<'_, S> {
+    fn resize_candidate(
+        &mut self,
+        fixed_bytes: usize,
+        payload_bytes: u128,
+    ) -> Result<(), ExpansionFailure> {
+        let candidate_bytes = fixed_bytes as u128 + payload_bytes;
+        match self {
+            Self::Stage {
+                sink, stage_usage, ..
+            } => {
+                let mut next = **stage_usage;
+                next.candidate_tile_bytes = candidate_bytes;
+                sink.resize_producer(next)?;
+                **stage_usage = next;
+                Ok(())
+            }
+            Self::Reselect { capacity, .. } => {
+                let mut next = *capacity.usage;
+                next.candidate_tile_bytes = candidate_bytes;
+                capacity.restore(next)
+            }
+            Self::Selected { sink, .. } => sink.resize_producer(if payload_bytes == 0 {
+                ResidentUsage::default()
+            } else {
+                ResidentUsage {
+                    candidate_tile_rows: 1,
+                    candidate_tile_bytes: candidate_bytes,
+                    ..ResidentUsage::default()
+                }
+            }),
+            Self::Choices(_) | Self::Direct { .. } => Ok(()),
+        }
+    }
+
     fn has_packed_custody(&self) -> bool {
         match self {
             Self::Stage { packed, .. } => packed.enabled(),
@@ -1789,9 +1826,13 @@ impl<S: SuccessorSink> Distribution<'_, S> {
             **rejected = preflight::RejectionWindow::default();
             **stage_retained = 0;
             **overflowed = true;
-            **stage_usage = *base_usage;
+            let candidate_tile_bytes = stage_usage.candidate_tile_bytes;
+            **stage_usage = ResidentUsage {
+                candidate_tile_bytes,
+                ..*base_usage
+            };
             // Lowering this lease only returns storage to the coordinator.
-            let _ = sink.resize_producer(*base_usage);
+            let _ = sink.resize_producer(**stage_usage);
         }
     }
 
@@ -1911,6 +1952,7 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
+    candidate_payload_bytes: u128,
     execution: ActionObservation<'a>,
 }
 
@@ -2303,6 +2345,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         )
     }
 
+    fn release_candidate_payloads(
+        &mut self,
+        out: &mut CheckedRowBuffer,
+    ) -> Result<(), ExpansionFailure> {
+        if self.candidate_payload_bytes == 0 {
+            return Ok(());
+        }
+        out.discard_candidate_payloads();
+        self.candidate_payload_bytes = 0;
+        self.distribution
+            .resize_candidate(self.relation.layout.row_schema().byte_len(), 0)
+    }
+
     fn invocation(
         &mut self,
         invocation: Invocation<'_>,
@@ -2649,6 +2704,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     } else if effects.len() == 0 {
                         self.parent
                     } else {
+                        self.release_candidate_payloads(out)?;
                         checked_write_sequence(
                             layout,
                             self.parent,
@@ -2656,6 +2712,14 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             effects.len(),
                             out,
                             eval,
+                            |bytes| {
+                                self.distribution.resize_candidate(
+                                    layout.row_schema().byte_len(),
+                                    bytes as u128,
+                                )?;
+                                self.candidate_payload_bytes = bytes as u128;
+                                Ok(())
+                            },
                         )?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };

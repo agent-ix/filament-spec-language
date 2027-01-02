@@ -528,6 +528,13 @@ impl CheckedRowBuffer {
         }
     }
 
+    /// Drop the payload directory together with its contents before releasing
+    /// the producer's candidate budget.
+    pub(super) fn discard_candidate_payloads(&mut self) {
+        self.row = RowBuffer::new();
+        self.graph_lease = None;
+    }
+
     /// Replace the row under the existing owner. The writer clears ordinary
     /// partial output and this buffer clears any charged output on failure.
     pub(super) fn write<E>(

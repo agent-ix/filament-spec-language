@@ -131,6 +131,7 @@ impl MembershipRun {
         values: &mut Scratch<FieldValue>,
         out: &'a mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
+        admit_payload: impl FnMut(usize) -> Result<(), ExpansionFailure>,
     ) -> Result<RowRef<'a>, ExpansionFailure> {
         if self.membership.is_empty() && self.fields.is_empty() {
             return Ok(parent);
@@ -143,6 +144,7 @@ impl MembershipRun {
             values,
             out,
             eval,
+            admit_payload,
         )?;
         out.try_row(relation.layout.row_schema())
             .map_err(|_| stop(BROKEN))
@@ -990,31 +992,48 @@ impl Delivery<'_, '_, '_, '_> {
                 for (run_index, run) in group.runs.iter().enumerate() {
                     for (choice, result) in run.frame.accepted() {
                         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                        let row =
-                            run.row(choice, self.relation, self.parent, &mut values, out, eval)?;
-                        let (key, scratch) =
-                            self.relation.leased_canonical_key(row, eval, |bytes| {
-                                page.admit_key_scratch(bytes, sink)
-                            })?;
-                        let absolute = run
-                            .base
-                            .checked_add(u128::from(choice))
-                            .ok_or_else(|| stop(BROKEN))?;
-                        let ordinal = self.ordinal(group, absolute)?;
-                        page.offer(
-                            key,
-                            ordinal,
-                            PageStep::Generated {
-                                group: group_index,
-                                run: run_index,
+                        let base = page.usage.candidate_tile_bytes;
+                        let offered = (|| {
+                            let row = run.row(
                                 choice,
-                                result,
-                            },
-                            boundary.as_ref(),
-                            eval,
-                            sink,
-                        )?;
-                        drop(scratch);
+                                self.relation,
+                                self.parent,
+                                &mut values,
+                                out,
+                                eval,
+                                |bytes| page.resize_candidate(base + bytes as u128, sink),
+                            )?;
+                            let (key, _scratch) =
+                                self.relation.leased_canonical_key(row, eval, |bytes| {
+                                    page.admit_key_scratch(bytes, sink)
+                                })?;
+                            let absolute = run
+                                .base
+                                .checked_add(u128::from(choice))
+                                .ok_or_else(|| stop(BROKEN))?;
+                            let ordinal = self.ordinal(group, absolute)?;
+                            page.offer(
+                                key,
+                                ordinal,
+                                PageStep::Generated {
+                                    group: group_index,
+                                    run: run_index,
+                                    choice,
+                                    result,
+                                },
+                                boundary.as_ref(),
+                                eval,
+                                sink,
+                            )
+                        })();
+                        let released = if page.usage.candidate_tile_bytes != base {
+                            out.discard_candidate_payloads();
+                            page.resize_candidate(base, sink)
+                        } else {
+                            Ok(())
+                        };
+                        offered?;
+                        released?;
                     }
                 }
             }
@@ -1092,36 +1111,55 @@ impl Delivery<'_, '_, '_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let group = &self.groups[group];
         let run = &group.runs[run];
-        let post = run.row(choice, self.relation, self.parent, values, out, eval)?;
-        let absolute = run
-            .base
-            .checked_add(u128::from(choice))
-            .ok_or_else(|| stop(BROKEN))?;
-        let action = self.relation.general.action_at(group.binding)?;
-        let result = run.results.value(result, action, eval)?;
-        let step = group.reopen(
-            absolute,
-            result,
-            run.projection(),
-            self.relation,
-            self.parent,
-            post,
-            self.context,
-            |bytes| admit_reconstructed(usage, bytes, sink),
-            eval,
-        )?;
-        let result = StagedStep::publish_labeled(
-            &step,
-            self.relation,
-            self.parent,
-            self.context,
-            group,
-            eval,
-            sink,
-        );
-        drop(step);
+        let mut live = usage;
+        let published = (|| {
+            let post = run.row(
+                choice,
+                self.relation,
+                self.parent,
+                values,
+                out,
+                eval,
+                |bytes| {
+                    let mut next = live;
+                    next.candidate_tile_bytes = usage.candidate_tile_bytes + bytes as u128;
+                    sink.resize_producer(next)?;
+                    live = next;
+                    Ok(())
+                },
+            )?;
+            let absolute = run
+                .base
+                .checked_add(u128::from(choice))
+                .ok_or_else(|| stop(BROKEN))?;
+            let action = self.relation.general.action_at(group.binding)?;
+            let result = run.results.value(result, action, eval)?;
+            let step = group.reopen(
+                absolute,
+                result,
+                run.projection(),
+                self.relation,
+                self.parent,
+                post,
+                self.context,
+                |bytes| admit_reconstructed(live, bytes, sink),
+                eval,
+            )?;
+            StagedStep::publish_labeled(
+                &step,
+                self.relation,
+                self.parent,
+                self.context,
+                group,
+                eval,
+                sink,
+            )
+        })();
+        if live.candidate_tile_bytes != usage.candidate_tile_bytes {
+            out.discard_candidate_payloads();
+        }
         let released = sink.resize_producer(usage);
-        result?;
+        published?;
         released?;
         Ok(())
     }
@@ -1188,6 +1226,18 @@ struct CheckedPage {
 }
 
 impl CheckedPage {
+    fn resize_candidate(
+        &mut self,
+        bytes: u128,
+        sink: &mut impl SuccessorSink,
+    ) -> Result<(), ExpansionFailure> {
+        let mut usage = self.live_usage();
+        usage.candidate_tile_bytes = bytes;
+        sink.resize_producer(usage)?;
+        self.usage.candidate_tile_bytes = bytes;
+        Ok(())
+    }
+
     fn live_usage(&self) -> ResidentUsage {
         let mut usage = self.usage;
         usage.staged_output_bytes += u128::from(self.key_bytes);
