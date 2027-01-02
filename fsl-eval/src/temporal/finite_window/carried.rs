@@ -438,9 +438,7 @@ impl WindowState {
         // A false activation can mask a refusal in a later activation. Keep
         // the current provisional answer, but discard this preview so the
         // next append replays the unread suffix with the ordinary evaluator.
-        if prior.has_false()
-            && matches!(&tail, Tail::Incomplete(_) | Tail::FamilyIncomplete(_))
-        {
+        if run.masked_refusal() {
             self.provisional = false;
         }
 

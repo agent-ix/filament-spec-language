@@ -257,10 +257,6 @@ pub(super) struct Prior {
 }
 
 impl Prior {
-    pub(super) fn has_false(&self) -> bool {
-        self.first_false.is_some()
-    }
-
     pub(super) fn quiet_support(&self) -> Option<(bool, HeldSupport)> {
         (self.first_false.is_none() && self.first_open.is_none())
             .then(|| (self.activated, self.holds.clone()))
@@ -345,6 +341,8 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     monitor_origin: bool,
     /// Every change to `cells` and `undefined`, in order.
     pub(super) journal: Vec<Entry>,
+    /// A refused condition was masked by an earlier false activation.
+    masked_refusal: bool,
     /// The anchor of the activation being evaluated.
     pub(super) current: usize,
     plan: Plan,
@@ -793,6 +791,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             anchors,
             monitor_origin: false,
             journal: Vec::new(),
+            masked_refusal: false,
             plan,
             reach,
             stamps,
@@ -858,6 +857,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
                         .iter()
                         .any(|activation| activation.result == Ending::False)
                 {
+                    self.masked_refusal = true;
                     Tail::Done
                 } else {
                     return Err(match population {
@@ -869,6 +869,10 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             Err(Stop::Refused(refusal)) => return Err(refusal),
         };
         Ok((done, tail))
+    }
+
+    pub(super) fn masked_refusal(&self) -> bool {
+        self.masked_refusal
     }
 }
 

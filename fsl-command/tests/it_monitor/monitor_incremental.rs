@@ -986,17 +986,15 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
             .1
             .record()
             .usage()
-            .expect("the retained suffix reports step usage")
-            .step;
+            .expect("the retained suffix reports step usage");
         let restored_usage = resumed_step.statuses[0]
             .1
             .record()
             .usage()
-            .expect("the restored retained suffix reports step usage")
-            .step;
-        assert_eq!(usage.temporal_visits, restored_usage.temporal_visits);
-        assert_eq!(usage.trace_positions, restored_usage.trace_positions);
-        latest = Some((usage.temporal_visits, usage.trace_positions));
+            .expect("the restored retained suffix reports step usage");
+        assert_eq!(usage.step.temporal_visits, restored_usage.step.temporal_visits);
+        assert_eq!(usage.step.trace_positions, restored_usage.step.trace_positions);
+        latest = Some((usage.step.temporal_visits, usage.step.trace_positions));
     }
     let (temporal_visits, trace_positions) = latest.unwrap();
     assert!(temporal_visits <= 2 && trace_positions <= 2);
@@ -1053,21 +1051,33 @@ fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
     let record = final_step.statuses[0].1.record();
     assert_eq!(record.verdict, MonitorVerdict::Violated);
 
-    let mut fresh = MonitorSession::open(
-        world.unit.package(),
-        request(),
-        &limits(DEFAULT_RETAINED_POSITIONS),
-        &cancel,
-    )
-    .unwrap();
-    let mut batch = None;
-    for (value, stamp) in [(0, 1), (2, 2), (0, 3)] {
-        batch = Some(fresh.step(stamped(&text(value), stamp), &cancel).unwrap());
-    }
-    let batch = batch.unwrap().statuses[0].1.record();
-    assert_eq!(record.verdict, batch.verdict);
-    assert_eq!(record.report().refused_at, batch.report().refused_at);
-    assert_eq!(record.category, batch.category);
+    let observations = [(0, 1), (2, 2), (0, 3)]
+        .into_iter()
+        .map(|(value, stamp)| TimestampedObservation {
+            document: spine::sample_position(&text(value)),
+            stamp,
+            order_key: None,
+        })
+        .collect();
+    let batch_trace = TraceInput::Timestamped {
+        observations,
+        progress: ProgressAssertion {
+            watermark: 3,
+            completeness: ProgressCompleteness::Complete { through: 3 },
+            scope: ProgressClosure::Closed,
+            execution: ProgressClosure::Closed,
+        },
+        window: Box::new(TimestampedWindow {
+            binding: Some(stamped_binding()),
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: Default::default(),
+        }),
+    };
+    let batch = batch_over(&world, "RefusalProbe", &batch_trace);
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
+    assert_eq!(format!("{:?}", record.report().disposition), format!("{:?}", batch.disposition));
 }
 
 /// FR-501's repeated adjacent late arrivals preserve the carried work bound:
