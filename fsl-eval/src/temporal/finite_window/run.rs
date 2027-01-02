@@ -701,6 +701,11 @@ impl MonitorWindows {
             .first()
             .copied()
             .unwrap_or(self.next.saturating_sub(1));
+        if stable && oldest < trace.base {
+            // The oldest pending anchor still pins the same retention floor.
+            // It predates the suffix lent to this reading.
+            return Ok(WindowBreachReading::Found(found));
+        }
         let lower = run
             .stamp(oldest)
             .map_err(TemporalRefusal::Fault)?

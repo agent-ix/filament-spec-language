@@ -2539,8 +2539,41 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(failed_outcome.ledger, control_outcome.ledger);
 }
 
-/// The breach at (5, 2) moves from rank 1 to 3 before the caller closes
-/// the window. Neither a rejected insertion nor a checkpoint fixes its rank.
+/// Under the same incomplete assertion, exact point windows at strictly
+/// later stamps need only their own activations. A late reading still reopens
+/// the canonical suffix, and the next ordered append can reuse it again.
+#[test]
+#[trace("FR-820-AC-3", "FR-643-AC-29", "FR-501-AC-21")]
+fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal Local using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ always[0,0] holds(r.level < 2) }}"
+    ));
+    let mut session = world
+        .open(
+            &["Local"],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let cancel = Cancel::new();
+    let mut work = Vec::new();
+    for stamp in (1..=48).map(|n| n * 2).chain([9, 98]) {
+        let reading = text(0);
+        let step = session.step(stamped(&reading, stamp), &cancel).unwrap();
+        let status = &step.statuses[0].1;
+        assert!(!status.is_settled());
+        let usage = &status.record().usage().expect("pending step").step;
+        work.push(usage.temporal_visits);
+    }
+    assert!(work[1] > 0);
+    assert!(work[1..48].iter().all(|work_at| *work_at <= work[1]), "{work:?}");
+    assert!(work[49] <= work[1], "{work:?}");
+}
+
+/// Insert the breach before a peer after a rejected late arrival and
+/// restoration. Earlier unpublished readings must agree with every batch.
 #[cfg(feature = "test-support")]
 #[test]
 #[trace(
@@ -2593,7 +2626,8 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     };
     let mut observed = Vec::new();
     let mut restored = None;
-    for (stamp, index, level) in [(1, 0, 0), (5, 2, 2), (6, 0, 1), (3, 0, 1), (5, 1, 0)] {
+    let mut frozen = None;
+    for (stamp, index, level) in [(1, 0, 0), (5, 2, 0), (6, 0, 1), (3, 0, 1), (5, 1, 2)] {
         if stamp == 3 {
             let before = live.checkpoint().unwrap();
             let rejected = text(9);
@@ -2635,8 +2669,8 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
         for session in std::iter::once(&mut live).chain(restored.as_mut()) {
             let step = session.step(at(&reading, stamp, index), &cancel).unwrap();
             let status = &step.statuses[0].1;
-            assert!(!status.is_settled());
-            qsl_2750_assert_status(status, &batch, &mut None);
+            assert_eq!(status.is_settled(), level == 2);
+            qsl_2750_assert_status(status, &batch, &mut frozen);
         }
     }
     let close = ProgressAssertion {
@@ -2647,13 +2681,12 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     let batch = qsl_2750_batch_over(&world, "Cool", &qsl_2750_trace(observed, Vec::new(), close));
     assert!(matches!(
         batch.disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 3 })
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 2 })
     ));
     for mut session in [live, restored.unwrap()] {
         let step = session.assert_progress(close, &cancel).unwrap();
         let status = &step.statuses[0].1;
         assert!(status.is_settled());
-        let mut frozen = None;
         qsl_2750_assert_status(status, &batch, &mut frozen);
         let outcome = session.finish(&cancel).unwrap();
         qsl_2750_assert_finished(&outcome.records[0], &batch, &frozen);
