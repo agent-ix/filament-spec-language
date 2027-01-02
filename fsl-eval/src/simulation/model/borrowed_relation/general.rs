@@ -788,13 +788,39 @@ impl ActionBinding<'_> {
             || !clauses.ensures.is_empty()
     }
 
+    fn argument_shell_bytes(&self) -> usize {
+        let parameters = self.application.declaration.parameters();
+        parameters.iter().fold(
+            parameters
+                .len()
+                .saturating_mul(std::mem::size_of::<(String, Value)>()),
+            |bytes, (name, _)| bytes.saturating_add(name.len()),
+        )
+    }
+
     fn arguments_at(
         &self,
         binding: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
+        self.arguments_at_admitted(binding, ctx, None)
+    }
+
+    fn arguments_at_admitted(
+        &self,
+        binding: u128,
+        ctx: &EvalContext<'_>,
+        mut admit: Option<&mut dyn FnMut(usize) -> Result<(), ExpansionFailure>>,
+    ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
+        let mut bytes = self.argument_shell_bytes();
+        if let Some(admit) = &mut admit {
+            admit(bytes)?;
+        }
         let mut rank = binding - self.bindings.start;
         let mut arguments = Vec::new();
+        arguments
+            .try_reserve_exact(self.arguments.len())
+            .map_err(|_| ExpansionFailure::allocation(bytes))?;
         for (((name, _), domain), radix) in self
             .application
             .declaration
@@ -809,6 +835,10 @@ impl ActionBinding<'_> {
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             rank /= radix;
+            if let Some(admit) = &mut admit {
+                bytes = bytes.saturating_add(preflight::value_payload(&value, ctx)?);
+                admit(bytes)?;
+            }
             arguments.push((name.clone(), value));
         }
         arguments.reverse();

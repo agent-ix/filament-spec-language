@@ -389,7 +389,7 @@ impl CheckedFrame {
             .len()
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
-        checked_write_sequence(
+        let written = checked_write_sequence(
             &relation.layout,
             parent,
             updates,
@@ -397,7 +397,9 @@ impl CheckedFrame {
             out,
             eval,
             admit_payload,
-        )
+        );
+        values.clear();
+        written
     }
 }
 

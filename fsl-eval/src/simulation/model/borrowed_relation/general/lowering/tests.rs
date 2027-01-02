@@ -1948,6 +1948,55 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
             let fixed_bytes = root.bytes().len() as u64;
             let small_payload = root.payload_at(0).unwrap().len();
             let mut scratch = ExpansionScratch::new(&mut []);
+            if value == 1 && limit == 4096 {
+                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                    merge_workspace_bytes: 0,
+                    ..NativeExecutionLimitsV1::default()
+                });
+                let base = ResidentUsage {
+                    candidate_tile_rows: 1,
+                    candidate_tile_bytes: u128::from(fixed_bytes),
+                    ..ResidentUsage::default()
+                };
+                let mut lease = budget.reserve(base).unwrap();
+                let action = &relation.general.actions[0];
+                let receiver_type = system.type_key_of(&action.receiver).unwrap();
+                let field = &system.fields.get(receiver_type).unwrap()[0].key;
+                let update_value = FieldValue::Present(Value::Integer(1_i64.into()));
+                let update = RowUpdate::Field {
+                    population: &action.population,
+                    object: &action.receiver,
+                    field,
+                    value: &update_value,
+                };
+                let before = eval.builder().live();
+                let result = checked_write_sequence(
+                    &relation.layout,
+                    root,
+                    std::iter::once(update),
+                    1,
+                    &mut scratch.successor,
+                    eval,
+                    |payload, temporary| {
+                        lease
+                            .resize(ResidentUsage {
+                                candidate_tile_bytes: base.candidate_tile_bytes + payload as u128,
+                                merge_workspace_bytes: temporary as u128,
+                                ..base
+                            })
+                            .map_err(|record| ExpansionFailure::Stopped(*record))
+                    },
+                );
+                let Err(ExpansionFailure::Stopped(record)) = result else {
+                    panic!("the first assembly scratch allocation must require admission");
+                };
+                assert_eq!(
+                    NativeExecutionLimit::from_stop(&record),
+                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
+                );
+                assert_eq!(eval.builder().live(), before);
+                assert!(scratch.successor.as_slice().is_empty());
+            }
             let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
                 candidate_tile_bytes: limit,
                 ..NativeExecutionLimitsV1::default()

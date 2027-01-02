@@ -644,6 +644,70 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
+    fn generated_replay_admits_field_workspace_before_builder_growth() {
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+        };
+
+        struct Sink<'a>(ResidentLease<'a>);
+        impl SuccessorSink for Sink<'_> {
+            type Error = ExpansionFailure;
+
+            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+                self.0
+                    .resize(usage)
+                    .map_err(|stop| ExpansionFailure::Stopped(*stop))
+            }
+
+            fn observe(
+                &mut self,
+                _: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                panic!("reserving replay scratch must not deliver a position")
+            }
+        }
+
+        crate::simulation::test_route::with_ctx(|eval| {
+            let base = ResidentUsage {
+                merge_workspace_bytes: 8,
+                ..ResidentUsage::default()
+            };
+            let fields = 4;
+            let bytes = fields * std::mem::size_of::<FieldValue>();
+            for (limit, admitted) in [(8 + bytes - 1, false), (8 + bytes, true)] {
+                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                    merge_workspace_bytes: limit as u64,
+                    ..NativeExecutionLimitsV1::default()
+                });
+                let mut sink = Sink(budget.reserve(base).unwrap());
+                let before = eval.builder().live();
+                let result = replay_field_workspace(fields, base, eval, &mut sink);
+                if admitted {
+                    let (values, usage) = result.unwrap();
+                    assert_eq!(values.retained_bytes(), bytes as u64);
+                    assert_eq!(usage.merge_workspace_bytes, limit as u128);
+                    drop(values);
+                } else {
+                    let Err(ExpansionFailure::Stopped(record)) = result else {
+                        panic!("expected the merge workspace limit");
+                    };
+                    assert_eq!(
+                        NativeExecutionLimit::from_stop(&record),
+                        Some(NativeExecutionLimit::MergeWorkspaceBytes)
+                    );
+                    assert_eq!(
+                        sink.0.available().merge_workspace_bytes,
+                        (limit - 8) as u128
+                    );
+                }
+                assert_eq!(eval.builder().live(), before);
+            }
+        });
+    }
+
+    #[test]
     #[trace("TC-1169", "FR-1070-AC-14", "FR-1097-AC-9")]
     fn checked_page_keeps_the_boundary_key_while_admitting_the_next_slot() {
         use fsl_foundation::native_execution_limits::{
@@ -769,7 +833,7 @@ impl CompactStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
+        admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let post = relation
@@ -806,7 +870,7 @@ impl Group {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         context: &ObservationContext<'_>,
-        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
+        mut admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
@@ -818,7 +882,7 @@ impl Group {
         let occurrence =
             ActionOccurrence::general(binding, parent_id, visit, NativeRowOrdinal(ordinal));
         let action = relation.general.action_at(self.binding)?;
-        let arguments = action.arguments_at(self.binding, eval)?;
+        let arguments = action.arguments_at_admitted(self.binding, eval, Some(&mut admit))?;
         let unchanged = relation
             .layout
             .equivalent_rows(parent, &relation.layout, post)
@@ -845,6 +909,17 @@ impl Group {
             .len()
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
+        let declaration = preflight::declaration_payload;
+        // A cloned ObjectReference shares its three identity allocations;
+        // the handles themselves are charged in the Effect vector.
+        let effect_identity_bytes = projection
+            .membership
+            .iter()
+            .map(|member| declaration(&member.population))
+            .chain(projection.fields.iter().map(|write| {
+                declaration(&write.population).saturating_add(declaration(&write.declaration))
+            }))
+            .fold(0usize, usize::saturating_add);
         let step = StagedStep::capture_projected(
             occurrence,
             self.binding,
@@ -856,6 +931,7 @@ impl Group {
             projection.origins,
             effects,
             count,
+            effect_identity_bytes,
             admit,
             eval,
         )?;
@@ -949,7 +1025,13 @@ impl Delivery<'_, '_, '_, '_> {
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let mut boundary = None;
-        let mut values = Scratch::default();
+        let fields = same_label
+            .iter()
+            .flat_map(|&group| &self.groups[group].runs[..])
+            .map(|run| run.fields.len())
+            .max()
+            .unwrap_or(0);
+        let (mut values, usage) = replay_field_workspace(fields, self.usage, eval, sink)?;
         if stored.is_empty()
             && same_label.iter().all(|&group| {
                 self.groups[group]
@@ -980,13 +1062,13 @@ impl Delivery<'_, '_, '_, '_> {
                 if let Some(step) = only {
                     // The semantic pass validated this row's key. A singleton
                     // label group has no post-key or occurrence tie to order.
-                    return self.publish_generated(step, &mut values, out, self.usage, eval, sink);
+                    return self.publish_generated(step, &mut values, out, usage, eval, sink);
                 }
                 return Ok(());
             }
         }
         loop {
-            let mut page = CheckedPage::new(eval, self.usage, boundary.as_ref(), sink)?;
+            let mut page = CheckedPage::new(eval, usage, boundary.as_ref(), sink)?;
             for &group_index in same_label {
                 let group = &self.groups[group_index];
                 for (run_index, run) in group.runs.iter().enumerate() {
@@ -1185,6 +1267,22 @@ fn admit_reconstructed(
 ) -> Result<(), ExpansionFailure> {
     usage.staged_output_bytes += bytes as u128;
     sink.resize_producer(usage)
+}
+
+fn replay_field_workspace(
+    fields: usize,
+    base: ResidentUsage,
+    eval: &EvalContext<'_>,
+    sink: &mut impl SuccessorSink,
+) -> Result<(Scratch<FieldValue>, ResidentUsage), ExpansionFailure> {
+    let mut values = Scratch::default();
+    let mut usage = base;
+    values.reserve_admitted(fields, eval, |bytes| {
+        usage.merge_workspace_bytes += u128::from(bytes);
+        sink.resize_producer(usage)
+    })?;
+    usage.merge_workspace_bytes = base.merge_workspace_bytes + u128::from(values.retained_bytes());
+    Ok((values, usage))
 }
 
 #[derive(Clone, Copy)]

@@ -2301,9 +2301,7 @@ impl PackedLayout {
     ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
-        bounds
-            .poll()
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
 
         fn check_text_bounds(bounds: &Bounds, text: &str) -> Result<(), RowLayoutError> {
             let limits = bounds.limits();
@@ -2349,7 +2347,7 @@ impl PackedLayout {
                     Stop::Physical(PhysicalStop::Allocation { .. }) => {
                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                     }
-                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                    _ => RowLayoutError::stopped(stop),
                 })?;
             encoded.sized(&spelling, &mut growth.nested(spelling.capacity()))
         }
@@ -2651,9 +2649,7 @@ impl PackedLayout {
                 let mut order: Vec<usize> = Vec::new();
                 growth.reserve(&mut order, entries.len(), encoded.capacity_bytes())?;
                 for index in 0..entries.len() {
-                    bounds
-                        .poll()
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
                     let key = &entries[index].0;
                     let mut position = order.len();
                     for (candidate_position, candidate) in order.iter().copied().enumerate() {
@@ -3653,9 +3649,7 @@ impl PackedLayout {
         let mut object_offset = 0usize;
         for population in &self.schema.populations {
             for object in &population.objects {
-                bounds
-                    .poll()
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 if read_row_bit(&fixed, object_offset)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
                 {
@@ -4075,18 +4069,14 @@ impl PackedLayout {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
         #[derive(Clone, Eq, PartialEq)]
-        enum Target {
-            Field(usize, usize, DeclarationKey, DeclarationKey),
+        enum Target<'a> {
+            Field(usize, usize, &'a DeclarationKey, &'a OriginalDeclarationKey),
             Membership(usize, usize),
         }
 
-        let reference_variant = |reference: &ObjectReference| {
-            let original = reference.object_type().original();
-            DeclarationKey {
-                package: original.package().to_owned(),
-                node: original.node().to_owned(),
-            }
-        };
+        fn variant_matches(left: &DeclarationKey, right: &OriginalDeclarationKey) -> bool {
+            left.package == right.package() && left.node == right.node()
+        }
 
         out.clear();
         let result = (|| {
@@ -4106,6 +4096,12 @@ impl PackedLayout {
             if parent.payload_count() != 0 {
                 parent.check_publication().map_err(Self::row_error)?;
             }
+            let preparation_bytes = update_count.saturating_mul(
+                std::mem::size_of::<Target<'_>>()
+                    + std::mem::size_of::<Option<usize>>()
+                    + std::mem::size_of::<(usize, u64)>(),
+            );
+            admit_payload(0, preparation_bytes)?;
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(update_count)
@@ -4125,12 +4121,11 @@ impl PackedLayout {
                         let (descriptor, field_slot) = self
                             .field_slot(field_id)
                             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
-                        let variant = reference_variant(object);
                         Target::Field(
                             descriptor.population,
                             descriptor.object,
-                            field_slot.key.clone(),
-                            variant,
+                            &field_slot.key,
+                            object.object_type().original(),
                         )
                     }
                     RowUpdate::Create { population, object }
@@ -4300,14 +4295,10 @@ impl PackedLayout {
                                          reference: &ObjectReference|
              -> Result<usize, RowLayoutError> {
                 let original = reference.object_type().original();
-                let identity = DeclarationKey {
-                    package: original.package().to_owned(),
-                    node: original.node().to_owned(),
-                };
                 object
                     .variants
                     .iter()
-                    .position(|variant| variant.identity == identity)
+                    .position(|variant| variant_matches(&variant.identity, original))
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))
             };
 
@@ -4359,8 +4350,8 @@ impl PackedLayout {
                                 ) && matches!(target, Target::Field(population, object, key, variant)
                                     if *population == *population_index
                                         && *object == *object_index
-                                        && key == &field.key
-                                        && variant == &reference_variant(reference))
+                                        && *key == &field.key
+                                        && *variant == reference.object_type().original())
                                     || (matches!(candidate, RowUpdate::Field {
                                         object: reference,
                                         value: FieldValue::Null,
@@ -4372,8 +4363,8 @@ impl PackedLayout {
                                         && matches!(target, Target::Field(population, object, key, variant)
                                             if *population == *population_index
                                                 && *object == *object_index
-                                                && key == &field.key
-                                                && variant == &reference_variant(reference)))
+                                                && *key == &field.key
+                                                && *variant == reference.object_type().original()))
                             });
                         if !initialized {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
@@ -4437,8 +4428,8 @@ impl PackedLayout {
                     .map(|(_, object)| object)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !object.variants.get(variant_index).is_some_and(|variant| {
-                    variant.identity == *expected_variant
-                        && variant.fields.iter().any(|field| &field.key == field_key)
+                    variant_matches(&variant.identity, expected_variant)
+                        && variant.fields.iter().any(|field| &field.key == *field_key)
                 }) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
                 }
@@ -4473,6 +4464,9 @@ impl PackedLayout {
             }
 
             let mut pending_size = RowPayloadSizes::default();
+            let mut admit_assembly = |payload, scratch: usize| {
+                admit_payload(payload, preparation_bytes.saturating_add(scratch))
+            };
             for (index, (update, target)) in updates.clone().zip(&targets).enumerate() {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
@@ -4490,7 +4484,7 @@ impl PackedLayout {
                     .variants
                     .get(variant_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                if variant.identity != *expected_variant {
+                if !variant_matches(&variant.identity, expected_variant) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
                 }
                 let mut field_offset = object_start
@@ -4502,7 +4496,7 @@ impl PackedLayout {
                     let width = field
                         .bit_len()
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                    if &field.key == field_key {
+                    if &field.key == *field_key {
                         selected = Some((field_index, field, field_offset));
                         break;
                     }
@@ -4534,13 +4528,13 @@ impl PackedLayout {
                                     value_type,
                                     ordinal,
                                     bounds,
-                                    &mut |scratch| admit_payload(pending_size.total(), scratch),
+                                    &mut |scratch| admit_assembly(pending_size.total(), scratch),
                                 )?;
                                 pending_size.reserve_slot(
                                     out,
                                     encoded.capacity_bytes(),
                                     true,
-                                    admit_payload,
+                                    &mut admit_assembly,
                                 )?;
                                 let location = self
                                     .schema
@@ -4561,7 +4555,7 @@ impl PackedLayout {
                                 })?;
                             }
                             _ => {
-                                admit_payload(pending_size.total(), field_bits.div_ceil(8))?;
+                                admit_assembly(pending_size.total(), field_bits.div_ceil(8))?;
                                 let mut encoded =
                                     BitWriter::with_capacity(field_bits).map_err(|_| {
                                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
@@ -4586,7 +4580,7 @@ impl PackedLayout {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                                 })?;
                                 drop(encoded);
-                                admit_payload(pending_size.total(), 0)?;
+                                admit_assembly(pending_size.total(), 0)?;
                             }
                         }
                     }
@@ -4636,7 +4630,7 @@ impl PackedLayout {
                                     out,
                                     payload.len(),
                                     false,
-                                    admit_payload,
+                                    &mut admit_assembly,
                                 )?;
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
@@ -4662,6 +4656,7 @@ impl PackedLayout {
                 }
             }
 
+            drop((targets, active_variants));
             out.replace_header(bytes);
             let mut size = if parent.payload_count() == 0 && changed_payloads.is_empty() {
                 pending_size
@@ -4669,7 +4664,10 @@ impl PackedLayout {
                 let source = out
                     .try_row(self.schema.row)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let overlap = source.bytes().len();
+                let overlap = source
+                    .bytes()
+                    .len()
+                    .saturating_add(capacity_bytes(&changed_payloads));
                 admit_payload(pending_size.total(), overlap)?;
                 let (canonical, size) = self.canonicalize_pending_payloads(
                     parent,
@@ -4684,9 +4682,10 @@ impl PackedLayout {
                     },
                 )?;
                 *out = canonical;
-                admit_payload(size.total(), 0)?;
                 size
             };
+            drop(changed_payloads);
+            admit_payload(size.total(), 0)?;
             if let Some((component, write)) = graph {
                 self.update_graph_component(
                     component,

@@ -261,14 +261,17 @@ pub(super) enum Effect {
     Remove(DeclarationKey, ObjectReference),
 }
 
-fn value_payload(value: &Value, eval: &EvalContext<'_>) -> Result<usize, ExpansionFailure> {
+pub(super) fn value_payload(
+    value: &Value,
+    eval: &EvalContext<'_>,
+) -> Result<usize, ExpansionFailure> {
     let bytes = value
         .checked_retained_bytes(eval.bounds())
         .map_err(ExpansionFailure::from_stop)?;
     Ok(bytes.saturating_sub(std::mem::size_of::<Value>()))
 }
 
-fn declaration_payload(key: &DeclarationKey) -> usize {
+pub(super) fn declaration_payload(key: &DeclarationKey) -> usize {
     key.package.len().saturating_add(key.node.len())
 }
 
@@ -329,7 +332,8 @@ impl StagedStep {
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         effects: impl Iterator<Item = Result<Effect, ExpansionFailure>>,
         effect_count: usize,
-        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
+        effect_identity_bytes: usize,
+        mut admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let row_bytes = if unchanged {
@@ -341,14 +345,9 @@ impl StagedStep {
         let bytes = std::mem::size_of::<Self>()
             .saturating_add(std::mem::size_of::<std::sync::atomic::AtomicUsize>())
             .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
+            .saturating_add(effect_identity_bytes)
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
-            .saturating_add(row_bytes)
-            .saturating_add(if effect_count == 0 {
-                0
-            } else {
-                post.retention_bytes()
-                    .ok_or_else(|| allocation::<RetainedRow>())?
-            });
+            .saturating_add(row_bytes);
         let bytes = arguments.iter().try_fold(bytes, |total, (name, value)| {
             Ok::<_, ExpansionFailure>(
                 total
@@ -356,7 +355,7 @@ impl StagedStep {
                     .saturating_add(value_payload(value, eval)?),
             )
         })?;
-        let bytes = bytes.saturating_add(
+        let mut bytes = bytes.saturating_add(
             result
                 .as_ref()
                 .map(|value| value_payload(value, eval))
@@ -364,7 +363,7 @@ impl StagedStep {
                 .unwrap_or(0),
         );
         admit(bytes)?;
-        let _lease = reserve(bytes, eval)?;
+        let mut _lease = reserve(bytes, eval)?;
         let post = if unchanged {
             None
         } else {
@@ -378,7 +377,16 @@ impl StagedStep {
             .try_reserve_exact(effect_count)
             .map_err(|_| allocation::<Effect>())?;
         for effect in effects {
-            copied.push(effect?);
+            let effect = effect?;
+            if let Effect::Field(_, _, _, FieldValue::Present(value)) = &effect {
+                let payload = value_payload(value, eval)?;
+                if payload != 0 {
+                    bytes = bytes.saturating_add(payload);
+                    admit(bytes)?;
+                    _lease.resize(filament_exact::length_amount(bytes))?;
+                }
+            }
+            copied.push(effect);
         }
         Ok(Self {
             occurrence,
