@@ -257,6 +257,10 @@ pub(super) struct Prior {
 }
 
 impl Prior {
+    pub(super) fn has_false(&self) -> bool {
+        self.first_false.is_some()
+    }
+
     pub(super) fn quiet_support(&self) -> Option<(bool, HeldSupport)> {
         (self.first_false.is_none() && self.first_open.is_none())
             .then(|| (self.activated, self.holds.clone()))

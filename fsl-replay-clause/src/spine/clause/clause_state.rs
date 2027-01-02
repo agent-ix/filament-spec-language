@@ -2979,9 +2979,14 @@ impl<'a> ClauseState<'a> {
             return Err(refusal::fault("provisional-trace-is-timestamped"));
         };
         let dirty = cache.dirty_from.min(seen);
+        let retained_preview_end = |preview: &CarriedWindow| {
+            preview
+                .provisional_len()
+                .and_then(|end| end.checked_sub(usize::try_from(self.identity_base).ok()?))
+        };
         if *progress != assertion
             || cache.preview.as_ref().is_some_and(|preview| {
-                preview.provisional_len().is_none_or(|end| {
+                retained_preview_end(preview).is_none_or(|end| {
                     end > dirty || end == 0 || end >= seen || {
                         // Equal stamps can extend a zero-width window, even when
                         // the caller supplied a key that sorts after every peer.
@@ -3638,7 +3643,10 @@ impl<'a> ClauseState<'a> {
                         ctx,
                     );
                     let preview = self.window.replace(committed);
-                    if preview.provisional_len() == Some(self.seen.len()) {
+                    let absolute_seen = usize::try_from(self.identity_base)
+                        .ok()
+                        .and_then(|base| base.checked_add(self.seen.len()));
+                    if preview.provisional_len() == absolute_seen {
                         cache.preview = Some(preview);
                     }
                     report

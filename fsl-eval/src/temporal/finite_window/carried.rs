@@ -400,15 +400,18 @@ impl WindowState {
         let mut journal = 0;
         let mut stopped = false;
         let ahead = self.ahead;
-        let settled = |anchor: usize| {
-            if self.provisional {
+        let settled = |anchor: usize, can_preview: bool| {
+            if self.provisional && can_preview {
                 Ok(true)
             } else {
                 run.settled(anchor, ahead).map_err(TemporalRefusal::Fault)
             }
         };
         for finished in &done {
-            if !settled(finished.anchor)? {
+            // Once an earlier activation is false, later activations can
+            // expose a condition refusal that the batch evaluator had not
+            // reached. Do not freeze that unread suffix into a preview.
+            if !settled(finished.anchor, !prior.has_false())? {
                 break;
             }
             prior
@@ -423,12 +426,12 @@ impl WindowState {
             (None, _) => run.current,
         };
         // Anchors skipped by a false guard between them.
-        while cursor < next && settled(cursor)? {
+        while cursor < next && settled(cursor, !prior.has_false())? {
             cursor = cursor.saturating_add(1);
         }
         let permanent = cursor == run.current
             && !matches!(&tail, Tail::Done | Tail::Incomplete(_))
-            && settled(run.current)?;
+            && settled(run.current, !prior.has_false())?;
         if permanent {
             stopped = true;
             journal = run.journal.len();

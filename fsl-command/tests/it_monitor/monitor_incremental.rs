@@ -969,6 +969,7 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
         serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(state["ledger_window"][0]["boundary"]["first_position"], 1);
     assert_eq!(state["ledger_window"][0]["order"].as_array().unwrap().len(), 4);
+    assert_eq!(clause["identity_base"], 1, "the retained slice is rebased");
     assert!(
         clause["positions"].as_array().is_some_and(|positions| !positions.is_empty()),
         "the pending clause keeps later timestamped positions after ledger eviction"
@@ -979,6 +980,23 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     let appended = text(5);
     let original_step = original.step(stamped(&appended, 5), &cancel).unwrap();
     let resumed_step = resumed.step(stamped(&appended, 5), &cancel).unwrap();
+    let original_usage = original_step.statuses[0]
+        .1
+        .record()
+        .usage()
+        .expect("the retained suffix reports step usage")
+        .step;
+    let resumed_usage = resumed_step.statuses[0]
+        .1
+        .record()
+        .usage()
+        .expect("the restored retained suffix reports step usage")
+        .step;
+    assert_eq!(original_usage, resumed_usage);
+    assert!(
+        original_usage.temporal_visits <= 2 && original_usage.trace_positions <= 2,
+        "rebased preview should visit only the short retained suffix: {original_usage:?}"
+    );
     assert_eq!(
         original_step.statuses[0].1.record().category,
         resumed_step.statuses[0].1.record().category
@@ -989,6 +1007,65 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
         original.checkpoint().unwrap().as_bytes(),
         resumed.checkpoint().unwrap().as_bytes()
     );
+}
+
+#[test]
+#[trace("FR-501-AC-20", "FR-643-AC-29")]
+fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
+    let world = world_source(&format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile w = \"{STAMPED}\";\n\
+         record Reading {{ level: Int[0, 9]; }}\n\
+         type Zero = Int[0, 0];\n\
+         function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n\
+         function refusingCount using v(n: Integer): Zero pure {{ count<Zero>(m in ints(sequence[n]): m > 0) }}\n\
+         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0 ms,0 ms] holds(r.level <= 1 and refusingCount(r.level) = 0) }}"
+    ));
+    let cancel = Cancel::new();
+    let request = || MonitorOpen {
+        clauses: clauses(&["RefusalProbe"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(
+        world.unit.package(),
+        request(),
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .unwrap();
+    session.step(stamped(&text(0), 1), &cancel).unwrap();
+    let masked = session.step(stamped(&text(2), 2), &cancel).unwrap();
+    assert_eq!(masked.statuses[0].1.record().verdict, MonitorVerdict::Violated);
+
+    let changed = session.step(stamped(&text(2), 0), &cancel).unwrap();
+    let record = changed.statuses[0].1.record();
+    assert_eq!(record.verdict, MonitorVerdict::ConditionRefused);
+    assert_eq!(record.report().refused_at, Some(0));
+
+    let mut fresh = MonitorSession::open(
+        world.unit.package(),
+        request(),
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .unwrap();
+    for (value, stamp) in [(2, 0), (0, 1), (2, 2)] {
+        let step = fresh.step(stamped(&text(value), stamp), &cancel).unwrap();
+        if stamp == 2 {
+            let batch = step.statuses[0].1.record();
+            assert_eq!(record.verdict, batch.verdict);
+            assert_eq!(record.report().refused_at, batch.report().refused_at);
+            assert_eq!(record.category, batch.category);
+        }
+    }
 }
 
 /// FR-501's repeated adjacent late arrivals preserve the carried work bound:
