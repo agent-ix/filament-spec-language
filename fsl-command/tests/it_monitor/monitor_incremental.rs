@@ -2543,7 +2543,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
 /// later stamps need only their own activations. A late reading still reopens
 /// the canonical suffix, and the next ordered append can reuse it again.
 #[test]
-#[trace("FR-820-AC-3", "FR-643-AC-29", "FR-501-AC-21")]
+#[trace("FR-820-AC-1")]
 fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
     let world = world_source(&format!(
         "{UNIT}\n\
@@ -2559,11 +2559,29 @@ fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
         .unwrap();
     let cancel = Cancel::new();
     let mut work = Vec::new();
+    let mut history = Vec::new();
+    let provisional = ProgressAssertion {
+        watermark: 0,
+        completeness: ProgressCompleteness::Incomplete,
+        scope: ProgressClosure::Open,
+        execution: ProgressClosure::Open,
+    };
     for stamp in (1..=48).map(|n| n * 2).chain([9, 98]) {
         let reading = text(0);
+        history.push(TimestampedObservation {
+            document: spine::sample_position(&reading),
+            stamp,
+            order_key: None,
+        });
+        let batch = qsl_2750_batch_over(
+            &world,
+            "Local",
+            &qsl_2750_trace(history.clone(), Vec::new(), provisional),
+        );
         let step = session.step(stamped(&reading, stamp), &cancel).unwrap();
         let status = &step.statuses[0].1;
         assert!(!status.is_settled());
+        qsl_2750_assert_status(status, &batch, &mut None);
         let usage = &status.record().usage().expect("pending step").step;
         work.push(usage.temporal_visits);
     }
@@ -2576,13 +2594,7 @@ fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
 /// restoration. Earlier unpublished readings must agree with every batch.
 #[cfg(feature = "test-support")]
 #[test]
-#[trace(
-    "FR-501-AC-18",
-    "FR-501-AC-21",
-    "FR-643-AC-4",
-    "FR-643-AC-15",
-    "FR-643-AC-29"
-)]
+#[trace("FR-643-AC-4", "FR-643-AC-15", "FR-643-AC-29", "FR-820-AC-1")]
 fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     use filament_exact::CancelCause::Deadline;
 
@@ -2627,7 +2639,16 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     let mut observed = Vec::new();
     let mut restored = None;
     let mut frozen = None;
-    for (stamp, index, level) in [(1, 0, 0), (5, 2, 0), (6, 0, 1), (3, 0, 1), (5, 1, 2)] {
+    // Stamp 3 changes canonical ranks, stamp 5 inserts before a peer,
+    // and the final 6 appends in order but reopens the earlier 6's scan.
+    for (stamp, index, level) in [
+        (1, 0, 0),
+        (5, 2, 0),
+        (6, 0, 1),
+        (3, 0, 1),
+        (5, 1, 0),
+        (6, 1, 2),
+    ] {
         if stamp == 3 {
             let before = live.checkpoint().unwrap();
             let rejected = text(9);
@@ -2669,7 +2690,6 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
         for session in std::iter::once(&mut live).chain(restored.as_mut()) {
             let step = session.step(at(&reading, stamp, index), &cancel).unwrap();
             let status = &step.statuses[0].1;
-            assert_eq!(status.is_settled(), level == 2);
             qsl_2750_assert_status(status, &batch, &mut frozen);
         }
     }
@@ -2681,7 +2701,7 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     let batch = qsl_2750_batch_over(&world, "Cool", &qsl_2750_trace(observed, Vec::new(), close));
     assert!(matches!(
         batch.disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 2 })
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 4 })
     ));
     for mut session in [live, restored.unwrap()] {
         let step = session.assert_progress(close, &cancel).unwrap();

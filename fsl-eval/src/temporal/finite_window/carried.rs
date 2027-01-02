@@ -210,7 +210,7 @@ impl WindowState {
     /// candidate to an older window. Keep its *current* result, including a
     /// pending or missing reading, only in the speculative copy. The caller
     /// checks the canonical prefix and assertion before every reuse.
-    #[implements("FR-643-AC-29", "FR-501-AC-20")]
+    #[implements("FR-820-AC-1", "FR-643-AC-29")]
     pub(in crate::temporal) fn preview_append(
         &mut self,
         clause: &ClauseFacts,
