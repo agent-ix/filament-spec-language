@@ -346,14 +346,48 @@ fn run_with_measurement(
     }
     #[cfg(feature = "engine-probe")]
     if options.mode == Mode::Phases {
-        use fsl_analyze::analyze::statistical_probe::with_statistical_outcome_observer;
+        use fsl_analyze::analyze::statistical_probe::{
+            with_statistical_progress_observer, Progress,
+        };
         use std::rc::Rc;
 
         let observations = Rc::new(RefCell::new(Vec::new()));
         let captured = Rc::clone(&observations);
-        let mut result = with_statistical_outcome_observer(
-            move |index, outcome| {
-                let mut value = statistical_outcome(outcome);
+        let mut result = with_statistical_progress_observer(
+            move |index, progress| {
+                let mut value = match progress {
+                    Progress::Native {
+                        outcome,
+                        output_refusal,
+                    } => {
+                        let mut value = statistical_outcome(outcome);
+                        value["output_refusal"] =
+                            json!(output_refusal.map(|fault| format!("{fault:?}")));
+                        value
+                    }
+                    Progress::Refused {
+                        samples,
+                        draws,
+                        tests,
+                        confidence,
+                        alpha_per_test,
+                        beta_per_test,
+                        refusal,
+                    } => json!({
+                        "status": "refused",
+                        "samples": samples,
+                        "draws": draws,
+                        "test_count": tests,
+                        "confidence": {
+                            "alpha": fraction(confidence.alpha()),
+                            "beta": fraction(confidence.beta()),
+                            "iota": fraction(confidence.indifference()),
+                            "alpha_per_test": fraction(alpha_per_test),
+                            "beta_per_test": fraction(beta_per_test),
+                        },
+                        "refusal": format!("{refusal:?}"),
+                    }),
+                };
                 value["request_index"] = json!(index.get());
                 captured.borrow_mut().push(value);
             },

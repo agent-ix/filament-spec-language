@@ -208,6 +208,7 @@ pub struct StatisticalOutput {
 
 /// Backend output keeps the engine's native refusal distinct from a typed
 /// reference conversion refusal made against that engine's actual runtime.
+#[cfg_attr(feature = "engine-probe", derive(Debug))]
 pub enum StatisticalOutputRefusal {
     /// EN-4 refused the statistical claim or its execution.
     Statistical(StatisticalRefusal),
@@ -293,6 +294,11 @@ pub fn check_statistical_with_references(
     };
     let outcome = check_statistical_inner(request, ctx, None, Some(&mut write))
         .map_err(StatisticalOutputRefusal::Statistical)?;
+    #[cfg(feature = "engine-probe")]
+    super::probe::observe(super::probe::Progress::Native {
+        outcome: &outcome,
+        output_refusal: converted.as_ref().err(),
+    });
     converted.map(|output| (outcome, output))
 }
 

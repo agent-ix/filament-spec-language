@@ -28,6 +28,8 @@ pub mod manifest;
 mod method;
 mod model;
 pub(crate) mod numbers;
+#[cfg(feature = "engine-probe")]
+pub mod probe;
 mod regenerative;
 #[cfg(test)]
 mod tests;
@@ -1972,6 +1974,18 @@ pub fn check_sampled<S: BehaviourSampler>(
             ),
             None => plan.sampled_test(index, subject, sampler, &mut tally, &mut witnesses),
         };
+        #[cfg(feature = "engine-probe")]
+        if let Err(Flow::Refused(refusal)) = &flow {
+            probe::observe(probe::Progress::Refused {
+                samples: samples.saturating_add(tally.counted),
+                draws: draws.saturating_add(tally.draws),
+                tests,
+                confidence,
+                alpha_per_test: &plan.alpha,
+                beta_per_test: &plan.beta,
+                refusal,
+            });
+        }
         let end = flow.or_else(Flow::into_end)?;
         let used = match regenerative {
             Some(_) => tally.behaviours.max(u64::from(tally.draws > 0)),
