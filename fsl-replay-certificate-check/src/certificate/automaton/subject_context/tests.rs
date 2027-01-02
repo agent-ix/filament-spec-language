@@ -376,6 +376,10 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
     let wrong_owner = altered(&key, |wire| wire[2][3][0][0][0] = serde_json::json!([]));
     assert_eq!(keys.admit_history(&wrong_owner), Err(KeyRefusal::Unresolved));
 
+    let wrong_owner_sign =
+        altered(&key, |wire| wire[2][3][0][0][1] = serde_json::json!("positive"));
+    assert_eq!(keys.admit_history(&wrong_owner_sign), Err(KeyRefusal::Unresolved));
+
     let wrong_acceptance =
         altered(&key, |wire| wire[2][4][0][1][1] = serde_json::json!("negative"));
     assert_eq!(keys.admit_history(&wrong_acceptance), Err(KeyRefusal::Unresolved));
@@ -384,6 +388,32 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
         wire[2][2][0] = serde_json::json!([[[], "negative"]]);
     });
     assert_eq!(keys.admit_history(&waiting_root_debt), Err(KeyRefusal::Members));
+}
+
+#[test]
+#[trace("FR-338-AC-7")]
+fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
+    use super::super::letter::{Atom, Letter};
+    use super::super::translate::translate_history;
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[0,0] eventually holds(c.level = 1)",
+    );
+    let mut strategy = translate_history(declaration(&unit).clause(), 64)
+        .expect("checker history lowering");
+    let start = strategy.initial().expect("origin");
+    let false_letter = Letter::default();
+    let true_letter = false_letter.with(Atom::new(0).expect("first checked atom"));
+    let after_origin = strategy.successors(start, false_letter).expect("false atom");
+    assert!(!after_origin.is_empty(), "an absent witness can still continue");
+    for state in after_origin {
+        assert!(
+            strategy.successors(state, true_letter).expect("true atom").is_empty(),
+            "the witnessed eventuality contradicts the older negative assertion",
+        );
+    }
 }
 
 #[test]

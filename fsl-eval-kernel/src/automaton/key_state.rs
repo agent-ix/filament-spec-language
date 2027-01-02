@@ -538,7 +538,13 @@ impl FormulaShape {
         let Some(past_node) = self.get(&past.path) else {
             return false;
         };
+        let nearest_past = (0..future.path.len()).rev().find(|&end| {
+            self.get(&future.path[..end])
+                .is_some_and(|node| matches!(node.op, Some(Op::Past(_))))
+        });
         if !matches!(past_node.op, Some(Op::Past(_)))
+            || !past_node.reached(past.polarity)
+            || nearest_past != Some(past.path.len())
             || !future.path.starts_with(&past.path)
             || future.path.get(past.path.len()) != Some(&operand)
         {

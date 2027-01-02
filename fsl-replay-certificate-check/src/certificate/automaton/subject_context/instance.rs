@@ -60,7 +60,7 @@ impl Translation {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
             Self::Monitored(keys) => keys.admit(octets).map(|_| ()),
             Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
-            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
+            Self::Liveness(translation) => translation.keys.admit_key(octets),
         }
     }
 }

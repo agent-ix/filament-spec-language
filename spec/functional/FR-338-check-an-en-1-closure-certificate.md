@@ -519,7 +519,10 @@ any phase. A transition into an active phase keeps those assertions.
 
 Each history assertion identifies a checked signed past occurrence, its
 ordered operand index, a signed future occurrence below that operand, and
-its remaining obligation, shift, deadline, or window facts. Future facts use
+its remaining obligation, shift, deadline, or window facts. The nearest
+enclosing past operator owns the assertion. Use the owner's polarity in the
+selected checked formula and the future occurrence's asserted polarity.
+Future facts use
 the same normalization as the ordinary branch. A history acceptance member
 identifies that same past owner, operand index and signed future occurrence.
 The checker SHALL resolve each identity through the selected checked

@@ -38,6 +38,32 @@ impl OccurrenceOps for Occurrence {
     }
 }
 
+pub(super) fn history_owner_enc(owner: &HistoryAssertionOwner) -> Enc {
+    let mut fields = owner.past.checker_enc();
+    fields.push(number_enc(owner.operand));
+    Enc::Array(fields)
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum BuchiAcceptance {
+    Activation,
+    Root(Occurrence),
+    History(HistoryMembership),
+}
+
+impl BuchiAcceptance {
+    fn identity(&self) -> Enc {
+        match self {
+            Self::Activation => Enc::Array(vec![text("activation")]),
+            Self::Root(occurrence) => Enc::Array(occurrence.checker_enc()),
+            Self::History(member) => Enc::Array(vec![
+                history_owner_enc(&member.owner),
+                Enc::Array(member.occurrence.checker_enc()),
+            ]),
+        }
+    }
+}
+
 pub(super) trait ObligationOps {
     fn checker_occurrence(&self) -> &Occurrence;
     fn checker_enc(&self) -> Enc;
@@ -373,10 +399,73 @@ enum PastClass {
 impl FormulaShape {
     pub(super) fn has_mixed_history(&self) -> bool {
         self.nodes.iter().any(|(path, node)| {
-            node.is_future() && (0..path.len()).any(|end| {
-                self.get(&path[..end]).is_some_and(|ancestor| matches!(ancestor.op, Some(Op::Past(_))))
-            })
+            node.is_future() && self.nearest_past(path).is_some()
         })
+    }
+
+    fn nearest_past<'path>(&self, path: &'path [u64]) -> Option<&'path [u64]> {
+        (0..path.len()).rev().find_map(|end| {
+            let candidate = &path[..end];
+            self.get(candidate)
+                .is_some_and(|node| matches!(node.op, Some(Op::Past(_))))
+                .then_some(candidate)
+        })
+    }
+
+    /// Derive FR-339's acceptance indices from the checked occurrence tree.
+    /// A past operand may assert either sign at its anchor.
+    #[implements("FR-338-AC-7")]
+    pub(super) fn history_catalog(
+        &self,
+        activation: bool,
+        subject: SubjectKind,
+        max_bytes: u64,
+    ) -> Result<Vec<BuchiAcceptance>, KeyRefusal> {
+        let mut keyed = Vec::new();
+        let mut add = |set: BuchiAcceptance| {
+            let identity = filament_canonical::to_vec(&set.identity(), Limits::new(max_bytes))
+                .map_err(|error| super::context::canonical_error(&error, max_bytes))?;
+            keyed.push((identity, set));
+            Ok::<_, KeyRefusal>(())
+        };
+        if activation {
+            add(BuchiAcceptance::Activation)?;
+        }
+        for (path, node) in &self.nodes {
+            if node.interval.is_some_and(|window| window.upper.is_some())
+                && subject == SubjectKind::Ordinary
+            {
+                continue;
+            }
+            let owner = self.nearest_past(path).and_then(|parent| {
+                let past = self.get(parent)?;
+                let polarity = if past.reached(Polarity::Positive) {
+                    Polarity::Positive
+                } else {
+                    Polarity::Negative
+                };
+                Some(HistoryAssertionOwner {
+                    past: Occurrence::new(parent.to_vec(), polarity),
+                    operand: *path.get(parent.len())?,
+                })
+            });
+            for polarity in [Polarity::Positive, Polarity::Negative] {
+                if node.least_fixed_point(polarity) != Some(true) {
+                    continue;
+                }
+                let occurrence = Occurrence::new(path.clone(), polarity);
+                if let Some(owner) = &owner {
+                    add(BuchiAcceptance::History(HistoryMembership {
+                        owner: owner.clone(),
+                        occurrence,
+                    }))?;
+                } else if node.reached(polarity) {
+                    add(BuchiAcceptance::Root(occurrence))?;
+                }
+            }
+        }
+        keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        Ok(keyed.into_iter().map(|(_, set)| set).collect())
     }
 
     /// The shape of `formula`, or `None` when it holds a timed interval or
@@ -1051,7 +1140,7 @@ impl Reader<'_> {
         let [path, sign, operand] = exactly(members(value)?.into_iter()).ok_or(KeyRefusal::Members)?;
         let (past, node) = self.checker_occurrence(path, sign)?;
         let operand = decimal(string(operand)?)?;
-        if !matches!(node.op, Some(Op::Past(_))) || operand > 1 {
+        if !matches!(node.op, Some(Op::Past(_))) || !node.reached(past.polarity) || operand > 1 {
             return Err(KeyRefusal::Unresolved);
         }
         Ok(HistoryAssertionOwner { past, operand })
@@ -1062,7 +1151,7 @@ impl Reader<'_> {
         owner: &HistoryAssertionOwner,
         occurrence: &Occurrence,
     ) -> Result<(), KeyRefusal> {
-        if occurrence.path.starts_with(&owner.past.path)
+        if self.shape.nearest_past(&occurrence.path) == Some(owner.past.path.as_slice())
             && occurrence.path.get(owner.past.path.len()) == Some(&owner.operand)
             && self.shape.get(&occurrence.path).is_some_and(Shaped::is_future)
         {

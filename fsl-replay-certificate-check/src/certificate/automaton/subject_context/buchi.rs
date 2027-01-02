@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned Büchi state keys and checked-formula admission.
 use super::algebra::{
-    normal, sorted_set, ConfigurationOps, FormulaShape, HistoryAssertionOwner, HistoryDebt,
-    ObligationOps, OccurrenceOps, Polarity, Reader, WindowOps,
+    history_owner_enc, normal, sorted_set, BuchiAcceptance, ConfigurationOps, FormulaShape,
+    HistoryDebt, ObligationOps, OccurrenceOps, Polarity, Reader, WindowOps,
 };
 use super::context::{
     self, admit_envelope, canonical_state_key, exactly, text, AutomatonStateKey, ContextActivation,
@@ -43,6 +43,7 @@ pub(crate) struct BuchiKeys {
     shape: FormulaShape,
     form: BuchiForm,
     subject: SubjectKind,
+    history_catalog: Option<Vec<BuchiAcceptance>>,
 }
 
 impl BuchiKeys {
@@ -102,6 +103,9 @@ impl BuchiKeys {
         let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
+        let history_catalog = shape.has_mixed_history().then(|| {
+            shape.history_catalog(form != BuchiForm::Origin, subject, max_bytes)
+        }).transpose().map_err(TranslationRefusal::Key)?;
         Ok(Self {
             context,
             context_octets,
@@ -109,6 +113,7 @@ impl BuchiKeys {
             shape,
             form,
             subject,
+            history_catalog,
         })
     }
 
@@ -171,18 +176,22 @@ impl BuchiKeys {
         })
     }
 
+    /// Use the proof form selected by the checked formula.
+    #[implements("FR-338-AC-5")]
+    pub(crate) fn admit_key(&self, octets: &[u8]) -> Result<(), KeyRefusal> {
+        if self.history_catalog.is_some() {
+            self.admit_history(octets).map(|_| ())
+        } else {
+            self.admit(octets).map(|_| ())
+        }
+    }
+
     /// Write a mixed-history key from facts reconstructed by the checker.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub(crate) fn history_key(
         &self,
         state: &HistoryBuchiState,
     ) -> Result<AutomatonStateKey, KeyRefusal> {
-        fn owner_enc(owner: &HistoryAssertionOwner) -> Enc {
-            let mut fields = owner.past.checker_enc();
-            fields.push(text(owner.operand.to_string()));
-            Enc::Array(fields)
-        }
-
         let phase = match state.phase {
             None => "origin",
             Some(BuchiPhase::Waiting) => "waiting",
@@ -193,11 +202,11 @@ impl BuchiKeys {
                 HistoryDebt::Obligation(obligation) => obligation.checker_enc(),
                 HistoryDebt::Window(window) => window.checker_enc(self.max_bytes)?,
             };
-            Ok(Enc::Array(vec![owner_enc(&assertion.owner), debt]))
+            Ok(Enc::Array(vec![history_owner_enc(&assertion.owner), debt]))
         }).collect::<Result<_, KeyRefusal>>()?;
         let acceptance = state.acceptance.iter().map(|member| {
             Enc::Array(vec![
-                owner_enc(&member.owner),
+                history_owner_enc(&member.owner),
                 Enc::Array(member.occurrence.checker_enc()),
             ])
         }).collect();
@@ -220,12 +229,13 @@ impl BuchiKeys {
         &self,
         octets: &[u8],
     ) -> Result<(AutomatonStateKey, HistoryBuchiState), KeyRefusal> {
+        let catalog = self.history_catalog.as_ref().ok_or(KeyRefusal::Members)?;
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             let Node::Array(items) = state.node() else {
                 return Err(KeyRefusal::Members);
             };
             let [tag, phase, branch, assertions, acceptance] = exactly(items).ok_or(KeyRefusal::Members)?;
-            if !matches!(tag.node(), Node::String("history-buchi/v1")) || !self.shape.has_mixed_history() {
+            if !matches!(tag.node(), Node::String("history-buchi/v1")) {
                 return Err(KeyRefusal::Members);
             }
             let phase = match phase.node() {
@@ -246,11 +256,23 @@ impl BuchiKeys {
             {
                 return Err(KeyRefusal::Members);
             }
+            let acceptance = reader.history_acceptance(acceptance)?;
+            if acceptance.iter().any(|member| {
+                !catalog.iter().any(|set| {
+                    matches!(set, BuchiAcceptance::History(allowed) if allowed == member)
+                })
+            }) || branch.acceptance.iter().any(|member| {
+                !catalog.iter().any(|set| {
+                    matches!(set, BuchiAcceptance::Root(allowed) if allowed == member)
+                })
+            }) {
+                return Err(KeyRefusal::Unresolved);
+            }
             Ok(HistoryBuchiState {
                 phase,
                 branch,
                 assertions: reader.history_assertions(assertions)?,
-                acceptance: reader.history_acceptance(acceptance)?,
+                acceptance,
             })
         })
     }

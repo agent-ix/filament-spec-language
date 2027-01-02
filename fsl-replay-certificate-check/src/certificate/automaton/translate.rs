@@ -43,7 +43,8 @@ use crate::certificate::automaton::counters::{
 use crate::certificate::automaton::dnf::Dnf;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::formula::{
-    invariant, lower, AutomatonNodeId, FutureKind, Ir, Lowered, Node, SourceOccurrence, Window,
+    invariant, lower, AutomatonNodeId, FutureKind, HistoryOperandPlan, Ir, Lowered, Node,
+    SourceOccurrence, Window,
 };
 use crate::certificate::automaton::gba::Transition;
 use crate::certificate::automaton::key::SubjectKind;
@@ -167,14 +168,14 @@ impl PropertyAutomaton {
             .reached
             .key(state)
             .ok_or(AutomatonError::UnknownState { state })?;
-        if !config.must.is_empty()
-            || !config.shifts.is_empty()
+        if !config.selected.must.is_empty()
+            || !config.selected.shifts.is_empty()
             || !config.memory.is_empty()
-            || config.counters.len() != 1
+            || config.selected.counters.len() != 1
         {
             return Err(invariant("qualified-bounded-single-deadline"));
         }
-        match config.counters.values().next() {
+        match config.selected.counters.values().next() {
             Some(Counter::Deadline(counter)) if counter.is_pending() => Ok(counter.remaining()),
             Some(Counter::Extent(counter)) if counter.is_pending() => Ok(counter.remaining()),
             _ => Err(invariant("qualified-bounded-pending-deadline")),
@@ -278,9 +279,10 @@ impl PropertyAutomaton {
             .reached
             .key(state)
             .ok_or(AutomatonError::UnknownState { state })?;
-        Ok(config.must.is_empty()
-            && config.shifts.is_empty()
+        Ok(config.selected.must.is_empty()
+            && config.selected.shifts.is_empty()
             && config
+                .selected
                 .counters
                 .values()
                 .all(|counter| !counter.is_pending()))
@@ -355,11 +357,12 @@ impl PropertyAutomaton {
             return false;
         };
         let deadline = config
+            .selected
             .counters
             .values()
             .any(|counter| matches!(counter, Counter::Deadline(counter) if counter.is_pending()));
         deadline
-            || config.shifts.keys().any(|core| {
+            || config.selected.shifts.keys().any(|core| {
                 matches!(
                     self.translator.ir.node(*core),
                     Ok(Node::Future { kind, .. }) if kind.is_eventuality()
@@ -378,7 +381,7 @@ impl PropertyAutomaton {
     /// not carry that eventuality's promise.
     pub(crate) fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
         match (self.eventualities.get(set), self.reached.key(state)) {
-            (Some(core), Some(config)) => !config.must.contains(core),
+            (Some(core), Some(config)) => !config.selected.must.contains(core),
             _ => false,
         }
     }
@@ -539,6 +542,32 @@ fn translate_formula(
     ) {
         return Err(AutomatonError::ProfileNotTranslated { profile });
     }
+    build_translation(
+        lower(formula, false)?, Vec::new(), profile, activation, selection, counting, max_states,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn translate_history(
+    clause: &CheckedTemporalClause,
+    max_states: u64,
+) -> Result<PropertyAutomaton, AutomatonError> {
+    let history = super::formula::lower_history(clause.formula())?;
+    build_translation(
+        history.formula, history.samples, clause.profile(), clause.activation(),
+        Selection::Negation, Counting::Every, max_states,
+    )
+}
+
+fn build_translation(
+    lowered: Lowered,
+    history_samples: Vec<HistoryOperandPlan>,
+    profile: TemporalProfile,
+    activation: Activation,
+    selection: Selection,
+    counting: Counting,
+    max_states: u64,
+) -> Result<PropertyAutomaton, AutomatonError> {
     let bounded = profile.is_bounded();
     let Lowered {
         mut ir,
@@ -551,7 +580,7 @@ fn translate_formula(
         negative_past_occurrences,
         positive_nested_intervals,
         negative_nested_intervals,
-    } = lower(formula, false)?;
+    } = lowered;
     let mut next_atom = atoms.len();
     let mut take_atom = || {
         let atom = Atom::new(next_atom);
@@ -598,7 +627,16 @@ fn translate_formula(
     let activation_root = (kind == AutomatonKind::Liveness
         && matches!(activation, Activation::Each { .. }))
     .then_some(target);
-    let order = ir.reachable(target)?;
+    let mut order = ir.reachable(target)?;
+    for sample in &history_samples {
+        for signed in [sample.truth.0, sample.truth.1] {
+            order.extend(ir.reachable(signed)?);
+        }
+    }
+    if !history_samples.is_empty() {
+        order.sort_unstable();
+        order.dedup();
+    }
     let mut intervals = false;
     for id in &order {
         match ir.node(*id)? {
@@ -648,6 +686,7 @@ fn translate_formula(
             Activation::Origin => None,
             Activation::Each { guarded } => Some(guarded),
         },
+        history_samples,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
@@ -705,19 +744,17 @@ impl Counter {
 /// An automaton state.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Config {
-    /// The formulas the next position must satisfy.
-    must: BTreeSet<AutomatonNodeId>,
-    /// The counters that are not idle, by the occurrence they count.
-    counters: BTreeMap<AutomatonNodeId, Counter>,
-    /// For an operator with a lower bound, keyed by its lower-bound-0 core,
-    /// the positions after the next one at which it starts.
-    shifts: BTreeMap<AutomatonNodeId, BTreeSet<u64>>,
+    /// Obligations of the selected checked assertion.
+    selected: Next,
     /// The memory of every past operator.
     memory: BTreeMap<AutomatonNodeId, Memory>,
+    /// Signed debt retained for each recurrence operand, independent of the
+    /// selected assertion's activation phase.
+    history: BTreeMap<(AutomatonNodeId, u64), Next>,
 }
 
 /// What the next position inherits from the branch that read this one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 struct Next {
     must: BTreeSet<AutomatonNodeId>,
     counters: BTreeMap<AutomatonNodeId, Counter>,
@@ -763,6 +800,53 @@ struct Truths {
     outcomes: Vec<(AutomatonNodeId, Vec<Outcome>)>,
 }
 
+/// The signed obligation that justifies a sampled operand at this position.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct SampleAssertion {
+    recurrence: AutomatonNodeId,
+    operand: u64,
+    signed: AutomatonNodeId,
+}
+
+#[derive(Default)]
+struct SampleChoice {
+    truths: BTreeMap<AutomatonNodeId, bool>,
+    assertions: BTreeSet<SampleAssertion>,
+}
+
+impl SampleChoice {
+    /// Evaluate both completions, making repeated requests for the same
+    /// signed subtree agree within a position. Keep each owning assertion.
+    fn enumerate(samples: &[HistoryOperandPlan]) -> Vec<Self> {
+        let mut choices = vec![Self::default()];
+        for sample in samples {
+            let mut successors = Vec::new();
+            let (positive, negative) = sample.truth;
+            for choice in choices {
+                for holds in [false, true] {
+                    if choice.truths.get(&positive).is_some_and(|&truth| truth != holds)
+                        || choice.truths.get(&negative).is_some_and(|&truth| truth == holds)
+                    {
+                        continue;
+                    }
+                    let mut truths = choice.truths.clone();
+                    truths.insert(positive, holds);
+                    truths.insert(negative, !holds);
+                    let mut assertions = choice.assertions.clone();
+                    assertions.insert(SampleAssertion {
+                        recurrence: sample.recurrence,
+                        operand: sample.operand,
+                        signed: if holds { positive } else { negative },
+                    });
+                    successors.push(Self { truths, assertions });
+                }
+            }
+            choices = successors;
+        }
+        choices
+    }
+}
+
 impl Truths {
     fn of(&self, id: AutomatonNodeId) -> Result<&Dnf, AutomatonError> {
         self.conditions
@@ -806,6 +890,7 @@ struct Translator {
     /// occurrence, so a configuration key projects it away: the obligations
     /// that remain are the clause body's own.
     synthetic_root: Option<AutomatonNodeId>,
+    history_samples: Vec<HistoryOperandPlan>,
 }
 
 impl Translator {
@@ -819,7 +904,7 @@ impl Translator {
         let branch = self.configuration(config, eventualities, max_key_bytes)?;
         let waiting = self
             .activation_root
-            .is_some_and(|root| config.must.contains(&root));
+            .is_some_and(|root| config.selected.must.contains(&root));
         match self.activation_root {
             Some(_) => {
                 let phase = if waiting {
@@ -850,7 +935,7 @@ impl Translator {
     ) -> Result<Configuration, AutomatonError> {
         let mut branch = Configuration::default();
 
-        for node in &config.must {
+        for node in &config.selected.must {
             if Some(*node) == self.activation_root || Some(*node) == self.synthetic_root {
                 continue;
             }
@@ -865,7 +950,7 @@ impl Translator {
             );
         }
 
-        for (node, counter) in &config.counters {
+        for (node, counter) in &config.selected.counters {
             let occurrences = self
                 .occurrences
                 .get(node)
@@ -901,7 +986,7 @@ impl Translator {
             }
         }
 
-        for (node, remaining) in &config.shifts {
+        for (node, remaining) in &config.selected.shifts {
             let occurrences = self
                 .occurrences
                 .get(node)
@@ -955,9 +1040,9 @@ impl Translator {
 
         for eventuality in eventualities {
             if Some(*eventuality) == self.activation_root
-                || config.shifts.contains_key(eventuality)
-                || config.must.contains(eventuality)
-                || config.counters.contains_key(eventuality)
+                || config.selected.shifts.contains_key(eventuality)
+                || config.selected.must.contains(eventuality)
+                || config.selected.counters.contains_key(eventuality)
             {
                 continue;
             }
@@ -985,12 +1070,15 @@ impl Translator {
                 }
             }
             for core in finite {
-                let pending = match config.counters.get(&core) {
+                let pending = match config.selected.counters.get(&core) {
                     Some(Counter::Deadline(counter)) => counter.is_pending(),
                     Some(Counter::Extent(counter)) => counter.is_pending(),
                     None => false,
                 };
-                if pending || config.shifts.contains_key(&core) || config.must.contains(&core) {
+                if pending
+                    || config.selected.shifts.contains_key(&core)
+                    || config.selected.must.contains(&core)
+                {
                     continue;
                 }
                 let occurrences = self
@@ -1068,10 +1156,9 @@ impl Translator {
             }
         }
         Ok(Config {
-            must: BTreeSet::from([root]),
-            counters: BTreeMap::new(),
-            shifts: BTreeMap::new(),
+            selected: Next { must: BTreeSet::from([root]), ..Next::default() },
             memory,
+            history: BTreeMap::new(),
         })
     }
 
@@ -1107,24 +1194,76 @@ impl Translator {
         config: &Config,
         counted: bool,
     ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
-        // The truth of a past operator at the position read depends on
-        // whether the step into it counts (ADR-027 PB-3).
-        let truths = self.truths(&config.memory, counted)?;
-        let memories = Self::memories(&truths);
+        if self.history_samples.is_empty() {
+            return self.expand_sample(config, counted, SampleChoice::default());
+        }
         let mut transitions = Vec::new();
-        for (cube, next) in self.branches(config, &truths, counted)? {
+        for sample in SampleChoice::enumerate(&self.history_samples) {
+            transitions.extend(self.expand_sample(config, counted, sample)?);
+        }
+        Ok(transitions)
+    }
+
+    /// Reconstruct a completed historical reading and check each of its
+    /// signed obligations at the same anchor. Retain the resulting debts by
+    /// owner independently of which history samples the memory still holds.
+    fn expand_sample(
+        &self,
+        config: &Config,
+        counted: bool,
+        sample: SampleChoice,
+    ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
+        let truths = self.truths(&config.memory, counted, &sample.truths)?;
+        let memories = Self::memories(&truths);
+        let mut inherited = config.history.clone();
+        for assertion in sample.assertions {
+            inherited
+                .entry((assertion.recurrence, assertion.operand))
+                .or_default()
+                .must
+                .insert(assertion.signed);
+        }
+        let mut histories = vec![(Guard::checker_always(), BTreeMap::new())];
+        for (owner, debt) in inherited {
+            let successors = self.branches(&debt, &truths, counted)?;
+            let mut extended = Vec::new();
+            for (guard, history) in histories {
+                for (successor_guard, successor) in &successors {
+                    let joined = guard.checker_conjoined(*successor_guard);
+                    if !joined.checker_is_satisfiable() {
+                        continue;
+                    }
+                    let mut history = history.clone();
+                    if !successor.must.is_empty()
+                        || !successor.counters.is_empty()
+                        || !successor.shifts.is_empty()
+                    {
+                        history.insert(owner, successor.clone());
+                    }
+                    extended.push((joined, history));
+                }
+            }
+            histories = extended;
+        }
+        let mut transitions = Vec::new();
+        for (cube, next) in self.branches(&config.selected, &truths, counted)? {
             for (memory_cube, memory) in &memories {
                 let guard = cube.checker_conjoined(*memory_cube);
-                if guard.checker_is_satisfiable() {
-                    transitions.push((
-                        guard,
-                        Config {
-                            must: next.must.clone(),
-                            counters: next.counters.clone(),
-                            shifts: next.shifts.clone(),
-                            memory: memory.clone(),
-                        },
-                    ));
+                if !guard.checker_is_satisfiable() {
+                    continue;
+                }
+                for (sample_guard, history) in &histories {
+                    let guard = guard.checker_conjoined(*sample_guard);
+                    if guard.checker_is_satisfiable() {
+                        transitions.push((
+                            guard,
+                            Config {
+                                selected: next.clone(),
+                                memory: memory.clone(),
+                                history: history.clone(),
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -1138,6 +1277,7 @@ impl Translator {
         &self,
         memory: &BTreeMap<AutomatonNodeId, Memory>,
         counted: bool,
+        samples: &BTreeMap<AutomatonNodeId, bool>,
     ) -> Result<Truths, AutomatonError> {
         let mut truths = Truths {
             conditions: vec![Dnf::never(); self.ir.len()],
@@ -1145,6 +1285,9 @@ impl Translator {
         };
         for id in &self.order {
             if self.ir.has_future(*id) {
+                if let Some(&value) = samples.get(id) {
+                    truths.conditions[id.index()] = if value { Dnf::always() } else { Dnf::never() };
+                }
                 continue;
             }
             let value = match self.ir.node(*id)? {
@@ -1213,7 +1356,7 @@ impl Translator {
     /// read, with what the position after it inherits.
     fn branches(
         &self,
-        config: &Config,
+        config: &Next,
         truths: &Truths,
         counted: bool,
     ) -> Result<Vec<(Guard, Next)>, AutomatonError> {
@@ -1258,7 +1401,7 @@ impl Translator {
     fn advance(
         &self,
         mut branch: Branch,
-        config: &Config,
+        config: &Next,
         truths: &Truths,
     ) -> Result<Progress, AutomatonError> {
         match branch.todo.pop() {
@@ -1407,7 +1550,7 @@ impl Translator {
     fn count(
         &self,
         mut branch: Branch,
-        config: &Config,
+        config: &Next,
         id: AutomatonNodeId,
     ) -> Result<Progress, AutomatonError> {
         let Node::Future {

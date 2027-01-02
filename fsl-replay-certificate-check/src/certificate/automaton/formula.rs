@@ -684,7 +684,15 @@ pub(super) struct Lowered {
 /// Lower `formula`: every `holds` atom becomes a letter atom, `implies`
 /// becomes `or`, and each node is built with its negation.
 pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, AutomatonError> {
-    let (ir, atoms, pairs) = lower_pairs(formula, normal, false, None, |_, interval| {
+    lower_with_pairs(formula, normal, false).map(|(lowered, _)| lowered)
+}
+
+fn lower_with_pairs(
+    formula: &CheckedFormula,
+    normal: bool,
+    history: bool,
+) -> Result<(Lowered, Vec<Option<PolarityPair>>), AutomatonError> {
+    let (ir, atoms, pairs) = lower_pairs(formula, normal, history, None, |_, interval| {
         let window = Window::of(interval)?;
         Ok((window, (window.lower() != 0).then(|| window.shifted())))
     })
@@ -700,7 +708,7 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
     } = occurrence_nodes(formula, &pairs, &ir, true)?;
     let positive_nested_intervals = nested_intervals(formula, &pairs, &ir, false)?;
     let negative_nested_intervals = nested_intervals(formula, &pairs, &ir, true)?;
-    Ok(Lowered {
+    let lowered = Lowered {
         ir,
         atoms,
         positive,
@@ -711,10 +719,54 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
         negative_past_occurrences,
         positive_nested_intervals,
         negative_nested_intervals,
-    })
+    };
+    Ok((lowered, pairs))
 }
 
 type PolarityPair = (AutomatonNodeId, AutomatonNodeId);
+
+/// The two signed assertions for an operand sampled by a past recurrence.
+/// Source paths are resolved independently of the producer's lowering.
+#[derive(Debug)]
+pub(super) struct HistoryOperandPlan {
+    pub(super) recurrence: AutomatonNodeId,
+    pub(super) operand: u64,
+    pub(super) truth: PolarityPair,
+}
+
+pub(super) struct HistoryLowering {
+    pub(super) formula: Lowered,
+    pub(super) samples: Vec<HistoryOperandPlan>,
+}
+
+/// Lower the checked Boolean formula and the signed closure of its past
+/// operands. The recurrence keeps its own operand truth orientation after
+/// lowering historically/triggered to a negated recurrence.
+pub(super) fn lower_history(formula: &CheckedFormula) -> Result<HistoryLowering, AutomatonError> {
+    let (lowered, pairs) = lower_with_pairs(formula, false, true)?;
+    let mut samples = Vec::new();
+    for (index, node) in formula.nodes().iter().enumerate() {
+        let mirrored = match node {
+            FormulaNode::Unary { operator: UnaryTemporal::Once, .. }
+            | FormulaNode::Binary { operator: BinaryTemporal::Since, .. } => false,
+            FormulaNode::Unary { operator: UnaryTemporal::Historically, .. }
+            | FormulaNode::Binary { operator: BinaryTemporal::Triggered, .. } => true,
+            _ => continue,
+        };
+        let (positive, negative) = pairs[index].ok_or_else(|| invariant("past-has-polarity-pair"))?;
+        let recurrence = if mirrored { negative } else { positive };
+        for (operand, child) in node.operands().enumerate() {
+            let (positive, negative) = pairs[child.index()]
+                .ok_or_else(|| invariant("history-operand-has-polarity-pair"))?;
+            let truth = if mirrored { (negative, positive) } else { (positive, negative) };
+            if lowered.ir.has_future(truth.0) {
+                let operand = u64::try_from(operand).map_err(|_| invariant("operand-position"))?;
+                samples.push(HistoryOperandPlan { recurrence, operand, truth });
+            }
+        }
+    }
+    Ok(HistoryLowering { formula: lowered, samples })
+}
 
 pub(super) struct LoweredPlan<W> {
     pub(super) ir: Ir<W>,
