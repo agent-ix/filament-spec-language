@@ -97,6 +97,23 @@ fn a_behaviour_that_ends_is_the_lasso_whose_loop_is_the_terminal_stutter_step() 
         .all(|step| applies(step, "inc")));
 }
 
+#[trace("TC-3322")]
+#[test]
+fn en1_liveness_refuses_a_disconnected_c4_reader() {
+    let fixture = counter(document(false), "", "always eventually holds(c.value = 0)");
+    let letters = fixture.letters(|_| panic!("the disconnected atom path must stay unreachable"));
+    let result = fixture.run_with_letters(
+        &letters,
+        None,
+        ModelCheckLimits::default(),
+        UNLIMITED,
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        result,
+        Err(fsl_analyze::model_check::ModelCheckRefusal::Fault(_))
+    ));
+}
 /// FR-126 "Second phase": the first phase's states are the product's: a
 /// terminal state's stutter edge is a product edge, so the single behaviour
 /// `0, 1, 2, 3, 3, ...` is a path of the product. `always eventually
@@ -215,8 +232,15 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
 /// the run holds over the same one product state.
 #[test]
 fn positions_past_a_dead_automaton_are_still_read() {
-    let fixture = counter(document(false), "", "eventually holds(c.value = 1)");
-    let outcome = fixture
+    let partial = fixture_in_mode(
+        document(false),
+        &format!("{CONTRACT}function checked_value using v(x: Integer): Integer pure {{ 6 mod (2 - x) }}\n"),
+        "",
+        "eventually holds(checked_value(c.value) = 0 and c.value = 1)",
+        &[("c", 0)],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let outcome = partial
         .decide(|v| match v {
             1 => Some(true),
             2 => None,
@@ -224,7 +248,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
         })
         .expect("checked");
     let counterexample = violated(&outcome);
-    assert_eq!(fixture.values(counterexample, "c"), [0, 1, 2]);
+    assert_eq!(partial.values(counterexample, "c"), [0, 1, 2]);
     assert_eq!(counterexample.lasso, None);
     let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
         panic!("expected an undefined evaluation: {counterexample:?}");
@@ -232,6 +256,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
     assert_eq!(evaluation.site.position, 2);
     assert_eq!(outcome.stats().product_states, 1);
 
+    let fixture = counter(document(false), "", "eventually holds(c.value = 1)");
     // The model-only pass is charged to the run's budgets: with none left it
     // stops the run naming the limit instead of walking the model.
     let stops = |limits: ModelCheckLimits| match fixture
@@ -452,6 +477,7 @@ fn an_undefined_letter_refutes_a_liveness_claim_before_any_lasso() {
     );
     assert_eq!(counterexample.trace_position(), Some(2));
 
+    let fixture = counter(document(false), "", "always eventually holds(c.value = 1)");
     let outcome = fixture.decide(|v| Some(v == 1)).expect("checked");
     let counterexample = violated(&outcome);
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
@@ -557,6 +583,24 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     ));
 }
 
+#[test]
+#[trace("TC-521", "FR-126-AC-5", "FR-255-AC-42")]
+fn the_automaton_limit_counts_distinct_countdown_remainders() {
+    let fixture = counter(document(false), "", "eventually[5,*] holds(c.value = 0)");
+    let mut limits = ModelCheckLimits::default();
+    limits.max_automaton_states = 2;
+    let outcome = fixture.run(is_zero, None, limits, UNLIMITED, &Cancel::new())
+        .expect("the checked countdown is runnable");
+    let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+        panic!("the third distinct remainder exceeds the configured bound: {outcome:?}");
+    };
+    crate::liveness_support::assert_stop(
+        stop,
+        ModelCheckLimit::MaxAutomatonStates.stop_record(2, None),
+    );
+    assert_eq!(stats.automaton_states, 2);
+}
+
 /// FR-126 "Determinism" for a TP-4 item: two runs of one request give equal
 /// outcomes and byte-equal counterexamples.
 #[trace("TC-521")]
@@ -588,7 +632,7 @@ fn two_liveness_runs_give_equal_outcomes() {
 /// FR-126 "Bindings and ranking (TP-4)" and "Model-only pass (TP-4)": the
 /// run's `max_states` is shared by every binding, and each state a model-only
 /// pass creates is charged to it and counted in no product total. Over two
-/// counters, `eventually holds(c.value = 1)` is read as always true, so
+/// counters, `eventually holds(c.value >= 0)` is always true, so
 /// neither `a` nor `b` is refuted and both are decided. The negation then has
 /// no move at the first position: no binding has a product state, and each
 /// binding's pass reads the whole model from the initial state. The frame
@@ -602,7 +646,7 @@ fn the_model_only_pass_spends_the_budget_the_next_instance_gets() {
         document(false),
         CONTRACT,
         "",
-        "eventually holds(c.value = 1)",
+        "eventually holds(c.value >= 0)",
         &[("a", 0), ("b", 0)],
     );
     let run = |limits| {
@@ -895,153 +939,6 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     }
 }
 
-/// FR-255 behaviour 14 over the liveness product: the Counter behaviour
-/// `0, 1, 2, 3, 3, ...` has four product states, each charged more than its
-/// 256-byte entry overhead, so neither one byte nor 1,024 bytes holds them
-/// all. With no setting the claim proves.
-#[trace("FR-255-AC-42")]
-#[test]
-fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
-    use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
-    use fsl_foundation::{RequestIndex, Setting};
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
-
-    let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
-    let letters = fixture.letters(is_three);
-    let run = |bound: Option<u64>| {
-        let request = fsl_analyze::model_check::ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            workers: 1,
-            temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: crate::counter::subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-            ),
-            item: fsl_replay::ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            max_depth: None,
-            limits: ModelCheckLimits::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
-            reductions: Default::default(),
-        };
-        let mut item = ModelItem {
-            request,
-            stutter_closure: false,
-            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
-            clocks: fsl_replay::SettlementClockSelection::Configured(
-                fixture.temporal_clock_selections.clone(),
-            ),
-            certificate: Some(fixture.certificate_request(&letters, UNLIMITED)),
-            engines: Default::default(),
-            value: crate::route::value_limits(),
-            replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "test",
-                    "holding-claim-replay-not-demanded",
-                ),
-            ))),
-        };
-        if let Some(bound) = bound {
-            assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));
-        }
-        let records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            let root = TestRoot::new();
-            analyze_items(
-                &Engines::fsl().expect("the engines register"),
-                vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
-                root.bounds().cancel(),
-                &root.exec(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
-        let (mut records, _) = split_records(records, &fixture.package, &TestRoot::new().exec());
-        records.remove(0)
-    };
-    let is_retained_denial = |value: &TerminalValue, bound| {
-        matches!(
-            value,
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::AnalysisRetainedBytes.setting())
-                    && stop.bound == Some(bound)
-        )
-    };
-    for bound in [1, 1_024] {
-        let result = run(Some(bound));
-        assert!(
-            is_retained_denial(result.value(), bound),
-            "expected AnalysisRetainedBytes denial at {bound}, got {:?}",
-            result.value()
-        );
-    }
-    let published_default = Setting::AnalysisRetainedBytes
-        .default_bound()
-        .expect("the published retained-storage default");
-    let no_setting = run(None);
-    let explicit_default = run(Some(published_default));
-    assert!(
-        matches!(no_setting.value(), TerminalValue::Proved { .. }),
-        "the omitted setting should prove this fixture, got {:?}",
-        no_setting.value()
-    );
-    fn proof(value: &TerminalValue) -> (&fsl_replay::ProofBasis, fsl_replay::Certification) {
-        match value {
-            TerminalValue::Proved {
-                basis,
-                certification,
-            } => (basis, *certification),
-            other => panic!("the published default should prove this fixture, got {other:?}"),
-        }
-    }
-    assert_eq!(proof(no_setting.value()), proof(explicit_default.value()));
-    // QSL-4938 measurement: find the minimum finite retained-byte grant that
-    // completes this four-state search. This reports the existing owner
-    // accounting directly, rather than substituting process RSS or allocation
-    // totals for the model-check storage reservation.
-    let mut denied = 1_024_u64;
-    let mut admitted = 1 << 30;
-    let admitted_result = run(Some(admitted));
-    assert!(
-        matches!(admitted_result.value(), TerminalValue::Proved { .. }),
-        "the high finite grant should prove this fixture, got {:?}",
-        admitted_result.value()
-    );
-    let denied_result = run(Some(denied));
-    assert!(is_retained_denial(denied_result.value(), denied));
-    while admitted - denied > 1 {
-        let middle = denied + (admitted - denied) / 2;
-        let result = run(Some(middle));
-        if is_retained_denial(result.value(), middle) {
-            denied = middle;
-        } else {
-            assert!(
-                matches!(result.value(), TerminalValue::Proved { .. }),
-                "expected proof above the exact retained boundary, got {:?}",
-                result.value()
-            );
-            admitted = middle;
-        }
-    }
-    eprintln!(
-        "QSL4938 storage-measure route=fsl-analyze owner=AnalysisRetainedBytes four_product_states={} minimum_admitted_bytes={} previous_denial_bytes={} location=fsl-analyze/tests/it/liveness.rs::a_liveness_run_charges_each_product_state_to_retained_bytes",
-        4,
-        admitted,
-        denied,
-    );
-}
-
 /// FR-126-AC-3: monitor states and bindings that share a canonical model key
 /// reuse one retained raw expansion.
 #[cfg(feature = "engine-probe")]
@@ -1057,7 +954,8 @@ fn liveness_expands_each_model_key_once() {
     );
     // Keep every bound instance proved so the run reaches the next binding;
     // the shared raw expansion is then observed across both bindings.
-    let letters = fixture.letters(|_| Some(true));
+    let system = fixture.system();
+    let letters = fixture.checked_letters(&system);
     let request = fsl_analyze::model_check::ModelCheckRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,

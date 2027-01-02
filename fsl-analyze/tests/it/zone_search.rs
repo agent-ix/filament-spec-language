@@ -1332,6 +1332,16 @@ fn timed_horizon_proof(horizon: &str, expected_divergence_states: u64) {
 struct ShortOfData<'a>(&'a dyn ModelLetters);
 
 impl ModelLetters for ShortOfData<'_> {
+    fn read_timed_position(
+        &self,
+        plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::TimedLetter, AtomStop> {
+        crate::timed_world::scripted_timed_letter(self, plan, instance, state, ctx)
+    }
+
     fn atom(
         &self,
         atom: FormulaNodeId,

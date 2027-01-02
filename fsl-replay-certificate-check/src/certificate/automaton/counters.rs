@@ -241,6 +241,11 @@ pub(super) struct PastAgeCounter {
 }
 
 impl PastAgeCounter {
+    /// Seed a closed recurrence from its youngest viable virtual witness.
+    pub(super) fn from_age(bound: u64, age: Option<u64>) -> Self {
+        Self { bound, age: age.filter(|age| *age <= bound) }
+    }
+
     /// A counter for which the operand has never held, for upper bound
     /// `bound`: the operand reads false before position 0 (ADR-018 IV-2).
     pub(super) const fn new(bound: u64) -> Self {

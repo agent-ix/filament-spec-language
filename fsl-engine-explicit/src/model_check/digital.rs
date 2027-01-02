@@ -65,13 +65,13 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
-use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, TimedLetter, TimedLetterPlan};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, ClockValuation, GuardedStep,
     ModelKeyError, ModelSimState, TimedState, TimedStop, TimedSystem, TimedVacuity,
 };
 use fsl_eval::simulation::{ExpansionFailure, NotSimulated, StateKeyError};
-use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::source::Span;
 use fsl_foundation::{Setting, SettingLimits};
@@ -84,9 +84,7 @@ use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
 use filament_checked::model::task::ClockOp;
-use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedInterval;
-use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use fsl_engine_kernel::exact_probabilistic::digital_grid;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
@@ -1006,52 +1004,21 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if universal {
             return Ok(Reading::Defined(Letter::default()));
         }
-        let letters = self.request.letters;
-        let mut letter = Letter::default();
-        if let Some(when) = when {
-            match letters
-                .activation(instance, state, ctx)
-                .map_err(|stop| self.atom_halt(stop, ctx))?
-            {
-                AtomReading::True => letter = letter.with(when),
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    return Ok(Reading::Undefined(UndefinedLocus::Activation, cause));
-                }
-            }
-        }
-        let capturing = match self.request.clause.capture_site() {
-            CaptureSite::Never => false,
-            CaptureSite::Origin => initial,
-            CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
+        let plan = TimedLetterPlan {
+            guard: when,
+            captures: self.request.clause.capture_site(),
+            initial,
+            atoms,
         };
-        if capturing {
-            if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(instance, state, ctx)
-                .map_err(|stop| self.atom_halt(stop, ctx))?
-            {
-                return Ok(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
-            }
-        }
-        for (index, atom) in atoms.iter().enumerate() {
-            match letters
-                .atom(*atom, instance, state, ctx)
-                .map_err(|stop| self.atom_halt(stop, ctx))?
-            {
-                AtomReading::True => {
-                    let atom = Atom::new(index).map_err(|_| DigitalRefusal::Fault("atom-index"))?;
-                    letter = letter.with(atom);
-                }
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    return Ok(Reading::Undefined(
-                        UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
-                        cause,
-                    ));
-                }
-            }
-        }
-        Ok(Reading::Defined(letter))
+        let read = self
+            .request
+            .letters
+            .read_timed_position(plan, instance, state, ctx)
+            .map_err(|stop| self.atom_halt(stop, ctx))?;
+        Ok(match read {
+            TimedLetter::Defined(letter) => Reading::Defined(letter),
+            TimedLetter::Undefined(locus, cause) => Reading::Undefined(locus.into(), cause),
+        })
     }
 
     /// The automaton transitions a position reads `letter` by from `q` at

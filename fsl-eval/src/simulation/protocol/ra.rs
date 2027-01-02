@@ -2151,6 +2151,13 @@ fn retained_view_bytes(view: &View) -> usize {
 }
 
 impl MemoryModel for Ra {
+    fn write_bound(&self) -> Option<(fsl_foundation::Setting, u64)> {
+        Some((
+            fsl_foundation::Setting::ModelCheckMaxMessages,
+            self.max_messages,
+        ))
+    }
+
     type Component = RaComponent;
 
     #[implements("FR-120-AC-42", "FR-1051-AC-43")]
@@ -2203,10 +2210,7 @@ impl MemoryModel for Ra {
             for message in &shared.messages {
                 bytes = bytes
                     .saturating_add(std::mem::size_of::<Message>())
-                    .saturating_add(retained_value_bytes(
-                        message.value.as_ref(),
-                        bounds,
-                    )?)
+                    .saturating_add(retained_value_bytes(message.value.as_ref(), bounds)?)
                     .saturating_add(retained_view_bytes(&message.view));
             }
         }

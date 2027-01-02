@@ -36,7 +36,9 @@ to the replaced FSL producer.
    `fsl-analyze/tests/it/analyze_liveness_cli.rs`, including
    `a_behaviour_that_ends_is_the_lasso_whose_loop_is_the_terminal_stutter_step`,
    `a_run_with_no_fair_accepting_component_holds_with_a_component_certificate`,
-   and `weak_each_refutes_where_strong_each_proves`.
+   and `weak_each_refutes_where_strong_each_proves`. Run
+   `en1_source_and_package_refuse_a_disconnected_position_reader_after_selection`
+   for the connected and disconnected ordinary route in both input forms.
 2. **Refinement liveness (FR-143 TP-5).** Use `check_refinement` and the
    `refinement_liveness.rs`/TC-548 controls for a divergence lasso, hidden
    history, strong abstract fairness, and a case with no `ensure` row. Verify

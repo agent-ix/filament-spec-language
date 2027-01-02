@@ -13,8 +13,8 @@ use crate::liveness_support::{counter, is_zero};
 /// `always eventually holds(c.value = 3)` is true.
 ///
 /// Hand derivation: from some position on `value = 3` at every position, so
-/// `value = 3` recurs. Read with the atom `value = 0` instead the same
-/// formula is false (after position 0 the value is never 0 again), and EN-1
+/// `value = 3` recurs. The separate claim with `value = 0` is false
+/// (after position 0 the value is never 0 again), and EN-1
 /// returns a lasso for it that loops at 3. That lasso is forged for the true
 /// claim: replayed with the claim's own atom it is not reproduced, because
 /// the formula holds on it, so the replay settles `Inconclusive` with the
@@ -30,7 +30,10 @@ fn r49_a_lasso_forged_for_a_true_claim_is_not_reproduced_verdicts() {
         ),
         "the claim is true"
     );
-    let forged = found(&fixture, is_zero);
+    let false_claim = counter(
+        crate::counter::document(false), "", "always eventually holds(c.value = 0)",
+    );
+    let forged = found(&false_claim, is_zero);
     let settlement = replay_with(&fixture, forged)
         .expect("replays")
         .into_observations()
@@ -66,7 +69,10 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         ),
         "the claim is true"
     );
-    let forged = found(&fixture, is_zero);
+    let false_claim = counter(
+        crate::counter::document(false), "", "always eventually holds(c.value = 0)",
+    );
+    let forged = found(&false_claim, is_zero);
     let (node, occurrence) = super::clause_identity(&fixture);
     let envelope = crate::model_settle_support::envelope_at(forged, node, occurrence);
     let mut wire = crate::model_settle_support::request(

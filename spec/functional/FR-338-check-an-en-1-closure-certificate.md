@@ -328,6 +328,7 @@ The closed alternatives for `state` are:
 | TP-4, guarded `on each` | `["guarded-buchi", phase, branch]`, only under activation `"each-when"`; `phase` is `"waiting"` or `"active"` ("Guarded `on each` activation" below). |
 | TP-4, unguarded `on each` | `["each-buchi", phase, branch]`, only under activation `"each"`; `phase` is `"waiting"` or `"active"`. The key represents the engine's activation-closed `always(guard implies phi)` form, with the unguarded condition fixed to `true`; its phase records whether the Büchi run has selected a violating activation. |
 | TP-4, `on origin` | `["buchi", branch]`, only under activation `"infinite"`; one elementary configuration of the negated formula, with its acceptance membership. This is not a subset-determinized safety state. |
+| TP-4, checked history or unreduced future windows | `["history-buchi/v1",phase,branch,assertions,acceptance]`, selected by the checked formula under "Retained history assertions in a Büchi key". The checked activation determines the admissible phases. |
 
 Every TP-4 key form SHALL have the infinite-trace profile. Timed profiles
 use FR-234's timed relation and have no key in this state algebra.
@@ -507,6 +508,52 @@ when the history window shifts. The guessed polarity is checked through the
 same expansion and Büchi acceptance as every future obligation. This keeps
 past/future nesting faithful to SM-7/SM-8 without retaining model states.
 
+#### Retained history assertions in a Büchi key
+
+A checked liveness formula with future work under past, a positive-lower
+open future interval, a positive-lower future interval on a protocol
+subject, or a zero-lower finite future interval over a temporal operand
+SHALL use the closed
+`["history-buchi/v1",phase,branch,assertions,acceptance]`
+alternative. The checked activation context determines whether `phase` is
+`"origin"`, `"waiting"`, or `"active"`. When waiting, the branch may retain
+past memory but SHALL contain no selected-root obligation or window.
+Its separately listed history assertions can have future obligations in
+any phase. A transition into an active phase keeps those assertions. In this
+form distinct pending shifts of one signed open-upper occurrence may coexist.
+Its completed unbounded continuation may also coexist with those shifts.
+The completed continuation and each distinct positive shift represent
+different obligations. Duplicate copies of one shift remain malformed.
+Only purely Boolean operands are eligible for the lower-zero finite-window
+deadline or extent reduction in this form. A temporal operand leaves the
+remaining offset pairs distinct, including where that operand uses an
+implicit unbounded interval.
+
+Each history assertion identifies a checked signed past occurrence, its
+ordered operand index, a signed future occurrence below that operand, and
+its remaining obligation, shift, deadline, or window facts. The nearest
+enclosing past operator owns the assertion. Use the owner's polarity in the
+selected checked formula and the future occurrence's asserted polarity.
+Future facts use
+the same normalization as the ordinary branch. A history acceptance member
+identifies that same past owner, operand index and signed future occurrence.
+The checker SHALL resolve each identity through the selected checked
+formula, including both signs reachable for a history operand. Absolute
+samples, producer state numbers, branch hashes and opaque provider members
+are outside the grammar. Sort complete assertion and acceptance members by
+their canonical octets and reject duplicates. The ordinary Büchi alternatives
+retain their existing forms and admission rules.
+
+The checker SHALL rebuild the signed assertions independently when it
+reconstructs initial and successor branches. It SHALL justify each chosen
+history truth with a live signed expansion at the sample's anchor, including
+applicable before-origin completion. Shifting a sample out of memory SHALL
+leave its still-undischarged assertion live. The checked closure SHALL
+include every ordered successor of every reached product position and SHALL
+recompute every acceptance membership and raw enabledness before checking the
+component partition. Producer-supplied state facts establish neither a
+transition nor a proof of reachability.
+
 `acceptance` is the set of `[o,s]` least-fixed-point occurrences whose
 acceptance set this elementary state belongs to: unbounded `F`/`U` or
 their signed dual, and open-upper `F`/`U[a,open]` or its signed dual on
@@ -519,8 +566,10 @@ This state
 membership is explicit. The closure has one generalized Büchi acceptance set per such
 signed occurrence. A branch belongs to it when that occurrence is not
 carried from this position, or its current expansion discharged it through
-its operand/right operand. A carried least-fixed-point obligation with no
-discharge excludes that acceptance membership. Greatest-fixed-point `G/R`
+its operand/right operand. An ordinary position can discharge an obligation
+and carry a new obligation at the same signed occurrence. The checker
+independently establishes that discharge when it recomputes membership.
+A carry without a discharge excludes that membership. Greatest-fixed-point `G/R`
 requires no separate acceptance set. Finite deadlines require no Büchi
 set on an ordinary subject. On a protocol subject finite F/U (including
 a signed dual and a debt still before its lower shift) also have a
@@ -1310,7 +1359,7 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 | FR-338-AC-16 | Over FR-339-AC-5's fixture (the clause `eventually holds(c.versionNumber = 2)` `on each` with the condition `c.versionNumber = 1`, activation `"each-when"`), binding `a`'s waiting state at `(0,0)` has body `["guarded-buchi","waiting",[[],[],[],[]]]` and its active state at `(1,0)` has body `["guarded-buchi","active",[[[[],"negative"]],[],[],[]]]`. Each of these is refused `ShapeMismatch` at `ProductState`: that active key rewritten as `["buchi",[[[[],"negative"]],[],[],[]]]`; that waiting key with `branch` `[[[[],"negative"]],[],[],[]]` under phase `"waiting"`; a `guarded-buchi` key under the same clause's context with activation `"infinite"`; the phase `"selected"`. With the condition undefined at version 0, the empty certificate is rejected `BadState` at `ProductState` with the initial model state `(0,0)` and binding `a`'s key `K_C(["guarded-buchi","waiting",[[],[],[],[]]])`, the waiting configuration before position 0's letter is read (binding `a`, the first in canonical instance order); and FR-339-AC-5's accepted certificate under that condition is rejected `BadState` at binding `a`'s waiting state at `(0,0)`, the least certificate state carrying that model state. | Test (TC-525) |
 | FR-338-AC-21 | Memory bounds. Over FR-225-AC-2's `tso` program with `always holds(x.v <= 1)`, the run with `max_store_buffer` 3 settles V-1 with a certificate; the request carrying `max_store_buffer` 3 is accepted, and the same certificate under a request carrying 2 is rejected `SuccessorMissing` at the shallowest bound-limited product state, the one whose storing branch has buffered its stores to `x` and `y` while the loading branch has taken no step, with no refusal. The same program under `ra`, run with `max_messages` unset, settles V-1, and its certificate is accepted under a request with `max_messages` unset (4) and rejected `SuccessorMissing` at the initial product state under a request with 1, where the first store would add a second message. | Test (TC-1230) |
 | FR-338-AC-22 | Instance bound. Over FR-209-AC-2's protocol with guard `{false}`, which has no `activate` step, the run settles V-1 with a certificate, and the certificate is accepted under a request with `max_live_instances` unset (3) and under one with 1. Over FR-209-AC-1's protocol (guard `{true}`), a certificate holding every product state the run with `max_live_instances` 2 explored, offered for `always holds(k.v <= 1)` under a request carrying 2, is rejected `SuccessorMissing` at the shallowest instance-limited product state, the one after two `activate(Tick)` steps with both instances at their start and `k.v` 0, with no refusal. | Test (TC-1230) |
-| FR-338-AC-23 | TP-4 state identity. For an infinite-trace TP-4 clause, `PropertyAutomaton`'s run-local `StateId` is resolved through the automaton that issued it to a structural TP-4 state whose context-bound FR-338 key admits back to that state. Reaching one structural state through different first-discovery orders yields equal key octets even when the `StateId` values differ. | Test (TC-525) |
+| FR-338-AC-23 | TP-4 state identity. For an infinite-trace TP-4 clause, a reached elementary state projects to its checked structural facts. Its context-bound FR-338 key admits those facts under the selected formula, and independent expansion compares them with its own reached facts. Reaching one structural state in different discovery orders yields equal key octets. | Test (TC-525) |
 | FR-338-AC-24 | TP-4 product keys. Over a TP-4 clause whose reached automaton states carry at least two distinct keys, the closure certificate's automaton keys are exactly the keys an independent replay of the engine reaches under the clause's context; the checker accepts the complete certificate, and rejects `InitialMissing` or `SuccessorMissing` a certificate in which one state's key is replaced by another's, two states' keys are swapped, every key is rotated, or a product state is dropped. | Test (TC-525) |
 | FR-338-AC-25 | TP-4 foreign context. A well-formed TP-4 key of another clause context in a product state is rejected `ShapeMismatch` at that `ProductState` before certificate membership is checked. | Test (TC-525) |
 | FR-338-AC-26 | Protocol cycle keys. Over FR-205-AC-10's `Echo` subject and the claim `always holds(c.v = 0)`, `check_protocol_closure` accepts the certificate whose protocol states are cycle keys, `s1`'s among them. The same certificate with `s1`'s cycle key replaced by `s2`'s raw `ProtocolKey` (delivery 1 queued, `next-delivery` 2) is rejected `SuccessorMissing` at the product state of `Echo`'s initial state, because the checker canonicalises the recomputed `send` successor to `s1`'s cycle key, which the certificate no longer holds. | Test (TC-525) |

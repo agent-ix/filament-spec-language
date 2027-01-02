@@ -297,6 +297,7 @@ impl ExecutionHost for SampleHost<'_, '_> {
 }
 
 fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> {
+    const GRAPH_VALIDATION_LIMIT: u64 = 64;
     let extent = DiscreteExtent::Closed { last: 0 };
     let nodes = [
         DiscreteNode {
@@ -338,7 +339,7 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             graph: DiscreteGraphLimits {
                 max_nodes: 2,
                 max_atom_slots: 1,
-                max_work: 64,
+                max_work: GRAPH_VALIDATION_LIMIT,
             },
         },
         &mut host,
@@ -429,5 +430,33 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             }
         },
         _ => Err(super::plan::fault("closed-sample-must-complete-once").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_eval::StorageLimits;
+    use fsl_foundation::stop_record::StopCause;
+
+    use crate::context::StorageSettings;
+
+    use super::{evaluate_sample, EvalContext, Stop};
+
+    #[test]
+    fn closed_sample_preserves_cancellation_without_entering_tl() {
+        let bounds = crate::temporal::testing::bounds();
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        bounds.cancel().cancel(filament_exact::CancelCause::Requested);
+        let Err(Stop::Incomplete(stop)) = evaluate_sample(true, &mut ctx) else {
+            panic!("the original interruption stops the sample");
+        };
+        assert_eq!(stop.cause, StopCause::Cancelled);
     }
 }

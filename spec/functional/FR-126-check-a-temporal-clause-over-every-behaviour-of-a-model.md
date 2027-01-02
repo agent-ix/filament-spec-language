@@ -201,6 +201,12 @@ engine computes HMAC-SHA-256 keyed by that seed and uses the first `b` output
 bits, where `b` is the selected width. Equal requests and seeds therefore
 select the same fingerprints and exploration order.
 
+For a discrete liveness product the canonical input pairs the model state
+with the complete reached remainder, including phase, signed assertions,
+past memory, and reached acceptance. Only the opt-in route feeds that input
+to the HMAC writer. The shared discovery store receives the selected digest.
+Exact liveness compares the model key and the typed remainder directly.
+
 Let `fingerprint_key_inputs` count every fingerprint-key input occurrence in
 the run: initial state keys and successor candidates, including repeated
 occurrences. This count `N` conservatively bounds the number `q` of distinct adaptive queries
@@ -434,10 +440,10 @@ zero, the first distinct initial state causes the limit refusal.
 ### First phase
 
 - The product SHALL be a `TransitionSystem` whose state is (model state,
-  automaton state) and whose key is (FR-101 state key, automaton state
-  index), where the index is storage local to that explored graph and
-  the corresponding property key is FR-338's complete canonical structural
-  state. Its initial states SHALL be each subject initial state paired with
+  automaton state). Exact discovery compares the FR-101 state key and the
+  complete typed property remainder. FR-338's canonical structural state
+  describes that remainder for independent evidence. Its initial states
+  SHALL be each subject initial state paired with
   each automaton state in the automaton's set of successors of its initial
   state on position 0; a deterministic monitor has one, a generalized Büchi
   automaton may have several (ADR-018 §6's `(0, 0, q0)` and `(0, 0, q1)`).

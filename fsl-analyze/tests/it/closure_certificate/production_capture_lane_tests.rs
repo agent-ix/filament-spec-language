@@ -12,6 +12,82 @@ use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
+#[test]
+#[trace("TC-3322")]
+fn en1_source_and_package_refuse_a_disconnected_position_reader_after_selection() {
+    use filament_checked::model::temporal::FormulaNodeId;
+    use fsl_eval::context::EvalContext;
+    use fsl_eval::model_subject::{AtomStop, ModelInstance};
+    use fsl_eval::simulation::model::{ModelSimState, PreparedClauseLetters};
+    use fsl_eval::temporal::AtomReading;
+    use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
+    use std::collections::BTreeSet;
+
+    struct Disconnected<'a, 's, 'm>(&'a ClauseLetters<'s, 'm>);
+
+    impl ModelLetters for Disconnected<'_, '_, '_> {
+        fn prepared_clause(&self) -> Option<&PreparedClauseLetters<'_, '_>> {
+            self.0.prepared_clause()
+        }
+
+        fn atom(
+            &self,
+            _: FormulaNodeId,
+            _: &ModelInstance,
+            _: &ModelSimState,
+            _: &mut EvalContext<'_>,
+        ) -> Result<AtomReading, AtomStop> {
+            panic!("the old atom path must stay unreachable")
+        }
+
+        fn activation(
+            &self,
+            _: &ModelInstance,
+            _: &ModelSimState,
+            _: &mut EvalContext<'_>,
+        ) -> Result<AtomReading, AtomStop> {
+            panic!("the old activation path must stay unreachable")
+        }
+
+        fn activation_reads(
+            &self,
+            ctx: &EvalContext<'_>,
+        ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+            self.0.activation_reads(ctx)
+        }
+
+        fn reads(
+            &self,
+            atom: FormulaNodeId,
+            ctx: &EvalContext<'_>,
+        ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+            self.0.reads(atom, ctx)
+        }
+    }
+
+    routes("always eventually holds(c.value = 0)", |_, subject, clause, letters, _| {
+        let outcome = run(subject, clause, letters).expect("connected TP-4 route");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the value stops rising at three: {outcome:?}");
+        };
+        assert_eq!(counterexample.prefix.len(), 3);
+        assert_eq!(
+            counterexample.lasso,
+            Some(fsl_replay::Lasso {
+                entry: 3,
+                terminal_stutter: true,
+                terminal_stutter_delay: None,
+            })
+        );
+        let refusal = run(subject, clause, &Disconnected(letters)).expect_err("disconnected TP-4 route");
+        assert!(matches!(
+            refusal,
+            ModelCheckRefusal::Fault(fault)
+                if fault.invariant() == "materialized-c4-position-reader-disconnected"
+        ));
+    });
+}
+
 fn routes(
     formula: &str,
     control: impl Fn(
@@ -88,7 +164,7 @@ fn routes(
     )
     .expect("package subject admits");
     let letters = system
-        .package_clause_letters(&clause, claim.node(), &crate::route::TestRoot::new().exec())
+        .package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
         .expect("package letters");
     control(&package, &packaged, &clause, &letters, &claim);
 }

@@ -10,6 +10,7 @@ pub(crate) mod formula;
 pub(crate) mod gba;
 pub mod key;
 pub(crate) mod key_buchi;
+mod key_history_buchi;
 pub mod key_state;
 pub(crate) mod letter;
 pub(crate) mod monitor;
@@ -38,6 +39,9 @@ pub use key::{
     TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
 pub use key_buchi::{BuchiPhase, BuchiState, BuchiStates};
+pub use key_history_buchi::{
+    HistoryAssertion, HistoryAssertionOwner, HistoryBuchiState, HistoryDebt, HistoryMembership,
+};
 pub use key_state::{
     Configuration, DistanceBucket, HistoryOperand, Obligation, Occurrence, PastMemory,
     PastOperator, Polarity, Window,

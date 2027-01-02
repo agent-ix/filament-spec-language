@@ -8,10 +8,11 @@ use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
 use super::algebra::{
-    Configuration, Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
+    Configuration, HistoryAssertion, HistoryAssertionOwner, HistoryDebt, HistoryMembership,
+    Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
 };
 use super::bounded::{Bounded, BoundedState, CheckerOnEachStep};
-use super::buchi::{BuchiKeys, BuchiPhase, BuchiState};
+use super::buchi::{BuchiKeys, BuchiPhase, BuchiState, HistoryBuchiState};
 use super::context::{
     self, AutomatonStateKey, ContextBinding, KeyRefusal, StateContext, SubjectKind,
 };
@@ -333,6 +334,247 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         wire[2][1] = Json::String("waiting".to_owned())
     });
     assert_eq!(keys.admit(&waiting_shift), Err(KeyRefusal::Members));
+}
+
+#[test]
+#[trace("FR-338-AC-5", "FR-338-AC-7")]
+fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
+    let unit = fixture(
+        INFINITE,
+        "on each (q: Counter)",
+        "eventually once always holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("mixed-history checker TP-4");
+    let owner = HistoryAssertionOwner {
+        past: Occurrence::new(vec![0], Polarity::Negative),
+        operand: 0,
+    };
+    let future = Occurrence::new(vec![0, 0], Polarity::Negative);
+    let mut branch = empty();
+    branch.past.push(PastMemory::Flag {
+        path: vec![0],
+        operator: PastOperator::Once,
+        value: true,
+    });
+    let state = HistoryBuchiState {
+        phase: Some(BuchiPhase::Waiting),
+        branch,
+        assertions: vec![HistoryAssertion {
+            owner: owner.clone(),
+            debt: HistoryDebt::Obligation(Obligation::Current(future.clone())),
+        }],
+        acceptance: vec![HistoryMembership {
+            owner,
+            occurrence: future,
+        }],
+    };
+    let key = keys.history_key(&state).expect("waiting history key");
+    let producer = fsl_eval::automaton::BuchiStates::clause(
+        node.clause(),
+        &context(node),
+        SubjectKind::Ordinary,
+    )
+    .expect("the producer's key context");
+    assert_eq!(producer.history_key(&state), Ok(key.clone()));
+    assert_eq!(
+        producer.admit(key.as_bytes()),
+        Ok((key.clone(), BuchiState::History(state.clone()))),
+    );
+    assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
+
+    let wrong_owner = altered(&key, |wire| wire[2][3][0][0][0] = serde_json::json!([]));
+    assert_eq!(
+        keys.admit_history(&wrong_owner),
+        Err(KeyRefusal::Unresolved)
+    );
+
+    let wrong_owner_sign = altered(&key, |wire| {
+        wire[2][3][0][0][1] = serde_json::json!("positive")
+    });
+    assert_eq!(
+        keys.admit_history(&wrong_owner_sign),
+        Err(KeyRefusal::Unresolved)
+    );
+
+    let wrong_acceptance = altered(&key, |wire| {
+        wire[2][4][0][1][1] = serde_json::json!("positive")
+    });
+    assert_eq!(
+        keys.admit_history(&wrong_acceptance),
+        Err(KeyRefusal::Unresolved)
+    );
+
+    let waiting_root_debt = altered(&key, |wire| {
+        wire[2][2][0] = serde_json::json!([[[], "negative"]]);
+    });
+    assert_eq!(
+        keys.admit_history(&waiting_root_debt),
+        Err(KeyRefusal::Members)
+    );
+}
+
+#[test]
+#[trace("FR-338-AC-7")]
+fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
+    use super::super::letter::{Atom, Letter};
+    use super::super::translate::translate_live;
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[0,0] eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker history keys");
+    let mut strategy =
+        translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker history lowering");
+    let start = strategy.initial().expect("origin");
+    let false_letter = Letter::default();
+    let true_letter = false_letter.with(Atom::new(0).expect("first checked atom"));
+    let after_origin = strategy
+        .successors(start, false_letter)
+        .expect("false atom");
+    assert!(
+        !after_origin.is_empty(),
+        "an absent witness can still continue"
+    );
+    for state in after_origin {
+        let facts = strategy
+            .history_state(state, keys.max_key_bytes())
+            .expect("reached history");
+        assert!(
+            !facts.assertions.is_empty(),
+            "the negative sample still owes its dual"
+        );
+        keys.history_key(&facts)
+            .expect("independently reconstructed key");
+        assert!(
+            strategy
+                .successors(state, true_letter)
+                .expect("true atom")
+                .is_empty(),
+            "the witnessed eventuality contradicts the older negative assertion",
+        );
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-6", "FR-338-AC-7")]
+fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
+    use super::super::letter::{Atom, Letter};
+    use super::super::translate::translate_live;
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,1] eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker virtual history keys");
+    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary)
+        .expect("checker virtual history lowering");
+    let start = strategy.initial().expect("virtual history origin");
+    let absent = Letter::default();
+    let present = absent.with(Atom::new(0).expect("first checked atom"));
+    assert!(strategy
+        .successors(start, present)
+        .expect("real witness")
+        .is_empty());
+    let pending = strategy
+        .successors(start, absent)
+        .expect("delayed real witness");
+    assert!(!pending.is_empty());
+    for state in pending {
+        let facts = strategy
+            .history_state(state, keys.max_key_bytes())
+            .expect("reached virtual history");
+        assert!(!facts.assertions.is_empty());
+        keys.history_key(&facts)
+            .expect("reached virtual history key");
+        assert!(strategy
+            .successors(state, present)
+            .expect("eventual witness")
+            .is_empty());
+    }
+}
+
+#[test]
+#[trace("FR-338-AC-7", "FR-126-AC-5")]
+fn checker_polls_cancellation_during_virtual_history() {
+    use super::super::translate::translate_live;
+    use filament_exact::Cancel;
+    use fsl_eval::automaton::AutomatonError;
+
+    let small = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,2] eventually[0,2] holds(c.level = 1)",
+    );
+    let mut one_reached = translate_live(declaration(&small).clause(), 1, SubjectKind::Ordinary)
+        .expect("the formula lowers");
+    one_reached.bind_cancellation(Cancel::new());
+    let initial = one_reached.initial().expect("the seed is admitted");
+    assert!(one_reached
+        .demanded_guards(initial)
+        .expect("scratch is independent of reached states")
+        .is_some());
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,64] eventually[0,64] holds(c.level = 1)",
+    );
+    let clause = declaration(&unit).clause();
+    let cancel = Cancel::new();
+    let mut interrupted =
+        translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    interrupted.bind_cancellation(cancel.clone());
+    let initial = interrupted.initial().expect("the seed is admitted");
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    assert_eq!(
+        interrupted.demanded_guards(initial),
+        Err(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested
+        )),
+    );
+}
+
+#[test]
+#[trace("FR-338-AC-5", "FR-338-AC-7")]
+fn checker_history_keys_retain_multiple_open_shifts_and_the_completed_debt() {
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually always[2,*] holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker extended proof form");
+    let occurrence = Occurrence::new(vec![0], Polarity::Negative);
+    let state = HistoryBuchiState {
+        phase: None,
+        branch: Configuration {
+            obligations: vec![Obligation::Current(occurrence.clone())],
+            past: Vec::new(),
+            windows: vec![
+                Window::Shift(occurrence.clone(), 1),
+                Window::Shift(occurrence, 2),
+            ],
+            acceptance: Vec::new(),
+        },
+        assertions: Vec::new(),
+        acceptance: Vec::new(),
+    };
+    let key = keys
+        .history_key(&state)
+        .expect("distinct pending and completed shifts");
+    assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
+    let duplicated = altered(&key, |wire| wire[2][2][2][1] = wire[2][2][2][0].clone());
+    assert_eq!(keys.admit_history(&duplicated), Err(KeyRefusal::Order));
 }
 
 #[test]

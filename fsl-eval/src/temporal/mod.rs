@@ -45,7 +45,10 @@ mod input;
 mod ledger;
 mod letters;
 mod loop_admission;
-pub use loop_admission::{CompleteLoopObservation, ZeroCountProtocolAdmission};
+pub use loop_admission::{
+    CheckedProtocolWalk, CompleteLoopObservation, ProtocolWalkError, ReplayedPosition,
+    ZeroCountProtocolAdmission,
+};
 mod numbers;
 pub(crate) use numbers::Numbers;
 mod observed;

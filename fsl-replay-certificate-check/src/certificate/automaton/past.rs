@@ -24,10 +24,57 @@ use crate::certificate::automaton::key_state::{
     DistanceBucket, HistoryOperand, PastMemory, PastOperator,
 };
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-338-AC-6", "FR-338-AC-7")]
+    fn checker_elementary_past_preserves_same_distance_order() {
+        let past = Past::new(
+            PastKind::Since,
+            Window::Closed { lower: 1, upper: 2 },
+            SubjectKind::Protocol,
+        ).elementary();
+        let after_plateau = |witnesses: [bool; 2]| {
+            let mut memory = past.empty();
+            for witness in witnesses {
+                let (_, next) = past.step(&memory, CheckerPastStep {
+                    guard: false,
+                    witness,
+                    counted: false,
+                });
+                memory = next;
+            }
+            past.step(&memory, CheckerPastStep {
+                guard: true,
+                witness: false,
+                counted: true,
+            })
+        };
+        let (erased, erased_memory) = after_plateau([true, false]);
+        let (held, held_memory) = after_plateau([false, true]);
+        assert!(!erased);
+        assert!(held);
+        assert_ne!(erased_memory, held_memory);
+    }
+}
+
 struct CheckerPastStep {
     guard: bool,
     witness: bool,
     counted: bool,
+}
+
+/// The checked operand truths in one run of before-origin positions.
+/// Offsets are measured back from the first real letter.
+#[derive(Clone, Copy)]
+pub(super) struct VirtualRun {
+    pub(super) youngest: u64,
+    pub(super) oldest: u64,
+    pub(super) guard: bool,
+    pub(super) witness: bool,
 }
 
 /// The lower-bound-0 part of a past operator.
@@ -80,6 +127,7 @@ pub(super) struct Past {
     bound: Option<u64>,
     /// The greatest retained distance for FR-338's general history forms.
     retained: Option<u64>,
+    elementary: bool,
 }
 
 impl Past {
@@ -91,6 +139,7 @@ impl Past {
                 lower,
                 bound: Some(upper.saturating_sub(lower)),
                 retained: (lower != 0).then_some(upper),
+                elementary: false,
             },
             Window::From { lower } => Self {
                 kind,
@@ -98,8 +147,41 @@ impl Past {
                 lower,
                 bound: None,
                 retained: (lower != 0).then_some(lower),
+                elementary: false,
             },
         }
+    }
+
+    pub(super) fn elementary(self) -> Self {
+        Self { elementary: true, ..self }
+    }
+
+    /// Seed finite memory without materializing an entry per virtual position.
+    /// The runs cover the finite lookback in youngest-to-oldest order.
+    pub(super) fn seed_closed(self, runs: &[VirtualRun]) -> Memory {
+        let mut memory = self.empty();
+        if let Some(bound) = self.bound.filter(|_| self.lower == 0) {
+            let mut age = None;
+            for run in runs {
+                if run.witness {
+                    age = run.youngest.checked_sub(1);
+                    break;
+                }
+                if self.kind == PastKind::Since && !run.guard {
+                    break;
+                }
+            }
+            memory.base = Base::Age(PastAgeCounter::from_age(bound, age));
+        } else if self.subject == SubjectKind::Ordinary {
+            memory.history = merged_history(runs.iter().map(|run| {
+                (run.youngest, run.oldest, run.guard, run.witness)
+            }).collect());
+        } else {
+            memory.buckets = merged_buckets(runs.iter().map(|run| {
+                (run.youngest - 1, run.oldest - 1, self.transform(run.guard, run.witness))
+            }).collect());
+        }
+        memory
     }
 
     /// The memory in the stationary history before position 0, where every
@@ -121,12 +203,12 @@ impl Past {
         let mut buckets = Vec::new();
         if let Some(retained) = self.retained {
             if self.subject == SubjectKind::Ordinary {
-                if guard || witness {
+                if self.elementary || guard || witness {
                     history.push((1, retained, guard, witness));
                 }
             } else {
                 let transform = self.transform(guard, witness);
-                if transform != [false, true] {
+                if self.elementary || transform != [false, true] {
                     buckets.push((0, retained, transform));
                 }
             }
@@ -136,8 +218,8 @@ impl Past {
             Base::Age(counter) => counter.within_bound(),
         };
         Memory {
-            base,
-            ages,
+            base: if self.elementary && self.lower != 0 { Base::Flag(false) } else { base },
+            ages: if self.elementary { Vec::new() } else { ages },
             history,
             buckets,
             tail,
@@ -161,6 +243,9 @@ impl Past {
     /// `since`) and the witness hold or not, reached by a step that
     /// `counted` or not, and whether the operator holds at that position.
     fn step(self, memory: &Memory, step: CheckerPastStep) -> (bool, Memory) {
+        if self.elementary && self.lower != 0 {
+            return self.step_elementary(memory, step);
+        }
         let CheckerPastStep {
             guard,
             witness,
@@ -294,6 +379,60 @@ impl Past {
         )
     }
 
+    /// The general elementary history is the retained operand runs or
+    /// composed distance buckets and the recurrence before that window.
+    fn step_elementary(self, memory: &Memory, step: CheckerPastStep) -> (bool, Memory) {
+        let retained = self.retained.unwrap_or(0);
+        let mut next = self.empty();
+        let mut tail = if self.bound.is_some() { false } else { memory.tail };
+        let value = match self.subject {
+            SubjectKind::Ordinary => {
+                let mut value = tail;
+                for &(first, last, guard, witness) in memory.history.iter().rev() {
+                    let transform = self.transform(guard, witness);
+                    if self.bound.is_none() && first <= retained && retained <= last {
+                        tail = apply(transform, tail);
+                    }
+                    if last >= self.lower && first <= retained {
+                        value = apply(transform, value);
+                    }
+                    if let Some(first) = first.checked_add(1).filter(|first| *first <= retained) {
+                        next.history.push((first, last.saturating_add(1).min(retained), guard, witness));
+                    }
+                }
+                next.history.push((1, 1, step.guard, step.witness));
+                next.history = merged_history(next.history);
+                value
+            }
+            SubjectKind::Protocol => {
+                let delta = u64::from(step.counted);
+                for &(first, last, transform) in memory.buckets.iter().rev() {
+                    if self.bound.is_none() && last.checked_add(delta).is_none_or(|end| end > retained) {
+                        tail = apply(transform, tail);
+                    }
+                    if let Some(first) = first.checked_add(delta).filter(|first| *first <= retained) {
+                        next.buckets.push((first, last.saturating_add(delta).min(retained), transform));
+                    }
+                }
+                let transform = self.transform(step.guard, step.witness);
+                if let Some(index) = next.buckets.iter().position(|&(first, _, _)| first == 0) {
+                    let (_, last, previous) = next.buckets.remove(index);
+                    next.buckets.push((0, 0, compose(transform, previous)));
+                    if last != 0 {
+                        next.buckets.push((1, last, previous));
+                    }
+                } else {
+                    next.buckets.push((0, 0, transform));
+                }
+                next.buckets = merged_buckets(next.buckets);
+                next.buckets.iter().rev().filter(|(_, last, _)| *last >= self.lower)
+                    .fold(tail, |value, &(_, _, transform)| apply(transform, value))
+            }
+        };
+        next.tail = tail;
+        (value, next)
+    }
+
     fn transform(self, guard: bool, witness: bool) -> [bool; 2] {
         match self.kind {
             PastKind::Once => [witness, true],
@@ -395,6 +534,19 @@ impl Past {
                             witness
                         }
                     };
+                    if self.elementary {
+                        let ranges: Vec<_> = history.iter().filter_map(|&(first, last, guard, witness)| {
+                            source_truth(operand_value(guard, witness)).then_some((first, last))
+                        }).collect();
+                        let count: u128 = ranges.iter().map(|&(first, last)| u128::from(last - first) + 1).sum();
+                        if count.saturating_mul(4).saturating_add(1) > u128::from(max_key_bytes) {
+                            return Err(crate::certificate::automaton::error::AutomatonError::KeyEncodingLimit {
+                                limit: max_key_bytes,
+                            });
+                        }
+                        let offsets = ranges.into_iter().flat_map(|(first, last)| first..=last).collect();
+                        return Ok(HistoryOperand { path, offsets });
+                    }
                     let internal_true: Vec<_> = history
                         .iter()
                         .filter_map(|(first, last, guard, witness)| {
@@ -455,7 +607,11 @@ impl Past {
             (0, None, _) => Ok(PastMemory::Flag {
                 path: path.to_vec(),
                 operator,
-                value: source_truth(memory.value()),
+                value: if self.elementary && operator == PastOperator::Historically {
+                    memory.value()
+                } else {
+                    source_truth(memory.value())
+                },
             }),
             (0, Some(bound), _) => {
                 let age = memory.age().map_or(u128::from(bound) + 1, u128::from);
@@ -472,7 +628,11 @@ impl Past {
             (lower, None, SubjectKind::Ordinary) => Ok(PastMemory::ShiftHistory {
                 path: path.to_vec(),
                 operands: make_operands(&memory.history)?,
-                tail: source_truth(memory.age_at(lower)),
+                tail: if self.elementary {
+                    memory.tail ^ (operator == PastOperator::Triggered)
+                } else {
+                    source_truth(memory.age_at(lower))
+                },
             }),
             (_, Some(_), SubjectKind::Protocol) => Ok(PastMemory::DistanceHistory {
                 path: path.to_vec(),

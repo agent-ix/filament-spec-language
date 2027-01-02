@@ -23,9 +23,9 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::state_graph::StatePredicate;
-use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{CaptureSite, CheckedTemporalClause};
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Outcome, Stop, Value, ValueType};
@@ -43,9 +43,16 @@ use ix_trace_rs::implements;
 use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
-use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use super::{
+    state_document, BorrowedPredicateError, BoundPredicateReader, ClauseOutcome, ModelSimState,
+    ModelSystem, PredicateReading, BROKEN,
+};
+use crate::automaton::{Atom, Letter};
 use crate::context::EvalContext;
-use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use crate::model_subject::{
+    AtomStop, C4MaterializedPosition, ModelInstance, ModelLetters, TimedLetter, TimedLetterLocus,
+    TimedLetterPlan,
+};
 use crate::simulation::protocol::StepReads;
 use crate::simulation::StateKey;
 use crate::temporal::{AtomReading, CaptureReading};
@@ -213,6 +220,12 @@ pub(super) struct BorrowedPositionReceiver {
 
 pub(super) type BorrowedPopulation = Result<Option<filament_exact::Refusal>, AdmissionFailure>;
 
+#[derive(Clone, Copy)]
+pub(super) enum PositionMembers<'a> {
+    Packed(&'a [(&'a DeclarationKey, &'a ObjectReference)]),
+    Materialized(&'a [Row]),
+}
+
 pub(super) fn require_borrowed_population(
     population: &BorrowedPopulation,
 ) -> Result<(), super::BorrowedPredicateError> {
@@ -248,6 +261,17 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         &self,
         instance: &ModelInstance,
     ) -> Result<(), super::BorrowedPredicateError> {
+        self.check_position_binding(instance)?;
+        if self.step_reads.reads_any() {
+            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_instance(
+        &self,
+        instance: &ModelInstance,
+    ) -> Result<(), BorrowedPredicateError> {
         if !self.overlapping.contains(&&instance.population)
             || !self
                 .system
@@ -257,6 +281,14 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         {
             return Err(stop(BROKEN).into());
         }
+        Ok(())
+    }
+
+    fn check_position_binding(
+        &self,
+        instance: &ModelInstance,
+    ) -> Result<(), BorrowedPredicateError> {
+        self.check_instance(instance)?;
         if matches!(
             self.node,
             ClauseSource::Package {
@@ -266,9 +298,6 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         ) {
             return Err(super::BorrowedPredicateError::MissingClaim);
         }
-        if self.step_reads.reads_any() {
-            return Err(super::BorrowedPredicateError::ProtocolStepRequired);
-        }
         Ok(())
     }
 
@@ -277,7 +306,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         &self,
         receiver: &BorrowedPositionReceiver,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        field: &crate::value::RowFieldRead<'_>,
+        field: Option<&crate::value::RowFieldRead<'_>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, super::BorrowedPredicateError> {
         let over = Value::Reference(receiver.object.clone());
@@ -298,7 +327,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     &self.reference_bindings,
                     ctx,
                     &claim,
-                    Some(field),
+                    field,
                 )
                 .map_err(|failure| borrowed_letter_failure(failure.into()))?
             }
@@ -322,7 +351,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     &self.reference_bindings,
                     ctx,
                     claim,
-                    Some(field),
+                    field,
                 )
                 .map_err(borrowed_letter_failure)?
             }
@@ -341,7 +370,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         instance: &ModelInstance,
         receiver: &BorrowedPositionReceiver,
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        field: &crate::value::RowFieldRead<'_>,
+        field: Option<&crate::value::RowFieldRead<'_>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(CaptureReading, Vec<Value>), super::BorrowedPredicateError> {
         let object = &receiver.object;
@@ -373,7 +402,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         absent,
                         Some(&self.reference_bindings),
                         ctx,
-                        Some(field),
+                        field,
                     )
                     .map_err(AtomStop::Fault)?
                 }
@@ -399,7 +428,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                         &self.reference_bindings,
                         ctx,
                         Some(claim),
-                        Some(field),
+                        field,
                     )
                     .map_err(borrowed_letter_failure)?
                 }
@@ -421,13 +450,22 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         &self,
         cached: &'r mut Option<BorrowedPositionReceiver>,
         instance: &ModelInstance,
-        members: &[(&DeclarationKey, &ObjectReference)],
+        members: PositionMembers<'_>,
         ctx: &EvalContext<'_>,
     ) -> Result<&'r BorrowedPositionReceiver, super::BorrowedPredicateError> {
         match cached {
             Some(receiver) => Ok(receiver),
             None => {
-                let bound = self.bound(members.iter().copied(), instance, ctx)?;
+                let bound = match members {
+                    PositionMembers::Packed(members) => {
+                        self.bound(members.iter().copied(), instance, ctx)
+                    }
+                    PositionMembers::Materialized(rows) => self.bound(
+                        rows.iter().map(|row| (&row.population, &row.reference)),
+                        instance,
+                        ctx,
+                    ),
+                }?;
                 let absent = bound
                     .is_none()
                     .then(|| PopulationKey::from_declaration(&instance.population));
@@ -488,6 +526,13 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok(())
     }
 
+    pub(crate) fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
+        match self.node {
+            ClauseSource::Source(node) => node.atom_reads_captures(atom),
+            ClauseSource::Package { .. } => self.capture_atoms.binary_search(&atom.index()).is_ok(),
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "The evaluator uses the original checked binding and row loan"
@@ -499,7 +544,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         receiver: &BorrowedPositionReceiver,
         captures: &[Value],
         objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-        field: &crate::value::RowFieldRead<'_>,
+        field: Option<&crate::value::RowFieldRead<'_>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<super::PredicateReading, super::BorrowedPredicateError> {
         let over = Value::Reference(receiver.object.clone());
@@ -525,7 +570,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     &self.reference_bindings,
                     ctx,
                     &claim,
-                    Some(field),
+                    field,
                 )
                 .map_err(crate::value::TemporalUseFailure::from)?
             }
@@ -553,7 +598,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     system.types,
                     ctx,
                     claim,
-                    Some(field),
+                    field,
                 )?
             }
             ClauseSource::Package {
@@ -777,6 +822,56 @@ pub(super) struct Observed {
 }
 
 impl<'a> ModelSystem<'a> {
+    /// Lend a C4 observation for a row admitted by this model.
+    #[implements("FR-1097-AC-10")]
+    pub fn c4_observation<'s>(
+        &'s self,
+        state: &'s ModelSimState,
+    ) -> Result<C4MaterializedPosition<'s>, BorrowedPredicateError> {
+        let issuer = self.check_c4_owner(state)?;
+        Ok(C4MaterializedPosition {
+            issuer,
+            row: std::borrow::Cow::Borrowed(state),
+            step: None,
+        })
+    }
+
+    pub(crate) fn check_c4_owner(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<&Arc<()>, BorrowedPredicateError> {
+        if !state.admitted_by(&self.observation_owner) {
+            return Err(fault("foreign-materialized-c4-row").into());
+        }
+        Ok(&self.observation_owner)
+    }
+
+    /// Authorize the original checked clause to read this model checkout.
+    #[implements("FR-1097-AC-10")]
+    pub fn bind_materialized_c4<'s>(
+        &'s self,
+        prepared: &'s PreparedClauseLetters<'_, '_>,
+    ) -> Result<crate::model_subject::C4MaterializedRead<'s>, BorrowedPredicateError> {
+        let receiver = prepared.system;
+        let same_source = self
+            .source_package()
+            .zip(receiver.source_package())
+            .is_some_and(|(producer, receiver)| std::ptr::eq(producer, receiver));
+        let same_package = self
+            .input()
+            .admitted_package()
+            .zip(receiver.input().admitted_package())
+            .is_some_and(|(producer, receiver)| std::ptr::eq(producer, receiver));
+        if !std::ptr::eq(self, receiver) && !same_source && !same_package {
+            return Err(fault("foreign-materialized-c4-preparation").into());
+        }
+        Ok(crate::model_subject::C4MaterializedRead {
+            issuer: &self.observation_owner,
+            receiver: &receiver.observation_owner,
+            clause: prepared.clause(),
+        })
+    }
+
     /// The [`ModelLetters`] of `node` over this system.
     ///
     /// # Errors
@@ -1290,16 +1385,7 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
     }
 
     pub(super) fn plan_atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
-        match self.preparation.node {
-            ClauseSource::Source(node) => {
-                node.atom_reads_captures(FormulaNodeId::from_arena_index(atom.index()))
-            }
-            ClauseSource::Package { .. } => self
-                .preparation
-                .capture_atoms
-                .binary_search(&atom.index())
-                .is_ok(),
-        }
+        self.preparation.atom_reads_captures(atom)
     }
     #[implements("FSpec-FR-803-AC-3", "FR-205-AC-17")]
     fn from_preparation(preparation: Preparation<'s, 'a>) -> Self {
@@ -1315,6 +1401,69 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 }
 
 impl ClauseLetters<'_, '_> {
+    /// Lend the bound C4 reader for a position already materialized by this
+    /// model's execution route. The observation and receiver cache belong to
+    /// the visit and cannot be retained by its consumer.
+    #[implements("FR-1097-AC-10")]
+    pub fn with_materialized_position<T>(
+        &self,
+        authority: &crate::model_subject::C4MaterializedRead<'_>,
+        instance: &ModelInstance,
+        position: C4MaterializedPosition<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
+        if !Arc::ptr_eq(authority.issuer, position.issuer)
+            || !Arc::ptr_eq(
+                authority.receiver,
+                &self.preparation.system.observation_owner,
+            )
+            || !std::ptr::eq(authority.clause, self.preparation.clause())
+        {
+            return Err(fault("foreign-materialized-c4-observation").into());
+        }
+        self.with_position_readings(instance, &position.row, position.step, ctx, visit)
+    }
+
+    fn with_position_readings<T>(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        step: Option<Arc<StepPosition>>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
+        self.preparation.check_position_binding(instance)?;
+        if step.is_none() && self.preparation.step_reads.reads_any() {
+            return Err(BorrowedPredicateError::ProtocolStepRequired);
+        }
+        let observed = self.observe_at(state, step, ctx)?;
+        let mut bound = BoundPredicateReader::materialized(
+            &self.preparation,
+            instance,
+            &observed.rows,
+            &observed.observation.environment,
+            ctx,
+        );
+        Ok(visit(&mut bound))
+    }
+
+    fn timed_atom_stop(&self, error: BorrowedPredicateError) -> AtomStop {
+        match error {
+            BorrowedPredicateError::Atom(stop) => stop,
+            BorrowedPredicateError::Expansion(stop) => stop.into(),
+            BorrowedPredicateError::Evaluation(failure) => self.use_stop(failure),
+            BorrowedPredicateError::Admission(AdmissionFailure::Stopped(stop)) => stop.into(),
+            BorrowedPredicateError::Admission(AdmissionFailure::Recorded(stop)) => stop.into(),
+            BorrowedPredicateError::Admission(AdmissionFailure::Fault(original)) => original.into(),
+            BorrowedPredicateError::MissingClaim => fault("timed-letter-requires-consuming-claim"),
+            BorrowedPredicateError::ProtocolStepRequired => fault("timed-letter-requires-protocol"),
+            BorrowedPredicateError::Admission(_)
+            | BorrowedPredicateError::CaptureCount { .. }
+            | BorrowedPredicateError::CaptureType { .. } => fault("timed-letter-admission"),
+        }
+    }
+
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
     #[implements("FR-1012-AC-19")]
@@ -1767,12 +1916,21 @@ impl ClauseLetters<'_, '_> {
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
     ) -> Result<Rc<Observed>, AtomStop> {
+        let step = self.step.borrow().clone();
+        self.observe_at(state, step, ctx)
+    }
+
+    fn observe_at(
+        &self,
+        state: &ModelSimState,
+        step: Option<Arc<StepPosition>>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Rc<Observed>, AtomStop> {
         let key = self
             .preparation
             .system
             .canonical_state_key_ref_with_identity(state, self.preparation.identity, ctx)
             .map_err(AtomStop::from)?;
-        let step = self.step.borrow().clone();
         let known = self
             .observed
             .borrow()
@@ -1937,7 +2095,104 @@ fn reading(
     }
 }
 
+impl ClauseLetters<'_, '_> {
+    fn read_timed_bound_position(
+        &self,
+        plan: TimedLetterPlan<'_>,
+        bound: &mut BoundPredicateReader<'_, '_, '_, '_>,
+    ) -> Result<TimedLetter, AtomStop> {
+        let mut letter = Letter::default();
+        if let Some(guard) = plan.guard {
+            match bound
+                .read_activation()
+                .map_err(|error| self.timed_atom_stop(error))?
+            {
+                AtomReading::True => letter = letter.with(guard),
+                AtomReading::False => {}
+                AtomReading::Undefined(cause) => {
+                    return Ok(TimedLetter::Undefined(TimedLetterLocus::Activation, cause));
+                }
+            }
+        }
+        let capturing = match plan.captures {
+            CaptureSite::Never => false,
+            CaptureSite::Origin => plan.initial,
+            CaptureSite::Activations => plan.guard.is_none_or(|guard| letter.holds(guard)),
+        };
+        if capturing {
+            let (reading, _) = bound
+                .read_captures()
+                .map_err(|error| self.timed_atom_stop(error))?;
+            if let CaptureReading::Undefined { capture, cause } = reading {
+                return Ok(TimedLetter::Undefined(
+                    TimedLetterLocus::Capture(capture),
+                    cause,
+                ));
+            }
+        }
+        bound.with_uncaptured_atoms(|read| {
+            for (index, &atom) in plan.atoms.iter().enumerate() {
+                match read(atom).map_err(|error| self.timed_atom_stop(error))? {
+                    PredicateReading::True => {
+                        let slot =
+                            Atom::new(index).map_err(|_| fault("timed-letter-atom-range"))?;
+                        letter = letter.with(slot);
+                    }
+                    PredicateReading::False => {}
+                    PredicateReading::Undefined { cause, .. } => {
+                        return Ok(TimedLetter::Undefined(TimedLetterLocus::Atom(atom), cause));
+                    }
+                    PredicateReading::Refused(outcome) => {
+                        let outcome = Arc::into_inner(outcome)
+                            .ok_or_else(|| fault("timed-letter-owns-atom-outcome"))?;
+                        return Err(match outcome {
+                            ClauseOutcome::FamilyIncomplete(cause) => {
+                                AtomStop::FamilyIncomplete(cause)
+                            }
+                            outcome => AtomStop::Refused(Box::new(outcome)),
+                        });
+                    }
+                }
+            }
+            Ok(TimedLetter::Defined(letter))
+        })
+    }
+}
+
 impl ModelLetters for ClauseLetters<'_, '_> {
+    fn prepared_clause(&self) -> Option<&PreparedClauseLetters<'_, '_>> {
+        Some(&self.preparation)
+    }
+
+    fn with_c4_position(
+        &self,
+        authority: &crate::model_subject::C4MaterializedRead<'_>,
+        instance: &ModelInstance,
+        position: C4MaterializedPosition<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut dyn FnMut(&mut BoundPredicateReader<'_, '_, '_, '_>),
+    ) -> Result<(), BorrowedPredicateError> {
+        self.with_materialized_position(authority, instance, position, ctx, visit)
+    }
+
+    fn c4_stop(&self, error: BorrowedPredicateError) -> AtomStop {
+        self.timed_atom_stop(error)
+    }
+
+    #[implements("FR-1097-AC-10")]
+    fn read_timed_position(
+        &self,
+        plan: TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TimedLetter, AtomStop> {
+        self.with_position_readings(instance, state, None, ctx, |bound| {
+            self.read_timed_bound_position(plan, bound)
+        })
+        .map_err(|error| self.timed_atom_stop(error))?
+    }
+
     #[implements("FSpec-FR-370-AC-23")]
     fn begin_position(&self, state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<(), AtomStop> {
         let count_for = |model: &str, population: &str| {

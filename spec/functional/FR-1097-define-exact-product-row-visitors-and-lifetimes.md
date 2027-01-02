@@ -1008,14 +1008,33 @@ own their mathematics. TL consumes its own discrete input and imports no FSL.
 FR-127 owns C6 settlement and witness reconstruction.
 
 FSL SHALL derive the discrete TL program from the admitted checked clause.
-Preparation SHALL associate TL's atom read order with the original checked
-`holds` occurrences once. The adapter SHALL read the cells through C4 at the
-supplied checked observation in checked occurrence order and deliver them
-in TL's prepared order. It SHALL authenticate observations even for
-properties with no atom cells. True and false become known Boolean cells.
-An undefined or refused reading SHALL preserve its original witness or
-refusal. Semantic incompleteness and C4 execution failures SHALL propagate
-separately. A failed read SHALL publish no partial cell row to TL.
+Preparation SHALL associate TL atom slots with the original checked `holds`
+occurrences once. One authenticated C4 visit SHALL cover the guard, capture
+initialization and the current atom cells that TL requests. A continuing lane
+uses its original captures. A property with no atom slots still authenticates
+its observation. TL SHALL request each demanded slot at most once per visit.
+TL uses its retained state for historical reads and supplies its own false
+extension cells.
+
+C4 SHALL supply known Boolean cells or retain the original typed diagnostic
+for a blocked demand. Genuine execution failures SHALL abort immediately.
+TL can complete independent demands after a semantic blockage. When the
+visit is blocked, FSL SHALL settle only its demanded diagnostics in checked
+occurrence order. The first undefined reading remains pending. A checked read
+error or semantic incompleteness prevails at its occurrence. An ordinary
+refusal ends settlement with the pending undefined reading if one exists.
+The settled failure retains its original occurrence, receiver and locus.
+Checked loop admission SHALL authenticate the exact target and closing visit
+under the same position loan. C5 SHALL release that loan before offering
+owned branches for publication. A failed TL visit publishes no branches.
+
+The digital-clock and zone claim engines SHALL supply their checked atom
+table to the same C4 position reader over the timed producer's materialized
+observation. This read SHALL preserve guard, applicable captures and atom
+order, with the original stop or first undefined locus. The timed engines
+own delay, divergence, their clock and zone operations, and symbolic
+property edges. A disconnected timed letter reader fails the position
+before the engine takes a property edge.
 
 Each `PreparedProduct` SHALL own its property-machine identity and issue every
 position handle. A product SHALL validate all ordered model-row owners and its
@@ -1059,6 +1078,13 @@ loop edge contributes zero count. The shared temporal checker in
 `fsl-eval::temporal` SHALL own the sealed issuer and verify the original
 request and complete loop before issuance. Replay and product adapters
 SHALL use this owner through the same types re-exported by the engine kernel.
+For the selected bounded EN-1 protocol witness, the shared checker SHALL
+reconstruct the ordered stem and loop through real protocol expansions,
+match every recorded post key, and confirm the item's cycle key closes.
+The product SHALL retain the selected branch's original TL entry state and
+authorize its closing visit with the issued transition and that transition's
+own child observation. FR-217 SHALL issue its own admission after independent
+reconstruction and scheduler checking.
 Its private request and edge binding SHALL
 prevent substitution of another request or loop. A consumer SHALL require the
 admission for the protocol exception and SHALL NOT infer it from an edge's

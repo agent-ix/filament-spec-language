@@ -1147,6 +1147,8 @@ pub struct ProtocolTransition {
     /// The ordinal of the instance an `activate` step starts. Reporting
     /// metadata, outside the identity (QSL-4251).
     started: Option<u64>,
+    /// Custody of the original materialized successor, outside identity and transport.
+    pub(super) c4_visit: Option<std::sync::Arc<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 /// Resolver metadata for a shared RA load. It is deliberately outside the
@@ -1241,6 +1243,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1278,6 +1281,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1304,6 +1308,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1341,6 +1346,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1489,6 +1495,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1534,6 +1541,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1576,6 +1584,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1614,6 +1623,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1644,6 +1654,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1681,6 +1692,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1705,6 +1717,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1746,6 +1759,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -1781,6 +1795,7 @@ impl ProtocolTransition {
             delivery: None,
             business_effect: None,
             started: None,
+            c4_visit: None,
         }
     }
 
@@ -2026,6 +2041,12 @@ impl ProtocolTransition {
     /// Whether the step counts for interval distance (ADR-027 PB-3).
     pub const fn counts(&self) -> bool {
         self.kind.counts()
+    }
+
+    /// Match the native transition identity and the originally recorded actor.
+    #[implements("FR-217-AC-13")]
+    pub fn matches_recorded_step(&self, recorded: &Self) -> bool {
+        self == recorded && self.actor() == recorded.actor()
     }
 
     /// For a compensation step, its template's qualified name.

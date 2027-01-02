@@ -791,6 +791,23 @@ impl BorrowedRelation<'_, '_> {
         .ok_or_else(|| stop(BROKEN))
     }
 
+    /// Lend the exact child of an authenticated product parent visit.
+    ///
+    /// The parent context supplies the producer's ordinal independently of
+    /// the consumer's retained product ID.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn product_child_observation<'a>(
+        &'a self,
+        parent: &ObservationContext<'_>,
+        step: StepRef<'a>,
+    ) -> Result<ObservationContext<'a>, ExpansionFailure> {
+        if !step.is_successor_of_context(parent) {
+            return Err(stop(BROKEN));
+        }
+        let (_, ordinal, _, _) = parent.relation.ok_or_else(|| stop(BROKEN))?;
+        self.step_observation_context(ordinal, step)
+    }
+
     #[implements("FR-1097-AC-10")]
     fn visit_current<'a>(
         &'a self,

@@ -1305,46 +1305,6 @@ fn source_backed_protocol_liveness_reaches_the_scc_decision() {
     ));
 }
 
-/// FR-255-AC-42: retained protocol successors include their memory component
-/// and the owned protocol instance map, beyond the canonical state key.
-#[trace("FR-255-AC-42")]
-#[test]
-fn protocol_successor_retained_bytes_include_component_and_instances() {
-    use fsl_eval::simulation::protocol::{ProtocolState, Tso, TsoComponent};
-
-    let run = format!(
-        "sequence Main {{ {} }}",
-        crate::protocol_system::touch("Work")
-    );
-    let body = unit(ORIGIN, "", "", &run)
-        + "temporal WorkerClaim using t0 over (k: M::Cell) clock \"model-steps\" on origin { always true }\n";
-    let world = World::new(&body, &["c"], &[0]);
-    let subject = world.subject();
-    let model = ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Tso::default(), &mut TestRoot::new().exec())
-        .expect("the protocol builds");
-    let state = system
-        .try_initial(&mut TestRoot::new().exec())
-        .expect("the protocol's initial state builds")
-        .into_iter()
-        .next()
-        .expect("the protocol has an initial state");
-
-    assert!(state.has_live_instance());
-    let inline = std::mem::size_of::<ProtocolState<Tso>>()
-        .saturating_add(std::mem::size_of::<TsoComponent>());
-    assert!(
-        state
-            .retained_bytes(system.memory(), fixture_bounds(), fixture_storage())
-            .expect("retained protocol state fits")
-            > inline
-    );
-}
-
 /// `activation on each` over the four trigger values of `M::Level`, with the
 /// guard `when`.
 fn each_when(when: &str) -> String {

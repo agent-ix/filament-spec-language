@@ -3,9 +3,9 @@
 //! cross-evaluation live beside the analysis engines, while request decoding
 //! and result envelope composition remain at the command edge.
 
-mod row_adapter;
-pub use row_adapter::{
-    TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
+pub use fsl_engine_explicit::model_check::temporal_product::{
+    TemporalPositionAtoms, TemporalPositionProgress, TemporalPositionRead,
+    TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
 };
 
 use std::cell::OnceCell;

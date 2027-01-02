@@ -30,7 +30,7 @@
 //! state constraint or on a per-binding limit (`max_candidates`,
 //! `max_automaton_states`) is not proved and the next binding is decided; a
 //! run-level end (`max_states`, `max_transitions`, the value limits,
-//! `analysis.retained_bytes`, cancellation: `instance_end`) ends the loop and
+//! cancellation: `instance_end`) ends the loop and
 //! reports the first not-proved binding, or itself when none or when it is a
 //! cancellation (FR-126 "TP-4 items", FSpec FR-361). A proof needs every
 //! binding proved. Findings and lassos from different bindings are never
@@ -93,20 +93,19 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+mod fingerprint;
 mod roots;
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use filament_canonical as canonical_api;
-use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
@@ -120,17 +119,17 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::automaton::{
-    translate, translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton,
-    StateId, SubjectKind,
-};
+use fsl_eval::automaton::SubjectKind;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
-use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
+use fsl_eval::model_subject::{
+    C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters, ProtocolSubject,
+};
+use fsl_eval::simulation::model::BorrowedPredicateError;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
-    ModelSystem,
+    ModelSystem, PredicateReading, PreparedClauseLetters,
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
@@ -145,8 +144,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };
@@ -164,6 +162,7 @@ use fsl_replay_base::model_check::outcome::{
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use tl_mltl::discrete::{TemporalClosure, TemporalLiveState, TemporalLiveTransition};
 
 use ix_trace_rs::implements;
 
@@ -171,15 +170,15 @@ use super::ample::{Atoms, Por};
 use super::check::{
     atom_refusal, claim_bindings, empty_cause, expansion_stopped, key_refusal, not_simulated,
     precheck, refuse_capture_read, settle_stop, stopped_refusal, Admitted, ModelCheckRequest,
-    BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+    BOUND_POSITIONS,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::LoopEdge;
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
-    retain_reduced_with_key_with_accounting, Ample, Choice, GraphExploration, ProductStateId,
+    retain_materialized_product, Ample, Choice, GraphExploration, ProductStateId,
     ReconstructionError, Reduction, RetainConfig, RetainHooks, RetainedEdge, RetainedGraph,
-    RetainedTransitionSystem, StateRebuildError,
+    RetainedTransitionSystem, RetainedTypedIdentity, StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
@@ -188,6 +187,10 @@ use super::quotient::{
     QuotientStateId, QuotientStateIds, QuotientStop,
 };
 use super::reduce;
+use super::temporal_product::{
+    LiveTemporalProduct, TemporalPositionProgress, TemporalPositionRead, TemporalProduct,
+    TemporalProductBinding, TemporalProductError, TemporalProductVisit, TemporalRowError,
+};
 use crate::model_check::refusal::LivenessRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -211,7 +214,6 @@ pub(super) fn check<'a>(
     request: &ModelCheckRequest<'a>,
     stutter_closure: bool,
     evidence: EvidenceMode,
-    retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<
@@ -334,7 +336,6 @@ pub(super) fn check<'a>(
                 message_bound: None,
                 instance_bound: None,
                 constraint: request.reductions.constraint.as_deref(),
-                retained,
                 root_cancelled,
                 empty,
                 certify: Certify {
@@ -406,8 +407,6 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) constraint: Option<&'c str>,
     /// Whether this liveness product is reduced by protocol ample sets.
     pub(super) partial_order: bool,
-    /// The item's `analysis.retained_bytes` allowance.
-    pub(super) retained: &'c Budget,
 }
 
 #[allow(
@@ -553,7 +552,6 @@ where
             }),
             instance_bound: options.instance_bound,
             constraint: options.constraint,
-            retained: options.retained,
             root_cancelled,
             empty,
             certify: Certify {
@@ -614,8 +612,6 @@ struct Bound<'r, S: LiveSubject> {
     /// The cancellation that stopped the clause identity's resolution.
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
-    /// The item's `analysis.retained_bytes` allowance, one for all bindings.
-    retained: &'r Budget,
     root_cancelled: Option<CancelCause>,
     /// Why the clause has no instance (FR-125-AC-13), settled before any
     /// binding is explored.
@@ -690,13 +686,13 @@ fn decide_bindings<S: LiveSubject>(
         fairness: bound.fairness,
         diagnostic_fairness: bound.diagnostic_fairness,
         letters: bound.letters,
+        temporal_template: OnceCell::new(),
         bindings: bound.bindings,
         memory_bound: bound.memory_bound,
         message_bound: bound.message_bound,
         instance_bound: bound.instance_bound,
         request,
         constraint: bound.constraint,
-        retained: bound.retained,
         expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(StateKeySet::default()),
         transitions_left: Cell::new(max_transitions),
@@ -712,85 +708,25 @@ fn decide_bindings<S: LiveSubject>(
     run.decide(totals, accounting, ctx)
 }
 
-/// The heap storage a model state retains; each field value is measured
-/// under the route's bounds.
-///
-/// # Errors
-///
-/// The kernel stop of measuring a value.
-#[implements("FR-255-AC-42")]
-fn model_state_retained_bytes(
-    state: &fsl_semantics::model::state::ModelState,
-    ctx: &EvalContext<'_>,
-) -> Result<usize, Stop> {
-    // A retained expansion accounts for the complete semantic state, even
-    // when another expansion shares the population or object allocation.
-    let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
-    for (population, objects) in &state.populations {
-        bytes = bytes
-            .saturating_add(std::mem::size_of::<(
-                filament_checked::key::DeclarationKey,
-                fsl_semantics::model::state::StateObjects,
-            )>())
-            .saturating_add(population.package.capacity())
-            .saturating_add(population.node.capacity())
-            .saturating_add(objects.len().saturating_mul(std::mem::size_of::<(
-                String,
-                fsl_semantics::model::state::StateObject,
-            )>()));
-        for (object_key, object) in objects.iter() {
-            bytes = bytes
-                .saturating_add(object_key.len())
-                .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
-                .saturating_add(object.type_identity.package.capacity())
-                .saturating_add(object.type_identity.node.capacity())
-                .saturating_add(object.fields.len().saturating_mul(std::mem::size_of::<(
-                    filament_checked::key::DeclarationKey,
-                    filament_exact::Value,
-                )>()));
-            for (field, value) in &object.fields {
-                bytes = bytes
-                    .saturating_add(field.package.capacity())
-                    .saturating_add(field.node.capacity())
-                    .saturating_add(value.checked_retained_bytes(ctx.bounds())?);
-            }
-        }
-    }
-    bytes = bytes.saturating_add(state.extents.capacity().saturating_mul(std::mem::size_of::<
-        filament_semantic_value::relationship_extent::RelationshipExtent<
-            filament_checked::key::DeclarationKey,
-        >,
-    >()));
-    for extent in &state.extents {
-        bytes = bytes
-            .saturating_add(extent.relationship.package.capacity())
-            .saturating_add(extent.relationship.node.capacity())
-            .saturating_add(
-                extent
-                    .instances
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<
-                        filament_semantic_value::relationship_extent::RelationshipInstance,
-                    >()),
-            );
-    }
-    Ok(bytes)
-}
-
 /// What the liveness engine reads of a subject beside [`SubjectSystem`]: a
 /// model subject offers symmetry and partial-order reduction, a protocol
 /// subject neither, so its run is never reduced.
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
-    /// Heap storage owned by a successor state beyond its canonical key.
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
+    fn bind_c4_reader<'a>(
+        &'a self,
+        prepared: &'a PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'a>, BorrowedPredicateError>;
+
+    /// Lend the observation of the actual transition target. The transition
+    /// is absent at roots and synthetic stutters.
+    fn with_c4_observation<R>(
         &self,
         state: &Self::State,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError>;
+        transition: Option<&Tr<Self>>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> Result<R, BorrowedPredicateError>;
 
     fn reconstruction(
         &self,
@@ -818,17 +754,6 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         identity: IdentityLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Tr<Self>, Self::State>, ModelKeyExpansionError>;
-
-    /// The heap storage an expansion would retain in the product's exact
-    /// model-state cache, including provider-owned payload measurements.
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        expansion: &Bounded<Tr<Self>, Self::State>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError>;
 
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
@@ -889,9 +814,6 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     ) -> Result<Second<Tr<Self>>, ModelCheckRefusal>;
 }
 
-type ProductIdentity = (StateKey, PropertyKey, u64);
-type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
-
 /// The retained product of `product` under `group` and `ample`.
 #[implements("FR-126-AC-34")]
 #[implements("FR-621-AC-37")]
@@ -909,9 +831,9 @@ fn retained<'l, S: LiveSubject>(
     let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _>::new(
         move || cancel.poll() && cancel.cause().is_some(),
         |state: &LState<S::State>| product.encoded_key(state, identity),
-        |state: &LState<S::State>, key_len: usize| product.admit(run.retained, state, key_len),
+        |state: &LState<S::State>, _: usize| product.admit_remainder(state),
     );
-    retain_reduced_with_key_with_accounting(
+    retain_materialized_product(
         product,
         Reduction { group, ample },
         RetainConfig {
@@ -922,6 +844,7 @@ fn retained<'l, S: LiveSubject>(
             spill_memory_ceiling_bytes: run.spill,
         },
         hooks,
+        product,
         accounting,
         ctx,
     )
@@ -931,17 +854,20 @@ fn retained<'l, S: LiveSubject>(
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
 
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
+    fn bind_c4_reader<'r>(
+        &'r self,
+        prepared: &'r PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'r>, BorrowedPredicateError> {
+        self.bind_materialized_c4(prepared)
+    }
+
+    fn with_c4_observation<R>(
         &self,
         state: &Self::State,
-        _identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        Ok(std::mem::size_of::<ModelSimState>().saturating_add(
-            model_state_retained_bytes(state.state(), ctx).map_err(state_key_failure)?,
-        ))
+        _transition: Option<&ModelTransition>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> Result<R, BorrowedPredicateError> {
+        Ok(visit(self.c4_observation(state)?))
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
@@ -1010,46 +936,6 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         expanded.map_err(Into::into)
     }
 
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
-            .saturating_add(
-                expansion
-                    .successors
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(ModelTransition, ModelSimState)>()),
-            )
-            .saturating_add(
-                expansion
-                    .findings
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
-            )
-            .saturating_add(model_findings_retained_bytes(&expansion.findings))
-            .saturating_add(
-                cut.steps
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
-            );
-        for (transition, state) in &expansion.successors {
-            bytes = bytes
-                .saturating_add(transition.retained_bytes())
-                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
-                .saturating_add(
-                    self.encoded_state_key(state, identity, ctx)?
-                        .as_bytes()
-                        .len(),
-                );
-        }
-        Ok(bytes)
-    }
-
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
         Some(self)
     }
@@ -1082,8 +968,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         let atoms = Atoms {
             letters: run.letters,
             nodes: &source_atoms,
-            guarded: product.automaton.borrow().when().is_some()
-                || product.captured != CaptureSite::Never,
+            guarded: product.guarded || product.captured != CaptureSite::Never,
         };
         let por = Por::new(
             run.system,
@@ -1189,40 +1074,27 @@ where
 {
     type Reconstruction = Self::State;
 
+    fn bind_c4_reader<'r>(
+        &'r self,
+        prepared: &'r PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'r>, BorrowedPredicateError> {
+        self.model().bind_materialized_c4(prepared)
+    }
+
+    fn with_c4_observation<R>(
+        &self,
+        state: &Self::State,
+        transition: Option<&ProtocolTransition>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> Result<R, BorrowedPredicateError> {
+        Ok(visit(self.c4_observation(state, transition)?))
+    }
+
     const COUNTED_STEPS: bool = true;
 
     #[implements("FR-126-AC-35")]
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
         SubjectSystem::counts_step(self, transition)
-    }
-
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
-        &self,
-        state: &Self::State,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let model_state =
-            model_state_retained_bytes(state.model().state(), ctx).map_err(state_key_failure)?;
-        let protocol_key = self
-            .encoded_state_key(state, identity, ctx)?
-            .as_bytes()
-            .len();
-        Ok(state
-            .retained_bytes(self.memory(), ctx.bounds(), ctx.builder())
-            .map_err(state_key_failure)?
-            .saturating_add(
-                state
-                    .over()
-                    .checked_retained_bytes(ctx.bounds())
-                    .map_err(state_key_failure)?,
-            )
-            .saturating_add(model_state)
-            // The canonical protocol key bounds the dynamic component,
-            // instance records, and their owned nested values.
-            .saturating_add(protocol_key))
     }
 
     #[implements("FR-126-AC-32")]
@@ -1267,61 +1139,7 @@ where
         identity: IdentityLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError> {
-        self.successors_bounded_with_identity(state, identity, ctx)
-    }
-
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
-            .saturating_add(
-                expansion
-                    .successors
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(ProtocolTransition, Self::State)>()),
-            )
-            .saturating_add(
-                expansion
-                    .findings
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
-            )
-            .saturating_add(model_findings_retained_bytes(&expansion.findings))
-            .saturating_add(
-                cut.steps
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
-            );
-        for (transition, state) in &expansion.successors {
-            bytes = bytes
-                .saturating_add(
-                    transition
-                        .application()
-                        .map_or(0, ModelTransition::retained_bytes),
-                )
-                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?)
-                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
-                .saturating_add(
-                    self.encoded_state_key(state, identity, ctx)?
-                        .as_bytes()
-                        .len(),
-                );
-        }
-        for transition in &cut.steps {
-            bytes = bytes
-                .saturating_add(
-                    transition
-                        .application()
-                        .map_or(0, ModelTransition::retained_bytes),
-                )
-                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?);
-        }
-        Ok(bytes)
+        self.c4_successors(state, identity, ctx)
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
@@ -1360,7 +1178,7 @@ where
                     .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
             );
         }
-        if product.captured != CaptureSite::Never || product.automaton.borrow().when().is_some() {
+        if product.captured != CaptureSite::Never || product.guarded {
             atom_reads.extend(
                 product
                     .letters
@@ -1401,23 +1219,6 @@ where
     }
 }
 
-/// The heap storage of a protocol step's binder record, measured under the
-/// route's bounds.
-///
-/// # Errors
-///
-/// The kernel stop of measuring the record.
-#[implements("FR-255-AC-42")]
-fn binder_record_bytes(
-    transition: &ProtocolTransition,
-    ctx: &EvalContext<'_>,
-) -> Result<usize, Stop> {
-    match transition.binder_record() {
-        Some(value) => value.checked_retained_bytes(ctx.bounds()),
-        None => Ok(0),
-    }
-}
-
 fn fault(invariant: &'static str) -> ModelCheckRefusal {
     ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }
@@ -1432,29 +1233,6 @@ struct Binding {
 
 fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
-}
-
-#[implements("FR-255-AC-42")]
-fn model_findings_retained_bytes(findings: &[ModelFinding]) -> usize {
-    findings.iter().fold(0_usize, |bytes, finding| {
-        bytes.saturating_add(match finding {
-            ModelFinding::ContractUndetermined {
-                transition,
-                candidate,
-                clause,
-                ..
-            } => transition
-                .retained_bytes()
-                .saturating_add(candidate.as_ref().map_or(0, |key| key.as_bytes().len()))
-                .saturating_add(clause.capacity()),
-            ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.capacity(),
-            ModelFinding::InvariantViolated { clause, .. }
-            | ModelFinding::InvariantUndetermined { clause, .. } => clause.capacity(),
-            ModelFinding::WeakAccessShape(_)
-            | ModelFinding::WeakAccessDeferred { .. }
-            | ModelFinding::WeakAccessShared { .. } => 0,
-        })
-    })
 }
 
 fn stopped<T: SubjectTransition>(stop: StopRecord, stats: RunStats) -> ModelCheckOutcome<T> {
@@ -1614,7 +1392,7 @@ struct RunRequest<'p> {
 /// activation's `when`, then an atom) that is undefined there.
 #[derive(Clone, Debug)]
 enum Reading {
-    Defined(Letter),
+    Defined,
     Undefined {
         locus: UndefinedLocus,
         cause: UndefinedCause,
@@ -1625,37 +1403,13 @@ enum Reading {
 /// reading this position's letter.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Property {
-    /// A state of the negation automaton.
-    After(StateId),
+    /// The complete reached TL configuration.
+    After(Arc<TemporalLiveState>),
     /// The letter at this position is undefined.
     Undefined {
         locus: UndefinedLocus,
         cause: UndefinedCause,
     },
-}
-
-/// A product state's canonical property key.
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum PropertyKey {
-    After(usize),
-    Undefined,
-}
-
-impl Encode for PropertyKey {
-    fn encode_into<S: Sink + ?Sized>(
-        &self,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), filament_canonical::Error> {
-        writer.begin_array()?;
-        match self {
-            Self::After(index) => {
-                writer.string("after")?;
-                writer.integer(i128::try_from(*index).unwrap_or(i128::MAX))?;
-            }
-            Self::Undefined => writer.string("undefined")?,
-        }
-        writer.end_array()
-    }
 }
 
 /// A product state: a subject state and the property state it was reached
@@ -1666,7 +1420,9 @@ struct LState<State> {
     /// FR-101's exact key, computed when the model state's letter was read.
     model_key: StateKey,
     property: Property,
+    digest: Option<[u8; 16]>,
     depth: usize,
+    occurrence: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1674,6 +1430,7 @@ struct LStateReconstruction<Record> {
     model: Record,
     model_key: StateKey,
     property: Property,
+    digest: Option<[u8; 16]>,
     depth: usize,
 }
 
@@ -1689,10 +1446,6 @@ type PT<T> = ProductTransition<T>;
 /// The model expansions shared by every binding in a liveness run.
 type SharedExpansions<S> =
     Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>>>>;
-
-/// A retained expansion, or the reason it could not be retained.
-type RetainedExpansion<S> =
-    Result<Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>, ExpansionFailure>;
 
 /// The retained fair graph over the subject `S`.
 type LiveFairGraph<'g, S> = RetainedFairGraph<
@@ -1760,9 +1513,6 @@ enum Halt {
     Automaton(u64),
     /// Another distinct initial product state would exceed the remaining budget.
     InitialStates,
-    /// Storing another product state would exceed `analysis.retained_bytes`
-    /// (FR-255), at this configured bound.
-    RetainedBytes(u64),
     /// An identity has no canonical encoding, or an invariant broke.
     Refusal(ModelCheckRefusal),
 }
@@ -1781,16 +1531,6 @@ impl Halt {
             StateKeyError::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
             StateKeyError::NotAStop(stop) => Self::Expansion(non_stop_expansion(stop)),
         }
-    }
-}
-
-fn state_key_failure(stop: Stop) -> StateKeyError {
-    match StopRecord::from_kernel(
-        stop,
-        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
-    ) {
-        Ok(record) => StateKeyError::Stopped(record),
-        Err(not_stop) => StateKeyError::NotAStop(not_stop),
     }
 }
 
@@ -1830,284 +1570,13 @@ fn key_expansion_error(error: StateKeyError) -> ModelKeyExpansionError {
     }
 }
 
-/// Where the automaton is before a position is read.
-#[derive(Clone, Copy)]
-enum Before {
-    Start,
-    At(StateId),
-}
-
 /// A model state reached where the negation automaton has no move.
 struct DeadRoot<State, T> {
     /// The product state it was reached from, by its model state's state key and
     /// automaton state, and the transition taken; `None` for an initial state.
-    via: Option<(StateKey, StateId, PT<T>)>,
+    via: Option<(StateKey, Arc<TemporalLiveState>, PT<T>)>,
     model: State,
     depth: usize,
-}
-
-const LASSO_CACHE_BYTES_PER_MAP: usize = 24 * 1024 * 1024;
-const CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
-
-struct Cached<V> {
-    value: V,
-    bytes: usize,
-    sequence: u64,
-}
-
-/// FIFO cache whose retained allocation estimate never exceeds its byte cap.
-struct ByteCache<K, V> {
-    entries: BTreeMap<K, Cached<V>>,
-    order: BTreeMap<u64, K>,
-    bytes: usize,
-    limit: usize,
-    next_sequence: u64,
-}
-
-impl<K: Clone + Ord, V> ByteCache<K, V> {
-    fn new(limit: usize) -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            order: BTreeMap::new(),
-            bytes: 0,
-            limit,
-            next_sequence: 0,
-        }
-    }
-
-    fn get(&self, key: &K) -> Option<&V> {
-        self.entries.get(key).map(|entry| &entry.value)
-    }
-
-    #[cfg(test)]
-    fn used_bytes(&self) -> usize {
-        self.bytes
-    }
-
-    fn remove(&mut self, key: &K) -> Option<V> {
-        let removed = self.entries.remove(key)?;
-        self.bytes = self.bytes.saturating_sub(removed.bytes);
-        self.order.remove(&removed.sequence);
-        Some(removed.value)
-    }
-
-    fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
-        if bytes > self.limit {
-            return false;
-        }
-        self.remove(&key);
-        while self.bytes.saturating_add(bytes) > self.limit {
-            let Some((sequence, oldest)) = self.order.pop_first() else {
-                return false;
-            };
-            let Some(removed) = self.entries.remove(&oldest) else {
-                continue;
-            };
-            debug_assert_eq!(removed.sequence, sequence);
-            self.bytes = self.bytes.saturating_sub(removed.bytes);
-        }
-        let mut sequence = self.next_sequence;
-        while self.order.contains_key(&sequence) {
-            sequence = sequence.wrapping_add(1);
-        }
-        self.next_sequence = sequence.wrapping_add(1);
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.order.insert(sequence, key.clone());
-        self.entries.insert(
-            key,
-            Cached {
-                value,
-                bytes,
-                sequence,
-            },
-        );
-        true
-    }
-}
-
-fn product_key_cache_bytes(key: &(StateKey, PropertyKey, u64), value_bytes: usize) -> usize {
-    CACHE_ENTRY_OVERHEAD_BYTES
-        .saturating_add(std::mem::size_of_val(key).saturating_mul(2))
-        // The state key is owned by both the lookup tree and FIFO order; a
-        // factor of four covers both byte buffers plus spare Vec capacity.
-        .saturating_add(key.0.as_bytes().len().saturating_mul(4))
-        .saturating_add(value_bytes)
-}
-
-fn cache_product_key(
-    cache: &mut ByteCache<(StateKey, PropertyKey, u64), Arc<[u8]>>,
-    key: (StateKey, PropertyKey, u64),
-    bytes: &[u8],
-) {
-    let cached: Arc<[u8]> = Arc::from(bytes.to_vec());
-    let charge = product_key_cache_bytes(&key, cached.len());
-    cache.insert(key, cached, charge);
-}
-
-fn successor_keys_cache_bytes(
-    key: &StateKey,
-    successors: &[StateKey],
-    successor_capacity: usize,
-) -> usize {
-    successors.iter().fold(
-        CACHE_ENTRY_OVERHEAD_BYTES
-            .saturating_add(std::mem::size_of::<(StateKey, Vec<StateKey>)>())
-            .saturating_add(std::mem::size_of::<StateKey>())
-            .saturating_add(key.as_bytes().len().saturating_mul(4))
-            .saturating_add(successor_capacity.saturating_mul(std::mem::size_of::<StateKey>())),
-        |bytes, successor| bytes.saturating_add(successor.as_bytes().len().saturating_mul(2)),
-    )
-}
-
-fn cache_successor_keys(
-    cache: &mut ByteCache<StateKey, Vec<StateKey>>,
-    key: StateKey,
-    successors: Vec<StateKey>,
-) {
-    let charge = successor_keys_cache_bytes(&key, &successors, successors.capacity());
-    cache.insert(key, successors, charge);
-}
-
-#[cfg(test)]
-mod cache_budget_tests {
-    use super::{cache_product_key, cache_successor_keys, ByteCache, PropertyKey, StateKey};
-
-    #[test]
-    fn byte_cache_evicts_and_releases_charged_bytes() {
-        let mut cache = ByteCache::new(10);
-        assert!(cache.insert("first", 1, 6));
-        assert!(cache.insert("second", 2, 6));
-        assert_eq!(cache.used_bytes(), 6);
-        assert_eq!(cache.get(&"first"), None);
-        assert_eq!(cache.get(&"second"), Some(&2));
-
-        assert_eq!(cache.remove(&"second"), Some(2));
-        assert_eq!(cache.used_bytes(), 0);
-        assert!(!cache.insert("oversized", 3, 11));
-        assert_eq!(cache.used_bytes(), 0);
-    }
-
-    #[test]
-    fn key_caches_evict_at_their_production_byte_estimates() {
-        let first_key = (
-            StateKey::from_canonical_bytes(b"model-a".to_vec()),
-            PropertyKey::After(0),
-            256,
-        );
-        let first_value = b"[model,property]";
-        let mut product_cache = ByteCache::new(10_000);
-        cache_product_key(&mut product_cache, first_key.clone(), first_value);
-        let charged = product_cache.used_bytes();
-        assert!(charged > first_value.len());
-        assert!(product_cache.used_bytes() <= product_cache.limit);
-
-        let mut capped_product_cache = ByteCache::new(charged - 1);
-        cache_product_key(&mut capped_product_cache, first_key.clone(), first_value);
-        assert_eq!(capped_product_cache.used_bytes(), 0);
-
-        let second_key = (
-            StateKey::from_canonical_bytes(b"model-b".to_vec()),
-            PropertyKey::After(0),
-            256,
-        );
-        let mut product_cache = ByteCache::new(charged);
-        cache_product_key(&mut product_cache, first_key.clone(), first_value);
-        cache_product_key(&mut product_cache, second_key.clone(), first_value);
-        assert!(product_cache.get(&first_key).is_none());
-        assert!(product_cache
-            .get(&second_key)
-            .is_some_and(|value| value.as_ref() == first_value));
-        assert!(product_cache.used_bytes() <= charged);
-
-        let root = StateKey::from_canonical_bytes(b"root".to_vec());
-        let successors = vec![
-            StateKey::from_canonical_bytes(b"successor-1".to_vec()),
-            StateKey::from_canonical_bytes(b"successor-2".to_vec()),
-        ];
-        let mut successor_cache = ByteCache::new(10_000);
-        cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
-        let charged = successor_cache.used_bytes();
-        assert!(charged > successors.iter().map(|key| key.as_bytes().len()).sum());
-
-        let mut capped_successor_cache = ByteCache::new(charged - 1);
-        cache_successor_keys(
-            &mut capped_successor_cache,
-            root.clone(),
-            successors.clone(),
-        );
-        assert_eq!(capped_successor_cache.used_bytes(), 0);
-
-        let replacement = StateKey::from_canonical_bytes(b"rrot".to_vec());
-        let mut successor_cache = ByteCache::new(charged);
-        cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
-        cache_successor_keys(
-            &mut successor_cache,
-            replacement.clone(),
-            successors.clone(),
-        );
-        assert!(successor_cache.get(&root).is_none());
-        assert_eq!(successor_cache.get(&replacement), Some(&successors));
-        assert!(successor_cache.used_bytes() <= charged);
-    }
-}
-
-#[cfg(test)]
-mod successor_retained_bytes_tests {
-    use super::model_state_retained_bytes;
-    use filament_checked::key::DeclarationKey;
-    use filament_exact::Value;
-    use fsl_semantics::model::state::{ModelState, StateObject};
-    use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
-
-    fn declaration(suffix: &str) -> DeclarationKey {
-        DeclarationKey {
-            package: "test/retained-state".to_owned(),
-            node: format!("ix://test/retained-state/{suffix}"),
-        }
-    }
-
-    fn state(text: &str, ctx: &fsl_eval::context::EvalContext<'_>) -> (ModelState, Value) {
-        let stored = filament_exact::StorageBox::admitted(
-            Value::string(text, ctx.bounds(), ctx.builder()).expect("state value admits"),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("state field admits");
-        let value =
-            Value::string(text, ctx.bounds(), ctx.builder()).expect("comparison value admits");
-        let state = ModelState {
-            populations: BTreeMap::from([(
-                declaration("population"),
-                std::sync::Arc::new(BTreeMap::from([(
-                    std::sync::Arc::<str>::from("object"),
-                    std::sync::Arc::new(StateObject {
-                        type_identity: declaration("Object"),
-                        fields: BTreeMap::from([(declaration("Object/value"), stored)]),
-                    }),
-                )])),
-            )]),
-            extents: Vec::new(),
-        };
-        (state, value)
-    }
-
-    #[test]
-    #[trace("FR-255-AC-42")]
-    fn deep_model_successor_fields_contribute_to_retained_bytes() {
-        fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let (small_state, _) = state("", ctx);
-            let (deep_state, _) = state(&"owned-state-payload".repeat(512), ctx);
-            let small_bytes =
-                model_state_retained_bytes(&small_state, ctx).expect("small state measures");
-            let deep_bytes =
-                model_state_retained_bytes(&deep_state, ctx).expect("deep state measures");
-            let value_growth = "owned-state-payload".repeat(512).len();
-
-            assert!(deep_bytes > small_bytes);
-            assert!(deep_bytes - small_bytes >= value_growth);
-        });
-    }
 }
 
 /// An expansion returned to a caller, with successor keys reused separately.
@@ -2124,22 +1593,22 @@ struct LassoSystem<'r, S: LiveSubject> {
     probe: Option<&'r super::probe::ModelCheckProbe>,
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
+    c4_read: C4MaterializedRead<'r>,
     atoms: Vec<EvaluatorFormulaNodeId>,
     /// Protocol-anchor reads derived from the checked source atoms, or
     /// unknown when an atom form has no supported anchor derivation.
     anchor_reads: Option<BTreeSet<AnchorName>>,
-    automaton: RefCell<PropertyAutomaton>,
-    start: StateId,
-    readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
+    temporal: LiveTemporalProduct<'r, 'r, 'r>,
+    max_automaton_states: u64,
+    /// Shared references to the distinct TL remainders admitted by this binding.
+    remainders: RefCell<HashSet<Arc<TemporalLiveState>>>,
+    guarded: bool,
+    each: bool,
     /// Exact raw expansions by model key, shared by all bindings and monitor
-    /// states, and charged to the run's one retained-byte budget.
+    /// states.
     expansions: SharedExpansions<S>,
-    retained: &'r Budget,
-    /// Complete product keys reused for repeated model/property pairs in this
-    /// pass. The exact bytes remain the FR-101 identity.
-    product_keys: ProductKeyCache,
     /// Exact successor keys reused within this product pass.
-    successor_keys: RefCell<ByteCache<StateKey, Vec<StateKey>>>,
+    successor_keys: RefCell<HashMap<StateKey, Vec<StateKey>>>,
     /// Where the clause fixes its captures (FR-337).
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
@@ -2165,72 +1634,172 @@ struct LassoSystem<'r, S: LiveSubject> {
 type RawExpansionKey = StateKey;
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
+    fn read_live_position(
+        &self,
+        state: &S::State,
+        transition: Option<&Tr<S>>,
+        previous: Option<&tl_mltl::discrete::TemporalLiveState>,
+        visit: &TemporalProductVisit<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<
+        TemporalPositionProgress<tl_mltl::discrete::TemporalLiveTransition>,
+        TemporalProductError,
+    > {
+        let read = TemporalPositionRead::Liveness {
+            guard: self.guarded,
+            initialize_captures: match self.captured {
+                CaptureSite::Never => false,
+                CaptureSite::Origin => previous.is_none(),
+                CaptureSite::Activations => true,
+            },
+            captures: None,
+        };
+        self.system
+            .with_c4_observation(state, transition, |observation| {
+                self.temporal.visit_materialized(
+                    self.letters,
+                    &self.c4_read,
+                    observation,
+                    previous,
+                    visit,
+                    read,
+                    ctx,
+                )
+            })
+            .map_err(TemporalRowError::Observation)?
+    }
+
+    fn live_properties(
+        &self,
+        state: &S::State,
+        transition: Option<&Tr<S>>,
+        previous: Option<&TemporalLiveState>,
+        position: usize,
+        counted: bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Property>, ExpansionFailure> {
+        let position = u64::try_from(position)
+            .map_err(|_| self.record(Halt::Refusal(fault("temporal-visit-position"))))?;
+        let visit = TemporalProductVisit {
+            position,
+            counted_edge: counted,
+            active: previous.is_none() || self.each,
+            closure: TemporalClosure::Open,
+        };
+        let progress = match self.read_live_position(state, transition, previous, &visit, ctx) {
+            Ok(progress) => progress,
+            Err(TemporalProductError::Read(TemporalRowError::NonBoolean {
+                atom,
+                reading: PredicateReading::Undefined { cause, .. },
+            })) => {
+                return Ok(vec![Property::Undefined {
+                    locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
+                        atom.index(),
+                    )),
+                    cause,
+                }]);
+            }
+            Err(error) => return Err(self.temporal_failure(error, ctx)),
+        };
+        if let Some(AtomReading::Undefined(cause)) = progress.activation {
+            return Ok(vec![Property::Undefined {
+                locus: UndefinedLocus::Activation,
+                cause,
+            }]);
+        }
+        if let Some((CaptureReading::Undefined { capture, cause }, _)) = progress.captures {
+            return Ok(vec![Property::Undefined {
+                locus: UndefinedLocus::Capture(capture),
+                cause,
+            }]);
+        }
+        Ok(progress
+            .transitions
+            .into_iter()
+            .map(|transition| Property::After(Arc::new(transition.state)))
+            .collect())
+    }
+
+    fn temporal_failure(
+        &self,
+        error: TemporalProductError,
+        ctx: &EvalContext<'_>,
+    ) -> ExpansionFailure {
+        use fsl_eval::model_subject::AtomStop;
+        use tl_mltl::discrete::TemporalError;
+
+        match error {
+            TemporalProductError::Read(
+                TemporalRowError::Observation(error)
+                | TemporalRowError::Activation(error)
+                | TemporalRowError::Captures(error)
+                | TemporalRowError::Read { source: error, .. },
+            ) => self.atom_stop(self.letters.c4_stop(error), ctx),
+            TemporalProductError::Read(
+                TemporalRowError::NonBoolean {
+                    reading: PredicateReading::Refused(outcome),
+                    ..
+                }
+                | TemporalRowError::Incomplete { outcome, .. },
+            ) => match Arc::try_unwrap(outcome) {
+                Ok(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause)) => {
+                    self.atom_stop(AtomStop::FamilyIncomplete(cause), ctx)
+                }
+                Ok(outcome) => self.atom_stop(AtomStop::Refused(Box::new(outcome)), ctx),
+                Err(_) => self.record(Halt::Refusal(fault("owned-temporal-outcome"))),
+            },
+            TemporalProductError::Read(TemporalRowError::Stopped(stop)) => {
+                self.atom_stop(stop.into(), ctx)
+            }
+            TemporalProductError::Temporal(TemporalError::Cancelled) => ctx
+                .bounds()
+                .cancel()
+                .cause()
+                .map(|cause| self.record(Halt::Cancelled(cause)))
+                .unwrap_or_else(|| {
+                    self.record(Halt::Refusal(fault("temporal-cancellation-cause")))
+                }),
+            TemporalProductError::Temporal(TemporalError::StateLimit) => {
+                self.record(Halt::Automaton(self.max_automaton_states))
+            }
+            TemporalProductError::Temporal(
+                TemporalError::Allocation | TemporalError::PastMemoryLimit,
+            )
+            | TemporalProductError::Read(TemporalRowError::Allocation(_)) => {
+                self.record(Halt::ResourceExhausted)
+            }
+            _ => self.record(Halt::Refusal(fault("temporal-product-progression"))),
+        }
+    }
+
     #[implements("FR-101-AC-2")]
     fn encoded_key(
         &self,
         state: &LState<S::State>,
-        identity: IdentityLimits,
+        _identity: IdentityLimits,
     ) -> Result<Vec<u8>, filament_canonical::Error> {
-        let property = match &state.property {
-            Property::After(state) => PropertyKey::After(state.index()),
-            Property::Undefined { .. } => PropertyKey::Undefined,
-        };
-        let key = (state.model_key.clone(), property, identity.input_bytes);
-        let cached_key = self.product_keys.borrow().get(&key).cloned();
-        if let Some(cached_key) = cached_key {
-            return copy_product_key(&cached_key);
+        copy_product_key(state.model_key.as_bytes())
+    }
+
+    /// Check the distinct-remainder limit before publishing a reached state.
+    fn admit_remainder(&self, state: &LState<S::State>) -> Result<(), CatalogCode> {
+        let mut remainders = self.remainders.borrow_mut();
+        if let Property::After(temporal) = &state.property {
+            if !remainders.contains(temporal) {
+                if widen(remainders.len()) >= self.max_automaton_states {
+                    return Err(self.record(Halt::Automaton(self.max_automaton_states)).catalog_code());
+                }
+                remainders.try_reserve(1)
+                    .map_err(|_| self.record(Halt::ResourceExhausted).catalog_code())?;
+                remainders.insert(Arc::clone(temporal));
+            }
         }
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
-            probe.product_key_encode();
+            probe.product_state();
+            probe.model_key(state.model_key.as_bytes());
         }
-        let model = ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
-            state.model_key.as_bytes(),
-            identity.input_bytes,
-        )?;
-        let bytes =
-            ProductKey::<canonical_api::CanonicalValue, _>::canonical_bytes_with_model_value(
-                &model,
-                property,
-                identity.input_bytes,
-            )?;
-        cache_product_key(&mut self.product_keys.borrow_mut(), key, &bytes);
-        Ok(bytes)
-    }
-
-    /// Record why the run stops, keeping the first reason, and return the
-    /// stop the exploration engine takes.
-    /// Charge a product state to the item's `analysis.retained_bytes` before
-    /// the graph stores it: the fixed entry overhead, its key as the graph and
-    /// the index each hold it, and its model state's key.
-    #[implements("FR-255-AC-42")]
-    fn admit(
-        &self,
-        retained: &Budget,
-        state: &LState<S::State>,
-        key_len: usize,
-    ) -> Result<(), CatalogCode> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
-            .saturating_add(widen(state.model_key.as_bytes().len()))
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        let halt = match retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => {
-                #[cfg(feature = "engine-probe")]
-                if let Some(probe) = self.probe {
-                    probe.product_state();
-                    probe.model_key(state.model_key.as_bytes());
-                }
-                return Ok(());
-            }
-            Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
-            Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
-            Err(BudgetStop::Kernel(stop)) => Halt::kernel(stop),
-            Err(BudgetStop::NotHeld(_)) => {
-                Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
-            }
-        };
-        Err(self.record(halt).catalog_code())
+        Ok(())
     }
 
     fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> ExpansionFailure {
@@ -2284,7 +1853,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 let expansion = self
                     .expand_raw(&state.model, ctx)
                     .map_err(|error| self.key_expansion_stop(error))?;
-                self.retain_expansion(model_key, expansion, ctx)?
+                self.retain_expansion(model_key, expansion)
             }
         };
         let successor_keys = self.successor_keys.borrow().get(&state.model_key).cloned();
@@ -2311,57 +1880,30 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .expand_raw(state, ctx)
             .map_err(|error| self.key_expansion_stop(error))?;
         Ok(self
-            .retain_expansion(model_key, expansion, ctx)?
+            .retain_expansion(model_key, expansion)
             .as_ref()
             .clone())
     }
 
-    #[implements("FR-126-AC-3", "FR-255-AC-42")]
+    #[implements("FR-126-AC-3")]
     fn retain_expansion(
         &self,
         key: StateKey,
         expansion: Bounded<Tr<S>, S::State>,
-        ctx: &EvalContext<'_>,
-    ) -> RetainedExpansion<S> {
-        if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
-            return Ok(expansion);
-        }
-        let bytes = widen(
-            CACHE_ENTRY_OVERHEAD_BYTES
-                .saturating_add(std::mem::size_of::<(StateKey, Arc<Bounded<Tr<S>, S::State>>)>())
-                .saturating_add(key.as_bytes().len())
-                .saturating_add(
-                    self.system
-                        .expansion_retained_bytes(&expansion, self.identity, ctx)
-                        .map_err(|error| self.record(Halt::key(error)))?,
-                ),
-        );
-        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => {
-                let expansion = Arc::new(expansion);
-                self.expansions
-                    .borrow_mut()
-                    .insert(key, Arc::clone(&expansion));
-                Ok(expansion)
-            }
-            Err(BudgetStop::Limit(limit)) => {
-                Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
-            }
-            Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
-            Err(BudgetStop::Kernel(stop)) => Err(self.record(Halt::kernel(stop))),
-            Err(BudgetStop::NotHeld(_)) => {
-                Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
-            }
-        }
+    ) -> Arc<Bounded<Tr<S>, S::State>> {
+        self.expansions
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| Arc::new(expansion))
+            .clone()
     }
 
     /// Retain exact successor keys.
     fn retain_successor_keys(&self, key: &StateKey, successor_keys: Vec<StateKey>) {
-        cache_successor_keys(
-            &mut self.successor_keys.borrow_mut(),
-            key.clone(),
-            successor_keys,
-        );
+        let mut cache = self.successor_keys.borrow_mut();
+        if cache.try_reserve(1).is_ok() {
+            cache.insert(key.clone(), successor_keys);
+        }
     }
 
     /// Expand a raw model state outside the product cache. The dead-root
@@ -2413,151 +1955,97 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         }
     }
 
-    /// The letter of `state`, `initial` when it is position 0 of the trace.
-    /// Only an `on origin` clause's captures read differently there.
+    /// Check the conditions required after the last live property branch.
     #[implements("FR-126-AC-35")]
     fn reading_at(
         &self,
         state: &S::State,
+        transition: Option<&Tr<S>>,
         initial: bool,
-        counted: bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(StateKey, Reading), ExpansionFailure> {
-        self.reading_at_with_key(state, initial, counted, None, ctx)
-    }
+    ) -> Result<Reading, ExpansionFailure> {
+        use fsl_eval::simulation::model::BoundPredicateReader;
 
-    #[implements("FR-126-AC-35")]
-    fn reading_at_with_key(
-        &self,
-        state: &S::State,
-        initial: bool,
-        counted: bool,
-        known_key: Option<&StateKey>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<(StateKey, Reading), ExpansionFailure> {
-        let state_key = match known_key {
-            Some(state_key) => state_key.clone(),
-            None => self.state_key_of(state, ctx)?,
-        };
-        let key = (
-            state_key,
-            initial && self.captured == CaptureSite::Origin,
-            counted,
-        );
-        if let Some(known) = self.readings.borrow().get(&key) {
-            return Ok((key.0.clone(), known.clone()));
-        }
-        let state = self.system.atom_state(state);
-        let state = state.as_ref();
-        let mut letter = Letter::default();
+        self.poll(ctx)?;
         let mut reading = None;
-        // UE-1: a guarded activation's condition is read before the atoms.
-        let when = self.automaton.borrow().when();
-        if let Some(when) = when {
-            self.poll(ctx)?;
-            let value = match self.letters.activation(self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
-            };
-            match value {
-                AtomReading::True => letter = letter.with(when),
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Activation,
-                        cause,
-                    });
+        let mut read = |bound: &mut BoundPredicateReader<'_, '_, '_, '_>| {
+            let mut check = || {
+                let active = if self.guarded {
+                    match bound
+                        .read_activation()
+                        .map_err(TemporalRowError::Activation)?
+                    {
+                        AtomReading::True => true,
+                        AtomReading::False => false,
+                        AtomReading::Undefined(cause) => {
+                            return Ok(Reading::Undefined {
+                                locus: UndefinedLocus::Activation,
+                                cause,
+                            });
+                        }
+                    }
+                } else {
+                    true
+                };
+                let capturing = match self.captured {
+                    CaptureSite::Never => false,
+                    CaptureSite::Origin => initial,
+                    CaptureSite::Activations => active,
+                };
+                if capturing {
+                    let (captures, _) =
+                        bound.read_captures().map_err(TemporalRowError::Captures)?;
+                    if let CaptureReading::Undefined { capture, cause } = captures {
+                        return Ok(Reading::Undefined {
+                            locus: UndefinedLocus::Capture(capture),
+                            cause,
+                        });
+                    }
                 }
-            }
-        }
-        // FR-337: the captures are fixed once, at an activation.
-        let capturing = match self.captured {
-            CaptureSite::Never => false,
-            CaptureSite::Origin => initial,
-            CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
-        };
-        if capturing && reading.is_none() {
-            self.poll(ctx)?;
-            let value = match self.letters.captures(self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
+                bound.with_uncaptured_atoms(|atom_reader| {
+                    for &atom in &self.atoms {
+                        #[cfg(feature = "engine-probe")]
+                        if let Some(probe) = self.probe {
+                            probe.liveness_atom();
+                        }
+                        let predicate = atom_reader(atom)
+                            .map_err(|source| TemporalRowError::Read { atom, source })?;
+                        match predicate {
+                            PredicateReading::True | PredicateReading::False => {}
+                            PredicateReading::Undefined { cause, .. } => {
+                                return Ok(Reading::Undefined {
+                                    locus: UndefinedLocus::Atom(
+                                        SourceFormulaNodeId::from_arena_index(atom.index()),
+                                    ),
+                                    cause,
+                                });
+                            }
+                            reading @ PredicateReading::Refused(_) => {
+                                return Err(TemporalRowError::NonBoolean { atom, reading });
+                            }
+                        }
+                    }
+                    Ok(Reading::Defined)
+                })
             };
-            if let CaptureReading::Undefined { capture, cause } = value {
-                reading = Some(Reading::Undefined {
-                    locus: UndefinedLocus::Capture(capture),
-                    cause,
-                });
-            }
-        }
-        for (index, atom) in self.atoms.iter().enumerate() {
-            if reading.is_some() {
-                break;
-            }
-            self.poll(ctx)?;
-            #[cfg(feature = "engine-probe")]
-            if let Some(probe) = self.probe {
-                probe.liveness_atom();
-            }
-            let value = match self.letters.atom(*atom, self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
-            };
-            match value {
-                AtomReading::True => {
-                    let atom = Atom::new(index)
-                        .map_err(|_| self.record(Halt::Refusal(fault("atom-in-range"))))?;
-                    letter = letter.with(atom);
-                }
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
-                            atom.index(),
-                        )),
-                        cause,
-                    });
-                    break;
-                }
-            }
-        }
-        if !counted {
-            if let Some(uncounted) = self.automaton.borrow().uncounted() {
-                letter = letter.with(uncounted);
-            }
-        }
-        let reading = reading.unwrap_or(Reading::Defined(letter));
-        self.readings
-            .borrow_mut()
-            .insert(key.clone(), reading.clone());
-        Ok((key.0, reading))
-    }
-
-    /// The property states a position reads into, from `before`; none when
-    /// the automaton has no move on the letter.
-    fn step(&self, before: Before, reading: &Reading) -> Result<Vec<Property>, ExpansionFailure> {
-        let letter = match reading {
-            Reading::Undefined { locus, cause } => {
-                return Ok(vec![Property::Undefined {
-                    locus: locus.clone(),
-                    cause: cause.clone(),
-                }]);
-            }
-            Reading::Defined(letter) => *letter,
+            reading = Some(check());
         };
-        let from = match before {
-            Before::Start => self.start,
-            Before::At(state) => state,
-        };
-        let targets = self
-            .automaton
-            .borrow_mut()
-            .successors(from, letter)
-            .map_err(|error| match error {
-                AutomatonError::StateLimit { limit } => self.record(Halt::Automaton(limit)),
-                AutomatonError::Cancelled(cause) => self.record(Halt::Cancelled(cause)),
-                other => self.record(Halt::Refusal(LivenessRefusal::Automaton(other).into())),
-            })?;
-        Ok(targets.into_iter().map(Property::After).collect())
+        let observed = self
+            .system
+            .with_c4_observation(state, transition, |observation| {
+                self.letters.with_c4_position(
+                    &self.c4_read,
+                    self.binding,
+                    observation,
+                    ctx,
+                    &mut read,
+                )
+            })
+            .map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
+        observed.map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
+        reading
+            .ok_or_else(|| self.record(Halt::Refusal(fault("missing-materialized-reading"))))?
+            .map_err(|error| self.temporal_failure(TemporalProductError::Read(error), ctx))
     }
 
     /// The initial product states: each initial model state paired with each
@@ -2570,33 +2058,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         max_states: usize,
         ceiling: Option<u64>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<u64, ExpansionFailure> {
-        let mut initial = roots::Roots::new(ceiling);
-        let limited = match self.collect_roots(group, max_states, ceiling, &mut initial, ctx) {
-            Ok(limited) => limited,
-            Err(stop) => {
-                // Keep the original storage refusal when cleanup also fails.
-                if let Err(error) = initial.close() {
-                    if !matches!(
-                        *self.halt.borrow(),
-                        Some(Halt::Refusal(ModelCheckRefusal::SpillStorage(_)))
-                    ) {
-                        *self.halt.borrow_mut() =
-                            Some(Halt::Refusal(ModelCheckRefusal::SpillStorage(error)));
-                    }
-                }
-                return Err(stop);
-            }
-        };
-        let repeats = initial.repeats;
-        let admitted = initial
-            .finish(self.dead.get_mut())
-            .map_err(|error| self.record(Halt::Refusal(ModelCheckRefusal::SpillStorage(error))))?;
-        self.initial = admitted;
+    ) -> Result<(), ExpansionFailure> {
+        let mut initial = roots::Roots::new();
+        let limited = self.collect_roots(group, max_states, ceiling, &mut initial, ctx)?;
+        self.initial = initial.finish(self.dead.get_mut());
         if limited {
             self.record(Halt::InitialStates);
         }
-        Ok(repeats)
+        Ok(())
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34")]
@@ -2618,6 +2087,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             self.system
                 .bounded_initials(max_states, group, identity, &distinct, roots::Root::model)
         });
+        let mut source = 0;
         while let Some(model) = match &mut bounded {
             Some(next) => next(&initial.payloads, ctx),
             None => memory.as_mut().and_then(|stream| stream.next_with(ctx)),
@@ -2640,56 +2110,41 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     return Err(self.record(Halt::Refusal(ModelCheckRefusal::Protocol(refusal))));
                 }
             };
-            let (model_key, reading) = self.reading_at(&model, true, true, ctx)?;
+            let model_key = self.state_key_of(&model, ctx)?;
             if ceiling.is_some()
                 && self.new_orbit(&model, &model_key, group, &initial.payloads, ctx)?
             {
                 distinct.set(distinct.get() + 1);
             }
-            let properties = self.step(Before::Start, &reading)?;
+            let properties = self.live_properties(&model, None, None, 0, true, ctx)?;
             if properties.is_empty() {
-                initial.payloads.push((0, roots::Root::Dead(model)));
-                continue;
+                initial
+                    .payloads
+                    .push((source, roots::Root::Dead(model.clone())));
             }
             for property in properties {
                 let state = LState {
                     model: model.clone(),
                     model_key: model_key.clone(),
                     property,
+                    digest: None,
                     depth: 0,
+                    occurrence: source,
                 };
-                let canonical;
-                let keyed = if group.is_trivial() {
-                    &state
-                } else {
-                    (canonical, _) = self.canonical(&state, group, ctx).ok_or_else(|| {
-                        self.record(Halt::Refusal(fault("a-reduced-product-offers-symmetry")))
-                    })??;
-                    &canonical
-                };
-                let key = self.encoded_key(keyed, identity).map_err(|error| {
-                    self.record(Halt::Refusal(ModelCheckRefusal::Encoding(
-                        EncodingRefusal::of(&error, identity),
-                    )))
-                })?;
-                if !initial.admit(key, state, max_states).map_err(|error| {
-                    self.record(Halt::Refusal(ModelCheckRefusal::SpillStorage(error)))
-                })? {
-                    return Ok(true);
-                }
+                initial.payloads.push((source, roots::Root::Product(state)));
             }
+            source = source
+                .checked_add(1)
+                .ok_or_else(|| self.record(Halt::Refusal(fault("temporal-root-ordinal"))))?;
         }
         Ok(false)
     }
 }
 
-#[cfg(test)]
-mod key_encoding_tests;
-
 impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
     type State = LState<S::State>;
     type TransitionId = PT<Tr<S>>;
-    type Key = ProductKey<S::Key, PropertyKey>;
+    type Key = S::Key;
     type Finding = Finding<Tr<S>>;
 
     type InitialError = std::convert::Infallible;
@@ -2699,13 +2154,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
-        ProductKey {
-            model: self.system.key(&state.model),
-            property: match &state.property {
-                Property::After(state) => PropertyKey::After(state.index()),
-                Property::Undefined { .. } => PropertyKey::Undefined,
-            },
-        }
+        self.system.key(&state.model)
     }
 
     #[implements("FR-126-AC-27")]
@@ -2723,7 +2172,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     findings: Vec::new(),
                 });
             }
-            Property::After(at) => Before::At(*at),
+            Property::After(at) => at,
         };
         if let Some(name) = self.constraint {
             match self.system.constraint_value(&state.model, name, ctx) {
@@ -2844,25 +2293,40 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         }
         let mut successors = Vec::new();
         let mut observed_keys = Vec::with_capacity(model_successor_count);
-        for (transition, model, known_key) in steps {
+        for (occurrence, (transition, model, known_key)) in steps.into_iter().enumerate() {
             let counted = match &transition {
                 ProductTransition::Model(step) => LiveSubject::counts_step(self.system, step),
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
             };
-            let (model_key, reading) =
-                self.reading_at_with_key(&model, false, counted, known_key.as_ref(), ctx)?;
+            let model_key = match known_key {
+                Some(key) => key,
+                None => self.state_key_of(&model, ctx)?,
+            };
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }
-            let properties = self.step(before, &reading)?;
+            let model_transition = match &transition {
+                ProductTransition::Model(step) => Some(step),
+                ProductTransition::TerminalStutter | ProductTransition::StutterClosure => None,
+            };
+            let properties = self.live_properties(
+                &model,
+                model_transition,
+                Some(before),
+                state.depth.saturating_add(1),
+                counted,
+                ctx,
+            )?;
             if properties.is_empty() {
-                if let Before::At(at) = before {
-                    self.dead.borrow_mut().push(DeadRoot {
-                        via: Some((state.model_key.clone(), at, transition.clone())),
-                        model: model.clone(),
-                        depth: state.depth.saturating_add(1),
-                    });
-                }
+                self.dead.borrow_mut().push(DeadRoot {
+                    via: Some((
+                        state.model_key.clone(),
+                        Arc::clone(before),
+                        transition.clone(),
+                    )),
+                    model: model.clone(),
+                    depth: state.depth.saturating_add(1),
+                });
             }
             if properties
                 .iter()
@@ -2880,7 +2344,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                         model: model.clone(),
                         model_key: model_key.clone(),
                         property,
+                        digest: None,
                         depth: state.depth.saturating_add(1),
+                        occurrence,
                     },
                 ));
             }
@@ -2933,7 +2399,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                             model,
                             model_key,
                             property: state.property.clone(),
+                            digest: None,
                             depth: state.depth,
+                            occurrence: state.occurrence,
                         },
                         permutation,
                     ))
@@ -2963,7 +2431,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     model,
                     model_key,
                     property: state.property.clone(),
+                    digest: None,
                     depth: state.depth,
+                    occurrence: state.occurrence,
                 },
                 permutation,
             ))
@@ -2986,6 +2456,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
                 .reconstruction(&state.model, &state.model_key, ctx)?,
             model_key: state.model_key.clone(),
             property: state.property.clone(),
+            digest: state.digest,
             depth: state.depth,
         })
     }
@@ -3005,8 +2476,69 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
             )?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
+            digest: reconstruction.digest,
             depth: reconstruction.depth,
+            occurrence: 0,
         })
+    }
+}
+
+impl<S: LiveSubject> RetainedTypedIdentity<Self> for LassoSystem<'_, S> {
+    fn prepare_inexact(
+        &self,
+        state: &mut LState<S::State>,
+        options: super::FingerprintOptions,
+    ) -> Result<(), filament_canonical::Error> {
+        state.digest = Some(fingerprint::digest(
+            options,
+            &state.model_key,
+            &state.property,
+            self.identity.input_bytes,
+        )?);
+        Ok(())
+    }
+
+    fn fingerprint(&self, state: &LState<S::State>) -> u64 {
+        if let Some(digest) = state.digest {
+            let prefix = digest
+                .first_chunk::<8>()
+                .expect("a digest holds its index prefix");
+            return u64::from_be_bytes(*prefix);
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        state.model_key.hash(&mut hasher);
+        if let Property::After(property) = &state.property {
+            property.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    fn matches(
+        &self,
+        state: &LState<S::State>,
+        retained: &LStateReconstruction<S::Reconstruction>,
+    ) -> bool {
+        if state.digest.is_some() || retained.digest.is_some() {
+            return state.digest == retained.digest;
+        }
+        state.model_key == retained.model_key
+            && match (&state.property, &retained.property) {
+                (Property::After(left), Property::After(right)) => left == right,
+                (Property::Undefined { .. }, Property::Undefined { .. }) => true,
+                _ => false,
+            }
+    }
+
+    fn frontier_model(&self, retained: &LStateReconstruction<S::Reconstruction>) -> StateKey {
+        retained.model_key.clone()
+    }
+
+    fn root_source(&self, state: &LState<S::State>) -> usize {
+        state.occurrence
+    }
+
+    fn step_occurrence(&self, state: &LState<S::State>) -> usize {
+        state.occurrence
     }
 }
 
@@ -3256,7 +2788,6 @@ enum Ending {
 
 /// One explored binding.
 struct Explored<'r, S: LiveSubject> {
-    repeated_roots: u64,
     product: LassoSystem<'r, S>,
     graph: Retained<S>,
     binding: &'r Binding,
@@ -3358,12 +2889,12 @@ fn state_key_hash(key: &StateKey) -> u64 {
     hasher.finish()
 }
 
-type LiveProductIndex = BTreeMap<(u64, StateId), Vec<(StateKey, ProductStateId)>>;
+type LiveProductIndex = HashMap<(u64, Arc<TemporalLiveState>), Vec<(StateKey, ProductStateId)>>;
 
 fn insert_live_product(
     index: &mut LiveProductIndex,
     key: StateKey,
-    automaton: StateId,
+    automaton: Arc<TemporalLiveState>,
     product: ProductStateId,
 ) {
     let entries = index.entry((state_key_hash(&key), automaton)).or_default();
@@ -3377,10 +2908,10 @@ fn insert_live_product(
 fn live_product(
     index: &LiveProductIndex,
     key: &StateKey,
-    automaton: StateId,
+    automaton: &Arc<TemporalLiveState>,
 ) -> Option<ProductStateId> {
     index
-        .get(&(state_key_hash(key), automaton))?
+        .get(&(state_key_hash(key), Arc::clone(automaton)))?
         .iter()
         .find_map(|(candidate, product)| (candidate == key).then_some(*product))
 }
@@ -3416,6 +2947,7 @@ impl Depths {
 /// leaves: how it was reached, from a root or from another such state.
 struct DeadNode<State, T> {
     model: State,
+    reading: Option<Reading>,
     parent: Option<(usize, T)>,
     root: usize,
 }
@@ -3497,13 +3029,12 @@ struct Run<'r, S: LiveSubject> {
     fairness: &'r [Fair<S>],
     diagnostic_fairness: Option<&'r [Fair<S>]>,
     letters: &'r dyn ModelLetters,
+    temporal_template: OnceCell<TemporalProduct<'r, 'r, 'r>>,
     bindings: &'r [Binding],
     memory_bound: Option<MemoryBound>,
     message_bound: Option<MemoryBound>,
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
-    /// The item's `analysis.retained_bytes` allowance, one for all bindings.
-    retained: &'r Budget,
     /// Raw model expansions shared by every binding in this liveness run.
     expansions: SharedExpansions<S>,
     /// The model states the constraint cut in the model-only passes.
@@ -3526,6 +3057,96 @@ struct Run<'r, S: LiveSubject> {
 }
 
 impl<'r, S: LiveSubject> Run<'r, S> {
+    fn prepare_live_product(
+        &self,
+        binding: &'r Binding,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(LiveTemporalProduct<'r, 'r, 'r>, C4MaterializedRead<'r>), TemporalProductError>
+    {
+        use filament_checked::model::temporal::Activation;
+        use tl_mltl::discrete::{
+            DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
+            TemporalActivationMode, TemporalBindingContext, TemporalBindingIdentity,
+            TemporalLimits,
+        };
+        use tl_syntax::formula::discrete::{
+            DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity,
+        };
+
+        let ordinal = self
+            .bindings
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, binding))
+            .and_then(|ordinal| u64::try_from(ordinal).ok())
+            .ok_or(TemporalRowError::Index)?;
+        let activation = match self.clause.activation() {
+            Activation::Origin => TemporalActivationMode::Origin,
+            Activation::Each { .. } => TemporalActivationMode::Each,
+        };
+        let binding = TemporalProductBinding {
+            instance: &binding.instance,
+            captures: &[],
+            identity: TemporalBindingIdentity::new(ordinal),
+            context: TemporalBindingContext {
+                stream: ExecutionStream {
+                    extent: DiscreteExtent::Open { origin: 0 },
+                    origin: 0,
+                    cutoff: None,
+                    active: true,
+                },
+                distance: if S::COUNTED_STEPS {
+                    DistanceMode::Counted
+                } else {
+                    DistanceMode::Position
+                },
+                activation,
+            },
+            limits: TemporalLimits {
+                max_states: self.request.limits.max_automaton_states,
+                max_marks: u64::MAX,
+                max_work: u64::MAX,
+                max_past_positions: u64::MAX,
+            },
+            negated: true,
+        };
+        let prepared = self.letters.prepared_clause().ok_or_else(|| {
+            TemporalRowError::Observation(
+                fsl_eval::model_subject::AtomStop::Fault(InternalFault::new(
+                    "liveness",
+                    "missing-checked-c4-preparation",
+                ))
+                .into(),
+            )
+        })?;
+        let c4_read = self
+            .system
+            .bind_c4_reader(prepared)
+            .map_err(TemporalRowError::Observation)?;
+        if let Some(template) = self.temporal_template.get() {
+            return Ok((template.with_binding(binding).for_liveness()?, c4_read));
+        }
+        let template = TemporalProduct::prepare(
+            prepared,
+            ExecutionRegistryIdentity::new(0),
+            PreparedFormulaIdentity::new(0),
+            PreparationLimits {
+                graph: DiscreteGraphLimits {
+                    max_nodes: u64::MAX,
+                    max_atom_slots: u64::MAX,
+                    max_work: u64::MAX,
+                },
+            },
+            binding,
+            ctx,
+        )?;
+        let product = self
+            .temporal_template
+            .get_or_init(|| template)
+            .with_binding(binding)
+            .for_liveness()?;
+        Ok((product, c4_read))
+    }
+
     /// Fairness set retained with counterexamples and consumed by any
     /// certificate, independent of a diagnostic search selection.
     fn recorded_fairness(&self) -> &[Fair<S>] {
@@ -3702,13 +3323,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             edges.push(outgoing);
         }
-        let acceptance_set_count = run.product.automaton.borrow().acceptance_set_count();
+        let acceptance_set_count = run.product.temporal.acceptance_catalog().len();
         let mut acceptance = Vec::with_capacity(acceptance_set_count);
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, state) in graph.states().iter().enumerate() {
                 let is_accepting = match &state.reconstruction.property {
-                    Property::After(at) => run.product.automaton.borrow().is_accepting_in(set, *at),
+                    Property::After(at) => at.proof_view().accepting[set],
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
@@ -4134,9 +3755,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(options) = self.request.fingerprint {
             let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
-                total
-                    .saturating_add(run.graph.fingerprint_key_inputs())
-                    .saturating_add(run.repeated_roots)
+                total.saturating_add(run.graph.fingerprint_key_inputs())
             });
             return Ok(ModelCheckOutcome::FingerprintComplete {
                 fingerprint_bits: options.bits.get(),
@@ -4171,26 +3790,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         })
     }
 
-    /// The end of a run whose automaton did not build or start: a state limit,
-    /// the work refusal and a cancellation stop the run with their own cause;
-    /// any other refusal is the clause's.
-    fn automaton_end(
-        &self,
-        error: AutomatonError,
-        totals: &mut Totals,
-    ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let stats = totals.stats(self.system);
-        match error {
-            AutomatonError::StateLimit { limit } => Ok(Err(exhausted(
-                ModelCheckLimit::MaxAutomatonStates,
-                limit,
-                stats,
-            ))),
-            AutomatonError::Cancelled(source) => Ok(Err(stopped(cancelled_stop(source), stats))),
-            other => Err(LivenessRefusal::from(other).into()),
-        }
-    }
-
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
     #[implements("FR-126-AC-35")]
@@ -4203,28 +3802,31 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let evaluator_clause = self.clause;
-        let max_automaton_states = self.request.limits.max_automaton_states;
-        let cancel = ctx.bounds().cancel().clone();
-        let translated = if S::COUNTED_STEPS {
-            translate_counted(evaluator_clause, max_automaton_states, cancel)
-        } else {
-            translate(evaluator_clause, max_automaton_states, cancel)
+        let (temporal, c4_read) = match self.prepare_live_product(binding, ctx) {
+            Ok(product) => product,
+            Err(TemporalProductError::Read(TemporalRowError::Stopped(stop))) => {
+                let record = exec::record(ctx, stop).map_err(stopped_refusal)?;
+                return Ok(Err(stopped(*record, totals.stats(self.system))));
+            }
+            Err(TemporalProductError::Read(TemporalRowError::Observation(error))) => {
+                return match atom_refusal(self.letters.c4_stop(error), ctx) {
+                    Ok(refusal) => Err(refusal),
+                    Err(stop) => Ok(Err(stopped(*stop, totals.stats(self.system)))),
+                };
+            }
+            Err(_) => return Err(fault("en1-temporal-preparation")),
         };
-        let mut automaton = match translated {
-            Ok(automaton) => automaton,
-            Err(error) => return self.automaton_end(error, totals),
-        };
-        if automaton.kind() != AutomatonKind::Liveness {
-            return Err(fault(
-                "a-liveness-clause-translates-to-a-liveness-automaton",
-            ));
-        }
-        let start = match automaton.initial() {
-            Ok(start) => start,
-            Err(error) => return self.automaton_end(error, totals),
-        };
-        let atoms = automaton.atoms().to_vec();
+        let atoms: Vec<_> = self
+            .clause
+            .formula()
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| {
+                matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
+                    .then_some(EvaluatorFormulaNodeId::from_arena_index(index))
+            })
+            .collect();
         let source_atoms: Vec<_> = atoms
             .iter()
             .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
@@ -4241,15 +3843,22 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             probe: self.request.probe,
             letters: self.letters,
             binding: &binding.instance,
+            c4_read,
             atoms,
             anchor_reads,
-            automaton: RefCell::new(automaton),
-            start,
-            readings: RefCell::new(BTreeMap::new()),
+            temporal,
+            max_automaton_states: self.request.limits.max_automaton_states,
+            remainders: RefCell::new(HashSet::new()),
+            guarded: matches!(
+                self.clause.activation(),
+                filament_checked::model::temporal::Activation::Each { guarded: true }
+            ),
+            each: matches!(
+                self.clause.activation(),
+                filament_checked::model::temporal::Activation::Each { .. }
+            ),
             expansions: Rc::clone(&self.expansions),
-            retained: self.retained,
-            product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
-            successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
+            successor_keys: RefCell::new(HashMap::new()),
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),
@@ -4264,7 +3873,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         // The budgets are the run's, shared by every binding.
         let spent = self.request.limits.limits;
         let (max_states, max_transitions) = totals.remaining(spent);
-        let Ok(repeated_roots) = product.start_states(
+        let Ok(()) = product.start_states(
             &binding.group,
             max_states,
             self.request.spill_memory_ceiling_bytes,
@@ -4272,18 +3881,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         ) else {
             return self.halted(&product, totals, ctx).map(Err);
         };
-        // The retained graph sees each distinct product once. Include only
-        // the repeated inputs coalesced before crossing that boundary here.
-        if let (Some(options), Some(record)) = (self.request.fingerprint, accounting.as_deref_mut())
-        {
-            fsl_engine_kernel::analyze::accounting::update(record, |record| {
-                record.add_fingerprint_key_inputs(
-                    options.bits.get(),
-                    &options.seed.bytes(),
-                    repeated_roots,
-                )
-            });
-        }
         let remaining = ExplorationLimits {
             max_states,
             max_transitions,
@@ -4296,7 +3893,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             | Outcome::Cancelled { stats, .. }
             | Outcome::Stopped { stats, .. } => stats.transitions,
         };
-        let automaton_states = widen(product.automaton.borrow().reached_states());
+        let automaton_states = widen(
+            exploration
+                .graph
+                .states()
+                .iter()
+                .filter_map(|state| match &state.reconstruction.property {
+                    Property::After(at) => Some(at),
+                    Property::Undefined { .. } => None,
+                })
+                .collect::<HashSet<_>>()
+                .len(),
+        );
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
         for state in exploration.graph.states() {
             if state
@@ -4340,7 +3948,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
         };
         Ok(Ok(Explored {
-            repeated_roots,
             product,
             graph: exploration.graph,
             binding,
@@ -4392,7 +3999,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             Halt::ResourceExhausted => Ending::Incomplete(IncompleteCause::ResourceExhausted),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
-            Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
                 ModelCheckLimit::MaxStates,
                 widen(self.request.limits.limits.max_states),
@@ -4590,7 +4196,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 insert_live_product(
                     &mut live,
                     state_key,
-                    *at,
+                    Arc::clone(at),
                     run.graph
                         .id_at(index)
                         .expect("live index names a retained state"),
@@ -4612,6 +4218,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 frontier.insert((entry.depth, nodes.len()));
                 nodes.push(DeadNode {
                     model: entry.model.clone(),
+                    reading: None,
                     parent: None,
                     root,
                 });
@@ -4628,18 +4235,37 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             if bound.is_some_and(|live_depth| depth >= live_depth) {
                 break;
             }
-            let Some(model) = nodes.get(index).map(|node| node.model.clone()) else {
+            let Some(node) = nodes.get(index) else {
                 return Err(fault("a-frontier-index-names-a-node"));
             };
+            let model = node.model.clone();
             if run.product.poll(ctx).is_err() {
                 stop(&mut phase, ctx)?;
                 return Ok(phase);
             }
-            let (_, reading) = match run.product.reading_at(&model, false, true, ctx) {
-                Ok(reading) => reading,
-                Err(_) => {
-                    stop(&mut phase, ctx)?;
-                    return Ok(phase);
+            let reading = match &node.reading {
+                Some(reading) => reading.clone(),
+                None => {
+                    let entry = &roots[node.root];
+                    let transition =
+                        entry
+                            .via
+                            .as_ref()
+                            .and_then(|(_, _, transition)| match transition {
+                                ProductTransition::Model(step) => Some(step),
+                                ProductTransition::TerminalStutter
+                                | ProductTransition::StutterClosure => None,
+                            });
+                    match run
+                        .product
+                        .reading_at(&model, transition, entry.via.is_none(), ctx)
+                    {
+                        Ok(reading) => reading,
+                        Err(_) => {
+                            stop(&mut phase, ctx)?;
+                            return Ok(phase);
+                        }
+                    }
                 }
             };
             let mut constraint_undefined = None;
@@ -4783,22 +4409,19 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         return Ok(phase);
                     }
                     *states_left -= 1;
-                    let undefined = match run.product.reading_at_with_key(
-                        &next,
-                        false,
-                        true,
-                        Some(&next_key),
-                        ctx,
-                    ) {
-                        Ok((_, reading)) => matches!(reading, Reading::Undefined { .. }),
+                    let reading = match run.product.reading_at(&next, Some(&transition), false, ctx)
+                    {
+                        Ok(reading) => reading,
                         Err(_) => {
                             stop(&mut phase, ctx)?;
                             return Ok(phase);
                         }
                     };
+                    let undefined = matches!(reading, Reading::Undefined { .. });
                     frontier.insert((depth.saturating_add(1), nodes.len()));
                     nodes.push(DeadNode {
                         model: next,
+                        reading: Some(reading),
                         parent: Some((index, transition)),
                         root,
                     });
@@ -4848,7 +4471,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let identity = Permutation::identity();
             let (initial, mut lift) = match &root.via {
                 Some((state_key, at, transition)) => {
-                    let Some(parent) = live_product(live, state_key, *at) else {
+                    let Some(parent) = live_product(live, state_key, at) else {
                         return Err(fault("a-dead-root-was-reached-from-a-product-state").into());
                     };
                     let (start, path) = tree_path(&run.graph, parent)
@@ -5420,19 +5043,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             }
             edges.push(outgoing);
         }
-        let acceptance_set_count = {
-            let automaton = run.product.automaton.borrow();
-            automaton.acceptance_set_count()
-        };
+        let acceptance_set_count = run.product.temporal.acceptance_catalog().len();
         let mut acceptance = Vec::with_capacity(acceptance_set_count);
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, state) in graph.states().iter().enumerate() {
                 let is_accepting = match &state.reconstruction.property {
-                    Property::After(at) => {
-                        let automaton = run.product.automaton.borrow();
-                        automaton.is_accepting_in(set, *at)
-                    }
+                    Property::After(at) => at.proof_view().accepting[set],
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
@@ -5526,7 +5143,7 @@ fn build_fair_model<'g, S: LiveSubject>(
             .copied()
             .ok_or_else(|| fault("every-seen-transition-is-numbered"))
     };
-    let fair = fair_product_graph(run, &identity)?;
+    let fair = fair_product_graph(run, &identity, None)?;
     let constraints = system.constraints(fairness, &transitions, &identity)?;
     Ok(FairModel {
         graph: fair,
@@ -5540,6 +5157,7 @@ fn build_fair_model<'g, S: LiveSubject>(
 fn fair_product_graph<'g, S: LiveSubject>(
     run: &'g Explored<'_, S>,
     identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
+    proof: Option<&super::temporal_product::proof::LivenessProof<'_>>,
 ) -> Result<LiveFairGraph<'g, S>, ModelCheckRefusal> {
     let graph = &run.graph;
     let mut enabled_at = Vec::with_capacity(graph.states().len());
@@ -5565,18 +5183,18 @@ fn fair_product_graph<'g, S: LiveSubject>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut acceptance = Vec::new();
-    let acceptance_set_count = {
-        let automaton = run.product.automaton.borrow();
-        automaton.acceptance_set_count()
-    };
+    let acceptance_set_count = proof.map_or_else(
+        || run.product.temporal.acceptance_catalog().len(),
+        |proof| proof.acceptance_sets(),
+    );
     for set in 0..acceptance_set_count {
         let mut members = Vec::new();
         for (index, state) in graph.states().iter().enumerate() {
             let is_accepting = match &state.reconstruction.property {
-                Property::After(at) => {
-                    let automaton = run.product.automaton.borrow();
-                    automaton.is_accepting_in(set, *at)
-                }
+                Property::After(at) => proof.map_or_else(
+                    || at.proof_view().accepting[set],
+                    |proof| proof.is_accepting(set, at),
+                ),
                 Property::Undefined { .. } => false,
             };
             if is_accepting {

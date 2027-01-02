@@ -25,10 +25,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::{
-    closure_shape, invariant_atom, is_safety_translated, translate, translate_counted,
-    AutomatonError, AutomatonKind, BoundedTranslation, BuchiStates, ContextBinding, NotTranslated,
-    PropertyAutomaton, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
-    TranslationRefusal, MAX_ATOMS,
+    closure_shape, invariant_atom, is_safety_translated, AutomatonError, BoundedTranslation,
+    BuchiStates, ContextBinding, NotTranslated, SafetyStates, SafetyTranslation, StateContext,
+    SubjectKind, TranslationRefusal, MAX_ATOMS,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
@@ -205,25 +204,18 @@ pub enum Translation {
     Monitored(SafetyStates),
     /// A bounded `eventually[0,u]` or `always[0,u]` clause on origin (TP-2).
     Bounded(BoundedTranslation),
-    /// A TP-4 liveness clause, built only for the closure checker.
+    /// The checked state-key context of a TP-4 liveness clause.
     Liveness(Box<LivenessTranslation>),
 }
 
-/// The TP-4 engine automaton and its FR-338 state-key context.
+/// The checked FR-338 state-key context of a TP-4 clause.
 #[derive(Debug)]
 pub struct LivenessTranslation {
-    #[expect(
-        dead_code,
-        reason = "TP-4 translation is fallible and charged before retention; this owned field preserves the public derived Debug."
-    )]
-    pub(crate) automaton: PropertyAutomaton,
     pub(crate) keys: BuchiStates,
 }
 
 impl LivenessTranslation {
-    /// The key context of the instance's automaton states: it gives the
-    /// canonical key of the structural state (`PropertyAutomaton::buchi_state`)
-    /// of any automaton over the same clause.
+    /// The canonical key context for reached structural property states.
     pub const fn keys(&self) -> &BuchiStates {
         &self.keys
     }
@@ -248,12 +240,10 @@ impl Translation {
     }
 }
 
-/// The TP-4 request of a closure check: the subject's key algebra and the
-/// automaton state bound.
+/// The subject's TP-4 key algebra.
 #[derive(Clone, Copy)]
 struct Tp4 {
     subject_kind: SubjectKind,
-    max_automaton_states: u64,
 }
 
 /// Why an item has no canonical translation.
@@ -359,11 +349,8 @@ impl ModelCheckItem<'_> {
         )
     }
 
-    /// Instances whose TP-4 liveness clauses carry a subject-specific key
-    /// algebra of `subject_kind` and an automaton of at most
-    /// `max_automaton_states` states: the closure checker's, and the key
-    /// contexts EN-1 writes a component certificate's product states in
-    /// (FR-339).
+    /// Prepare the subject-specific key contexts for component proofs.
+    /// The caller's automaton state limit applies during progression.
     ///
     /// # Errors
     ///
@@ -398,10 +385,7 @@ impl ModelCheckItem<'_> {
         self.build_instances(
             provide,
             context,
-            Some(Tp4 {
-                subject_kind,
-                max_automaton_states: limits.max_automaton_states,
-            }),
+            Some(Tp4 { subject_kind }),
             limits.identity,
         )
     }
@@ -587,43 +571,14 @@ impl ModelCheckItem<'_> {
                         } else if let Some(tp4) =
                             tp4.filter(|_| clause.property_form() == Some(PropertyForm::Liveness))
                         {
-                            let automaton = match tp4.subject_kind {
-                                SubjectKind::Ordinary => translate(
-                                    evaluator_clause,
-                                    tp4.max_automaton_states,
-                                    bounds.cancel().clone(),
-                                ),
-                                SubjectKind::Protocol => translate_counted(
-                                    evaluator_clause,
-                                    tp4.max_automaton_states,
-                                    bounds.cancel().clone(),
-                                ),
-                            }
-                            .map_err(ItemRefusal::Automaton)?;
-                            if automaton.kind() == AutomatonKind::Liveness {
-                                let keys = BuchiStates::clause_with_limits(
-                                    evaluator_clause,
-                                    &context,
-                                    tp4.subject_kind,
-                                    identity,
-                                )
-                                .map_err(ItemRefusal::Translation)?;
-                                Translation::Liveness(Box::new(LivenessTranslation {
-                                    automaton,
-                                    keys,
-                                }))
-                            } else {
-                                // Counted protocol progress can lower a
-                                // liveness-form formula into the safety
-                                // fragment; its replay form is the safety one.
-                                Translation::Safety(
-                                    SafetyTranslation::reachable_invariant_with_limits(
-                                        evaluator_clause,
-                                        &context,
-                                        identity,
-                                    )?,
-                                )
-                            }
+                            let keys = BuchiStates::clause_with_limits(
+                                evaluator_clause,
+                                &context,
+                                tp4.subject_kind,
+                                identity,
+                            )
+                            .map_err(ItemRefusal::Translation)?;
+                            Translation::Liveness(Box::new(LivenessTranslation { keys }))
                         } else if let Some(tp4) = tp4.filter(|_| {
                             invariant_atom(evaluator_clause).is_none()
                                 && is_safety_translated(evaluator_clause)

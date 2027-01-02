@@ -51,6 +51,8 @@ mod relation;
 mod request;
 pub mod row_discovery;
 mod state_graph;
+#[doc(hidden)]
+pub mod temporal_product;
 mod zero_progress;
 
 pub use ample::{Atoms, Por};

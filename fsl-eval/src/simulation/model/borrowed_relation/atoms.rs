@@ -7,7 +7,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use super::super::{
-    letters::{require_borrowed_population, BorrowedPopulation, BorrowedPositionReceiver},
+    letters::{
+        require_borrowed_population, BorrowedPopulation, BorrowedPositionReceiver, PositionMembers,
+    },
+    walk::Row,
     ClauseOutcome, PredicateReading, PreparedClauseLetters,
 };
 use super::{
@@ -80,11 +83,11 @@ pub type BoundAtomReader<'a> =
 pub struct BoundPredicateReader<'a, 's, 'm, 'bounds> {
     prepared: &'a PreparedClauseLetters<'s, 'm>,
     instance: &'a ModelInstance,
-    members: &'a [(&'a DeclarationKey, &'a ObjectReference)],
+    members: PositionMembers<'a>,
     population: Option<BorrowedPopulation>,
     receiver: Option<BorrowedPositionReceiver>,
     objects: &'a ObjectEnvironment,
-    fields: &'a RowFieldRead<'a>,
+    fields: Option<&'a RowFieldRead<'a>>,
     eval: &'a mut EvalContext<'bounds>,
 }
 
@@ -143,6 +146,23 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
         captures: &[Value],
         visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
     ) -> T {
+        self.with_atom_captures(Some(captures), visit)
+    }
+
+    /// Supply atoms at a position where the product has no active capture
+    /// vector. Atoms that read captures require a validated capture vector.
+    pub fn with_uncaptured_atoms<T>(
+        &mut self,
+        visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
+    ) -> T {
+        self.with_atom_captures(None, visit)
+    }
+
+    fn with_atom_captures<T>(
+        &mut self,
+        captures: Option<&[Value]>,
+        visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
+    ) -> T {
         let mut captures_validated = false;
         let mut read = |atom| {
             self.prepared.check_borrowed_atom(atom)?;
@@ -155,10 +175,15 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
                 }
                 Err(failure) => return Err(BorrowedPredicateError::Admission(failure.clone())),
             }
-            if !captures_validated {
-                self.prepared
-                    .validate_borrowed_captures(captures, self.eval)?;
-                captures_validated = true;
+            match captures {
+                Some(captures) if !captures_validated => {
+                    self.prepared.validate_borrowed_captures(captures, self.eval)?;
+                    captures_validated = true;
+                }
+                None if self.prepared.atom_reads_captures(atom) => {
+                    return Err(super::stop(super::BROKEN).into());
+                }
+                _ => {}
             }
             let receiver = self.prepared.borrowed_position_receiver(
                 &mut self.receiver,
@@ -169,7 +194,7 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
             self.prepared.read_borrowed_atom(
                 atom,
                 receiver,
-                captures,
+                captures.unwrap_or_default(),
                 self.objects,
                 self.fields,
                 self.eval,
@@ -183,6 +208,27 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
             self.prepared
                 .borrowed_population_refusal(self.objects, self.eval)
         })
+    }
+}
+
+impl<'a, 's, 'm, 'bounds> BoundPredicateReader<'a, 's, 'm, 'bounds> {
+    pub(in crate::simulation::model) fn materialized(
+        prepared: &'a PreparedClauseLetters<'s, 'm>,
+        instance: &'a ModelInstance,
+        members: &'a [Row],
+        objects: &'a ObjectEnvironment,
+        eval: &'a mut EvalContext<'bounds>,
+    ) -> Self {
+        Self {
+            prepared,
+            instance,
+            members: PositionMembers::Materialized(members),
+            population: None,
+            receiver: None,
+            objects,
+            fields: None,
+            eval,
+        }
     }
 }
 
@@ -251,11 +297,11 @@ impl BorrowedPredicateReader<'_, '_, '_, '_> {
             Ok(visit(&mut BoundPredicateReader {
                 prepared,
                 instance,
-                members,
+                members: PositionMembers::Packed(members),
                 population: None,
                 receiver: None,
                 objects,
-                fields: field,
+                fields: Some(field),
                 eval,
             }))
         })

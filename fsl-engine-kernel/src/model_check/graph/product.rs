@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The payload and multiedges of C2-issued product positions.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::mem::size_of;
+use std::rc::Rc;
 
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
 use ix_trace_rs::implements;
@@ -113,6 +115,93 @@ impl<S, T, F, R> PreparedProductCommit for PreparedProductPublication<'_, S, T, 
 
     fn commit(self, id: ProductStateId) {
         PreparedProductPublication::commit(self, id);
+    }
+}
+
+/// A staged C5 publication whose equality probe shares the graph with the
+/// commit callbacks. No graph borrow crosses the C2 transaction.
+pub struct SharedProductPublication<S, T, F, R> {
+    graph: Rc<RefCell<ProductGraph<S, T, F, R>>>,
+    position: Option<(ProductPositionReservation, S, R)>,
+    edge: Option<(ProductEdgeReservation, T)>,
+    root: Option<(RootOrdinal, T)>,
+}
+
+impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
+    /// Prepare one root branch. Its payload is present only on an exact miss.
+    pub fn root(
+        graph: Rc<RefCell<ProductGraph<S, T, F, R>>>,
+        source: RootOrdinal,
+        transition: T,
+        position: Option<(S, R)>,
+    ) -> Result<Self, StoreError> {
+        let mut retained = graph.borrow_mut();
+        let position = position
+            .map(|(state, reconstruction)| {
+                retained
+                    .reserve_position(None)
+                    .map(|reservation| (reservation, state, reconstruction))
+            })
+            .transpose()?;
+        retained.reserve_root_occurrence()?;
+        drop(retained);
+        Ok(Self {
+            graph,
+            position,
+            edge: None,
+            root: Some((source, transition)),
+        })
+    }
+
+    /// Prepare one successor occurrence. Hits reserve the edge alone.
+    pub fn step(
+        graph: Rc<RefCell<ProductGraph<S, T, F, R>>>,
+        source: ProductStateId,
+        transition: T,
+        position: Option<(S, R)>,
+    ) -> Result<Self, StoreError> {
+        let mut retained = graph.borrow_mut();
+        let position = position
+            .map(|(state, reconstruction)| {
+                retained
+                    .reserve_position(Some(source))
+                    .map(|reservation| (reservation, state, reconstruction))
+            })
+            .transpose()?;
+        let edge = retained.reserve_outgoing(source)?;
+        drop(retained);
+        Ok(Self {
+            graph,
+            position,
+            edge: Some((edge, transition)),
+            root: None,
+        })
+    }
+}
+
+impl<S, T, F, R> PreparedProductCommit for SharedProductPublication<S, T, F, R> {
+    type Output = ProductStateId;
+
+    fn commit(mut self, id: ProductStateId) -> Self::Output {
+        let mut graph = self.graph.borrow_mut();
+        if let Some((reservation, state, reconstruction)) = self.position.take() {
+            graph.commit_reserved_position(reservation, id, state, reconstruction);
+        }
+        if let Some((reservation, edge)) = self.edge.take() {
+            graph.commit_reserved_edge(reservation, id, edge);
+        }
+        if let Some((source, edge)) = self.root.take() {
+            graph.commit_reserved_root_occurrence(source, id, edge);
+        }
+        id
+    }
+}
+
+impl<S, T, F, R> Drop for SharedProductPublication<S, T, F, R> {
+    fn drop(&mut self) {
+        if let Some((reservation, _)) = self.edge.take() {
+            self.graph.borrow_mut().cancel_reserved_edge(reservation);
+        }
     }
 }
 
@@ -529,6 +618,111 @@ mod tests {
     use crate::model_check::product::{ProductState, RowProductIdentity};
     use crate::model_check::runtime_contract::{CheckedStepDiscovery, Insertion};
     use crate::model_check::store::{ExactKeyAccessError, ExactKeyFingerprint, ExactKeyView};
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-9", "FR-1097-AC-11")]
+    fn materialized_product_commit_keeps_first_predecessor_and_every_ordered_edge() {
+        use crate::model_check::graph::RetainedSuccessor;
+        use crate::model_check::store::{ExactStoreError, TypedDiscovery, TypedRootDiscovery};
+
+        let mut store = ExactStateStore::<Vec<u8>>::new(2);
+        store.start_queue(None);
+        let graph = Rc::new(RefCell::new(ProductGraph::<u8, u8, (), ()>::for_discovery(
+            &store,
+        )));
+        let ordinal = store.begin_root_batch().unwrap();
+        let TypedRootDiscovery::New(root, _, _) = store
+            .discover_root_branch_prepared_by_fingerprint(
+                ordinal,
+                9,
+                |_| Ok::<_, StoreError>(false),
+                |_| unreachable!("the first root is new"),
+                |_, source| {
+                    Ok(SharedProductPublication::root(
+                        Rc::clone(&graph),
+                        source,
+                        0,
+                        Some((0, ())),
+                    )?)
+                },
+                || Ok(()),
+            )
+            .unwrap()
+        else {
+            panic!("root was not published");
+        };
+        let first = RetainedSuccessor::issue(root, &7, &1, 0, None);
+        let second = RetainedSuccessor::issue(root, &8, &1, 1, None);
+        let publish = |store: &mut ExactStateStore<Vec<u8>>,
+                       step: &RetainedSuccessor<'_, u8, u8>,
+                       fail: bool| {
+            let transition = *step.transition();
+            store.discover_materialized_step_prepared_by_fingerprint(
+                step,
+                9,
+                |id| Ok::<_, StoreError>(graph.borrow().state(id).unwrap().state == Some(1)),
+                |_| {
+                    Ok(SharedProductPublication::step(
+                        Rc::clone(&graph),
+                        root,
+                        transition,
+                        None,
+                    )?)
+                },
+                |_, child| {
+                    assert_eq!(
+                        transition, 7,
+                        "an exact hit at capacity cannot prepare a new state"
+                    );
+                    Ok(SharedProductPublication::step(
+                        Rc::clone(&graph),
+                        root,
+                        transition,
+                        Some((*child, ())),
+                    )?)
+                },
+                || {
+                    if fail {
+                        Err(StoreError::new(StoreErrorCode::Write).into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+        };
+        let failed = publish(&mut store, &first, true);
+        assert!(
+            matches!(failed, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write)
+        );
+        assert_eq!(store.queued_at(1).unwrap(), None);
+        let TypedDiscovery::New(target, _) = publish(&mut store, &first, false).unwrap() else {
+            panic!("retry must publish the target");
+        };
+        let interrupted_hit = publish(&mut store, &second, true);
+        assert!(
+            matches!(interrupted_hit, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write)
+        );
+        assert_eq!(graph.borrow().graph.edges.len(), 1);
+        let hit = publish(&mut store, &second, false).unwrap();
+        assert!(matches!(hit, TypedDiscovery::Existing(id) if id == target));
+        graph
+            .borrow_mut()
+            .close_discovered_position(root, Vec::new())
+            .unwrap();
+        store.finish_parent(root).unwrap();
+        let mut edges = Vec::new();
+        graph
+            .borrow()
+            .visit_outgoing(root, |to, edge| {
+                edges.push((to, *edge));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(edges, [(target, 7), (target, 8)]);
+        let first = store.retained_predecessor(target).unwrap().unwrap();
+        assert_eq!(first.parent, root);
+        assert_eq!(first.occurrence, 0);
+    }
 
     #[derive(Clone, Copy, Eq, PartialEq)]
     struct Obligation(u8);

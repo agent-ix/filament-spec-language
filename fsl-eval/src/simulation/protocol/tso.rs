@@ -827,6 +827,13 @@ fn unbuffered(pre: &ModelSimState, mut post: ModelSimState, buffer: &[Buffered])
 }
 
 impl MemoryModel for Tso {
+    fn write_bound(&self) -> Option<(fsl_foundation::Setting, u64)> {
+        Some((
+            fsl_foundation::Setting::ModelCheckMaxStoreBuffer,
+            self.max_store_buffer,
+        ))
+    }
+
     type Component = TsoComponent;
 
     #[implements("FR-120-AC-42", "FR-1051-AC-43")]

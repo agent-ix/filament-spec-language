@@ -152,6 +152,10 @@ loop is never reported as a violation.
   `ZeroCountProtocolAdmission` (FR-1097-AC-11), bound to that request and
   complete loop including closure. The evaluator SHALL NOT infer the
   exception from a single edge's uncounted flag.
+- The first visit to the loop entry SHALL retain its original incoming
+  observation. Each later pass SHALL read the closing transition and its own
+  child at that entry. An equal cycle key does not replace the closing
+  step's observation with the entry's incoming stem observation.
 - Under a bounded profile, the evaluator SHALL refuse every other lasso with
   `unsupported_construct`/`expression-form` (`LassoUnderBoundedProfile`),
   with no truth value: every `Lasso::Observed` (an observation carries no

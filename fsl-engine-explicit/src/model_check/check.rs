@@ -1233,7 +1233,6 @@ fn decide_model<'a>(
                 &request,
                 stutter_closure,
                 evidence,
-                retained,
                 #[cfg(feature = "engine-probe")]
                 probe,
                 accounting.as_deref_mut(),
@@ -2641,7 +2640,6 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 constraint,
                 reductions.partial_order,
                 reads,
-                retained,
                 finalizer,
                 accounting.as_deref_mut(),
                 ctx,
@@ -2792,6 +2790,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 if letters.step_reads().reads_any());
     }
     let mut protocol_run = ProtocolRun {
+        original_request: &request,
         evidence,
         item: &item,
         instances: &instances,
@@ -3047,7 +3046,6 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
     constraint: Option<&str>,
     partial_order: bool,
     reads: &StepReads,
-    retained: &Budget,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -3150,7 +3148,6 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                             instance_bound,
                             partial_order,
                             constraint,
-                            retained,
                         },
                         accounting.as_deref_mut(),
                         ctx,
@@ -3205,7 +3202,6 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                             instance_bound,
                             partial_order,
                             constraint,
-                            retained,
                         },
                         accounting.as_deref_mut(),
                         ctx,
@@ -3255,7 +3251,6 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         instance_bound,
                         partial_order,
                         constraint,
-                        retained,
                     },
                     accounting.as_deref_mut(),
                     ctx,
@@ -3301,6 +3296,7 @@ fn construction_refusal(
 /// What [`check_protocol`] runs over its protocol system, whichever memory
 /// model the subject's resolved models need.
 struct ProtocolRun<'r> {
+    original_request: &'r ProtocolCheckRequest<'r>,
     evidence: EvidenceMode,
     item: &'r Item<'r>,
     instances: &'r [Instance],
@@ -3464,6 +3460,30 @@ impl ProtocolRun<'_> {
             });
         }
         let outcome = match ordered_discovery::settle_materialized(&mut run, self.instances, ctx) {
+            Ok(ModelCheckOutcome::Violated { counterexample, stats })
+                if matches!(counterexample.kind, CounterexampleKind::Formula)
+                    && counterexample.lasso.is_some()
+                    && matches!(
+                        self.original_request.item,
+                        ModelCheckItem::Clause { clause, .. } if clause.profile().is_bounded()
+                    ) =>
+            {
+                match super::temporal_product::close_bounded_protocol_witness(
+                    system, self.original_request, &counterexample, ctx,
+                ) {
+                    Ok(()) => Ok(ModelCheckOutcome::Violated { counterexample, stats }),
+                    Err(super::temporal_product::BoundedWitnessError::Allocation) => {
+                        Ok(ModelCheckOutcome::Incomplete {
+                            cause: IncompleteCause::ResourceExhausted,
+                            stats,
+                        })
+                    }
+                    Err(super::temporal_product::BoundedWitnessError::Refusal(refusal)) => match carried_stop(&refusal, ctx) {
+                        Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
+                        None => Err(refusal),
+                    },
+                }
+            }
             Err(ModelCheckRefusal::Protocol(refusal)) => {
                 construction_refusal(refusal, ctx, self.max_candidates)
             }
@@ -5611,6 +5631,12 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
+            AutomatonError::Allocation { .. }
+            | AutomatonError::WorkspaceLimit { .. }
+            | AutomatonError::Capacity { .. } => error.physical().map_or_else(
+                || fault("automaton-physical-stop").into(),
+                |stop| stopped_refusal(Stop::Physical(stop)).into(),
+            ),
             AutomatonError::Cancelled(source) => Finish::Stopped(cancelled_stop(source)).into(),
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }

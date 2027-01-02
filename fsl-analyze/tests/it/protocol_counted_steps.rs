@@ -164,12 +164,44 @@ impl Case {
         self.check_with_spill(protocol, letters, None)
     }
 
+    pub(crate) fn check_checked(&self, protocol: &str) -> ModelCheckOutcome<ProtocolTransition> {
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            self.subject(protocol).model.simulation,
+            &mut exec,
+        )
+        .expect("the protocol model is admitted");
+        let letters = model
+            .clause_letters(&self.checked.checked().temporal_clauses()[0], &exec)
+            .expect("the protocol clause has a C4 reader");
+        self.check(protocol, &letters)
+    }
+
     fn check_with_spill(
         &self,
         protocol: &str,
         letters: &dyn ModelLetters,
         spill_memory_ceiling_bytes: Option<u64>,
     ) -> ModelCheckOutcome<ProtocolTransition> {
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = (self.clause().property_form()
+            == Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+            && letters.prepared_clause().is_none())
+        .then(|| {
+            fsl_eval::simulation::model::ModelSystem::new(
+                self.subject(protocol).model.simulation,
+                &mut exec,
+            )
+            .expect("the protocol model is admitted")
+        });
+        let checked = model.as_ref().map(|model| {
+            model
+                .clause_letters(&self.checked.checked().temporal_clauses()[0], &exec)
+                .expect("the protocol clause has a C4 reader")
+        });
+        let letters: &dyn ModelLetters = checked.as_ref().map_or(letters, |letters| letters);
         check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
@@ -189,7 +221,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &mut TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("the protocol subject checks")
     }
@@ -509,18 +541,20 @@ impl Case {
                 ignore_memory_constraints: false,
             },
             evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
-            certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(protocol),
-                &exec,
-                &self.temporal_clock_selections,
-                item(),
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol certificate route remains bounded")
-            .expect("the protocol item names its package")),
+            certificate: Some(
+                fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(protocol),
+                    &exec,
+                    &self.temporal_clock_selections,
+                    item(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol certificate route remains bounded")
+                .expect("the protocol item names its package"),
+            ),
             engines: Default::default(),
             value: crate::route::value_limits(),
             replay: Some(Err(ReplayRefusal::Fault(
@@ -1336,7 +1370,7 @@ fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_s
     );
     let case = lossy_channel("scheduling adversarial;");
     let letters = CellV(|value| value == 1);
-    let outcome = case.check("P", &letters);
+    let outcome = case.check_checked("P");
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("{:?}", outcome.stats());
     };
@@ -1950,8 +1984,17 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
 #[test]
 fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
-    let letters = CellV(|value| value == 1);
     let case = lossy_claim("", &clause);
+    let root = TestRoot::new();
+    let mut eval = root.exec();
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("P").model.simulation,
+        &mut eval,
+    )
+    .expect("the protocol model is admitted");
+    let letters = model
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &eval)
+        .expect("the protocol clause has a C4 reader");
     let exact = case.check("P", &letters);
     let spilled = case.check_with_spill("P", &letters, Some(1024));
     assert_protocol_holds_fields(&spilled, &exact);
@@ -1970,13 +2013,22 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
-    let letters = CellV(|value| value == 1);
     let check = |duplicate, spill_memory_ceiling_bytes| {
         let mut case = lossy_claim("", &clause);
         if duplicate {
             case.initial
                 .push(case.documents.start("duplicate", &[("c", 0)]));
         }
+        let root = TestRoot::new();
+        let mut eval = root.exec();
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("P").model.simulation,
+            &mut eval,
+        )
+        .expect("the protocol model is admitted");
+        let letters = model
+            .clause_letters(&case.checked.checked().temporal_clauses()[0], &eval)
+            .expect("the protocol clause has a C4 reader");
         let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: Some(FingerprintOptions {

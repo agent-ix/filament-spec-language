@@ -60,6 +60,7 @@ use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
@@ -76,7 +77,9 @@ use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
-use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
+use crate::model_subject::{
+    AtomStop, C4MaterializedPosition, CapacityBinding, ModelInstance, ProtocolSubject,
+};
 use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::footprint::Location;
@@ -85,8 +88,9 @@ use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
 use crate::simulation::model::{
-    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, FootprintError, ModelEvaluator,
-    ModelFinding, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
+    verdict, BorrowedPredicateError, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome,
+    FootprintError, ModelEvaluator, ModelFinding, ModelSimState, ModelSystem, Observed,
+    TerminalClass, BROKEN,
 };
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
@@ -424,7 +428,8 @@ impl From<ExpansionFailure> for ProtocolRefusal {
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            failure @ (ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_)) => {
                 Self::CatalogFault(failure.catalog_code())
             }
         }
@@ -1073,31 +1078,18 @@ fn value_retained_bytes(
     value.map_or(Ok(0), |value| value.checked_retained_bytes(bounds))
 }
 
-fn bound_retained_bytes(
-    bound: &Bound,
-    bounds: &filament_exact::Bounds,
-) -> Result<usize, Stop> {
-    Ok(
-        std::mem::size_of::<Bound>().saturating_add(value_retained_bytes(
-            bound.value.as_deref(),
-            bounds,
-        )?),
-    )
+fn bound_retained_bytes(bound: &Bound, bounds: &filament_exact::Bounds) -> Result<usize, Stop> {
+    Ok(std::mem::size_of::<Bound>()
+        .saturating_add(value_retained_bytes(bound.value.as_deref(), bounds)?))
 }
 
 impl Thread {
-    fn retained_bytes(
-        &self,
-        bounds: &filament_exact::Bounds,
-    ) -> Result<usize, Stop> {
+    fn retained_bytes(&self, bounds: &filament_exact::Bounds) -> Result<usize, Stop> {
         let mut read_bytes = 0usize;
         if let Some(pending) = &self.pending_access {
             for read in pending.reads.values() {
                 read_bytes = read_bytes
-                    .saturating_add(value_retained_bytes(
-                        read.value.as_deref(),
-                        bounds,
-                    )?)
+                    .saturating_add(value_retained_bytes(read.value.as_deref(), bounds)?)
                     .saturating_add(read.key.as_ref().map_or(0, String::capacity));
             }
         }
@@ -1388,6 +1380,8 @@ pub struct ProtocolState<M: MemoryModel> {
     /// undefined expression at that position is settled by the ordinary
     /// finding path, with the empty prefix.
     initial_findings: Vec<ModelFinding>,
+    /// Original step observation shared with the transition that reached this row.
+    c4_visit: Option<Arc<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 /// Compact reconstruction data for a retained protocol state. The model
@@ -1410,6 +1404,7 @@ impl<M: MemoryModel> Clone for ProtocolState<M> {
             memory: self.memory.clone(),
             over: self.over.clone(),
             initial_findings: self.initial_findings.clone(),
+            c4_visit: self.c4_visit.clone(),
         }
     }
 }
@@ -2484,6 +2479,66 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// Lend the original protocol step context and materialized model row as
+    /// one C4 observation. A root or terminal stutter has no transition.
+    #[implements("FR-1097-AC-10", "FSpec-FR-828-AC-3")]
+    pub fn c4_observation<'state>(
+        &'state self,
+        state: &'state ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+    ) -> Result<C4MaterializedPosition<'state>, BorrowedPredicateError> {
+        let issuer = self.model.check_c4_owner(&state.model)?;
+        let step = if let Some(transition) = transition {
+            match (&transition.c4_visit, &state.c4_visit) {
+                (Some(step), Some(row)) if Arc::ptr_eq(step, row) => Some(Arc::clone(row)),
+                _ => {
+                    return Err(AtomStop::Fault(InternalFault::new(
+                        "protocol-c4",
+                        "foreign-materialized-successor",
+                    ))
+                    .into());
+                }
+            }
+        } else {
+            self.step_position(None).map(Arc::new)
+        };
+        Ok(C4MaterializedPosition {
+            issuer,
+            row: self.atom_state(state),
+            step,
+        })
+    }
+
+    /// Produce the bounded discrete successors and issue C4 custody for each pair.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn c4_successors(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<
+        Bounded<ProtocolTransition, ProtocolState<M>>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        self.model.check_c4_owner(&state.model).map_err(|_| {
+            crate::simulation::model::ModelKeyExpansionError::Expansion(
+                ProtocolRefusal::fault("foreign-materialized-protocol-parent").into(),
+            )
+        })?;
+        let (mut expansion, cut) = self.successors_bounded_with_identity(state, identity, ctx)?;
+        for (transition, child) in &mut expansion.successors {
+            let step = self.step_position(Some(transition)).ok_or_else(|| {
+                crate::simulation::model::ModelKeyExpansionError::Expansion(
+                    ProtocolRefusal::fault("materialized-protocol-step-position").into(),
+                )
+            })?;
+            let observation = Arc::new(step);
+            transition.c4_visit = Some(Arc::clone(&observation));
+            child.c4_visit = Some(observation);
+        }
+        Ok((expansion, cut))
+    }
+
     #[cfg(test)]
     pub(super) fn set_empty_over_values_for_test(&mut self) {
         self.over_values = crate::simulation::model::BoundedDomain::empty_for_test();
@@ -2547,6 +2602,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             memory: reconstruction.memory.clone(),
             over: reconstruction.over.clone(),
             initial_findings: reconstruction.initial_findings.clone(),
+            c4_visit: None,
         })
     }
 
@@ -3187,6 +3243,31 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         self.channel_message_bound
     }
 
+    /// An exact path can use only complete protocol expansions.
+    pub(crate) fn checked_path_stop(&self, cut: &Cut) -> Option<ExpansionFailure> {
+        use fsl_foundation::stop_record::StopRecord;
+        use fsl_foundation::Setting;
+
+        let configured = if cut.memory {
+            self.memory.write_bound()
+        } else if cut.messages {
+            self.channel_message_bound
+                .map(|bound| (Setting::ModelCheckMaxMessages, bound))
+        } else if cut.instances {
+            Some((Setting::ModelCheckMaxLiveInstances, self.max_live_instances))
+        } else {
+            return None;
+        };
+        Some(match configured {
+            Some((setting, bound)) => ExpansionFailure::Stopped(StopRecord::search_limit(
+                setting.name(),
+                bound,
+                u128::from(bound) + 1,
+            )),
+            None => ProtocolRefusal::fault("checked-protocol-path-cut-without-bound").into(),
+        })
+    }
+
     /// Whether any live instance holds an undelivered message on an
     /// exactly-once-premise channel.
     ///
@@ -3325,6 +3406,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             memory: self.memory.initial(),
             over: over.clone(),
             initial_findings,
+            c4_visit: None,
         })
     }
 

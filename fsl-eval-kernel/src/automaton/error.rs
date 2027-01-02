@@ -3,10 +3,52 @@
 //! translation built on them.
 
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::CancelCause;
+use filament_exact::{CancelCause, PhysicalStop};
 use thiserror::Error;
 
 use crate::automaton::state::StateId;
+
+impl From<PhysicalStop> for AutomatonError {
+    fn from(stop: PhysicalStop) -> Self {
+        match stop {
+            PhysicalStop::Allocation { requested_bytes } => Self::Allocation {
+                requested: requested_bytes,
+            },
+            PhysicalStop::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            } => Self::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            },
+            PhysicalStop::Capacity { requested } => Self::Capacity { requested },
+        }
+    }
+}
+
+impl AutomatonError {
+    /// Recover the storage owner's original stop.
+    pub fn physical(self) -> Option<PhysicalStop> {
+        match self {
+            Self::Allocation { requested } => Some(PhysicalStop::Allocation {
+                requested_bytes: requested,
+            }),
+            Self::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            } => Some(PhysicalStop::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            }),
+            Self::Capacity { requested } => Some(PhysicalStop::Capacity { requested }),
+            _ => None,
+        }
+    }
+}
 
 /// Why an automaton kernel refused its input or stopped.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
@@ -38,6 +80,28 @@ pub enum AutomatonError {
     StateLimit {
         /// The limit that was reached.
         limit: u64,
+    },
+    /// A tableau allocation failed before the successor row could be produced.
+    #[error("the automaton could not allocate {requested} bytes")]
+    Allocation {
+        /// Bytes requested by the failed reservation.
+        requested: usize,
+    },
+    /// The route's live storage owner denied a tableau allocation.
+    #[error("the automaton exceeded its {bound}-byte {class:?} storage bound")]
+    WorkspaceLimit {
+        /// Owner of the storage.
+        class: filament_exact::StorageClass,
+        /// Live byte bound.
+        bound: u64,
+        /// Needed live bytes.
+        requested: filament_exact::Needed,
+    },
+    /// The tableau capacity is not representable.
+    #[error("the automaton requested an unrepresentable capacity")]
+    Capacity {
+        /// Needed bytes.
+        requested: filament_exact::Needed,
     },
     /// A structural history key cannot fit under its canonical input-byte
     /// ceiling and must be refused before expanding its offset set.

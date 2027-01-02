@@ -65,7 +65,8 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use fsl_eval::temporal::{
-    evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
+    evaluate_open_prefix, evaluate_with_enabledness, CheckedProtocolWalk, ProtocolWalkError,
+    ReplayedPosition, TemporalOutcome, TemporalTrace, UndefinedCause,
 };
 use fsl_foundation::diagnostic::{Code, LimitExceeded};
 use fsl_foundation::Setting;
@@ -1806,6 +1807,7 @@ pub fn check_protocol_trace<
             };
             let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
             let replayed = ProtocolReplay {
+                request: &compilation.0,
                 payload,
                 inputs: FairnessInputs::of(&protocol_subject),
                 clause,
@@ -2250,6 +2252,7 @@ fn replay_protocol_trace_from_package_with_target<
     };
     admit_protocol_capacities(&model, &protocol_subject.model.simulation, subject, ctx)?;
     let replayed = ProtocolReplay {
+        request: &request,
         payload,
         inputs: FairnessInputs::of(&protocol_subject),
         clause: clause.as_ref(),
@@ -2321,7 +2324,8 @@ fn admit_replay_fairness(
     Ok(())
 }
 
-struct ProtocolReplay<'r> {
+struct ProtocolReplay<'r, Request> {
+    request: &'r Request,
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     /// What the checker rebuilds the fairness set from: its own subject.
     inputs: FairnessInputs,
@@ -2329,7 +2333,7 @@ struct ProtocolReplay<'r> {
     claim: &'r OccurrenceKey,
 }
 
-impl ProtocolReplay<'_> {
+impl<Request> ProtocolReplay<'_, Request> {
     /// FR-217 over `system`, under whichever memory model the subject's
     /// resolved models need (FR-227).
     #[implements(
@@ -2354,6 +2358,18 @@ impl ProtocolReplay<'_> {
     fn settle<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        self.settle_with_walk(system, None, ctx)
+    }
+
+    fn settle_with_walk<'m, M: MemoryModel>(
+        &self,
+        system: &ProtocolSystem<'m, M>,
+        wire_path: Option<(
+            &CheckedProtocolWalk<'_, 'm, M, Request>,
+            &ClauseLetters<'_, '_>,
+        )>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
@@ -2388,57 +2404,97 @@ impl ProtocolReplay<'_> {
             None => Vec::new(),
         };
         send_records_in_place(payload)?;
+        let needs_seal = matches!(payload.kind, CounterexampleKind::Formula)
+            && payload
+                .lasso
+                .as_ref()
+                .is_some_and(|lasso| !lasso.terminal_stutter)
+            && clause.is_some_and(|clause| clause.profile().is_bounded());
+        let (bounded_letters, letter_error) = if needs_seal && wire_path.is_none() {
+            match clause
+                .map(|clause| own_clause_letters(system.model(), clause, self.claim, ctx))
+                .transpose()
+            {
+                Ok(letters) => (letters, None),
+                Err(error) => (None, Some(error)),
+            }
+        } else {
+            (None, None)
+        };
+        let checked_path = match (bounded_letters.as_ref(), payload.over_binding.as_ref()) {
+            (Some(letters), Some(binding)) => {
+                Some(self.bounded_walk(system, letters, binding, ctx)?)
+            }
+            _ => None,
+        };
         // A step that the resolved models do not reproduce refuses before a
         // fairness set that differs, which a change of memory model changes
         // too (FR-227-AC-1).
-        let replayed = replay_prefix_with_mismatch_explanation(
-            system,
-            payload,
-            &PROTOCOL_STEPS,
-            &mut |step, state, transition, ctx| {
-                let relationship = system
-                    .related_by_failure(state, transition, ctx)
-                    .map_err(native_construction)?;
-                Ok(
-                    relationship.map(|relationship| ModelTraceRefusal::ProtocolRelatedBy {
-                        step,
-                        node: transition.node().unwrap_or("<unknown>").to_owned(),
-                        relationship,
-                    }),
-                )
-            },
-            ctx,
-        )?;
+        let replayed = if checked_path.is_none() && wire_path.is_none() {
+            replay_prefix_with_mismatch_explanation(
+                system,
+                payload,
+                &PROTOCOL_STEPS,
+                &mut |step, state, transition, ctx| {
+                    let relationship = system
+                        .related_by_failure(state, transition, ctx)
+                        .map_err(native_construction)?;
+                    Ok(
+                        relationship.map(|relationship| ModelTraceRefusal::ProtocolRelatedBy {
+                            step,
+                            node: transition.node().unwrap_or("<unknown>").to_owned(),
+                            relationship,
+                        }),
+                    )
+                },
+                ctx,
+            )?
+        } else {
+            None
+        };
         if self.clause.is_some() && payload.fairness != fairness {
             return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
                 payload: payload.fairness.clone(),
                 recompiled: fairness,
             }));
         }
-        let Some((positions, steps)) = replayed else {
-            return Ok(result_of(no_value()));
+        let (positions, steps) = match (wire_path, &checked_path, &replayed) {
+            (Some((walk, _)), _, _) => (walk.positions(), walk.edges()),
+            (_, Some((walk, steps)), _) => (walk.positions(), steps.as_slice()),
+            (_, _, Some((positions, steps))) => (positions.as_slice(), steps.as_slice()),
+            _ => return Ok(result_of(no_value())),
         };
         if let Some(lasso) = payload.lasso.as_ref() {
-            close_loop(system, &positions, lasso, ctx)?;
+            close_loop(system, positions, lasso, ctx)?;
         }
-        let letters = self
-            .clause
-            .map(|clause| own_clause_letters(system.model(), clause, self.claim, ctx))
-            .transpose()?;
+        if let Some(error) = letter_error {
+            return Err(error);
+        }
+        let other_letters = if needs_seal {
+            None
+        } else {
+            self.clause
+                .map(|clause| own_clause_letters(system.model(), clause, self.claim, ctx))
+                .transpose()?
+        };
+        let letters = wire_path
+            .map(|(_, letters)| letters)
+            .or(bounded_letters.as_ref())
+            .or(other_letters.as_ref());
         let formula = clause
-            .zip(letters.as_ref())
+            .zip(letters)
             .map(|(clause, letters)| FormulaReplay { clause, letters });
         let original = (|| {
             Ok(match (&payload.kind, formula.as_ref()) {
                 (CounterexampleKind::Deadlock, _) => {
-                    deadlock(system, payload, &positions, &steps, ctx)?
+                    deadlock(system, payload, positions, steps, ctx)?
                 }
                 (CounterexampleKind::TimeLock, _) => {
                     return Err(refused(ModelTraceRefusal::TimeLockUntimed))
                 }
                 (CounterexampleKind::Race(race), _) => {
                     if reproduces(
-                        &steps,
+                        steps,
                         race,
                         system
                             .memory()
@@ -2456,7 +2512,7 @@ impl ProtocolReplay<'_> {
                 (CounterexampleKind::UndefinedEvaluation(claimed), formula) => {
                     let reads = match formula {
                         Some(formula) => {
-                            match undefined_letter(system, payload, &positions, formula, ctx)? {
+                            match undefined_letter(system, payload, positions, formula, ctx)? {
                                 LetterRead::NoValue => return Ok(no_value()),
                                 LetterRead::Settled(settlement) => return Ok(settlement),
                                 LetterRead::Read(first) => ItemReads::Authored(first),
@@ -2468,15 +2524,15 @@ impl ProtocolReplay<'_> {
                         system,
                         &NoConstraints,
                         payload,
-                        &positions,
+                        positions,
                         claimed,
                         &reads,
                         ctx,
                     )?
                 }
                 (CounterexampleKind::Formula, Some(formula)) => {
-                    check_formula(system, payload, &positions, formula, ctx, |lasso, ctx| {
-                        let Some(states) = loop_states_of(system, payload, &positions, lasso, ctx)?
+                    let fair = |lasso: &Lasso, ctx: &mut EvalContext<'_>| {
+                        let Some(states) = loop_states_of(system, payload, positions, lasso, ctx)?
                         else {
                             return Ok(Err(no_value()));
                         };
@@ -2487,8 +2543,33 @@ impl ProtocolReplay<'_> {
                             }));
                         }
                         Ok(Ok(states))
-                    })?
-                    .0
+                    };
+                    let walk = wire_path
+                        .map(|(walk, _)| walk)
+                        .or_else(|| checked_path.as_ref().map(|(walk, _)| walk));
+                    if let Some((walk, lasso)) = walk.zip(payload.lasso.as_ref()) {
+                        let checked_letters =
+                            letters.ok_or_else(|| fault("bounded-replay-letters"))?;
+                        let states = match fair(lasso, ctx)? {
+                            Ok(states) => states,
+                            Err(settlement) => return Ok(settlement),
+                        };
+                        match walk
+                            .with_zero_count_loop(lasso.entry, ctx, |proof, ctx| {
+                                settle_formula_outcome(
+                                    payload,
+                                    walk.evaluate_lasso(&proof, checked_letters, ctx),
+                                    states,
+                                )
+                            })
+                            .map_err(|error| walk_refusal(error, ctx))?
+                        {
+                            Some(result) => result?.0,
+                            None => no_value(),
+                        }
+                    } else {
+                        check_formula(system, payload, positions, formula, ctx, fair)?.0
+                    }
                 }
                 (CounterexampleKind::Formula, None) => {
                     return Err(fault("formula-counterexample-names-a-clause"))
@@ -2516,7 +2597,113 @@ impl ProtocolReplay<'_> {
                 }
             })
         })();
-        finish_own_letters(letters.as_ref(), original.map(result_of))
+        finish_own_letters(letters, original.map(result_of))
+    }
+
+    fn bounded_walk<'a, 'm, M: MemoryModel>(
+        &'a self,
+        system: &'a ProtocolSystem<'m, M>,
+        letters: &'a fsl_eval::simulation::model::ClauseLetters<'_, '_>,
+        binding: &'a fsl_eval::model_subject::ModelInstance,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<
+        (
+            CheckedProtocolWalk<'a, 'm, M, Request>,
+            Vec<ProtocolTransition>,
+        ),
+        ReplayRefusal,
+    > {
+        let payload = self.payload;
+        if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
+            return Err(refused(ModelTraceRefusal::UntimedDelay {
+                step: Some(step),
+            }));
+        }
+        if payload.final_delay.is_some() {
+            return Err(refused(ModelTraceRefusal::UntimedDelay { step: None }));
+        }
+        let mut walk = CheckedProtocolWalk::start(
+            self.request,
+            system,
+            letters,
+            binding,
+            payload.initial_state,
+            ctx,
+        )
+        .map_err(|error| walk_refusal(error, ctx))?;
+        let mut steps = Vec::new();
+        steps
+            .try_reserve(payload.prefix.len())
+            .map_err(|_| fault("replay-steps-reserve"))?;
+        for (index, step) in payload.prefix.iter().enumerate() {
+            let transition = match walk.advance(&step.transition, &step.post_state, ctx) {
+                Ok(transition) => transition,
+                Err(ProtocolWalkError::NotEnabled) => {
+                    let current = walk
+                        .positions()
+                        .last()
+                        .ok_or_else(|| fault("a-position-exists"))?;
+                    let relationship = system
+                        .related_by_failure(&current.state, &step.transition, ctx)
+                        .map_err(native_construction)?;
+                    let refusal = relationship.map_or_else(
+                        || protocol_not_enabled(index, &step.transition),
+                        |relationship| ModelTraceRefusal::ProtocolRelatedBy {
+                            step: index,
+                            node: step.transition.node().unwrap_or("<unknown>").to_owned(),
+                            relationship,
+                        },
+                    );
+                    return Err(refused(refusal));
+                }
+                Err(ProtocolWalkError::PostState { reached }) => {
+                    return Err(refused(ModelTraceRefusal::PostState {
+                        step: index,
+                        recorded: step.post_state.clone(),
+                        reached,
+                    }));
+                }
+                Err(error) => return Err(walk_refusal(error, ctx)),
+            };
+            if let Some(refusal) = protocol_result(index, &step.transition, &transition) {
+                return Err(refused(refusal));
+            }
+            steps.push(transition);
+        }
+        Ok((walk, steps))
+    }
+}
+
+fn walk_refusal(error: ProtocolWalkError, ctx: &EvalContext<'_>) -> ReplayRefusal {
+    use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+
+    match error {
+        ProtocolWalkError::Initial(error) => refused(ModelTraceRefusal::Protocol(error)),
+        ProtocolWalkError::InitialOrdinal { index, count } => {
+            refused(ModelTraceRefusal::InitialState { index, count })
+        }
+        ProtocolWalkError::Key(error) => state_key_refusal(ctx, error),
+        ProtocolWalkError::Allocation { requested_bytes } => {
+            native_construction(ExpansionFailure::Allocation { requested_bytes })
+        }
+        ProtocolWalkError::Stopped(stop) => native_construction(ExpansionFailure::Stopped(*stop)),
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Expansion(error)) => {
+            native_construction(error)
+        }
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+            error,
+        ))) => refused(ModelTraceRefusal::Encoding(error)),
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(_)) => {
+            fault("protocol-walk-key-expansion")
+        }
+        ProtocolWalkError::Open { entry, steps } => {
+            refused(ModelTraceRefusal::LoopOpen { entry, steps })
+        }
+        ProtocolWalkError::Report(_) => fault("a-replayed-step-reports"),
+        _ => fault("bounded-protocol-replay-walk"),
     }
 }
 
@@ -3016,10 +3203,7 @@ pub(super) fn fault(invariant: &'static str) -> ReplayRefusal {
 }
 
 /// One replayed position: its state and state key.
-pub(super) struct Position<State = ModelSimState> {
-    pub(super) state: State,
-    pub(super) state_key: fsl_eval::simulation::StateKey,
-}
+pub(super) type Position<State = ModelSimState> = ReplayedPosition<State>;
 
 /// One expansion of a subject's state.
 type SubjectExpansion<S> = Expansion<
@@ -3406,7 +3590,7 @@ const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 
 /// The rules of a protocol step.
 pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
-    same_identity: vocabulary::same_typed_protocol_step,
+    same_identity: ProtocolTransition::matches_recorded_step,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
 };
@@ -3758,6 +3942,8 @@ fn check_formula<S: SubjectSystem>(
             &mut letters,
             ctx,
         )
+    } else if payload.lasso.is_some() && formula.clause.profile().is_bounded() {
+        return Ok((no_value(), Vec::new()));
     } else {
         evaluate_with_enabledness(formula.clause, trace, &mut letters, ctx)
     };
@@ -3775,6 +3961,14 @@ fn check_formula<S: SubjectSystem>(
             positions: positions.len(),
         }));
     }
+    settle_formula_outcome(payload, outcome, loop_states)
+}
+
+fn settle_formula_outcome<T: SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+    outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    loop_states: Vec<LoopState<T>>,
+) -> Result<(ModelTraceObservation, Vec<LoopState<T>>), ReplayRefusal> {
     Ok(match outcome {
         // A clause false from any activation, an `on each` activation after
         // the origin included, is the refutation (FR-128).

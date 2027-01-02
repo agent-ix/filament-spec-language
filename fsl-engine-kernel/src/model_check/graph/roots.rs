@@ -4,6 +4,134 @@
 
 use super::*;
 use fsl_replay_base::model_check::spill::Journal;
+use crate::model_check::store::{ExactStoreError, TypedRootDiscovery};
+
+/// Admit the canonical model-root prefix through C2. Product equality is
+/// checked only at publication and all branches from one source use its
+/// shared ordinal.
+#[implements("FR-126-AC-33", "FR-1097-AC-8", "FR-1097-AC-11")]
+#[allow(clippy::too_many_arguments, reason = "use the same root admission policies as the retained traversal")]
+pub(super) fn admit_typed<S: RetainedTransitionSystem>(
+    system: &S,
+    group: &SymmetryGroup,
+    identity: IdentityLimits,
+    key: impl Fn(&S::State) -> Result<Vec<u8>, filament_canonical::Error>,
+    typed: &dyn RetainedTypedIdentity<S>,
+    fingerprint_options: Option<FingerprintOptions>,
+    accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
+    graph: &mut RetainedGraph<S::State, S::TransitionId, S::Finding, S::Reconstruction>,
+    store: &mut GraphIdentityStore,
+    max_states: usize,
+    mut admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    failure: &mut Option<ExpansionFailure>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Outcome>, RetainError> {
+    let mut initial = system.initial_iter();
+    let mut roots = Vec::new();
+    while let Some(state) = initial.next_with(ctx) {
+        let state = state.map_err(|error| RetainError::Initial(error.into()))?;
+        let (mut state, _) = match canonical(system, group, state, identity, ctx) {
+            Ok(value) => value,
+            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => {
+                let cause = stop.catalog_code();
+                *failure = Some(stop);
+                return Ok(Some(Outcome::Stopped { stats: graph.stats(0), frontier: Vec::new(), cause }));
+            }
+        };
+        let order = key(&state)?;
+        if let Some(options) = fingerprint_options {
+            typed.prepare_inexact(&mut state, options)?;
+            record_fingerprint_input(&mut graph.fingerprint_key_inputs, accounting, options);
+        }
+        let entry = (order, typed.root_source(&state), state);
+        roots.try_reserve(1).map_err(|_| StoreError::allocation(std::mem::size_of_val(&entry)))?;
+        roots.push(entry);
+    }
+    roots.sort_by(|(left_key, left_source, _), (right_key, right_source, _)| {
+        left_key.cmp(right_key).then_with(|| left_source.cmp(right_source))
+    });
+    let graph = std::cell::RefCell::new(graph);
+    let mut previous = None;
+    let mut roots = roots.into_iter();
+    let cancel = ctx.bounds().cancel().clone();
+    while let Some((label, source, state)) = roots.next() {
+        let ordinal = match previous {
+            Some((previous, ordinal)) if previous == source => ordinal,
+            _ => store.begin_root_batch()?,
+        };
+        previous = Some((source, ordinal));
+        let result = store.discover_root_branch_prepared_by_fingerprint(
+            ordinal,
+            typed.fingerprint(&state),
+            |id| {
+                let graph = graph.borrow();
+                let retained = graph.state(id).ok_or_else(|| {
+                    RetainedPreparationError::Storage(StoreError::new(StoreErrorCode::UnknownId))
+                })?;
+                Ok::<_, RetainedPreparationError>(typed.matches(&state, &retained.reconstruction))
+            },
+            |_| Ok(PreparedRetainedPayload(None)),
+            |_, _| {
+                admit(&state, label.len())
+                    .map_err(|cause| ExactStoreError::Projection(RetainedPreparationError::Admission(cause)))?;
+                let reconstruction = system.reconstruction_with_identity(&state, identity, ctx)
+                    .map_err(|error| ExactStoreError::Projection(RetainedPreparationError::Reconstruction(error)))?;
+                let mut graph = graph.borrow_mut();
+                graph.reserve_materialized_position(true)?;
+                Ok(PreparedRetainedPayload(Some(reconstruction)))
+            },
+            || {
+                if cancel.poll() && cancel.cause().is_some() {
+                    Err(ExactStoreError::Projection(RetainedPreparationError::Cancelled))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        match result {
+            Ok(TypedRootDiscovery::Existing(_)) => {}
+            Ok(TypedRootDiscovery::New(id, _, Some(reconstruction))) => {
+                graph.borrow_mut().insert_product_at(id, state, reconstruction, 0, true);
+            }
+            Ok(TypedRootDiscovery::New(_, _, None)) => {
+                return Err(StoreError::new(StoreErrorCode::KeyMismatch).into());
+            }
+            Err(error) => {
+                let frontier = || std::iter::once(label).chain(roots.map(|(label, _, _)| label))
+                    .map(StateKey::from_canonical_bytes).collect();
+                let stats = graph.borrow().stats(0);
+                match error {
+                    ExactStoreError::Store(error) if error.code == StoreErrorCode::Bound => {
+                        return Ok(Some(Outcome::Bounded { stats, frontier: frontier(), limit: Limit::States(max_states) }));
+                    }
+                    ExactStoreError::Store(error) => return Err(error.into()),
+                    ExactStoreError::Projection(error) => match error {
+                        RetainedPreparationError::Cancelled => {
+                            return Ok(Some(Outcome::Cancelled {
+                                stats,
+                                frontier: frontier(),
+                                cause: CatalogCode::new("cancelled", "caller-cancelled"),
+                            }));
+                        }
+                        RetainedPreparationError::Admission(cause) => {
+                            return Ok(Some(Outcome::Stopped { stats, frontier: frontier(), cause }));
+                        }
+                        RetainedPreparationError::Reconstruction(ReconstructionError::Stopped(stop)) => {
+                            let cause = stop.catalog_code();
+                            *failure = Some(stop);
+                            return Ok(Some(Outcome::Stopped { stats, frontier: frontier(), cause }));
+                        }
+                        RetainedPreparationError::Reconstruction(ReconstructionError::Encoding(error))
+                        | RetainedPreparationError::Key(error) => return Err(error.into()),
+                        RetainedPreparationError::Storage(error) => return Err(error.into()),
+                    },
+                }
+            }
+        }
+    }
+    Ok(None)
+}
 
 #[cfg(all(test, feature = "test-support"))]
 thread_local! {

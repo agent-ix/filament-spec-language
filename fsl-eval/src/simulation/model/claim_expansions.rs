@@ -447,6 +447,9 @@ mod tests {
             assert!(first_root.admitted_by(&first.observation_owner));
             assert!(next_root.admitted_by(&next.observation_owner));
             assert!(!first_root.admitted_by(&next.observation_owner));
+            assert!(first.c4_observation(&first_root).is_ok());
+            assert!(first.c4_observation(&next_root).is_err());
+            assert!(next.c4_observation(&first_root).is_err());
 
             with_ctx(|ctx| {
                 let layout = first.native_packed_layout(ctx).unwrap().unwrap();

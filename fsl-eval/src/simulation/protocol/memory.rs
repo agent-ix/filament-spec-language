@@ -297,6 +297,11 @@ pub trait MemoryModel {
         &[MemoryModelName::Sc]
     }
 
+    /// The caller's method bound when this memory model can cut a write.
+    fn write_bound(&self) -> Option<(fsl_foundation::Setting, u64)> {
+        None
+    }
+
     /// (a) The component of an initial state.
     fn initial(&self) -> Self::Component;
 

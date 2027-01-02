@@ -18,7 +18,7 @@ use fsl_eval::simulation::NotSimulated;
 use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};
-use super::super::translate::{translate, translate_counted, AutomatonKind, PropertyAutomaton};
+use super::super::translate::{translate_live, PropertyAutomaton};
 use super::bounded::Bounded;
 use super::buchi::BuchiKeys;
 use super::context;
@@ -60,7 +60,7 @@ impl Translation {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
             Self::Monitored(keys) => keys.admit(octets).map(|_| ()),
             Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
-            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
+            Self::Liveness(translation) => translation.keys.admit_key(octets),
         }
     }
 }
@@ -184,31 +184,12 @@ pub(crate) fn instances_for(
                             identity,
                         )?)
                     } else if clause.property_form() == Some(PropertyForm::Liveness) {
-                        let automaton = match subject_kind {
-                            SubjectKind::Ordinary => {
-                                translate(evaluator_clause, max_automaton_states)
-                            }
-                            SubjectKind::Protocol => {
-                                translate_counted(evaluator_clause, max_automaton_states)
-                            }
-                        }
-                        .map_err(ItemRefusal::Automaton)?;
-                        if automaton.kind() == AutomatonKind::Liveness {
-                            let keys = BuchiKeys::clause_with_limits(
-                                evaluator_clause,
-                                &context,
-                                subject_kind,
-                                identity,
-                            )
-                            .map_err(ItemRefusal::Translation)?;
-                            Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
-                        } else {
-                            Translation::Safety(Safety::reachable_invariant_with_limits(
-                                evaluator_clause,
-                                &context,
-                                identity,
-                            )?)
-                        }
+                        let automaton = translate_live(evaluator_clause, max_automaton_states, subject_kind)
+                            .map_err(ItemRefusal::Automaton)?;
+                        let keys = BuchiKeys::clause_with_limits(
+                            evaluator_clause, &context, subject_kind, identity,
+                        ).map_err(ItemRefusal::Translation)?;
+                        Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
                     } else if invariant_atom(evaluator_clause).is_none()
                         && is_safety_translated(evaluator_clause)
                     {

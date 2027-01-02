@@ -44,7 +44,7 @@ use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{read_timed_atom, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
     NoClaimInstances, PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity,
@@ -2675,9 +2675,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                     .instances
                     .get(instance)
                     .ok_or(WindowAtomStop::Instance)?;
-                claim
-                    .letters
-                    .atom(atom, instance, state, ctx)
+                read_timed_atom(claim.letters, atom, instance, state, ctx)
                     .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
             };
             match from {
@@ -2864,9 +2862,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
         let state = &self.nodes[node].state;
         for instance in &claim.instances {
-            let reading = claim
-                .letters
-                .atom(evaluator_atom, instance, state, &mut *self.ctx)
+            let reading = read_timed_atom(claim.letters, evaluator_atom, instance, state, &mut *self.ctx)
                 .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
             match reading {
                 AtomReading::True => {}
