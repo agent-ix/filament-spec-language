@@ -3,8 +3,7 @@
 //! cross-evaluation live beside the analysis engines, while request decoding
 //! and result envelope composition remain at the command edge.
 
-mod row_adapter;
-pub use row_adapter::{
+pub use fsl_engine_explicit::model_check::temporal_product::{
     TemporalLoopAuthority, TemporalPositionAtoms, TemporalPositionProgress, TemporalPositionRead,
     TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
 };
@@ -1840,18 +1839,14 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         bytes: u64,
     ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
     {
-        let mut lease = self.context.builder().reserve(bytes).map_err(|stop| {
+        fsl_engine_explicit::model_check::temporal_product::reserve_temporal_storage(
+            self.context,
+            bytes,
+        )
+        .map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
-        })?;
-        let mut held = bytes;
-        Ok(tl_mltl::discrete::StorageReservation::new(
-            bytes,
-            move |released| {
-                held = held.saturating_sub(released);
-                let _ = lease.resize(held);
-            },
-        ))
+        })
     }
 
     fn position_available(

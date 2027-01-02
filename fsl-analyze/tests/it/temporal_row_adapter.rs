@@ -191,7 +191,12 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 )
                 .unwrap();
             assert_eq!(pulled.activation, Some(AtomReading::True));
-            assert_eq!(pulled.captures, Some((CaptureReading::Fixed, captures.clone())));
+            let (capture_reading, values) = pulled.captures.unwrap();
+            assert_eq!(capture_reading, CaptureReading::Fixed);
+            assert!(matches!(
+                values.as_slice(),
+                [Value::Boolean(true), Value::Boolean(false)]
+            ));
             assert_eq!(pulled.transitions, initial);
             let root_cells = cells.clone();
             let parent_id = NativeParentOrdinal(0);

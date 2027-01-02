@@ -1569,6 +1569,8 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror",
+ "tl-mltl 0.4.2 (git+https://github.com/agent-ix/tl-mltl?rev=42499838b0f1d0e14ac674a3d7583bb9703dde4a)",
+ "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax?rev=9e73795cf1b4b48c26a1b12078285ce504f750e1)",
  "triomphe",
 ]
 

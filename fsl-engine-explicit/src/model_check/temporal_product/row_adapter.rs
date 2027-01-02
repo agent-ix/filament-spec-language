@@ -17,9 +17,10 @@ use fsl_eval::simulation::runtime_contract::ObservationContext;
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 use tl_mltl::discrete::{
-    AtomAnswer, AtomCell, ExecutionRegistryIdentity, PlanPreparationError, PreparationLimits,
-    PreparedPlan, TemporalAtoms, TemporalCompileError, TemporalError, TemporalProgram,
-    TemporalPullLoopAdmission, TemporalPullLoopScope, TemporalReadError, TemporalTransition,
+    AtomAnswer, AtomCell, ExecutionHost, ExecutionRegistryIdentity, HostStop, PlanPreparationError,
+    PreparationLimits, PreparedPlan, StorageReservation, TemporalAtoms, TemporalCompileError,
+    TemporalError, TemporalProgram, TemporalPullLoopAdmission, TemporalPullLoopScope,
+    TemporalReadError, TemporalTransition,
 };
 use tl_mltl::AtomCellKey;
 use tl_syntax::formula::discrete::{
@@ -27,8 +28,6 @@ use tl_syntax::formula::discrete::{
     DiscreteNode, DiscreteNodeKind, DiscreteProfile, PreparedFormulaIdentity,
     PreparedSubformulaIdentity, DISCRETE_GRAPH_V1,
 };
-
-use super::CrossEvaluationHost;
 
 /// A failure to bind or read a TL cell from an authenticated model position.
 #[derive(Debug, thiserror::Error)]
@@ -240,7 +239,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
             }
         };
         let graph = RowFormula::project(clause.formula(), limits)?;
-        let mut host = CrossEvaluationHost::new(&[], eval);
+        let mut host = PreparationHost { eval, stop: None };
         let plan = PreparedPlan::prepare(
             DiscreteGraphInput {
                 edition: DISCRETE_GRAPH_V1,
@@ -272,7 +271,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         atoms.sort_unstable();
         let program =
             TemporalProgram::compile(plan.property()).map_err(TemporalRowError::Compile)?;
-        host.context
+        host.eval
             .bounds()
             .poll()
             .map_err(TemporalRowError::Stopped)?;
@@ -458,6 +457,54 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
             }
             (error, _) => error,
         })
+    }
+}
+
+struct PreparationHost<'eval, 'bounds> {
+    eval: &'eval EvalContext<'bounds>,
+    stop: Option<Stop>,
+}
+
+/// Reserve TL plan storage under the original FSL execution owner.
+pub fn reserve_temporal_storage(
+    eval: &EvalContext<'_>,
+    bytes: u64,
+) -> Result<StorageReservation, Stop> {
+    let mut lease = eval.builder().reserve(bytes)?;
+    let mut remaining = bytes;
+    Ok(StorageReservation::new(bytes, move |released| {
+        remaining = remaining.saturating_sub(released);
+        let _ = lease.resize(remaining);
+    }))
+}
+
+impl ExecutionHost for PreparationHost<'_, '_> {
+    type Payload = ();
+
+    fn poll_cancel(&mut self) -> Result<(), HostStop<()>> {
+        self.eval.bounds().poll().map_err(|stop| {
+            self.stop = Some(stop);
+            HostStop::Cancelled(())
+        })
+    }
+
+    fn charge_work(&mut self, _units: u64) -> Result<(), HostStop<()>> {
+        Ok(())
+    }
+
+    fn reserve_storage(&mut self, bytes: u64) -> Result<StorageReservation, HostStop<()>> {
+        reserve_temporal_storage(self.eval, bytes).map_err(|stop| {
+            self.stop = Some(stop);
+            HostStop::Storage(())
+        })
+    }
+
+    fn position_available(&mut self, _position: u64) -> Result<bool, HostStop<()>> {
+        Ok(false)
+    }
+
+    fn read_atom(&mut self, _position: u64, _slot: AtomSlotIdentity) -> Result<AtomCell, HostStop<()>> {
+        Err(HostStop::ReadFailure(()))
     }
 }
 

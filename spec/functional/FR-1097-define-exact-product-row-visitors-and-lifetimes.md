@@ -1036,6 +1036,14 @@ Checked loop admission SHALL authenticate the exact target and closing visit
 under the same position loan. C5 SHALL release that loan before offering
 owned branches for publication. A failed TL visit publishes no branches.
 
+The digital-clock and zone claim engines SHALL supply their checked atom
+table to the same C4 position reader over the timed producer's materialized
+observation. This read SHALL preserve guard, applicable captures and atom
+order, with the original stop or first undefined locus. The timed engines
+own delay, divergence, their clock and zone operations, and symbolic
+property edges. A disconnected timed letter reader fails the position
+before the engine takes a property edge.
+
 Each `PreparedProduct` SHALL own its property-machine identity and issue every
 position handle. A product SHALL validate all ordered model-row owners and its
 property state before insertion. Product position identity SHALL not be
