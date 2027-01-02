@@ -4,6 +4,7 @@ use fsl_engine_kernel::model_check::runtime_contract::Position;
 use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
+use std::collections::HashSet;
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
 use crate::model_check::RetainedGraph;
@@ -36,7 +37,7 @@ fn qsl3561_refused_only_member_conjunction_is_undecided() {
     ));
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SharedHyperIdentity {
     aliases: Vec<u8>,
     bindings: Vec<u8>,
@@ -47,23 +48,20 @@ struct SharedHyperIdentity {
     alignment_obligations: Vec<bool>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct WitnessMember {
     tuple: Vec<u8>,
     automaton_state: u8,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct UniversalWitnessSet {
     universal_tuple: Vec<u8>,
     members: Vec<WitnessMember>,
 }
 
 #[test]
-#[trace(
-    "TC-602",
-    "FR-177-AC-15"
-)]
+#[trace("TC-602", "FR-177-AC-15")]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     let baseline = Position {
         model: vec![10, 20, 30],
@@ -76,13 +74,22 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 30],
                     members: vec![
-                        WitnessMember { tuple: vec![7], automaton_state: 1 },
-                        WitnessMember { tuple: vec![8], automaton_state: 2 },
+                        WitnessMember {
+                            tuple: vec![7],
+                            automaton_state: 1,
+                        },
+                        WitnessMember {
+                            tuple: vec![8],
+                            automaton_state: 2,
+                        },
                     ],
                 },
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 31],
-                    members: vec![WitnessMember { tuple: vec![9], automaton_state: 3 }],
+                    members: vec![WitnessMember {
+                        tuple: vec![9],
+                        automaton_state: 3,
+                    }],
                 },
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 32],
@@ -94,7 +101,13 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
         },
     };
 
-    assert_eq!(baseline, baseline.clone());
+    let mut positions = HashSet::new();
+    assert!(positions.insert(baseline.clone()));
+    assert!(
+        !positions.insert(baseline.clone()),
+        "an unchanged tuple and product remainder reuse one position"
+    );
+
     let mut distinct = Vec::new();
     let mut reordered = baseline.clone();
     reordered.model.swap(0, 1);
@@ -112,10 +125,12 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.joint_property = 6;
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.witness_sets[0].members.push(WitnessMember {
-        tuple: vec![9],
-        automaton_state: 3,
-    });
+    changed.property.witness_sets[0]
+        .members
+        .push(WitnessMember {
+            tuple: vec![9],
+            automaton_state: 3,
+        });
     distinct.push(changed);
     let mut changed = baseline.clone();
     changed.property.witness_sets[0].members[0].automaton_state = 4;
@@ -133,7 +148,40 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     for position in distinct {
         assert_ne!(
             baseline, position,
-            "every ordered hyper component is identity"
+            "every ordered hyper component and current obligation is identity"
+        );
+        assert!(
+            positions.insert(position),
+            "a changed component tuple or obligation remains a distinct position"
         );
     }
+}
+
+#[test]
+#[trace("TC-603", "FR-178-AC-11")]
+fn qsl5087_parallel_skip_occurrences_keep_order_at_one_target() {
+    let mut graph = RetainedGraph::<(), u8, (), ()>::store();
+    let source = graph.push_state((), ());
+    let target = graph.push_state((), ());
+
+    graph
+        .push_edge(source, target, 2)
+        .expect("first producer occurrence is retained");
+    graph
+        .push_edge(source, target, 1)
+        .expect("second producer occurrence is retained");
+
+    let occurrences: Vec<_> = graph
+        .outgoing(source)
+        .map(|edge| {
+            (
+                edge.target,
+                *graph
+                    .transition(edge)
+                    .expect("retained edge refers to its transition"),
+            )
+        })
+        .collect();
+    assert_eq!(occurrences, [(target, 2), (target, 1)]);
+    assert_eq!(graph.edge_count(), 2);
 }
