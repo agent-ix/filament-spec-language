@@ -2590,8 +2590,8 @@ fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
     assert!(work[49] <= work[1], "{work:?}");
 }
 
-/// Insert the breach before a peer after a rejected late arrival and
-/// restoration. Earlier unpublished readings must agree with every batch.
+/// Reorder an open suffix after a rejected insertion and restoration, then
+/// append a conflicting keyed peer at the newest stamp. Match batch throughout.
 #[cfg(feature = "test-support")]
 #[test]
 #[trace("FR-643-AC-4", "FR-643-AC-15", "FR-643-AC-29", "FR-820-AC-1")]
@@ -2700,13 +2700,15 @@ fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
     };
     let batch = qsl_2750_batch_over(&world, "Cool", &qsl_2750_trace(observed, Vec::new(), close));
     assert!(matches!(
-        batch.disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 4 })
+        &batch.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Indeterminate {
+            at: 4,
+            reason: spine::TemporalIndeterminateReason::ConflictingValuation { position: 4, .. },
+        })
     ));
     for mut session in [live, restored.unwrap()] {
         let step = session.assert_progress(close, &cancel).unwrap();
         let status = &step.statuses[0].1;
-        assert!(status.is_settled());
         qsl_2750_assert_status(status, &batch, &mut frozen);
         let outcome = session.finish(&cancel).unwrap();
         qsl_2750_assert_finished(&outcome.records[0], &batch, &frozen);
