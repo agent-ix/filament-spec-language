@@ -263,6 +263,55 @@ fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
+/// Mapping zero to three puts the abstract object at its upper bound
+/// while the concrete object can still increment. The first edge must
+/// refute safety before any infinite-trace obligation is considered.
+#[trace("TC-1590", "FR-286-AC-14")]
+#[test]
+fn strong_fairness_refinement_preserves_the_native_disabled_step() {
+    let ws = Workspace::new("family-refinement-native-edge");
+    let fair = "assume fair weak each M::Counter::inc;\nensure fair strong each Spec::Counter::inc;\n";
+    let at_limit = "if self.value = 0 then 3 else self.value";
+    let body = refinement("AtLimit", at_limit, fair)
+        + &refinement("Forward", "self.value", fair)
+        + &refinement("AtLimitPlain", at_limit, "")
+        + &refinement("ForwardPlain", "self.value", "");
+    let items = ["AtLimit", "Forward", "AtLimitPlain", "ForwardPlain"].map(|claim| {
+        // Start the specification at the image of the concrete state, so
+        // the first divergence is the step, even at the upper bound.
+        json!({"claim": claim, "kind": "refinement",
+            "temporal": {"item_kind": "refinement", "abstract_subject": null}})
+    });
+    let run = analyze(&refinement_request(&ws, &body, json!(items)));
+    assert_eq!(run.exit, 10, "{}", run.document());
+    assert_eq!(results(&run, 4), ["refuted", "proved", "refuted", "proved"]);
+    for index in [0, 2] {
+        let item = run.item(index);
+        assert_eq!(item["record"]["settled_by"], "result", "{item}");
+        let witness = &item["counterexample"];
+        assert_eq!(witness["initial_state"], 0, "{witness}");
+        assert_eq!(witness["trace_position"], 1, "{witness}");
+        assert_eq!(witness["loop"], json!([]), "{witness}");
+        let failure = &witness["refinement_failure"];
+        assert_eq!(failure["kind"], "AbstractStepRejected", "{failure}");
+        assert_eq!(failure["cause"]["clause"], "SpecCanInc", "{failure}");
+        let prefix = witness["prefix"].as_array().expect("concrete prefix");
+        assert_eq!(prefix.len(), 1, "{witness}");
+        assert_eq!(
+            prefix[0]["transition"]["operation"],
+            "ix://test/counter/Counter/inc",
+            "{witness}"
+        );
+        let post = crate::analyze_cli_support::decoded_state(&prefix[0]["post_state"]);
+        assert_eq!(
+            post["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]
+                ["value"]["value"],
+            "1",
+            "the concrete counter advanced from zero to one: {witness}"
+        );
+    }
+}
+
 /// FSpec FR-368: an `abstract_subject` whose `identity` is not the
 /// refinement's abstract model package settles `invalid-request`.
 #[trace("TC-1590")]
