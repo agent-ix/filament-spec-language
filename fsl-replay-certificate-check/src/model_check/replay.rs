@@ -2325,8 +2325,8 @@ fn admit_replay_fairness(
     Ok(())
 }
 
-struct ProtocolReplay<'r> {
-    request: &'r ReplayRequest,
+struct ProtocolReplay<'r, Request> {
+    request: &'r Request,
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     /// What the checker rebuilds the fairness set from: its own subject.
     inputs: FairnessInputs,
@@ -2334,7 +2334,7 @@ struct ProtocolReplay<'r> {
     claim: &'r OccurrenceKey,
 }
 
-impl ProtocolReplay<'_> {
+impl<Request> ProtocolReplay<'_, Request> {
     /// FR-217 over `system`, under whichever memory model the subject's
     /// resolved models need (FR-227).
     #[implements(
@@ -2594,7 +2594,7 @@ impl ProtocolReplay<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<
         (
-            CheckedProtocolWalk<'a, 'm, M, ReplayRequest>,
+            CheckedProtocolWalk<'a, 'm, M, Request>,
             Vec<ProtocolTransition>,
         ),
         ReplayRefusal,

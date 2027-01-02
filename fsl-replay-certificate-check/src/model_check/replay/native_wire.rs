@@ -414,6 +414,7 @@ impl WireRun<'_> {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.establish(system, ctx)?;
         ProtocolReplay {
+            request: self,
             payload: &payload,
             inputs: self.inputs.clone(),
             clause: self.clause,
