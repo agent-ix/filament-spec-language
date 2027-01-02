@@ -4889,6 +4889,8 @@ fn solve(
     accounting: &mut accounting::Capture,
     sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Step<Solution> {
+    #[cfg(feature = "test-support")]
+    fsl_engine_probabilistic::exact_probabilistic::observe_solve();
     let mut solution = if shape.fair_eventual {
         solve_fair(cx, shape, prep, exec, accounting)?
     } else if shape.bounded_formula.is_some() {

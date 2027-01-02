@@ -12,6 +12,8 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     region: Option<bool>,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
+    #[cfg(feature = "test-support")]
+    crate::exact_probabilistic::observe_graph_build();
     let ProductRequest {
         subject,
         claim,

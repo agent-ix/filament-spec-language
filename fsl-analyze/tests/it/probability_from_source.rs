@@ -3083,12 +3083,19 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     second["identity"]["identity"] = json!("start-second");
     second["populations"][0]["objects"][1]["fields"]["attempts"]["integer"] = json!("1");
     let second = serde_json::to_vec(&second).expect("the second Link snapshot");
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let native_document = run_from_snapshots(
         "on-each-root-decisive",
         claim,
         &[first, second],
         json!([{"claim": "AllTrue"}]),
     );
+    let native_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 ordinary on-each work: {native_work:?}");
+    assert_eq!(native_work.graph_builds, 0, "decisive roots avoid a product graph");
+    assert_eq!(native_work.partitions, 0);
+    assert_eq!(native_work.solves, 0);
     let all_true = &native_document["items"][0];
     assert!(all_true.is_object(), "native root settlement: {native_document}");
     assert_eq!(label(all_true), "proved", "{all_true}");
@@ -3184,12 +3191,19 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
             .expect("the later Link snapshot");
     late_second["identity"]["identity"] = json!("start-late-second");
     let late_second = serde_json::to_vec(&late_second).expect("the later snapshot bytes");
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let late_document = run_from_snapshots(
         "on-each-late-undecided-root",
         claim,
         &[late_first, late_second],
         json!([{"claim": "AllTrue"}]),
     );
+    let fallback_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 late fallback work: {fallback_work:?}");
+    assert_eq!(fallback_work.graph_builds, 0, "late fallback reuses decisive facts");
+    assert_eq!(fallback_work.partitions, 0);
+    assert_eq!(fallback_work.solves, 0);
     let late_undecided = &late_document["items"][0];
     assert!(late_undecided.is_object(), "late-root fallback: {late_document}");
     assert_eq!(label(late_undecided), "refuted", "{late_undecided}");

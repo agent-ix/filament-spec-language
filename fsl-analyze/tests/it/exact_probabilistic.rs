@@ -4976,7 +4976,13 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
             serde_json::json!({"done": {"boolean": true}}),
         ],
     );
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let product = built(&world, "Terminates");
+    let work = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 binding work: {work:?}");
+    assert_eq!(work.graph_builds, 1);
+    assert_eq!(work.partitions, 0);
+    assert_eq!(work.solves, 0);
 
     assert_eq!(product.initial.len(), 4, "two bindings per subject initial");
     for subject_initial in [0, 1] {
@@ -5251,6 +5257,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         ([infinite, finite], 1),
     ] {
         let world = World::with_object_initials(&model, &["p"], &initials);
+        fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
         let record = {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -5273,6 +5280,11 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             .expect("the declared analysis output allowance admits this request")
         }
         .remove(0);
+        let work = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+        eprintln!("QSL-5144 mixed finite/infinite work: {work:?}");
+        assert_eq!(work.graph_builds, 1);
+        assert_eq!(work.partitions, 0);
+        assert_eq!(work.solves, 1, "the mixed-root request reaches the solver: {work:?}");
         let terminal = record.terminal().unwrap_or_else(|| {
             panic!(
                 "the mixed-root claim did not settle: {:?}",

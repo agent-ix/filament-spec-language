@@ -256,8 +256,23 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
         assert!(native.subsystem.is_none());
         assert_eq!(wire(ordinary)["counterexample"], wire(checked)["counterexample"]);
     }
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let ordinary = ordinary("Holds");
+    let ordinary_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 ordinary on-each item work: {ordinary_work:?}");
+    assert_eq!(ordinary_work.graph_builds, 0);
+    assert_eq!(ordinary_work.partitions, 0);
+    assert_eq!(ordinary_work.solves, 0);
+
+    let _ = fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
     let checked = checked("Holds");
+    let checked_work =
+        fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
+    eprintln!("QSL-5144 checked on-each item work: {checked_work:?}");
+    assert_eq!(checked_work.graph_builds, 1);
+    assert_eq!(checked_work.partitions, 1);
+    assert_eq!(checked_work.solves, 1);
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue {
             value,
@@ -562,6 +577,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
         (&service, "Weighted"),
         (&service, "Every"),
     ] {
+        fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
         let record = settle(
             world,
             claim,
@@ -570,6 +586,11 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
                 ..ModelCheckLimits::default()
             },
         );
+        let work = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+        eprintln!("QSL-5144 partial product {claim} work: {work:?}");
+        assert_eq!(work.graph_builds, 1, "partial {claim}: {work:?}");
+        assert_eq!(work.partitions, 0, "partial {claim}: {work:?}");
+        assert_eq!(work.solves, 0, "a partial product does not enter the solver: {work:?}");
         if !matches!(
             record.terminal().map(|terminal| terminal.value()),
             Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
