@@ -18,6 +18,13 @@ pub enum Progress<'a> {
         /// A subsequent conversion failure that would discard this outcome.
         output_refusal: Option<&'a StatisticalOutputRefusal>,
     },
+    /// Sampling completed before spelling a witness stopped.
+    WitnessStop {
+        /// Completed counts, decisions and trace ranges before wire admission.
+        outcome: &'a StatisticalOutcome,
+        /// The original refusal returned by the witness writer.
+        stop: &'a super::Stop,
+    },
     /// The active test refused before the engine could build an outcome.
     Refused {
         /// Counted samples or closed cycles across the ordered prefix.

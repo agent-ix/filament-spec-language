@@ -31,7 +31,9 @@ pub fn with_statistical_outcome_observer<R>(
 ) -> R {
     with_statistical_progress_observer(
         move |index, progress| {
-            if let Progress::Native { outcome, .. } = progress {
+            if let Progress::Native { outcome, .. } | Progress::WitnessStop { outcome, .. } =
+                progress
+            {
                 observer(index, outcome);
             }
         },

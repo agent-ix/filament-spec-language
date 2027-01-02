@@ -251,14 +251,45 @@ fn simulation_and_task_carriers_convert_typed_steps_and_keep_opaque_states() {
             64,
             filament_canonical::Limits::new(1_000_000),
         );
-        let trace = scope
+        let projected = scope
             .convert_output_at(&trace, ReferenceOutputKind::SimulationTrace, "/traces/0")
             .unwrap();
-        let item = json!({"request_index": 1, "traces": [trace],
+        assert_eq!(
+            scope
+                .convert_owned_output_at(trace, ReferenceOutputKind::SimulationTrace, "/traces/0")
+                .unwrap(),
+            projected
+        );
+        let input = json!({"request_index": 1, "traces": [projected],
             "findings": [{"self": reference}]});
         let item = scope
-            .encode_output(&item, ReferenceOutputKind::Simulation)
+            .encode_output(&input, ReferenceOutputKind::Simulation)
             .unwrap();
+        let bytes = filament_canonical::to_vec(&item, filament_canonical::Limits::new(1_000_000))
+            .unwrap()
+            .len() as u64;
+        let exact = Budget::measured();
+        assert_eq!(
+            codec
+                .scope(
+                    exact.resources(),
+                    64,
+                    filament_canonical::Limits::new(bytes)
+                )
+                .encode_owned_output(input.clone(), ReferenceOutputKind::Simulation)
+                .unwrap(),
+            item
+        );
+        let short = Budget::measured();
+        assert!(matches!(
+            codec.scope(short.resources(), 64, filament_canonical::Limits::new(bytes - 1))
+                .encode_owned_output(input, ReferenceOutputKind::Simulation),
+            Err(ReferenceCodecError::Key { source:
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)), .. })
+                if limit.setting() == fsl_foundation::Setting::IdentityInputBytes
+                    && limit.configured_bound() == bytes - 1 && limit.actual() == u128::from(bytes)
+        ));
         assert_eq!(item["traces"][0]["states"][0], state);
         for reference in [
             &item["traces"][0]["steps"][0]["transition"]["receiver"],

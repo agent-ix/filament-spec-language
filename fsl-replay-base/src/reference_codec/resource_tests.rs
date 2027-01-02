@@ -53,7 +53,7 @@ impl Budget {
 }
 
 #[test]
-#[trace("FR-277-AC-14")]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
 fn retained_json_uses_the_same_depth_and_storage_admission_as_a_copy() {
     let trace = json!({
         "states": [{"field": "雪🙂"}, {"field": 3}],

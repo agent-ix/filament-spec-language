@@ -365,6 +365,11 @@ fn run_with_measurement(
                             json!(output_refusal.map(|fault| format!("{fault:?}")));
                         value
                     }
+                    Progress::WitnessStop { outcome, stop } => {
+                        let mut value = statistical_outcome(outcome);
+                        value["witness_stop"] = json!(format!("{stop:?}"));
+                        value
+                    }
                     Progress::Refused {
                         samples,
                         draws,
