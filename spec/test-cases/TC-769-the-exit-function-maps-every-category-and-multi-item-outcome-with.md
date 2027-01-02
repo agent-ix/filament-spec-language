@@ -21,11 +21,11 @@ Scope: FR-285-AC-1 to FR-285-AC-12.
 3. Map `StageFailure::Refused` with a profile-gated cause and with `ill_typed`, `StageFailure::Limit`, `StageFailure::Cancelled`, `StageFailure::Fault`, and `CallFailure::Input`, `Cancelled` and `Fault`.
 4. Render FR-100-AC-10's `sum-out-of-domain` evaluation through FR-100's outcome mapping.
 5. Run a source with the source byte limit set to 1, and with `s3.nodes` set to 1.
-6. Map `CallFailure::Unsupported` with cause `NotSupplied`, `CallFailure::Unsupported` with cause `Untranslatable`, and `CallFailure::Limit` naming `prepare.compile_steps`.
+6. Map `CallFailure::Unsupported` with cause `NotSupplied`, `CallFailure::Unsupported` with cause `Untranslatable`, and `CallFailure::Limit` naming `prepare.code_bytes`.
 7. Map the three payload-carrying failures of FR-285-AC-8 with and without their `protocol_results`.
 8. Render a clause pending at the end of its supplied trace and a run whose clauses are all discharged; read each machine-output record.
 
-9. Run FR-501-AC-3's `Pending` case and FR-501-AC-4's `Indeterminate` case, FR-501-AC-1's `Completed(true)` and `Completed(false)` cases and a work-stopped `Incomplete` case through `run_clause`, and read each label and exit from the report and from the multi-item ranking.
+9. Run FR-501-AC-3's `Pending` case and FR-501-AC-4's `Indeterminate` case, FR-501-AC-1's `Completed(true)` and `Completed(false)` cases and a search-bound `Incomplete` case through `run_clause`, and read each label and exit from the report and from the multi-item ranking.
 10. Read the label and exit of the `Pending` and `Indeterminate` cases and compare them with the catalog's `Category::Pending` and `Category::Indeterminate`; compare `trace_exit_code` with `exit_code` for each of the ten categories; and search the production source (`src/` trees; tests, fixtures, examples, fuzz and xtask excluded) of every workspace member (`fsl-analyze`, `fsl-cst`, `fsl-eval`, `fsl-forms`, `fsl-foundation`, `fsl-inspect`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`, `fsl-source`, `fsl-string-edge`) and of the root crate's `src/`, `src/command` included, for (a) the literal pairs `"pending"` with `0` and `"indeterminate"` with `11` in one expression, and (b) a `match` or `if let` over `TemporalCategory`, `ClauseDisposition` or any type that maps a temporal or trace outcome to a label string or an exit integer. Pass means zero hits for both searches and every label and exit read by a call to `as_str`, `exit_code` or `trace_exit_code` on a `Category`.
 
 Tag the tests `#[trace("TC-769", "<AC id>")]`.
