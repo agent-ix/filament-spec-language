@@ -4952,7 +4952,12 @@ impl PackedLayout {
             .row_graph(parent, bounds)?
             .ok_or_else(invalid)?
             .state
-            .update(&created, &removed, bounds, builder)?;
+            .update(&created, &removed, bounds, builder, |capacity| {
+                admit_payload(
+                    size.total().saturating_add(capacity),
+                    index_bytes.saturating_add(source.len()),
+                )
+            })?;
         drop((created, removed, indices_lease));
         size.reserve_slot(out, bytes.capacity(), true, admit_payload)?;
         self.schema

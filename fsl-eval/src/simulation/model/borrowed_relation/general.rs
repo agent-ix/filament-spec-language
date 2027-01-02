@@ -3692,15 +3692,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 resize: &mut |usage| sink.resize_producer(usage),
             };
             let result = capacity.with_transient_merge(|capacity| {
+                if overflowed {
+                    return Ok(None);
+                }
                 let label = action_label(self.relation.system, invocation);
                 let transition = label.funded_transition(eval, capacity)?;
                 let key = label.funded_key(&transition, capacity)?;
                 let action = NativeScalarAction { key, transition };
                 let (candidate, _candidate_lease) =
                     funded_finding_key(self.relation, candidate, capacity, eval)?;
-                if overflowed {
-                    return Ok(None);
-                }
                 let mut rejected = None;
                 for (clause, reason) in partials.drain() {
                     let outcome = capacity.with_transient_merge(|capacity| {
