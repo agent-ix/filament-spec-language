@@ -84,7 +84,6 @@ pub(super) fn ensure_available(
     value: &Value,
     unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<(), HeldIdentityError> {
     if unavailable.is_empty() {
         return Ok(());
@@ -101,7 +100,7 @@ pub(super) fn ensure_available(
                 && object.contains_key("path")
                 && object.contains_key("ordinal")
             {
-                let key = fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                let key = fsl_foundation::node_wire::node_key_from_json_unmetered(current, bounds)
                     .map_err(HeldIdentityError::Stopped)?;
                 if seen.insert(key.clone()) {
                     if let Some(cause) = unavailable.get(&key) {
@@ -229,7 +228,7 @@ fn rewrite_identities(
                             .is_some_and(|object| object.len() == 1 && object.contains_key("node"))
                     })
                 }) {
-                fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                fsl_foundation::node_wire::node_key_from_json_unmetered(current, bounds)
                     .map_err(HeldIdentityError::Stopped)?
             } else {
                 graph
@@ -387,7 +386,7 @@ fn hold_composition(
             .unavailable
             .and_then(|all| all.get(&Some(package.clone())))
         {
-            ensure_available(&id, unavailable, bounds, storage)?;
+            ensure_available(&id, unavailable, bounds)?;
         }
         let written = if key {
             let expected = assumed.next().ok_or_else(|| {
@@ -617,28 +616,17 @@ mod tests {
         let context = fsl_replay_base::test_support::FixtureContext::new();
         let graph = graph("own");
         let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
-        match ensure_available(
-            &id("own", "own", "leaf"),
-            &unavailable,
-            context.bounds(),
-            context.storage(),
-        ) {
+        match ensure_available(&id("own", "own", "leaf"), &unavailable, context.bounds()) {
             Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted)) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(()) => panic!("the unavailable leaf requires its graph"),
         }
-        ensure_available(
-            &id("own", "own", "wrap"),
-            &unavailable,
-            context.bounds(),
-            context.storage(),
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+        ensure_available(&id("own", "own", "wrap"), &unavailable, context.bounds())
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         ensure_available(
             &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
             &unavailable,
             context.bounds(),
-            context.storage(),
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
     }

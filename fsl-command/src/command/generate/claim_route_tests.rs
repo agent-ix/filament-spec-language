@@ -546,7 +546,7 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
     );
     let node_text = expected
         .node()
-        .to_identity_text(bounds, storage)
+        .to_identity_text_unmetered(bounds)
         .expect("the expected node has a canonical spelling");
     let occurrence_text = expected
         .render(bounds, storage)
@@ -1024,7 +1024,6 @@ impl fsl_analyze::analyze::document::Negotiate for NoProvider {
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<
         (

@@ -1074,14 +1074,13 @@ fn an_interrupt_during_negotiation_keeps_the_settled_records() {
             item: &ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             bounds: &filament_exact::Bounds,
-            storage: &filament_exact::StorageBudget,
             cancel: &Cancel,
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {
             self.0 += 1;
             if self.0 == 1 {
                 return crate::analyze_cli_support::Fr290
-                    .negotiate(item, candidates, bounds, storage, cancel);
+                    .negotiate(item, candidates, bounds, cancel);
             }
             cancel.cancel(CancelCause::Requested);
             Err(filament_exact::Stop::Cancelled {

@@ -590,7 +590,7 @@ fn partition_record(
             value: text.clone(),
         },
         None => TypedValue::Integer {
-            value: crate::bounded::integer_text(&partition.value, bounds, storage)
+            value: crate::bounded::integer_text(&partition.value, bounds)
                 .map_err(RunCause::NativeStop)?
                 .to_string(),
         },
@@ -1961,18 +1961,17 @@ mod tests {
     #[test]
     fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
         let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-        let node = NodeKey::construct(
+        let node = NodeKey::construct_unmetered(
             "test".to_owned(),
             vec![PathSegment::Text("Recip".to_owned())],
             0,
             bounds,
-            storage,
         )
         .expect("a bounded node");
         let node_wire = fsl_foundation::node_wire::node_key_to_json(&node, bounds, storage)
             .expect("a bounded node id");
-        let role =
-            Role::construct("expression".to_owned(), bounds, storage).expect("a bounded role");
+        let role = Role::construct_unmetered("expression".to_owned(), bounds)
+            .expect("a bounded role");
         let origin = Origin::construct(role, 2);
         let written = serde_json::to_value(
             undefined_cause_record(

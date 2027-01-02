@@ -960,7 +960,7 @@ impl GeneratePackageItemError {
             detail.insert(
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": occurrence.node().to_identity_text(bounds, storage)?.as_str(),
+                    "node": occurrence.node().to_identity_text_unmetered(bounds)?.as_str(),
                     "role": occurrence.origin().role().as_str(),
                     "ordinal": occurrence.origin().ordinal(),
                 }),
@@ -1115,7 +1115,7 @@ impl UnsupportedClaim {
             (
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": self.declaration.node().to_identity_text(bounds, storage)?.as_str(),
+                    "node": self.declaration.node().to_identity_text_unmetered(bounds)?.as_str(),
                     "role": self.declaration.origin().role().as_str(),
                     "ordinal": self.declaration.origin().ordinal(),
                 }),
@@ -1230,7 +1230,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         role: &str,
         ordinal: u64,
     ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
-        let role = filament_exact::Role::construct(role.to_owned(), self.bounds, self.storage)?;
+        let role = filament_exact::Role::construct_unmetered(role.to_owned(), self.bounds)?;
         let origin = filament_exact::Origin::construct(role, ordinal);
         Ok(semantic_value::provenance::OccurrenceKey::new(node, origin))
     }
@@ -3501,7 +3501,7 @@ fn aot_body_source_map(
                     occurrence.render(bounds, storage)?,
                     occurrence
                         .node()
-                        .to_identity_text(bounds, storage)?
+                        .to_identity_text_unmetered(bounds)?
                         .as_str()
                         .to_owned(),
                 );
@@ -3720,7 +3720,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     let source_node = claim
                         .occurrence()
                         .node()
-                        .to_identity_text(bounds, storage)?;
+                        .to_identity_text_unmetered(bounds)?;
                     let source_occurrence = claim.occurrence().render(bounds, storage)?;
                     poll()?;
                     let dispatch = proof::prepare_dispatch(

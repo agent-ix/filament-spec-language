@@ -10,7 +10,7 @@
 //! every status, `null` where the status gives it no value, with every
 //! value in FSpec FR-181's typed value form.
 
-use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
+use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
@@ -119,7 +119,6 @@ impl PlanRequest {
         member: &Value,
         pointer: &str,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Self, PlanRequestReadError> {
         let refuse = |path: &str, cause| {
             PlanRequestReadError::Refused(PlanRequestRefusal {
@@ -217,7 +216,7 @@ impl PlanRequest {
         };
         let dwell_grid = match object.get("dwell_grid") {
             None => None,
-            Some(value) => Some(exact_positive(value, bounds, storage).map_err(
+            Some(value) => Some(exact_positive(value, bounds).map_err(
                 |error| match error {
                     PlanRequestReadError::Refused(mut refusal) => {
                         refusal.pointer = format!("{pointer}/dwell_grid");
@@ -305,7 +304,6 @@ fn positive(value: &Value) -> Result<NonZeroU64, PlanRequestCause> {
 fn exact_positive(
     value: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Rational, PlanRequestReadError> {
     let Value::Object(object) = value else {
         return Err(PlanRequestRefusal {
@@ -353,10 +351,8 @@ fn exact_positive(
                 }
                 .into());
             };
-            let scale: u64 = scale
-                .to_decimal_text(bounds, storage)
+            let scale: u64 = crate::bounded::integer_text(&scale, bounds)
                 .map_err(PlanRequestReadError::Stopped)?
-                .as_str()
                 .parse()
                 .map_err(|_| PlanRequestRefusal {
                     pointer: String::new(),
@@ -388,15 +384,10 @@ fn exact_positive(
 fn rational(
     value: &Rational,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
-    let numerator = value
-        .numerator()
-        .to_decimal_text(bounds, storage)
+    let numerator = crate::bounded::integer_text(value.numerator(), bounds)
         .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
-    let denominator = value
-        .denominator()
-        .to_decimal_text(bounds, storage)
+    let denominator = crate::bounded::integer_text(value.denominator(), bounds)
         .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
     Ok(json!({
         "type": "rational",
@@ -674,7 +665,7 @@ fn cause_member(
             CancelCause::Deadline => "deadline",
         }}),
         PlanStopCause::GridExhausted { dwell_grid } => {
-            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, bounds, storage)?})
+            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, bounds)?})
         }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
@@ -785,7 +776,6 @@ mod tests {
             &member,
             "/request/synthesis",
             fixture.bounds(),
-            fixture.storage(),
         )
         .unwrap_err();
         let PlanRequestReadError::Refused(refusal) = failure else {
@@ -1012,7 +1002,6 @@ mod tests {
             &json!({"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 500}}),
             "/request/synthesis",
             fixture.bounds(),
-            fixture.storage(),
         )
         .unwrap();
         let limits = request.limits.by_setting();
@@ -1032,7 +1021,6 @@ mod tests {
             &member,
             "/request/synthesis",
             fixture.bounds(),
-            fixture.storage(),
         )
         .unwrap();
         assert_eq!(hybrid.dwell_grid, Some(fixture_rational(1, 2)));
@@ -1049,7 +1037,6 @@ mod tests {
                 "dwell_grid": {"type": "decimal", "coefficient": "5", "scale": "1"}}),
             "/request/synthesis",
             fixture.bounds(),
-            fixture.storage(),
         )
         .unwrap();
         let refusal = with_initial
@@ -1066,7 +1053,6 @@ mod tests {
             &member,
             "/request/synthesis",
             tight.bounds(),
-            tight.storage(),
         )
         .expect_err("the denominator requires more than one integer bit");
         assert!(

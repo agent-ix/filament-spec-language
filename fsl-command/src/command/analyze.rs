@@ -1089,12 +1089,11 @@ mod package_intake_tests {
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
         let node = fsl_package_base::wire_id::structural_id(
-            &filament_exact::NodeKey::construct(
+            &filament_exact::NodeKey::construct_unmetered(
                 "test".to_owned(),
                 vec![filament_exact::PathSegment::Text("C".to_owned())],
                 0,
                 bounds,
-                storage,
             )
             .expect("a bounded node"),
         );
@@ -1138,12 +1137,11 @@ mod package_intake_tests {
         use fsl_replay::planner::PackageCompositionRefusal;
         let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
         let node = fsl_package_base::wire_id::structural_id(
-            &filament_exact::NodeKey::construct(
+            &filament_exact::NodeKey::construct_unmetered(
                 "test".to_owned(),
                 vec![filament_exact::PathSegment::Text("Sys".to_owned())],
                 0,
                 bounds,
-                storage,
             )
             .expect("a bounded node"),
         );

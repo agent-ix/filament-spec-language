@@ -3,12 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::StorageLease;
 use fsl_analyze::analyze::{
-    document::{
-        prove_recovery::{reserve_native_terminal, reserve_terminal_read, resize_terminal_workspace},
-        EvalContext,
-    },
+    document::{prove_recovery::check_terminal_node_bound, EvalContext},
     Counterexample,
 };
 use fsl_foundation::canonical_json;
@@ -32,8 +28,6 @@ pub struct NativeProofTerminal {
     outcome: Vec<u8>,
     render: Vec<u8>,
     commitment: NativeTerminalCommitment,
-    _storage: StorageLease,
-    _render_storage: StorageLease,
 }
 
 impl NativeProofTerminal {
@@ -99,7 +93,9 @@ impl OpenedProve {
                     .codec_failure()
                     .and_then(fsl_replay::CauseCodecError::output_admission_failure)
                 {
-                    return NativeProofError::Recovery(RecoveryRefusal::ChargedProjection((*failure).into()));
+                    return NativeProofError::Recovery(RecoveryRefusal::ChargedProjection(
+                        (*failure).into(),
+                    ));
                 }
             }
             NativeProofError::Run(error)
@@ -131,8 +127,13 @@ impl OpenedProve {
                 let protocol = item["counterexample"]["subject"]["type"] == "protocol-subject";
                 let retained = run.records.iter().any(|record| {
                     u64::try_from(record.request_index().get()).ok() == index
-                        && record.backend().is_some_and(|backend| backend.as_str() == "en-1")
-                        && matches!(record.value().native_value(), fsl_replay::TerminalValue::Refuted)
+                        && record
+                            .backend()
+                            .is_some_and(|backend| backend.as_str() == "en-1")
+                        && matches!(
+                            record.value().native_value(),
+                            fsl_replay::TerminalValue::Refuted
+                        )
                 });
                 let checked = item["replay"]["reproduced"] == true
                     && run.counterexamples.iter().any(|evidence| {
@@ -149,73 +150,54 @@ impl OpenedProve {
                     || item["request"]["kind"] != "temporal-satisfaction"
                     || !(checked || ordinary)
                 {
-                    return Err(RecoveryRefusal::UnavailableProjection(
-                        "native temporal finding",
-                    )
-                    .into());
+                    return Err(
+                        RecoveryRefusal::UnavailableProjection("native temporal finding").into(),
+                    );
                 }
             }
         }
-        let storage = reserve_native_terminal(&run.document, limits, exec)?;
         let replay_bytes = run.replay_input_bytes();
-        let outcome = canonical_json::encode_value_with_limit(&run.document, limits.bytes.min(replay_bytes))
-            .map_err(|error| match error {
-                canonical_json::CanonicalJsonError::Encode(filament_canonical::Error::Limit(limit))
-                    if limit.kind == filament_canonical::LimitKind::CanonicalBytes && limit.bound == replay_bytes =>
-                {
-                    RecoveryRefusal::ChargedProjection(ProofProjectionLimit::ReplayBytes {
-                        bound: replay_bytes, needed: limit.required,
-                    })
-                }
-                canonical_json::CanonicalJsonError::Encode(filament_canonical::Error::Limit(_)) => RecoveryRefusal::Limit,
-                _ => RecoveryRefusal::Malformed,
-            })?;
+        let outcome =
+            canonical_json::encode_value_with_limit(&run.document, limits.bytes.min(replay_bytes))
+                .map_err(|error| match error {
+                    canonical_json::CanonicalJsonError::Encode(
+                        filament_canonical::Error::Limit(limit),
+                    ) if limit.kind == filament_canonical::LimitKind::CanonicalBytes
+                        && limit.bound == replay_bytes =>
+                    {
+                        RecoveryRefusal::ChargedProjection(ProofProjectionLimit::ReplayBytes {
+                            bound: replay_bytes,
+                            needed: limit.required,
+                        })
+                    }
+                    canonical_json::CanonicalJsonError::Encode(
+                        filament_canonical::Error::Limit(_),
+                    ) => RecoveryRefusal::Limit,
+                    _ => RecoveryRefusal::Malformed,
+                })?;
+        check_terminal_node_bound(&outcome, limits.projected_nodes, exec.bounds())?;
         let verified = read_prove_outcome(&run, &outcome, sources.clone())?;
-        let mut render_storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
         let operations = sources.counterexample_operations();
         let mut signatures = BTreeMap::new();
-        let mut remaining = RENDER_BYTES.min(limits.bytes);
-        let mut allocated = 4096_u64;
-        resize_terminal_workspace(&mut render_storage, Some(allocated), storage.bytes(), limits)?;
         for (operation, arity) in used_operations(verified.items()) {
             if let Some(parameters) = operations.checked_parameters(operation, arity) {
                 if signatures.contains_key(operation) {
                     continue;
                 }
-                for label in std::iter::once(operation).chain(parameters.iter().map(String::as_str))
-                {
-                    let bytes = u64::try_from(label.len()).map_err(|_| RecoveryRefusal::Limit)?;
-                    let cost = bytes
-                        .checked_mul(6)
-                        .and_then(|bytes| bytes.checked_add(32))
-                        .ok_or(RecoveryRefusal::Limit)?;
-                    remaining = remaining.checked_sub(cost).ok_or(RecoveryRefusal::Limit)?;
-                    // Retain room for the map entry, its serialization
-                    // tree, and the canonical output buffer before insertion.
-                    allocated = allocated
-                        .checked_add(cost.saturating_mul(3).saturating_add(256))
-                        .ok_or(RecoveryRefusal::Limit)?;
-                }
-                resize_terminal_workspace(
-                    &mut render_storage,
-                    Some(allocated),
-                    storage.bytes(),
-                    limits,
-                )?;
                 signatures.insert(operation, parameters);
             }
         }
-        let render = canonical_json::encode(&signatures).map_err(|_| RecoveryRefusal::Malformed)?;
-        if u64::try_from(render.len()).map_or(true, |size| size > RENDER_BYTES.min(limits.bytes)) {
-            return Err(RecoveryRefusal::Limit.into());
-        }
+        let render_value =
+            serde_json::to_value(&signatures).map_err(|_| RecoveryRefusal::Malformed)?;
+        let render =
+            canonical_json::encode_value_with_limit(&render_value, RENDER_BYTES.min(limits.bytes))
+                .map_err(|_| RecoveryRefusal::Limit)?;
+        check_terminal_node_bound(&render, limits.projected_nodes, exec.bounds())?;
         let commitment = NativeTerminalCommitment::for_verified_native(accepted, &outcome, &render);
         Ok(NativeProofTerminal {
             outcome,
             render,
             commitment,
-            _storage: storage,
-            _render_storage: render_storage,
         })
     }
 }
@@ -263,7 +245,6 @@ mod tests {
 pub struct VerifiedNativeProof<'a> {
     proof: VerifiedProof<'a>,
     render_sources: RenderSources,
-    _render_storage: StorageLease,
 }
 
 impl VerifiedNativeProof<'_> {
@@ -290,14 +271,8 @@ pub fn verify_native_prove_terminal<'a>(
     if size > RENDER_BYTES.min(limits.bytes) {
         return Err(RecoveryRefusal::Limit);
     }
+    check_terminal_node_bound(render, limits.projected_nodes, exec.bounds())?;
     let proof = admission.verify_native_worker(outcome, render, expected, exec)?;
-    let storage = reserve_terminal_read(
-        render,
-        limits.projected_nodes,
-        proof.retained_workspace_bytes(),
-        limits,
-        exec,
-    )?;
     let signatures: BTreeMap<String, Vec<String>> =
         serde_json::from_slice(render).map_err(|_| RecoveryRefusal::Malformed)?;
     if canonical_json::encode(&signatures).map_err(|_| RecoveryRefusal::Malformed)? != render {
@@ -319,7 +294,6 @@ pub fn verify_native_prove_terminal<'a>(
     Ok(VerifiedNativeProof {
         proof,
         render_sources,
-        _render_storage: storage,
     })
 }
 

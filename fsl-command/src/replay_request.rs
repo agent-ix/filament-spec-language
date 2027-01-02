@@ -583,7 +583,7 @@ fn name(
     let segments = text(value, pointer)?
         .split('.')
         .map(|segment| {
-            crate::bounded::identifier(segment.to_owned(), &read.bounds, &read.storage)
+            crate::bounded::identifier(segment.to_owned(), &read.bounds)
                 .map_err(|stop| RequestDefect::stopped(pointer, stop))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -917,7 +917,6 @@ fn decode_target_wire<E>(
                             )?
                             .to_owned(),
                             &read.bounds,
-                            &read.storage,
                         )
                         .map_err(|stop| {
                             RequestDefect::stopped(
@@ -1625,7 +1624,7 @@ mod tests {
             &cancel,
         );
         let exec = fsl_replay_spine::route::route_exec(&bounds);
-        crate::bounded::integer_text(value, exec.bounds(), exec.storage().budget())
+        crate::bounded::integer_text(value, exec.bounds())
             .expect("fixture integer fits the route defaults")
             .as_str()
             .to_owned()
@@ -1738,12 +1737,11 @@ mod tests {
         // A structural codec fixture, not a claim about a checked declaration.
         // The executor still owns declaration-kind and value-type admission.
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let key = filament_exact::NodeKey::construct(
+        let key = filament_exact::NodeKey::construct_unmetered(
             "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text("shape".into())],
             0,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("a bounded fixture node key");
         let id = fsl_package_base::wire_id::structural_id(&key);

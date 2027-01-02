@@ -17,7 +17,6 @@ impl Negotiate for NativeOnly {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<
         (

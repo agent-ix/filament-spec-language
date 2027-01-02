@@ -438,11 +438,11 @@ fn ascending<'a>(
         (
             domain
                 .lower()
-                .checked_copy(ctx.bounds())
+                .checked_copy_unmetered(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
             domain
                 .upper()
-                .checked_copy(ctx.bounds())
+                .checked_copy_unmetered(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
         )
     };
@@ -483,11 +483,11 @@ fn descending<'a>(
         (
             domain
                 .upper()
-                .checked_copy(ctx.bounds())
+                .checked_copy_unmetered(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
             domain
                 .lower()
-                .checked_copy(ctx.bounds())
+                .checked_copy_unmetered(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
         )
     };
@@ -538,9 +538,9 @@ fn integer_domain_order<'a>(
         };
         (
             first
-                .checked_copy(context.bounds())
+                .checked_copy_unmetered(context.bounds())
                 .map_err(|stop| halt(&context, stop, None)),
-            end.checked_copy(context.bounds())
+            end.checked_copy_unmetered(context.bounds())
                 .map_err(|stop| halt(&context, stop, None)),
         )
     };
@@ -1053,7 +1053,7 @@ fn check_candidate(
 }
 
 fn integer_value(value: &Integer, ctx: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
-    let text = crate::bounded::integer_text(value, ctx.bounds(), ctx.builder())?;
+    let text = crate::bounded::integer_text(value, ctx.bounds())?;
     Ok(serde_json::json!({"type": "integer", "value": text.as_str()}))
 }
 
@@ -1133,7 +1133,6 @@ impl Requested {
             &Value::Object(early),
             "/request/synthesis",
             ctx.bounds(),
-            ctx.builder(),
         )
         .map_err(|error| match error {
             super::plan_request::PlanRequestReadError::Refused(refusal) => {
@@ -1589,7 +1588,7 @@ impl SourceEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let candidate = candidate
-            .checked_copy(self.ctx.borrow().bounds())
+            .checked_copy_unmetered(self.ctx.borrow().bounds())
             .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
@@ -1809,7 +1808,7 @@ impl PackageEvaluator<'_, '_> {
             .collect::<Vec<_>>();
         frame[slot] = Some(
             candidate
-                .checked_copy(self.ctx.borrow().bounds())
+                .checked_copy_unmetered(self.ctx.borrow().bounds())
                 .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
         );
         let evaluation = {

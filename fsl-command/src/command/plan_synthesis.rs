@@ -172,7 +172,7 @@ fn read_request(
     storage: &filament_exact::StorageBudget,
     stop: impl FnOnce(Stop) -> RunCause,
 ) -> Result<PlanRequest, RunCause> {
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, bounds, storage).map_err(
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER, bounds).map_err(
         |error| match error {
             plan_request::PlanRequestReadError::Refused(refusal) => request_refusal(refusal),
             plan_request::PlanRequestReadError::Stopped(stopped) => stop(stopped),
@@ -503,7 +503,6 @@ pub(super) fn run(
         package_name,
         checked,
         intake.bounds(),
-        intake.storage(),
         |stop| intake.stop(stop),
     )?;
     let header = OutcomeHeader {
@@ -1805,22 +1804,21 @@ mod tests {
 
         let fixture = FixtureContext::new();
         let key = |name: &str| {
-            NodeKey::construct(
+            NodeKey::construct_unmetered(
                 "plan".to_owned(),
                 vec![PathSegment::Text(name.to_owned())],
                 0,
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("a bounded plan node key")
         };
         let required = key("required");
         let supplied = key("supplied");
         let required_universe =
-            UniverseId::construct(required, fixture.bounds(), fixture.storage())
+            UniverseId::construct_unmetered(required, fixture.bounds())
                 .expect("the required universe is bounded");
         let supplied_universe =
-            UniverseId::construct(supplied, fixture.bounds(), fixture.storage())
+            UniverseId::construct_unmetered(supplied, fixture.bounds())
                 .expect("the supplied universe is bounded");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
             required: required_universe,

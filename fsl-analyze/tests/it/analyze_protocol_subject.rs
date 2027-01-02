@@ -355,7 +355,6 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-            _storage: &filament_exact::StorageBudget,
             _cancel: &filament_exact::Cancel,
         ) -> Result<
             (
@@ -369,7 +368,6 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
                 item,
                 candidates,
                 _bounds,
-                _storage,
                 _cancel,
             );
             self.0.cancel(filament_exact::CancelCause::Requested);

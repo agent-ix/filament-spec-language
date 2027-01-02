@@ -434,23 +434,7 @@ impl<'a> AnalyzeCompute<'a> {
         let bounds = read_bounds(self.value, self.cancel);
         let ctx = read_ctx(&bounds);
         let prepared_document = if has_recording {
-            Some(
-                crate::command::output::PreparedAnalyzeDocument::prepare(
-                    &self.selection,
-                    &ctx,
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "recording_result_owner",
-                    },
-                )
-                .map_err(|failure| {
-                    Box::new(RunError::new(
-                        fsl_replay::Operation::Analyze,
-                        RunCause::RecordingResultRead(AnalyzeReadError::NativePrefix(failure)),
-                        self.sources.clone(),
-                    ))
-                })?,
-            )
+            Some(crate::command::output::PreparedAnalyzeDocument::prepare())
         } else {
             None
         };
@@ -1079,9 +1063,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let ctx = read_ctx(&bounds);
         let document = self.read_bound_recording_shape(bytes, limits, locus, &ctx)?;
         self.validate_bound_recording_document(&document, limits, || {
-            self.selection
-                .admit_recording_read_work(&ctx, locus)
-                .map_err(recording_materialization_error)
+            ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)
         })?;
         Ok(document)
     }
@@ -1296,9 +1278,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let ctx = read_ctx(&bounds);
         let document = self.read_bound_fresh_recording_shape(result, limits, locus, &ctx)?;
         self.validate_bound_recording_document(&document, limits, || {
-            self.selection
-                .admit_recording_read_work(&ctx, locus)
-                .map_err(recording_materialization_error)
+            ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)
         })
     }
 
@@ -1323,8 +1303,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .completion
             .get()
             .ok_or(AnalyzeReadError::Context("/owner"))?;
-        // Stop on the existing original resource owner before encoding allocates.
-        self.selection.admit_recording_read_work(ctx, locus)?;
+        ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)?;
         let bytes = result.value.to_bytes()?;
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
             return Err(AnalyzeReadError::Limit {
@@ -1991,7 +1970,7 @@ fn assignment_value(
                 ctx.bounds(),
             )?),
             WitnessValue::ExactInteger(value) => {
-                Ok(value.checked_copy(ctx.bounds())?)
+                Ok(value.checked_copy_unmetered(ctx.bounds())?)
             }
             _ => Err(invalid()),
         }

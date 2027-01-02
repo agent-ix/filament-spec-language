@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use filament_exact::{Cancel, StorageBudget, StorageLease};
+use filament_exact::Cancel;
 pub use fsl_analyze::analyze::document::prove_recovery::{
     AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding,
     RecoveryCommitment, RecoveryLimits, RecoveryRefusal, VerifiedProof,
@@ -47,14 +47,9 @@ impl RecoveryRequest {
     pub fn from_retained(
         request: &[u8],
         run: [u8; 32],
-        limits: RecoveryLimits,
-        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> Result<Self, RecoveryRefusal> {
-        use fsl_analyze::analyze::document::prove_recovery::reserve_workspace;
         use sha2::{Digest, Sha256};
 
-        let bytes = u64::try_from(request.len()).map_err(|_| RecoveryRefusal::Limit)?;
-        let _storage = reserve_workspace(bytes, limits, exec)?;
         let explicit_members = super::analyze::prove_explicit_member_count(request)
             .map_err(|_| RecoveryRefusal::Malformed)?;
         if explicit_members == 0 {
@@ -101,7 +96,6 @@ pub struct OpenedProve {
     limits: RunLimits,
     deadline: super::analyze::deadline::PreparedDeadline,
     request_milliseconds: Option<u64>,
-    _storage: StorageLease,
 }
 
 impl OpenedProve {
@@ -112,7 +106,6 @@ impl OpenedProve {
         limits: RunLimits,
         caller: &CommandLimits,
         cancel: &Cancel,
-        storage: &StorageBudget,
     ) -> Result<Self, Box<RunError>> {
         super::analyze::require_prove_limits(caller)?;
         let operation = fsl_replay::Operation::Prove;
@@ -124,30 +117,7 @@ impl OpenedProve {
         let path =
             std::path::absolute(path).map_err(|source| error(super::input_io(path, source)))?;
         let directory = path.parent().unwrap_or(Path::new(".")).to_owned();
-        // The reader grows its byte vector and probes one extra byte. Admit
-        // capacity before the file is opened, and retain the actual allocation.
-        let capacity = filament_exact::length_amount(limits.request_bytes)
-            .checked_add(1)
-            .and_then(|bytes| bytes.checked_mul(2))
-            .and_then(|bytes| {
-                bytes.checked_add(filament_exact::length_amount(directory.capacity()))
-            })
-            .ok_or_else(|| {
-                error(super::RunCause::Limit(
-                    super::IntakeLimitKind::RequestBytes {
-                        maximum: limits.request_bytes,
-                    },
-                ))
-            })?;
-        let mut storage = storage
-            .reserve(capacity)
-            .map_err(|stop| error(super::native_join_stop(stop)))?;
         let bytes = super::read_request(operation, &path, limits.request_bytes, cancel)?;
-        let retained = filament_exact::length_amount(bytes.capacity())
-            .saturating_add(filament_exact::length_amount(directory.capacity()));
-        storage
-            .resize(retained)
-            .map_err(|stop| error(super::native_join_stop(stop)))?;
         let request_milliseconds = RecoveryRequest::request_milliseconds(&bytes)?;
         super::runtime_sources::validate_bytes(&bytes).map_err(error)?;
         Ok(Self {
@@ -156,7 +126,6 @@ impl OpenedProve {
             limits,
             deadline,
             request_milliseconds,
-            _storage: storage,
         })
     }
 

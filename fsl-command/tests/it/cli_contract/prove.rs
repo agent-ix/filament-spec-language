@@ -255,14 +255,12 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
             as u64,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let raw = std::fs::read(path).unwrap();
     let original_digest: [u8; 32] = Sha256::digest(&raw).into();
     let caller = CommandLimits::prove();
-    let opened =
-        command::OpenedProve::open(path, RunLimits::default(), &caller, &cancel, exec.builder())
-            .expect("the supervisor acquires one request before configuring providers");
+    let opened = command::OpenedProve::open(path, RunLimits::default(), &caller, &cancel)
+        .expect("the supervisor acquires one request before configuring providers");
     assert_eq!(opened.request_bytes(), raw.as_slice());
     assert_eq!(opened.request_milliseconds(), Some(30_000));
     assert_eq!(
@@ -287,7 +285,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
                 let binding = admission.recovery_binding([9; 32]);
                 assert_eq!(binding.request_sha256, original_digest);
                 let request =
-                    command::RecoveryRequest::from_retained(opened, [9; 32], limits, &exec)
+                    command::RecoveryRequest::from_retained(opened, [9; 32])
                         .expect("the supervisor decodes the original worker-acquired bytes");
                 assert_eq!(binding, request.binding());
                 let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
@@ -455,7 +453,6 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
         meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
             as u64,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let request_bytes = std::fs::read(path).unwrap();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -474,7 +471,7 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
         &mut |admission| {
             let opened = admission.opened_request_bytes();
             assert_eq!(opened, request_bytes.as_slice());
-            let request = command::RecoveryRequest::from_retained(opened, [7; 32], limits, &exec)
+            let request = command::RecoveryRequest::from_retained(opened, [7; 32])
                 .expect("the retained native request identifies its explicit members");
             let insufficient_meaning = command::RecoveryLimits {
                 meaning_bytes: 1,
@@ -491,7 +488,7 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
                 });
             let commitment = receipt.commitment();
             let wrong =
-                command::RecoveryRequest::from_retained(opened, [8; 32], limits, &exec)
+                command::RecoveryRequest::from_retained(opened, [8; 32])
                     .expect("a separate supervisor can bind the same raw request");
             assert!(matches!(
                 wrong.admit(receipt.bytes(), commitment, limits, &exec),
@@ -522,14 +519,6 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
             assert!(matches!(
                 request.admit(receipt.bytes(), wrong_request, limits, &exec),
                 Err(command::RecoveryRefusal::Association)
-            ));
-            let constrained = command::RecoveryLimits {
-                workspace_bytes: 1,
-                ..limits
-            };
-            assert!(matches!(
-                request.admit(receipt.bytes(), commitment, constrained, &exec),
-                Err(command::RecoveryRefusal::Limit)
             ));
             let rejected = request
                 .admit(receipt.bytes(), commitment, limits, &exec)
@@ -649,7 +638,6 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
         meaning_bytes: 257 * 1024 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let caller = CommandLimits::prove();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -659,7 +647,6 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
             RunLimits::default(),
             caller,
             &cancel,
-            exec.builder(),
         )
         .unwrap();
         let mut accepted = None;
@@ -676,8 +663,6 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
                 let request = command::RecoveryRequest::from_retained(
                     admission.opened_request_bytes(),
                     session,
-                    limits,
-                    &exec,
                 )
                 .unwrap();
                 let receipt = admission
@@ -1709,7 +1694,6 @@ fn authenticated_native_prove_retains_en1_closure_summaries() {
             bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
             meaning_bytes: 257 * 1024 * 1024,
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
         };
         let caller = CommandLimits::prove();
         let opened = command::OpenedProve::open(
@@ -1717,7 +1701,6 @@ fn authenticated_native_prove_retains_en1_closure_summaries() {
             RunLimits::default(),
             &caller,
             &cancel,
-            exec.builder(),
         )
         .unwrap();
         let mut accepted = None;
@@ -1732,8 +1715,6 @@ fn authenticated_native_prove_retains_en1_closure_summaries() {
                     let request = command::RecoveryRequest::from_retained(
                         admission.opened_request_bytes(),
                         [12; 32],
-                        limits,
-                        &exec,
                     )
                     .unwrap();
                     let receipt = admission
@@ -1949,7 +1930,6 @@ fn run_authenticated_prove(
         RunLimits::default(),
         &caller,
         cancel,
-        exec.builder(),
     )
     .unwrap();
     let mut accepted = None;
@@ -1964,8 +1944,6 @@ fn run_authenticated_prove(
                 let request = command::RecoveryRequest::from_retained(
                     admission.opened_request_bytes(),
                     [13; 32],
-                    limits,
-                    exec,
                 )
                 .unwrap();
                 let receipt = admission
@@ -2069,7 +2047,6 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
         bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
         meaning_bytes: 257 * 1024 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     for granted in [true, false] {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -2137,7 +2114,6 @@ fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary
         bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
         meaning_bytes: 257 * 1024 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let (terminal, accepted, commitment, _) =
         run_authenticated_prove(path, Vec::new(), &cancel, limits, &exec);

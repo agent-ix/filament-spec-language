@@ -174,7 +174,7 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function = match crate::bounded::identifier(function.to_owned(), bounds, storage) {
+    let function = match crate::bounded::identifier(function.to_owned(), bounds) {
         Ok(function) => function,
         // Text that spells no identifier is the request's error, not a stop.
         Err(filament_exact::Stop::Semantic(_)) => {

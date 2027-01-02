@@ -56,7 +56,6 @@ fn plan_request(
         member,
         "/request/synthesis",
         ctx.bounds(),
-        ctx.builder(),
     )
     .map_err(|error| match error {
         super::plan_request::PlanRequestReadError::Refused(refusal) => plan_refusal(refusal),
@@ -320,7 +319,6 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
             &filament_exact::Integer::zero(),
             &filament_exact::Integer::one(),
             ctx.bounds(),
-            ctx.builder(),
         )
         .map_err(|stop| super::ctx_stop(ctx, stop))?;
         for step in steps {
@@ -334,10 +332,10 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
             };
         }
         let numerator =
-            crate::bounded::integer_text(elapsed.numerator(), ctx.bounds(), ctx.builder())
+            crate::bounded::integer_text(elapsed.numerator(), ctx.bounds())
                 .map_err(|stop| super::ctx_stop(ctx, stop))?;
         let denominator =
-            crate::bounded::integer_text(elapsed.denominator(), ctx.bounds(), ctx.builder())
+            crate::bounded::integer_text(elapsed.denominator(), ctx.bounds())
                 .map_err(|stop| super::ctx_stop(ctx, stop))?;
         Some(json!({
             "type": "rational",
@@ -355,13 +353,11 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
                 let numerator = crate::bounded::integer_text(
                     step.dwell().numerator(),
                     ctx.bounds(),
-                    ctx.builder(),
                 )
                 .map_err(|stop| super::ctx_stop(ctx, stop))?;
                 let denominator = crate::bounded::integer_text(
                     step.dwell().denominator(),
                     ctx.bounds(),
-                    ctx.builder(),
                 )
                 .map_err(|stop| super::ctx_stop(ctx, stop))?;
                 Ok(json!({
@@ -531,10 +527,10 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
         }),
         IncompleteCause::GridExhausted(dwell_grid) => {
             let numerator =
-                crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
+                crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds())
                     .map_err(|stop| super::ctx_stop(ctx, stop))?;
             let denominator =
-                crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
+                crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds())
                     .map_err(|stop| super::ctx_stop(ctx, stop))?;
             json!({
                 "type": "grid-exhausted",
@@ -842,7 +838,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
             counts,
             cause: IncompleteCause::GridExhausted(
                 (*grid)
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy_unmetered(ctx.bounds())
                     .map_err(|stop| super::ctx_stop(&ctx, stop))?,
             ),
             ctx: &ctx,
@@ -918,7 +914,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
         counts,
         cause: IncompleteCause::GridExhausted(
             (*grid)
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy_unmetered(ctx.bounds())
                 .map_err(|stop| super::ctx_stop(&ctx, stop))?,
         ),
         ctx: &ctx,
@@ -942,7 +938,6 @@ pub(super) fn run_unsupported_if_missing_provider(
         member,
         "/request/synthesis",
         ctx.bounds(),
-        ctx.builder(),
     )
     .map_err(|error| match error {
         super::plan_request::PlanRequestReadError::Refused(refusal) => {

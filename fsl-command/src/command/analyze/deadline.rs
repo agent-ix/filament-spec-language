@@ -814,7 +814,6 @@ mod tests {
             _: &fsl_analyze::analyze::ClaimItem,
             _: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-            _storage: &filament_exact::StorageBudget,
             _cancel: &filament_exact::Cancel,
         ) -> Result<
             (
@@ -1067,7 +1066,6 @@ mod tests {
                 _: &fsl_analyze::analyze::ClaimItem,
                 candidates: &CandidateOutcome,
                 _bounds: &filament_exact::Bounds,
-                _storage: &filament_exact::StorageBudget,
                 _cancel: &filament_exact::Cancel,
             ) -> Result<
                 (

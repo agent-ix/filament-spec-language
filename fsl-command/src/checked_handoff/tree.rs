@@ -3,7 +3,7 @@
 //! a sibling temporary directory and renamed, so a failure leaves nothing at
 //! the requested path or beside it.
 
-use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, PhysicalStop, Stop};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -14,7 +14,6 @@ use super::{poll_cancel, Environment, Error};
 #[derive(Debug)]
 pub(super) struct Files<'a> {
     bounds: &'a Bounds,
-    storage: &'a StorageBudget,
     files: BTreeMap<String, File>,
     /// Each file's name in lower case, to the name itself: Windows treats two
     /// names that differ only in letter case as one file.
@@ -26,43 +25,36 @@ pub(super) struct Files<'a> {
 #[derive(Debug)]
 struct File {
     contents: Vec<u8>,
-    _storage: StorageLease,
 }
 
 impl<'a> Files<'a> {
-    pub(super) fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
+    pub(super) fn new(bounds: &'a Bounds) -> Self {
         Self {
             bounds,
-            storage,
             files: BTreeMap::new(),
             folded: BTreeMap::new(),
             directories: BTreeSet::new(),
         }
     }
 
-    fn reserve(&self, bytes: usize) -> Result<StorageLease, Error> {
+    fn reserve<T>(&self, list: &mut Vec<T>, additional: usize) -> Result<(), Error> {
         self.bounds.poll().map_err(Error::Stopped)?;
-        let bytes = u64::try_from(bytes).map_err(|_| {
-            Error::Stopped(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
+        list.try_reserve_exact(additional).map_err(|_| {
+            let bytes = additional.saturating_mul(std::mem::size_of::<T>());
+            Error::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: bytes,
             }))
-        })?;
-        self.storage.reserve(bytes).map_err(Error::Stopped)
+        })
     }
 
     pub(super) fn copy(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
-        let storage = self.reserve(bytes.len())?;
         let mut contents = Vec::new();
-        contents.try_reserve_exact(bytes.len()).map_err(|_| {
-            Error::Stopped(Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: bytes.len(),
-            }))
-        })?;
+        self.reserve(&mut contents, bytes.len())?;
         for chunk in bytes.chunks(8192) {
             self.bounds.poll().map_err(Error::Stopped)?;
             contents.extend_from_slice(chunk);
         }
-        self.insert_file(path, File { contents, _storage: storage })
+        self.insert_file(path, File { contents })
     }
 
     /// Add `contents` at `path`, which must stay inside the directory. A name
@@ -70,8 +62,7 @@ impl<'a> Files<'a> {
     /// file's path runs through, is [`Error::Label`].
     #[implements("FR-517-AC-35")]
     pub(super) fn insert(&mut self, path: &str, contents: Vec<u8>) -> Result<(), Error> {
-        let storage = self.reserve(contents.capacity())?;
-        self.insert_file(path, File { contents, _storage: storage })
+        self.insert_file(path, File { contents })
     }
 
     fn insert_file(&mut self, path: &str, file: File) -> Result<(), Error> {

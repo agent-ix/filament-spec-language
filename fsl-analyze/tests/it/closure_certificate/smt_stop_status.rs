@@ -1233,7 +1233,6 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<
         (
@@ -1244,7 +1243,7 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
     > {
         use fsl_analyze::analyze::document::Negotiate as _;
         let answer =
-            crate::analyze_cli_support::Fr290.negotiate(item, candidates, bounds, storage, cancel);
+            crate::analyze_cli_support::Fr290.negotiate(item, candidates, bounds, cancel);
         if self.0 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }

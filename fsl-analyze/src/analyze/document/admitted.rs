@@ -185,41 +185,6 @@ impl<'a> AnalyzeSelection<'a> {
             .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)
     }
 
-    /// Admit one recording read's work on the original privately retained
-    /// controls under the route `exec`. This grants no native evidence or
-    /// result provenance.
-    #[implements("FR-621-AC-42", "FR-895-AC-57")]
-    pub fn admit_recording_read_work(
-        &self,
-        exec: &EvalContext<'_>,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
-        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_work(
-            self.original()?,
-            exec.bounds().cancel(),
-            locus,
-        )
-    }
-
-    /// Reserve `bytes` of recording read storage on the original privately
-    /// retained controls under the route `exec`; the reservation is released
-    /// when the returned lease drops. This grants no native evidence or
-    /// result provenance.
-    #[implements("FR-621-AC-42", "FR-895-AC-57")]
-    pub fn reserve_recording_read(
-        &self,
-        exec: &EvalContext<'_>,
-        bytes: usize,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<filament_exact::StorageLease, fsl_replay::NativeProtocolPrefixRefusal> {
-        fsl_replay_base::proof_result::native_prefix_refusal::reserve_recording_read(
-            self.original()?,
-            exec.bounds().cancel(),
-            bytes,
-            locus,
-        )
-    }
-
     /// Materialize an already-owned immutable result view under the SAME controls.
     /// Result provenance remains with the private command completion, not JSON.
     #[implements("FR-621-AC-42", "FR-895-AC-58")]
@@ -270,83 +235,6 @@ impl<'a> AnalyzeSelection<'a> {
         request_position
             .and_then(|index| self.requests.get(index))
             .is_some_and(|request| request.get("recording").is_none())
-    }
-
-    /// Reserve failure representation through this session's privately retained
-    /// original controls. The request indices and backends are actual selections;
-    /// this helper grants no evidence or result authority.
-    #[implements("FR-621-AC-42")]
-    pub fn prepare_recording_failure_storage(
-        &self,
-        exec: &EvalContext<'_>,
-        indices: &[RequestIndex],
-        pointer_capacity: usize,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<fsl_replay::outcome::RecordingFailureStorage, fsl_replay::NativeProtocolPrefixRefusal>
-    {
-        fsl_replay::outcome::RecordingFailureStorage::prepare_read(
-            self.original()?,
-            exec.bounds().cancel(),
-            indices,
-            pointer_capacity,
-            locus,
-            |index| {
-                self.selected
-                    .iter()
-                    .find(|(selected, _, _)| *selected == index)
-                    .map(|(_, backend, _)| backend.as_str())
-            },
-        )
-    }
-
-    /// Extend the original pre-funded failure owner before candidate admission.
-    #[implements("FR-621-AC-42")]
-    pub fn prepare_recording_failure_detail(
-        &self,
-        exec: &EvalContext<'_>,
-        storage: &mut fsl_replay::outcome::RecordingFailureStorage,
-        capacity: usize,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
-        storage.prepare_entry_detail(self.original()?, exec.bounds().cancel(), capacity, locus)
-    }
-
-    /// Copy only the existing native terminal's funded observation form.
-    #[implements("FR-621-AC-36", "FR-621-AC-42")]
-    #[implements("FR-289-AC-3")]
-    pub fn clone_recording_terminal_observation(
-        &self,
-        record: &mut fsl_replay::TerminalRecord,
-        prepared: fsl_replay::outcome::RecordingObservationStorage,
-    ) -> Result<
-        fsl_replay_base::proof_result::TerminalRecord,
-        fsl_replay::NativeProtocolPrefixRefusal,
-    > {
-        record.clone_recording_observation(prepared)
-    }
-
-    /// Prepare the selected native terminal's actual observation storage before execution.
-    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
-    pub fn prepare_recording_terminal_observation(
-        &self,
-        exec: &EvalContext<'_>,
-        index: RequestIndex,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<
-        fsl_replay::outcome::RecordingObservationStorage,
-        fsl_replay::NativeProtocolPrefixRefusal,
-    > {
-        let backend = self
-            .selected
-            .iter()
-            .find(|(selected, _, _)| *selected == index)
-            .map(|(_, backend, _)| backend.as_str());
-        fsl_replay::outcome::RecordingObservationStorage::prepare(
-            self.original()?,
-            exec.bounds().cancel(),
-            backend,
-            locus,
-        )
     }
 
     /// Original immutable text ceiling, never a replacement or mutable ledger.

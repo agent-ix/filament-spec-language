@@ -73,7 +73,6 @@ pub(in crate::command) struct PreparedAnalyzeDocument {
 #[derive(Debug)]
 pub(in crate::command) struct OriginalAnalyzeDocument {
     value: Value,
-    _lease: filament_exact::StorageLease,
 }
 impl OriginalAnalyzeDocument {
     pub(in crate::command) fn value(&self) -> &Value {
@@ -81,22 +80,13 @@ impl OriginalAnalyzeDocument {
     }
 }
 impl PreparedAnalyzeDocument {
-    pub(in crate::command) fn prepare(
-        selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
-        exec: &fsl_eval::context::EvalContext<'_>,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let bytes =
-            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>();
-        selection.admit_recording_read_work(exec, locus)?;
-        let lease = selection.reserve_recording_read(exec, bytes, locus)?;
+    pub(in crate::command) fn prepare() -> Self {
         // No result, terminal or proof is present during preparation.
-        Ok(Self {
+        Self {
             document: std::rc::Rc::new(OriginalAnalyzeDocument {
                 value: Value::Null,
-                _lease: lease,
             }),
-        })
+        }
     }
 
     pub(in crate::command) fn finish(
@@ -119,16 +109,13 @@ impl Drop for OriginalAnalyzeDocument {
 #[derive(Debug)]
 enum NativeResultDocument {
     Ordinary(Value),
-    Bounded {
-        value: Value,
-        _storage: filament_exact::StorageLease,
-    },
+    Bounded(Value),
     Original(std::rc::Rc<OriginalAnalyzeDocument>),
 }
 impl NativeResultDocument {
     fn value(&self) -> &Value {
         match self {
-            Self::Ordinary(value) | Self::Bounded { value, .. } => value,
+            Self::Ordinary(value) | Self::Bounded(value) => value,
             Self::Original(value) => value.value(),
         }
     }
@@ -364,7 +351,7 @@ impl NativeResult {
 
     pub(super) fn into_value(mut self) -> Value {
         match &mut self.document {
-            NativeResultDocument::Ordinary(value) | NativeResultDocument::Bounded { value, .. } => {
+            NativeResultDocument::Ordinary(value) | NativeResultDocument::Bounded(value) => {
                 std::mem::take(value)
             }
             NativeResultDocument::Original(document) => match std::rc::Rc::get_mut(document) {
@@ -1349,23 +1336,13 @@ fn clause_result(
     wire: &WireLimits<'_>,
 ) -> super::Result<RunResult> {
     let outcome = monitor_outcome(std::iter::once((&selection.clause_name()[..], report)));
-    let storage = wire
-        .bounds
-        .poll()
-        .and_then(|()| {
-            wire.storage
-                .reserve(filament_exact::length_amount(bytes.len()))
-        })
-        .map_err(RunCause::NativeStop)?;
+    wire.bounds.poll().map_err(RunCause::NativeStop)?;
     let value = serde_json::from_slice(bytes).map_err(RunCause::Output)?;
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
         value: NativeResult {
-            document: NativeResultDocument::Bounded {
-                value,
-                _storage: storage,
-            },
+            document: NativeResultDocument::Bounded(value),
             recording_session: None,
             route: None,
         },
@@ -1392,10 +1369,7 @@ fn extraction_original_regions(
         wire,
     )
     .map_err(RunCause::clause_output)?;
-    let _storage = wire
-        .storage
-        .reserve(filament_exact::length_amount(bytes.as_ref().len()))
-        .map_err(RunCause::NativeStop)?;
+    wire.bounds.poll().map_err(RunCause::NativeStop)?;
     let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);
@@ -2373,12 +2347,11 @@ mod tests {
         let spelling =
             fsl_foundation::diagnostic::Spelling::new(fixture.bounds(), fixture.storage());
         let root = |name: &str| {
-            filament_exact::NodeKey::construct(
+            filament_exact::NodeKey::construct_unmetered(
                 "pkg".to_owned(),
                 vec![filament_exact::PathSegment::Text(name.to_owned())],
                 0,
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("a bounded fixture root type key is well formed")
         };
@@ -2389,16 +2362,14 @@ mod tests {
         let supplied_text = spelling
             .key(&supplied_key)
             .expect("the root key is bounded");
-        let required = filament_exact::UniverseId::construct(
+        let required = filament_exact::UniverseId::construct_unmetered(
             required_key,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the required universe is bounded");
-        let supplied = filament_exact::UniverseId::construct(
+        let supplied = filament_exact::UniverseId::construct_unmetered(
             supplied_key,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the supplied universe is bounded");
         let record = fsl_foundation::diagnostic::kernel_refusal_record(
@@ -3180,13 +3151,8 @@ mod recording_origin_tests {
     use std::rc::Rc;
 
     fn original_document(value: serde_json::Value) -> Rc<OriginalAnalyzeDocument> {
-        let (_, storage) = fsl_replay_base::shared_wire::serde_context();
-        let lease = storage
-            .reserve(0)
-            .expect("the test's protected document has a storage lease");
         Rc::new(OriginalAnalyzeDocument {
             value,
-            _lease: lease,
         })
     }
 

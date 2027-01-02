@@ -2,7 +2,7 @@
 //! Private recovery data for an acknowledged native proof worker.
 
 use filament_canonical::Encode as _;
-use filament_exact::{Needed, PhysicalStop, Stop, StorageClass, StorageLease};
+use filament_exact::{Needed, Stop};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::canonical_json;
@@ -82,7 +82,6 @@ pub struct RecoveryLimits {
     /// The original effective request may embed more material than its receipt.
     pub meaning_bytes: u64,
     pub projected_nodes: u64,
-    pub workspace_bytes: u64,
 }
 
 /// Measured denial from an original registered proof-result limit.
@@ -135,7 +134,9 @@ pub enum RecoveryRefusal {
     ChargedProjection(ProofProjectionLimit),
     #[error("the private proof recovery receipt is malformed")]
     Malformed,
-    #[error("proof recovery storage or execution stopped: {0:?}")]
+    #[error("proof recovery could not allocate memory")]
+    Allocation,
+    #[error("proof recovery stopped: {0:?}")]
     Stopped(Stop),
     #[error("the supervisor has already stopped the proof worker: {stop:?}")]
     TerminalStopped {
@@ -182,11 +183,10 @@ struct Member {
     pre_engine: Option<Value>,
 }
 
-/// FSL-authored receipt bytes and the caller's retained memory reservation.
+/// FSL-authored receipt bytes and their commitment.
 pub struct EncodedRecovery {
     bytes: Vec<u8>,
     commitment: RecoveryCommitment,
-    _storage: StorageLease,
 }
 
 impl EncodedRecovery {
@@ -205,7 +205,6 @@ pub struct AdmittedRecovery {
     registry: Vec<RegistryEntry>,
     limits: RecoveryLimits,
     commitment: RecoveryCommitment,
-    _storage: StorageLease,
 }
 
 /// The validated private receipt after the supervisor has emitted its ACK.
@@ -219,11 +218,9 @@ impl std::fmt::Debug for AcknowledgedRecovery {
     }
 }
 
-/// Recovery outcome and the host reservation held through publication.
+/// Recovery outcome after its canonical bytes and association are verified.
 pub struct RecoveredProof {
     outcome: OutcomeDocumentRead,
-    _storage: StorageLease,
-    _receipt_storage: StorageLease,
 }
 
 impl RecoveredProof {
@@ -233,22 +230,15 @@ impl RecoveredProof {
 }
 
 /// A terminal outcome verified against an acknowledgment still owned by
-/// the supervisor. Its reservation remains live while the outcome is used.
+/// the supervisor.
 pub struct VerifiedProof<'a> {
     outcome: OutcomeDocumentRead,
-    _storage: StorageLease,
     _acknowledged: &'a AcknowledgedRecovery,
 }
 
 impl VerifiedProof<'_> {
     pub fn outcome(&self) -> &OutcomeDocumentRead {
         &self.outcome
-    }
-
-    /// Workspace already retained when the private renderer is decoded.
-    #[doc(hidden)]
-    pub fn retained_workspace_bytes(&self) -> u64 {
-        self._storage.bytes() + self._acknowledged.0._storage.bytes()
     }
 }
 
@@ -284,7 +274,6 @@ impl SettledLedger {
             return Err(RecoveryRefusal::Inventory);
         }
         let bytes = limits.replay.input_bytes.min(ceiling.bytes);
-        let mut storage = reserve_workspace(0, ceiling, exec)?;
         let projected_nodes = limits
             .subject
             .emit
@@ -299,18 +288,19 @@ impl SettledLedger {
             }
         }
         let registry_bytes = bytes - remaining;
-        grow_workspace(
-            &mut storage,
-            projection_size(registry_bytes, 1024)?,
-            0,
-            ceiling,
-        )?;
-        let mut registry: Vec<_> = registry_entries(engines).collect();
+        let mut registry = Vec::new();
+        registry
+            .try_reserve_exact(engines.tools().count())
+            .map_err(|_| RecoveryRefusal::Allocation)?;
+        registry.extend(registry_entries(engines));
         registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
         let mut requests = selection.requests().iter().peekable();
         let mut providers = selection.indexed_providers().peekable();
         let mut own_graph = None;
         let mut projected = Vec::new();
+        projected
+            .try_reserve_exact(members.len())
+            .map_err(|_| RecoveryRefusal::Allocation)?;
         for (member, open) in members.iter().zip(open) {
             exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
             let index = member.request_index.get();
@@ -318,26 +308,9 @@ impl SettledLedger {
             let request_echo = requests
                 .next_if(|request| request["request_index"].as_u64() == u64::try_from(index).ok())
                 .map(|request| {
-                    let current = storage
-                        .bytes()
-                        .checked_add(
-                            own_graph
-                                .as_ref()
-                                .map_or(0, |(_, lease): &(_, StorageLease)| lease.bytes()),
-                        )
-                        .ok_or(RecoveryRefusal::Limit)?;
-                    let echo_storage = reserve_projection_workspace(
-                        structural_echo_workspace(request, 0)?,
-                        current,
-                        ceiling,
-                        exec,
-                    )?;
                     if !held_identity::needs_hold(request) {
                         let digest = canonical_digest(request, bytes)?;
-                        return Ok((
-                            digest,
-                            already_settled.map(|_| (request.clone(), echo_storage)),
-                        ));
+                        return Ok((digest, already_settled.map(|_| request.clone())));
                     }
                     if member.component_package.is_some() || request["kind"] == "composition" {
                         return Err(RecoveryRefusal::UnavailableProjection(
@@ -346,22 +319,7 @@ impl SettledLedger {
                     }
                     if own_graph.is_none() {
                         use fsl_package_base::wire_id::BoundedWireGraphError;
-                        let graph_bytes = byte_count(own_package_bytes)?
-                            .checked_mul(64)
-                            .ok_or(RecoveryRefusal::Limit)?;
-                        // Retain a separate lease for the rebuilt index after
-                        // the existing graph reader releases its build scratch.
-                        // The rows, index entries and operand slots are all
-                        // backed by fields in these exact package bytes.
-                        let graph_storage = reserve_projection_workspace(
-                            graph_bytes,
-                            current
-                                .checked_add(echo_storage.bytes())
-                                .ok_or(RecoveryRefusal::Limit)?,
-                            ceiling,
-                            exec,
-                        )?;
-                        own_graph = Some((
+                        own_graph = Some(
                             super::super::DocumentGraphs::of_bytes(
                                 own_package_bytes,
                                 super::super::reference_output::identity_limits(limits),
@@ -376,10 +334,9 @@ impl SettledLedger {
                                     )
                                 }
                             })?,
-                            graph_storage,
-                        ));
+                        );
                     }
-                    let (graph, _) = own_graph.as_ref().ok_or(RecoveryRefusal::Inventory)?;
+                    let graph = own_graph.as_ref().ok_or(RecoveryRefusal::Inventory)?;
                     let held = held_identity::hold(
                         request,
                         graph,
@@ -395,7 +352,7 @@ impl SettledLedger {
                         _ => RecoveryRefusal::UnavailableProjection("the held request echo"),
                     })?;
                     let digest = canonical_digest(&held, bytes)?;
-                    Ok((digest, already_settled.map(|_| (held, echo_storage))))
+                    Ok((digest, already_settled.map(|_| held)))
                 })
                 .transpose()?;
             let provider = providers
@@ -418,42 +375,8 @@ impl SettledLedger {
                 spend_wire(&mut room, occurrence.origin().role().as_str().len())?;
                 check_occurrence_size(occurrence.node().view(), &mut room, 0)?;
             }
-            let mut projected_row_bytes = projection_size(remaining - room, 1024)?;
-            if let Some(settled) = already_settled {
-                for detail in [
-                    settled.record.diagnostic_detail(),
-                    settled.record.disposition_detail(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    for (name, value) in detail {
-                        projected_row_bytes = projected_row_bytes
-                            .checked_add(byte_count(name.as_bytes())?)
-                            .and_then(|size| {
-                                size.checked_add(structural_echo_workspace(value, 0).ok()?)
-                            })
-                            .ok_or(RecoveryRefusal::Limit)?;
-                    }
-                }
-            }
             let (request_echo_sha256, pre_engine_echo) =
                 request_echo.map_or((None, None), |(digest, echo)| (Some(digest), echo));
-            let held_graph_bytes = own_graph.as_ref().map_or(0, |(_, lease)| lease.bytes());
-            grow_workspace(
-                &mut storage,
-                projection_size(registry_bytes, bytes - remaining - registry_bytes)?
-                    .checked_add(projected_row_bytes)
-                    .ok_or(RecoveryRefusal::Limit)?,
-                held_graph_bytes
-                    .checked_add(
-                        pre_engine_echo
-                            .as_ref()
-                            .map_or(0, |(_, lease)| lease.bytes()),
-                    )
-                    .ok_or(RecoveryRefusal::Limit)?,
-                ceiling,
-            )?;
             let pre_engine = if let Some(settled) = already_settled {
                 if !settled.record.settled_by_disposition()
                     || member.component_package.is_some()
@@ -466,7 +389,6 @@ impl SettledLedger {
                 if let Some(name) = &settled.claim_name {
                     spend_wire(&mut room, name.len())?;
                 }
-                let (echo, echo_storage) = pre_engine_echo.unzip();
                 let item = project_record(
                     &settled.record,
                     settled
@@ -474,25 +396,12 @@ impl SettledLedger {
                         .clone()
                         .or_else(|| member.claim_name.clone()),
                     settled.scoped || open.scoped,
-                    echo,
+                    pre_engine_echo,
                     &mut output,
                     exec,
                 )?;
-                // Transfer the echo's live ownership to the receipt allowance
-                // before releasing its separate structural projection scratch.
-                let measured = canonical_json::encode_value_with_limit(&item, remaining)
+                canonical_json::encode_value_with_limit(&item, remaining)
                     .map_err(|_| RecoveryRefusal::Limit)?;
-                grow_workspace(
-                    &mut storage,
-                    projection_size(registry_bytes, bytes - remaining - registry_bytes)?
-                        .checked_add(byte_count(&measured)?)
-                        .and_then(|size| size.checked_add(projected_row_bytes))
-                        .ok_or(RecoveryRefusal::Limit)?,
-                    held_graph_bytes
-                        .checked_add(echo_storage.as_ref().map_or(0, StorageLease::bytes))
-                        .ok_or(RecoveryRefusal::Limit)?,
-                    ceiling,
-                )?;
                 Some(item)
             } else {
                 None
@@ -537,9 +446,9 @@ impl SettledLedger {
                 backend: backend.map(str::to_owned),
                 linked_smt_cross_check: provider.is_some_and(|provider| {
                     !provider.obligation_forms().is_empty()
-                        && engines.get(provider.id()).is_some_and(|engine| {
-                            engine.has_trusted_linked_smt_grant()
-                        })
+                        && engines
+                            .get(provider.id())
+                            .is_some_and(|engine| engine.has_trusted_linked_smt_grant())
                 }),
                 scoped: member.kind.map_or(open.scoped, has_activation_scope),
                 required: selection.required(member.request_index).unwrap_or(true),
@@ -554,15 +463,6 @@ impl SettledLedger {
         if requests.next().is_some() || providers.next().is_some() {
             return Err(RecoveryRefusal::Inventory);
         }
-        drop(own_graph);
-        grow_workspace(
-            &mut storage,
-            projection_size(registry_bytes, bytes - remaining - registry_bytes)?
-                .checked_add(1024)
-                .ok_or(RecoveryRefusal::Limit)?,
-            0,
-            ceiling,
-        )?;
         let wire = WireReceipt {
             binding,
             canonical_request_sha256,
@@ -580,9 +480,6 @@ impl SettledLedger {
         let bytes = canonical_json::encode_value_with_limit(&value, bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
         drop(value);
-        storage
-            .resize(filament_exact::length_amount(bytes.capacity()))
-            .map_err(RecoveryRefusal::Stopped)?;
         Ok(EncodedRecovery {
             commitment: RecoveryCommitment {
                 binding,
@@ -592,7 +489,6 @@ impl SettledLedger {
                 resolved_members: members.len(),
             },
             bytes,
-            _storage: storage,
         })
     }
 }
@@ -617,7 +513,7 @@ impl AdmittedRecovery {
         if expected.binding != binding || expected.receipt_sha256 != digest {
             return Err(RecoveryRefusal::Association);
         }
-        let (wire, storage) = read_receipt(bytes, ceiling, exec)?;
+        let wire = read_receipt(bytes, ceiling)?;
         if wire.binding != binding
             || wire.canonical_request_sha256 != expected.canonical_request_sha256
         {
@@ -694,7 +590,6 @@ impl AdmittedRecovery {
             registry,
             limits: ceiling,
             commitment: expected,
-            _storage: storage,
         })
     }
 
@@ -715,30 +610,40 @@ impl AdmittedRecovery {
 
 impl AcknowledgedRecovery {
     /// Validate an authenticated denial against the original registered proof limits.
-    pub fn projection_stop(&self, limit: ProofProjectionLimit) -> Result<StopRecord, RecoveryRefusal> {
+    pub fn projection_stop(
+        &self,
+        limit: ProofProjectionLimit,
+    ) -> Result<StopRecord, RecoveryRefusal> {
         let wire = &self.0.wire;
         let (cause, setting, bound, amount, unit) = match limit {
             ProofProjectionLimit::ProjectedNodes {
                 bound,
                 consumed,
                 requested,
-            }
-                if bound == wire.configured_projected_nodes
-                    && consumed <= bound
-                    && u128::from(consumed) + u128::from(requested) > u128::from(bound) =>
+            } if bound == wire.configured_projected_nodes
+                && consumed <= bound
+                && u128::from(consumed) + u128::from(requested) > u128::from(bound) =>
             {
                 (
                     StopCause::SearchLimit,
                     Setting::OutputProjectedNodes,
                     bound,
-                    consumed.checked_add(requested).map_or(Needed::Unrepresentable, Needed::Exact),
+                    consumed
+                        .checked_add(requested)
+                        .map_or(Needed::Unrepresentable, Needed::Exact),
                     StopUnit::Count,
                 )
             }
             ProofProjectionLimit::ReplayBytes { bound, needed }
                 if bound == wire.configured_replay_bytes && needed > bound =>
             {
-                (StopCause::InputLimit, Setting::ReplayInputBytes, bound, Needed::AtLeast(needed), StopUnit::Bytes)
+                (
+                    StopCause::InputLimit,
+                    Setting::ReplayInputBytes,
+                    bound,
+                    Needed::AtLeast(needed),
+                    StopUnit::Bytes,
+                )
             }
             _ => return Err(RecoveryRefusal::Association),
         };
@@ -763,7 +668,8 @@ impl AcknowledgedRecovery {
         expected: NativeTerminalCommitment,
         exec: &EvalContext<'_>,
     ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
-        if byte_count(bytes)? > self.0.limits.bytes || byte_count(render)? > self.0.wire.replay_bytes
+        if byte_count(bytes)? > self.0.limits.bytes
+            || byte_count(render)? > self.0.wire.replay_bytes
         {
             return Err(RecoveryRefusal::Limit);
         }
@@ -772,10 +678,9 @@ impl AcknowledgedRecovery {
         {
             return Err(RecoveryRefusal::Association);
         }
-        let (outcome, storage) = self.read_terminal(bytes, expected.admission, true, exec)?;
+        let outcome = self.read_terminal(bytes, expected.admission, true, exec)?;
         Ok(VerifiedProof {
             outcome,
-            _storage: storage,
             _acknowledged: self,
         })
     }
@@ -790,10 +695,9 @@ impl AcknowledgedRecovery {
         echoed: RecoveryCommitment,
         exec: &EvalContext<'_>,
     ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
-        let (outcome, storage) = self.read_terminal(bytes, echoed, false, exec)?;
+        let outcome = self.read_terminal(bytes, echoed, false, exec)?;
         Ok(VerifiedProof {
             outcome,
-            _storage: storage,
             _acknowledged: self,
         })
     }
@@ -824,12 +728,7 @@ impl AcknowledgedRecovery {
                 recovery: Box::new(self),
             });
         }
-        let (outcome, storage) = terminal?;
-        Ok(RecoveredProof {
-            outcome,
-            _storage: storage,
-            _receipt_storage: self.0._storage,
-        })
+        Ok(RecoveredProof { outcome: terminal? })
     }
 
     fn read_terminal(
@@ -838,7 +737,7 @@ impl AcknowledgedRecovery {
         echoed: RecoveryCommitment,
         contextual: bool,
         exec: &EvalContext<'_>,
-    ) -> Result<(OutcomeDocumentRead, StorageLease), RecoveryRefusal> {
+    ) -> Result<OutcomeDocumentRead, RecoveryRefusal> {
         let admitted = &self.0;
         if echoed != admitted.commitment {
             return Err(RecoveryRefusal::Association);
@@ -848,24 +747,21 @@ impl AcknowledgedRecovery {
         if size > limit {
             let bound = admitted.wire.configured_replay_bytes;
             if contextual && size > bound {
-                return Err(RecoveryRefusal::ChargedProjection(ProofProjectionLimit::ReplayBytes {
-                    bound, needed: size,
-                }));
+                return Err(RecoveryRefusal::ChargedProjection(
+                    ProofProjectionLimit::ReplayBytes {
+                        bound,
+                        needed: size,
+                    },
+                ));
             }
             return Err(RecoveryRefusal::Limit);
         }
-        let storage = reserve_terminal_read(
-            bytes,
-            admitted.wire.projected_nodes,
-            admitted._storage.bytes(),
-            admitted.limits,
-            exec,
-        )?;
+        check_terminal_node_bound(bytes, admitted.wire.projected_nodes, exec.bounds())?;
         require_canonical(bytes, size)?;
         let wire = serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(wire)?;
         check_terminal(admitted, &outcome, size, contextual)?;
-        Ok((outcome, storage))
+        Ok(outcome)
     }
 
     /// Settle only open items after an acknowledged worker stops. The caller
@@ -875,20 +771,39 @@ impl AcknowledgedRecovery {
         stop: StopRecord,
         exec: &EvalContext<'_>,
     ) -> Result<RecoveredProof, RecoveryRefusal> {
-        let projected = match (stop.cause, stop.setting, stop.bound, stop.needed.as_ref().map(|needed| (needed.unit, needed.amount))) {
-            (StopCause::SearchLimit, Some(setting), Some(bound), Some((StopUnit::Count, amount)))
-                if setting == Setting::OutputProjectedNodes.name() && bound == self.0.wire.configured_projected_nodes =>
+        let projected = match (
+            stop.cause,
+            stop.setting,
+            stop.bound,
+            stop.needed
+                .as_ref()
+                .map(|needed| (needed.unit, needed.amount)),
+        ) {
+            (
+                StopCause::SearchLimit,
+                Some(setting),
+                Some(bound),
+                Some((StopUnit::Count, amount)),
+            ) if setting == Setting::OutputProjectedNodes.name()
+                && bound == self.0.wire.configured_projected_nodes =>
             {
-                matches!(amount, Needed::Exact(count) if count > bound) || amount == Needed::Unrepresentable
+                matches!(amount, Needed::Exact(count) if count > bound)
+                    || amount == Needed::Unrepresentable
             }
-            (StopCause::InputLimit, Some(setting), Some(bound), Some((StopUnit::Bytes, Needed::AtLeast(needed))))
-                if setting == Setting::ReplayInputBytes.name() && bound == self.0.wire.configured_replay_bytes => needed > bound,
+            (
+                StopCause::InputLimit,
+                Some(setting),
+                Some(bound),
+                Some((StopUnit::Bytes, Needed::AtLeast(needed))),
+            ) if setting == Setting::ReplayInputBytes.name()
+                && bound == self.0.wire.configured_replay_bytes =>
+            {
+                needed > bound
+            }
             _ => false,
         };
-        if (!projected && !matches!(
-            stop.cause,
-            StopCause::Cancelled | StopCause::Deadline | StopCause::StorageLimit
-        )) || stop.location.is_some()
+        if (!projected && !matches!(stop.cause, StopCause::Cancelled | StopCause::Deadline))
+            || stop.location.is_some()
             || !stop.call_stack.is_empty()
             || stop.position.is_some()
         {
@@ -898,30 +813,6 @@ impl AcknowledgedRecovery {
         let exec = projection.exec();
         let admitted = self.0;
         let bytes = admitted.limits.bytes.min(admitted.wire.replay_bytes);
-        let mut result_bytes = 1024_u64;
-        for member in &admitted.wire.members {
-            let name = member.claim_name.as_ref().map_or(0, String::len);
-            let size = if let Some(item) = &member.pre_engine {
-                structural_echo_workspace(item, 0)?
-            } else {
-                projection_size(filament_exact::length_amount(name), 1024)?
-            };
-            result_bytes = result_bytes
-                .checked_add(size)
-                .ok_or(RecoveryRefusal::Limit)?;
-        }
-        for entry in &admitted.wire.registry {
-            result_bytes = result_bytes
-                .checked_add(structural_echo_workspace(entry, 0)?)
-                .ok_or(RecoveryRefusal::Limit)?;
-        }
-        let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
-        resize_terminal_workspace(
-            &mut storage,
-            terminal_workspace(result_bytes, bytes.min(result_bytes.saturating_mul(6))),
-            admitted._storage.bytes(),
-            admitted.limits,
-        )?;
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: admitted.wire.projected_nodes,
         });
@@ -935,37 +826,32 @@ impl AcknowledgedRecovery {
         } else {
             OutcomeStage::S4
         };
-        let items = admitted
-            .wire
-            .members
-            .into_iter()
-            .map(|member| {
-                let item = match member.pre_engine {
-                    Some(item) => item,
-                    None => project_record(
-                        &TerminalRecord::open_item_stopped(
-                            RequestIndex::new(member.index),
-                            stop.clone(),
-                        ),
-                        member.claim_name,
-                        member.scoped,
-                        None,
-                        &mut output,
-                        &exec,
-                    )?,
-                };
-                Ok((member.required, item))
-            })
-            .collect::<Result<_, RecoveryRefusal>>()?;
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(admitted.wire.members.len())
+            .map_err(|_| RecoveryRefusal::Allocation)?;
+        for member in admitted.wire.members {
+            let item = match member.pre_engine {
+                Some(item) => item,
+                None => project_record(
+                    &TerminalRecord::open_item_stopped(
+                        RequestIndex::new(member.index),
+                        stop.clone(),
+                    ),
+                    member.claim_name,
+                    member.scoped,
+                    None,
+                    &mut output,
+                    &exec,
+                )?,
+            };
+            items.push((member.required, item));
+        }
         let document = projected_document(items, &admitted.registry, stage)?;
         canonical_json::encode_value_with_limit(&document, bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(document)?;
-        Ok(RecoveredProof {
-            outcome,
-            _storage: storage,
-            _receipt_storage: admitted._storage,
-        })
+        Ok(RecoveredProof { outcome })
     }
 }
 
@@ -1224,96 +1110,41 @@ fn check_native_closure_summary(
     Ok(())
 }
 
-/// Admit native terminal encoding scratch from the actual settled tree.
-#[doc(hidden)]
-pub fn reserve_native_terminal(
-    outcome: &Value,
-    limits: RecoveryLimits,
-    exec: &EvalContext<'_>,
-) -> Result<StorageLease, RecoveryRefusal> {
-    let tree = structural_echo_workspace(outcome, 0)?;
-    let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
-    resize_terminal_workspace(
-        &mut storage,
-        terminal_workspace(tree, limits.bytes.min(tree.saturating_mul(6))),
-        0,
-        limits,
-    )?;
-    Ok(storage)
-}
-
-// Allow for the native or decoded tree, the reader's normalized values and
-// typed context, and the wire buffers, including canonical re-encoding.
-fn terminal_workspace(tree: u64, wire: u64) -> Option<u64> {
-    tree.checked_mul(3)?
-        .checked_add(wire.checked_mul(6)?)?
-        .checked_add(4096)
-}
-
-/// Resize a lease whose requested size already expresses allocated bytes.
-#[doc(hidden)]
-pub fn resize_terminal_workspace(
-    storage: &mut StorageLease,
-    allocated: Option<u64>,
-    retained: u64,
-    limits: RecoveryLimits,
-) -> Result<(), RecoveryRefusal> {
-    let total = allocated.and_then(|size| retained.checked_add(size));
-    let total = total
-        .filter(|size| *size <= limits.workspace_bytes)
-        .ok_or_else(|| {
-            RecoveryRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Workspace,
-                bound: limits.workspace_bytes,
-                requested: total.map_or(Needed::Unrepresentable, Needed::Exact),
-            }))
-        })?;
-    storage
-        .resize(total - retained)
-        .map_err(RecoveryRefusal::Stopped)
-}
-
-/// Admit measured private terminal decode scratch before owning its tree.
-#[doc(hidden)]
-pub fn reserve_terminal_read(
+/// Check that a canonical terminal JSON tree fits the admitted search bound.
+///
+/// The parser counts nodes without materializing the tree, and polls the
+/// caller's time and cancellation bounds before and after the bounded walk.
+pub fn check_terminal_node_bound(
     bytes: &[u8],
-    nodes: u64,
-    retained: u64,
-    limits: RecoveryLimits,
-    exec: &EvalContext<'_>,
-) -> Result<StorageLease, RecoveryRefusal> {
-    let size = byte_count(bytes)?;
-    let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
-    // This pass retains no tree. A JSON string may require decoder scratch
-    // up to the wire size before the visitor sees it.
-    resize_terminal_workspace(
-        &mut storage,
-        size.checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(4096)),
-        retained,
-        limits,
-    )?;
-    let count = terminal_node_count(bytes, nodes)?;
-    resize_terminal_workspace(
-        &mut storage,
-        count
-            .checked_mul(TERMINAL_NODE_BYTES)
-            .and_then(|tree| tree.checked_add(size))
-            .and_then(|tree| terminal_workspace(tree, size)),
-        retained,
-        limits,
-    )?;
-    Ok(storage)
+    maximum: u64,
+    bounds: &filament_exact::Bounds,
+) -> Result<(), RecoveryRefusal> {
+    bounds.poll().map_err(RecoveryRefusal::Stopped)?;
+    terminal_node_count(bytes, maximum, bounds)?;
+    bounds.poll().map_err(RecoveryRefusal::Stopped)
 }
 
-const TERMINAL_NODE_BYTES: u64 = 240;
-
-fn terminal_node_count(bytes: &[u8], maximum: u64) -> Result<u64, RecoveryRefusal> {
+fn terminal_node_count(
+    bytes: &[u8],
+    maximum: u64,
+    bounds: &filament_exact::Bounds,
+) -> Result<u64, RecoveryRefusal> {
     use serde::de::DeserializeSeed as _;
 
     let mut remaining = Some(maximum);
+    let mut stopped = None;
     let mut input = serde_json::Deserializer::from_slice(bytes);
-    if TerminalNodeCounter(&mut remaining).deserialize(&mut input).is_err() {
+    if (TerminalNodeCounter {
+        remaining: &mut remaining,
+        bounds,
+        stopped: &mut stopped,
+    })
+    .deserialize(&mut input)
+    .is_err()
+    {
+        if let Some(stop) = stopped {
+            return Err(RecoveryRefusal::Stopped(stop));
+        }
         return Err(if remaining.is_none() {
             RecoveryRefusal::Limit
         } else {
@@ -1324,14 +1155,24 @@ fn terminal_node_count(bytes: &[u8], maximum: u64) -> Result<u64, RecoveryRefusa
     Ok(maximum - remaining.ok_or(RecoveryRefusal::Limit)?)
 }
 
-struct TerminalNodeCounter<'a>(&'a mut Option<u64>);
+struct TerminalNodeCounter<'a> {
+    remaining: &'a mut Option<u64>,
+    bounds: &'a filament_exact::Bounds,
+    stopped: &'a mut Option<Stop>,
+}
 
 impl<'de> de::DeserializeSeed<'de> for TerminalNodeCounter<'_> {
     type Value = ();
 
     fn deserialize<D: de::Deserializer<'de>>(self, input: D) -> Result<(), D::Error> {
-        *self.0 = self.0.and_then(|remaining| remaining.checked_sub(1));
-        if self.0.is_none() {
+        if let Err(stop) = self.bounds.poll() {
+            *self.stopped = Some(stop);
+            return Err(de::Error::custom("terminal node walk stopped"));
+        }
+        *self.remaining = self
+            .remaining
+            .and_then(|remaining| remaining.checked_sub(1));
+        if self.remaining.is_none() {
             return Err(de::Error::custom("terminal node ceiling"));
         }
         input.deserialize_any(self)
@@ -1347,13 +1188,24 @@ impl<'de> de::Visitor<'de> for TerminalNodeCounter<'_> {
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while map.next_key::<de::IgnoredAny>()?.is_some() {
-            map.next_value_seed(TerminalNodeCounter(self.0))?;
+            map.next_value_seed(TerminalNodeCounter {
+                remaining: &mut *self.remaining,
+                bounds: self.bounds,
+                stopped: &mut *self.stopped,
+            })?;
         }
         Ok(())
     }
 
     fn visit_seq<A: de::SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
-        while sequence.next_element_seed(TerminalNodeCounter(self.0))?.is_some() {}
+        while sequence
+            .next_element_seed(TerminalNodeCounter {
+                remaining: &mut *self.remaining,
+                bounds: self.bounds,
+                stopped: &mut *self.stopped,
+            })?
+            .is_some()
+        {}
         Ok(())
     }
 
@@ -1558,16 +1410,11 @@ fn project_record(
     Ok(item)
 }
 
-fn read_receipt(
-    bytes: &[u8],
-    ceiling: RecoveryLimits,
-    exec: &EvalContext<'_>,
-) -> Result<(WireReceipt, StorageLease), RecoveryRefusal> {
+fn read_receipt(bytes: &[u8], ceiling: RecoveryLimits) -> Result<WireReceipt, RecoveryRefusal> {
     let size = byte_count(bytes)?;
     if size > ceiling.bytes {
         return Err(RecoveryRefusal::Limit);
     }
-    let storage = reserve_workspace(size, ceiling, exec)?;
     require_canonical(bytes, size)?;
     let wire: WireReceipt =
         serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
@@ -1580,7 +1427,7 @@ fn read_receipt(
     {
         return Err(RecoveryRefusal::Limit);
     }
-    Ok((wire, storage))
+    Ok(wire)
 }
 
 fn require_canonical(bytes: &[u8], size: u64) -> Result<(), RecoveryRefusal> {
@@ -1606,51 +1453,6 @@ fn canonical_digest(value: &Value, max_bytes: u64) -> Result<[u8; 32], RecoveryR
 
 fn byte_count(bytes: &[u8]) -> Result<u64, RecoveryRefusal> {
     u64::try_from(bytes.len()).map_err(|_| RecoveryRefusal::Limit)
-}
-
-fn reserve_projection_workspace(
-    additional: u64,
-    retained: u64,
-    ceiling: RecoveryLimits,
-    exec: &EvalContext<'_>,
-) -> Result<StorageLease, RecoveryRefusal> {
-    if retained
-        .checked_add(additional)
-        .is_none_or(|total| total > ceiling.workspace_bytes)
-    {
-        return Err(RecoveryRefusal::Limit);
-    }
-    exec.builder()
-        .reserve(additional)
-        .map_err(RecoveryRefusal::Stopped)
-}
-
-// Charge the full structural tree before cloning it. Its held encoding is
-// often much smaller, so the terminal wire limit is not a clone allowance.
-fn structural_echo_workspace(value: &Value, depth: u8) -> Result<u64, RecoveryRefusal> {
-    if depth == 96 {
-        return Err(RecoveryRefusal::Limit);
-    }
-    let total = match value {
-        Value::Object(object) => object.iter().try_fold(1_u64, |total, (key, value)| {
-            let child = structural_echo_workspace(value, depth + 1)?;
-            let key_bytes = byte_count(key.as_bytes())?;
-            total
-                .checked_add(child)
-                .and_then(|total| total.checked_add(key_bytes))
-                .ok_or(RecoveryRefusal::Limit)
-        })?,
-        Value::Array(items) => items.iter().try_fold(1_u64, |total, value| {
-            total
-                .checked_add(structural_echo_workspace(value, depth + 1)?)
-                .ok_or(RecoveryRefusal::Limit)
-        })?,
-        Value::String(text) => byte_count(text.as_bytes())?
-            .checked_add(1)
-            .ok_or(RecoveryRefusal::Limit)?,
-        _ => 1,
-    };
-    total.checked_add(TERMINAL_NODE_BYTES).ok_or(RecoveryRefusal::Limit)
 }
 
 fn spend_wire(remaining: &mut u64, bytes: usize) -> Result<(), RecoveryRefusal> {
@@ -1684,53 +1486,11 @@ fn check_occurrence_size(
     Ok(())
 }
 
-#[doc(hidden)]
-pub fn reserve_workspace(
-    bytes: u64,
-    limits: RecoveryLimits,
-    exec: &EvalContext<'_>,
-) -> Result<StorageLease, RecoveryRefusal> {
-    let mut lease = exec
-        .builder()
-        .reserve(0)
-        .map_err(RecoveryRefusal::Stopped)?;
-    grow_workspace(&mut lease, bytes, 0, limits)?;
-    Ok(lease)
-}
-
-fn projection_size(escaped_fields: u64, fixed_or_measured: u64) -> Result<u64, RecoveryRefusal> {
-    escaped_fields
-        .checked_mul(6)
-        .and_then(|size| size.checked_add(fixed_or_measured))
-        .ok_or(RecoveryRefusal::Limit)
-}
-
-fn grow_workspace(
-    lease: &mut StorageLease,
-    bytes: u64,
-    other_live: u64,
-    limits: RecoveryLimits,
-) -> Result<(), RecoveryRefusal> {
-    // Each wire token may occupy a map slot or typed row. Allow for the
-    // parser tree, normalized tree, typed copies and writer scratch together.
-    let amount = bytes
-        .checked_mul(512)
-        .and_then(|bytes| bytes.checked_add(4096))
-        .filter(|amount| {
-            amount
-                .checked_add(other_live)
-                .is_some_and(|total| total <= limits.workspace_bytes)
-        })
-        .ok_or(RecoveryRefusal::Limit)?;
-    lease.resize(amount).map_err(RecoveryRefusal::Stopped)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         graph_free, held_identity, json, location_free_diagnostic, ordinary_model_witness,
-        reserve_native_terminal, reserve_terminal_read, terminal_node_count, RecoveryLimits,
-        RecoveryRefusal,
+        terminal_node_count, RecoveryRefusal,
     };
     use ix_trace_rs::trace;
 
@@ -1769,50 +1529,18 @@ mod tests {
 
     #[test]
     fn terminal_projection_obeys_the_admitted_node_ceiling() {
-        let bytes = br#"{"items":[{"claim_name":"checked"}]}"#;
-        assert_eq!(terminal_node_count(bytes, 4).unwrap(), 4);
-        assert!(matches!(
-            terminal_node_count(bytes, 3),
-            Err(RecoveryRefusal::Limit)
-        ));
-    }
+        use super::check_terminal_node_bound;
 
-    #[test]
-    fn native_trace_workspace_depends_on_measured_wire_and_tree() {
-        use filament_exact::{Cancel, Needed, PhysicalStop, Stop};
-
-        let cancel = Cancel::new();
+        let cancel = filament_exact::Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let limits = RecoveryLimits {
-            bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
-            meaning_bytes: 257 * 1024 * 1024,
-            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
-        };
-        let step = json!({"transition":{"type":"protocol-transition","operation":"review"},
-            "post_state":{"type":"state-key","value":"0123456789abcdef"}});
-        let trace = json!({"counterexample":{"prefix": vec![step; 8192], "loop":[]}});
-        let wire = fsl_foundation::canonical_json::encode_value(&trace).unwrap();
-        assert!(u64::try_from(wire.len()).unwrap() > limits.workspace_bytes / 512);
-        let writing = reserve_native_terminal(&trace, limits, &exec).unwrap();
-        let reading = reserve_terminal_read(&wire, limits.projected_nodes, 0, limits, &exec).unwrap();
-        let bound = reading.bytes() - 1;
-        drop(reading);
-        drop(writing);
-        let constrained = RecoveryLimits {
-            workspace_bytes: bound,
-            ..limits
-        };
+        let bytes = br#"{"items":[{"claim_name":"checked"}]}"#;
+        assert!(check_terminal_node_bound(bytes, 4, &bounds).is_ok());
         assert!(matches!(
-            reserve_terminal_read(&wire, limits.projected_nodes, 0, constrained, &exec),
-            Err(RecoveryRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                bound: actual, requested: Needed::Exact(needed), ..
-            }))) if actual == bound && needed == bound + 1
+            check_terminal_node_bound(bytes, 3, &bounds),
+            Err(RecoveryRefusal::Limit)
         ));
     }
 

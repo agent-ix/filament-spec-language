@@ -3,7 +3,7 @@
 
 use std::{cell::Ref, mem::size_of};
 
-use filament_exact::{length_amount, Needed, PhysicalStop, StorageLease};
+use filament_exact::{length_amount, PhysicalStop};
 use fsl_package_base::obligation_identity::ModelIdentity;
 
 use super::{
@@ -30,12 +30,10 @@ pub struct ProveMember {
 
 pub(super) struct ProveInventory {
     members: Vec<ProveMember>,
-    _storage: StorageLease,
 }
 
 impl SettledLedger {
-    /// Retain the complete typed prove inventory under the route's existing
-    /// storage owner. Ordinary analyze and prove calls use the default ledger.
+    /// Retain the complete typed prove inventory for supervised proof recovery.
     pub fn observing_prove() -> Self {
         Self {
             observe_prove: true,
@@ -69,37 +67,17 @@ impl SettledLedger {
         if open.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault);
         }
-        let capacity = || {
-            stopped(
-                exec,
-                Stop::Physical(PhysicalStop::Capacity {
-                    requested: Needed::Unrepresentable,
-                }),
-            )
-        };
         let row_bytes = items
             .len()
             .checked_mul(size_of::<ProveMember>())
-            .ok_or_else(capacity)?;
-        let bytes = items
-            .iter()
-            .zip(open)
-            .try_fold(row_bytes, |bytes, (item, open)| {
-                exec.poll().map_err(super::stopped_record)?;
-                bytes
-                    .checked_add(open.claim_name.as_ref().map_or(0, String::len))
-                    .and_then(|bytes| match member_claim(item, &owning_model) {
-                        Some(claim) => bytes
-                            .checked_add(claim.model.map_or(0, str::len))?
-                            .checked_add(claim.component.map_or(0, str::len)),
-                        None => Some(bytes),
-                    })
-                    .ok_or_else(capacity)
+            .ok_or_else(|| {
+                stopped(
+                    exec,
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: u64::MAX,
+                    }),
+                )
             })?;
-        let storage = exec
-            .builder()
-            .reserve(length_amount(bytes))
-            .map_err(|stop| stopped(exec, stop))?;
         let allocation = |requested_bytes| {
             stopped(
                 exec,
@@ -110,14 +88,14 @@ impl SettledLedger {
             let mut copied = String::new();
             copied
                 .try_reserve_exact(spelling.len())
-                .map_err(|_| allocation(spelling.len()))?;
+                .map_err(|_| allocation(length_amount(spelling.len())))?;
             copied.push_str(spelling);
             Ok::<_, AnalyzeDocumentError>(copied)
         };
         let mut members = Vec::new();
         members
             .try_reserve_exact(items.len())
-            .map_err(|_| allocation(row_bytes))?;
+            .map_err(|_| allocation(length_amount(row_bytes)))?;
         for (item, open) in items.iter().zip(open) {
             exec.poll().map_err(super::stopped_record)?;
             let request_index = open.request_index;
@@ -144,10 +122,7 @@ impl SettledLedger {
                 kind,
             });
         }
-        *self.prove_inventory.borrow_mut() = Some(ProveInventory {
-            members,
-            _storage: storage,
-        });
+        *self.prove_inventory.borrow_mut() = Some(ProveInventory { members });
         Ok(())
     }
 }

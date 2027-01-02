@@ -202,8 +202,8 @@ pub(super) fn run<'p, B: Screening<'p>>(
     resources: CampaignResources<'_>,
     accelerated: bool,
 ) -> Result<CampaignReport<'p>, CampaignRefusal> {
-    let admission = admit(&request, &resources, accelerated)?;
-    backend.allow_provider(admission.provider_scratch.is_some());
+    let admission = admit(&request, &resources)?;
+    backend.allow_provider(accelerated);
     let original = request
         .original
         .admit(request.domain)
@@ -274,7 +274,6 @@ pub(super) fn run<'p, B: Screening<'p>>(
     drop(windows.proposals);
     drop(windows.team);
     drop(original_values);
-    drop(admission.scratch);
     Ok(CampaignReport {
         original,
         domain: request.domain,
@@ -285,7 +284,6 @@ pub(super) fn run<'p, B: Screening<'p>>(
         detected,
         sensitivity: (distinguishable > 0).then_some((detected, distinguishable)),
         work,
-        _storage: admission.report,
     })
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Funded publication of the original recording output field table.
+//! Publication of the original recording output field table.
 
 #![expect(
     clippy::result_large_err,
@@ -7,7 +7,7 @@
 )]
 
 use super::{
-    recording_output_native, recording_output_text, recording_output_vec, PublicationFunds,
+    recording_output_native, recording_output_text, recording_output_vec, PublicationRoute,
 };
 use crate::protocol_analysis::recording::RecordingRefusal;
 use fsl_eval::context::EvalContext;
@@ -54,11 +54,11 @@ impl<M: fsl_eval::simulation::protocol::MemoryModel> PayloadOwner<'_, '_, M> {
 /// Materialize the existing raw output field table BEFORE native prefix work.
 /// Nested owned JSON uses the same admitted cloning walker as contextual reads.
 #[implements("FR-621-AC-42", "FR-895-AC-57", "FR-895-AC-58")]
-pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+pub(super) fn raw_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     output: &RecordingConformanceOutput,
     owner: &PayloadOwner<'_, '_, M>,
     exec: &EvalContext<'_>,
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<Value, RecordingRefusal> {
     if output.global.is_some()
         || output.instance_recovery.is_some()
@@ -72,85 +72,85 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
             "raw publication has no native conclusions",
         ));
     }
-    let text = |value: &str, funds: &mut dyn PublicationFunds| {
-        recording_output_text(value, funds).map(Value::String)
+    let text = |value: &str, route: &mut dyn PublicationRoute| {
+        recording_output_text(value, route).map(Value::String)
     };
-    let mut rows = recording_output_vec(output.obligations.len(), funds)?;
+    let mut rows = recording_output_vec(output.obligations.len(), route)?;
     for row in &output.obligations {
-        let mut members = recording_payload_object(funds)?;
+        let mut members = recording_payload_object(route)?;
         // All user-sized nested values are already-owned originals. This does
         // not use their JSON as provenance or bypass the numeric admission.
         let obligation = owner.clone_json(exec, &row.obligation)?;
-        recording_payload_member(&mut members, "obligation", obligation, funds)?;
-        let verdict = text(&row.verdict, funds)?;
-        recording_payload_member(&mut members, "verdict", verdict, funds)?;
-        let basis = text(&row.basis, funds)?;
-        recording_payload_member(&mut members, "basis", basis, funds)?;
+        recording_payload_member(&mut members, "obligation", obligation, route)?;
+        let verdict = text(&row.verdict, route)?;
+        recording_payload_member(&mut members, "verdict", verdict, route)?;
+        let basis = text(&row.basis, route)?;
+        recording_payload_member(&mut members, "basis", basis, route)?;
         if let Some(cause) = &row.cause {
-            let cause = text(cause, funds)?;
-            recording_payload_member(&mut members, "cause", cause, funds)?;
+            let cause = text(cause, route)?;
+            recording_payload_member(&mut members, "cause", cause, route)?;
         }
         if let Some(witness) = &row.witness {
             let witness = owner.clone_json(exec, witness)?;
-            recording_payload_member(&mut members, "witness", witness, funds)?;
+            recording_payload_member(&mut members, "witness", witness, route)?;
         }
         if let Some(attempts) = &row.attempt_outcomes {
-            let mut array = recording_output_vec(attempts.len(), funds)?;
+            let mut array = recording_output_vec(attempts.len(), route)?;
             for attempt in attempts {
-                let mut entry = recording_payload_object(funds)?;
+                let mut entry = recording_payload_object(route)?;
                 let observation = owner.project(exec, &attempt.observation)?;
-                recording_payload_member(&mut entry, "observation", observation, funds)?;
-                let outcome = text(&attempt.outcome, funds)?;
-                recording_payload_member(&mut entry, "outcome", outcome, funds)?;
+                recording_payload_member(&mut entry, "observation", observation, route)?;
+                let outcome = text(&attempt.outcome, route)?;
+                recording_payload_member(&mut entry, "outcome", outcome, route)?;
                 array.push(Value::Object(entry));
             }
-            recording_payload_member(&mut members, "attempt_outcomes", Value::Array(array), funds)?;
+            recording_payload_member(&mut members, "attempt_outcomes", Value::Array(array), route)?;
         }
         for (name, values) in [("violations", &row.violations), ("awaiting", &row.awaiting)] {
             if values.is_empty() {
                 continue;
             }
-            let mut array = recording_output_vec(values.len(), funds)?;
+            let mut array = recording_output_vec(values.len(), route)?;
             for value in values {
-                array.push(text(value, funds)?);
+                array.push(text(value, route)?);
             }
-            recording_payload_member(&mut members, name, Value::Array(array), funds)?;
+            recording_payload_member(&mut members, name, Value::Array(array), route)?;
         }
         rows.push(Value::Object(members));
     }
-    let mut closure = recording_payload_object(funds)?;
-    let state = text(&output.closure.state, funds)?;
-    recording_payload_member(&mut closure, "state", state, funds)?;
-    let producer = text(&output.closure.producer, funds)?;
-    recording_payload_member(&mut closure, "producer", producer, funds)?;
-    let mut premises = recording_output_vec(output.closure.premises.len(), funds)?;
+    let mut closure = recording_payload_object(route)?;
+    let state = text(&output.closure.state, route)?;
+    recording_payload_member(&mut closure, "state", state, route)?;
+    let producer = text(&output.closure.producer, route)?;
+    recording_payload_member(&mut closure, "producer", producer, route)?;
+    let mut premises = recording_output_vec(output.closure.premises.len(), route)?;
     for premise in &output.closure.premises {
         premises.push(owner.clone_json(exec, premise)?);
     }
-    recording_payload_member(&mut closure, "premises", Value::Array(premises), funds)?;
-    let mut root = recording_payload_object(funds)?;
-    recording_payload_member(&mut root, "obligations", Value::Array(rows), funds)?;
-    recording_payload_member(&mut root, "closure", Value::Object(closure), funds)?;
+    recording_payload_member(&mut closure, "premises", Value::Array(premises), route)?;
+    let mut root = recording_payload_object(route)?;
+    recording_payload_member(&mut root, "obligations", Value::Array(rows), route)?;
+    recording_payload_member(&mut root, "closure", Value::Object(closure), route)?;
     let identity = output.recording.as_ref().ok_or_else(|| {
         RecordingRefusal::fault(
             "recording-raw-payload",
             "original recording identity is present",
         )
     })?;
-    let mut recording = recording_payload_object(funds)?;
-    let authority = text(&identity.authority, funds)?;
-    recording_payload_member(&mut recording, "authority", authority, funds)?;
-    let identity = text(&identity.identity, funds)?;
-    recording_payload_member(&mut recording, "identity", identity, funds)?;
-    recording_payload_member(&mut root, "recording", Value::Object(recording), funds)?;
+    let mut recording = recording_payload_object(route)?;
+    let authority = text(&identity.authority, route)?;
+    recording_payload_member(&mut recording, "authority", authority, route)?;
+    let identity = text(&identity.identity, route)?;
+    recording_payload_member(&mut recording, "identity", identity, route)?;
+    recording_payload_member(&mut root, "recording", Value::Object(recording), route)?;
     Ok(Value::Object(root))
 }
 
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn recording_payload_object(
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<Map<String, Value>, RecordingRefusal> {
-    funds.poll()?;
+    route.poll()?;
     Ok(Map::new())
 }
 
@@ -159,9 +159,9 @@ fn recording_payload_member(
     object: &mut Map<String, Value>,
     name: &'static str,
     value: Value,
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<(), RecordingRefusal> {
-    let key = recording_payload_key(name, funds)?;
+    let key = recording_payload_key(name, route)?;
     object.insert(key, value);
     Ok(())
 }
@@ -169,13 +169,13 @@ fn recording_payload_member(
 /// Original global field table under the existing certification policy. Only
 /// metadata is owned; no rows or native coverage are reconstructed here.
 #[implements("FR-990-AC-19", "FR-1052-AC-9", "FR-895-AC-58")]
-pub(super) fn global_payload_funded(
+pub(super) fn global_payload(
     global: &ConformanceGlobalOutput,
     withhold: bool,
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<Value, RecordingRefusal> {
     let withheld = withhold && global.label == "proved";
-    let mut global_members = recording_payload_object(funds)?;
+    let mut global_members = recording_payload_object(route)?;
     for (name, value) in [
         (
             "label",
@@ -194,23 +194,23 @@ pub(super) fn global_payload_funded(
             },
         ),
     ] {
-        let value = Value::String(recording_output_text(value, funds)?);
-        recording_payload_member(&mut global_members, name, value, funds)?;
+        let value = Value::String(recording_output_text(value, route)?);
+        recording_payload_member(&mut global_members, name, value, route)?;
     }
-    funds.poll()?;
+    route.poll()?;
     recording_payload_member(
         &mut global_members,
         "complete",
         Value::Bool(global.complete && !withheld),
-        funds,
+        route,
     )?;
     if let Some(cause) = if withheld {
         Some("proof-not-certified")
     } else {
         global.cause.as_deref()
     } {
-        let value = Value::String(recording_output_text(cause, funds)?);
-        recording_payload_member(&mut global_members, "cause", value, funds)?;
+        let value = Value::String(recording_output_text(cause, route)?);
+        recording_payload_member(&mut global_members, "cause", value, route)?;
     }
     Ok(Value::Object(global_members))
 }
@@ -218,13 +218,13 @@ pub(super) fn global_payload_funded(
 /// Prepare both Complete supplements before modifying the owned raw payload.
 /// The original consumer establishes Complete authority; these bytes do not.
 #[implements("FR-990-AC-19", "FR-895-AC-57", "FR-895-AC-58")]
-pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+pub(super) fn complete_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     output: &mut Value,
     global: &ConformanceGlobalOutput,
     summaries: &[ConformanceInstanceRecoveryOutput],
     owner: &PayloadOwner<'_, '_, M>,
     exec: &EvalContext<'_>,
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<(), RecordingRefusal> {
     use fsl_replay::ConformanceRecoveryOutcome;
     let root = output.as_object_mut().ok_or_else(|| {
@@ -239,12 +239,12 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
             "raw payload has no native supplements",
         ));
     }
-    let global_members = global_payload_funded(global, false, funds)?;
-    let mut rows = recording_output_vec(summaries.len(), funds)?;
+    let global_members = global_payload(global, false, route)?;
+    let mut rows = recording_output_vec(summaries.len(), route)?;
     for summary in summaries {
-        let mut members = recording_payload_object(funds)?;
+        let mut members = recording_payload_object(route)?;
         let instance = owner.project(exec, &summary.instance)?;
-        recording_payload_member(&mut members, "instance", instance, funds)?;
+        recording_payload_member(&mut members, "instance", instance, route)?;
         let outcome = match summary.outcome {
             ConformanceRecoveryOutcome::Untriggered => "untriggered",
             ConformanceRecoveryOutcome::Pending => "pending",
@@ -252,13 +252,13 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
             ConformanceRecoveryOutcome::PartiallyRecovered => "partially-recovered",
             ConformanceRecoveryOutcome::Unrecovered => "unrecovered",
         };
-        let outcome = Value::String(recording_output_text(outcome, funds)?);
-        recording_payload_member(&mut members, "outcome", outcome, funds)?;
+        let outcome = Value::String(recording_output_text(outcome, route)?);
+        recording_payload_member(&mut members, "outcome", outcome, route)?;
         rows.push(Value::Object(members));
     }
     // Finish every fallible admission before adding either native conclusion.
-    let global_key = recording_payload_key("global", funds)?;
-    let summaries_key = recording_payload_key("instance_recovery", funds)?;
+    let global_key = recording_payload_key("global", route)?;
+    let summaries_key = recording_payload_key("instance_recovery", route)?;
     root.insert(global_key, global_members);
     root.insert(summaries_key, Value::Array(rows));
     Ok(())
@@ -267,9 +267,8 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
 #[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn recording_payload_key(
     name: &'static str,
-    funds: &mut dyn PublicationFunds,
+    route: &mut dyn PublicationRoute,
 ) -> Result<String, RecordingRefusal> {
-    // The JSON builder's object-node metadata for one member.
-    funds.reserve(4 * std::mem::size_of::<(String, Value)>())?;
-    recording_output_text(name, funds)
+    route.poll()?;
+    recording_output_text(name, route)
 }
