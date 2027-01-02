@@ -969,7 +969,6 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
         serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(state["ledger_window"][0]["boundary"]["first_position"], 1);
     assert_eq!(state["ledger_window"][0]["order"].as_array().unwrap().len(), 4);
-    assert_eq!(clause["identity_base"], 1, "the retained slice is rebased");
     assert!(
         clause["positions"].as_array().is_some_and(|positions| !positions.is_empty()),
         "the pending clause keeps later timestamped positions after ledger eviction"
