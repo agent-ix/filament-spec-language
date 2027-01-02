@@ -25,7 +25,8 @@ use std::rc::Rc;
 use tl_mltl::discrete::{
     ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext,
     TemporalBindingIdentity, TemporalCancellation, TemporalClosure, TemporalError, TemporalLimits,
-    TemporalMark, TemporalState, TemporalTransition, TemporalVisit,
+    TemporalLiveState, TemporalLiveTransition, TemporalLiveness, TemporalMark, TemporalState,
+    TemporalTransition, TemporalVisit,
 };
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
@@ -70,6 +71,12 @@ pub struct TemporalProduct<'a, 's, 'm> {
     root: u64,
 }
 
+/// A prepared temporal product with finite, fully comparable liveness states.
+pub(crate) struct LiveTemporalProduct<'a, 's, 'm> {
+    product: TemporalProduct<'a, 's, 'm>,
+    plan: TemporalLiveness,
+}
+
 /// Failure before TL successors can be offered to the ordered coordinator.
 #[derive(Debug, thiserror::Error)]
 pub enum TemporalProductError {
@@ -82,6 +89,13 @@ pub enum TemporalProductError {
     /// TL refused the observation under the lane's original limits.
     #[error("cannot advance the temporal product: {0:?}")]
     Temporal(TemporalError),
+}
+
+fn progress_failure(error: TemporalRowError) -> TemporalProductError {
+    match error {
+        TemporalRowError::Progress(source) => TemporalProductError::Temporal(source),
+        source => TemporalProductError::Read(source),
+    }
 }
 
 /// Typed C5 occurrence retained beside TL marks and loop metadata.
@@ -477,6 +491,15 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         })
     }
 
+    pub(crate) fn for_liveness(self) -> Result<LiveTemporalProduct<'a, 's, 'm>, TemporalProductError> {
+        let plan = self.adapter.program().prepare_liveness(
+            !self.binding.negated,
+            self.binding.identity,
+            self.binding.context,
+        ).map_err(TemporalProductError::Temporal)?;
+        Ok(LiveTemporalProduct { product: self, plan })
+    }
+
     /// Process a progressed visit using a reader scoped to the producer's
     /// current root, parent or successor callback. TL demands atoms from that
     /// loan and returns ordered transitions with their full typed states.
@@ -528,10 +551,7 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
                 },
             )
             .map(|progress| progress.transitions)
-            .map_err(|error| match error {
-                TemporalRowError::Progress(source) => TemporalProductError::Temporal(source),
-                source => TemporalProductError::Read(source),
-            })
+            .map_err(progress_failure)
     }
 
     /// Prepare ordered TL initial branches and release the current C4 reader.
@@ -560,5 +580,49 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
     ) -> Result<TemporalProductBranches, TemporalProductError> {
         self.visit(Some(state), &visit, context, &mut reader, cancel)
             .map(TemporalProductBranches)
+    }
+}
+
+impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
+    pub(crate) fn acceptance_catalog(&self) -> &[tl_mltl::discrete::LiveAcceptance] {
+        self.plan.acceptance_catalog()
+    }
+
+    /// Progress before publication and return the complete reached TL state
+    /// and incoming marks. The caller provides the original position loan.
+    #[implements("FR-1097-AC-10", "FR-1097-AC-11")]
+    pub(crate) fn visit(
+        &self,
+        previous: Option<&TemporalLiveState>,
+        visit: &TemporalProductVisit<'_>,
+        context: &ObservationContext<'_>,
+        mut reader: BorrowedPredicateReader<'_, '_, 's, 'm>,
+        read: TemporalPositionRead<'_>,
+        cancel: &Cancel,
+    ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
+        let observation = TemporalVisit {
+            position: visit.position,
+            progressed: true,
+            counted_edge: visit.counted_edge,
+            active: visit.active,
+            closure: visit.closure,
+        };
+        let cancel = CallerCancel(cancel);
+        self.product.adapter.progress_position(
+            &mut reader,
+            self.product.binding.instance,
+            context,
+            read,
+            visit.position,
+            None,
+            |program, atoms| match previous {
+                Some(state) => program.advance_live(
+                    &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
+                ),
+                None => program.initial_live(
+                    &self.plan, observation, atoms, self.product.binding.limits, &cancel,
+                ),
+            },
+        ).map_err(progress_failure)
     }
 }

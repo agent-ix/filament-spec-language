@@ -31,6 +31,9 @@ pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,
 };
+pub use fsl_eval_kernel::automaton::{
+    HistoryAssertion, HistoryAssertionOwner, HistoryBuchiState, HistoryDebt, HistoryMembership,
+};
 
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
 pub(crate) use policy_native::subtract_policy_times;

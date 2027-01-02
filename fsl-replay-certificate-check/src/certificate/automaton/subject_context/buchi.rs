@@ -8,7 +8,7 @@ use super::context::{
 use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::identity_limits::IdentityLimits;
-pub(super) use fsl_eval::automaton::{BuchiPhase, BuchiState};
+pub(super) use fsl_eval::automaton::{BuchiPhase, BuchiState, HistoryBuchiState};
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 
@@ -165,6 +165,47 @@ impl BuchiKeys {
     ) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
+        })
+    }
+
+    /// Admit facts from the mixed-history form under the original checked scope.
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
+    pub(crate) fn admit_history(
+        &self,
+        octets: &[u8],
+    ) -> Result<(AutomatonStateKey, HistoryBuchiState), KeyRefusal> {
+        admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
+            let Node::Array(items) = state.node() else {
+                return Err(KeyRefusal::Members);
+            };
+            let [tag, phase, branch, assertions, acceptance] = exactly(items).ok_or(KeyRefusal::Members)?;
+            if !matches!(tag.node(), Node::String("history-buchi/v1")) || !self.shape.has_mixed_history() {
+                return Err(KeyRefusal::Members);
+            }
+            let phase = match phase.node() {
+                Node::String("origin") if self.form == BuchiForm::Origin => None,
+                Node::String("waiting") if self.form != BuchiForm::Origin => Some(BuchiPhase::Waiting),
+                Node::String("active") if self.form != BuchiForm::Origin => Some(BuchiPhase::Active),
+                _ => return Err(KeyRefusal::Members),
+            };
+            let reader = Reader {
+                shape: &self.shape,
+                max_bytes: self.max_bytes,
+                subject: self.subject,
+                boolean_obligations: true,
+            };
+            let branch = reader.configuration_with_discharge(branch, true)?;
+            if phase == Some(BuchiPhase::Waiting)
+                && (!branch.obligations.is_empty() || !branch.windows.is_empty())
+            {
+                return Err(KeyRefusal::Members);
+            }
+            Ok(HistoryBuchiState {
+                phase,
+                branch,
+                assertions: reader.history_assertions(assertions)?,
+                acceptance: reader.history_acceptance(acceptance)?,
+            })
         })
     }
 

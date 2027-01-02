@@ -257,7 +257,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 ))
             ));
             assert!(matches!(
-                constant.progress_position(
+                constant.progress_position::<tl_mltl::discrete::TemporalTransition>(
                     &mut foreign.predicate_reader(eval),
                     instance,
                     &context,

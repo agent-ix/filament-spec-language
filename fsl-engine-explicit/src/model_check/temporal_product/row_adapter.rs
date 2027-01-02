@@ -131,14 +131,13 @@ pub struct TemporalPositionReading {
 }
 
 /// One scoped visit's checked activation and captures with owned TL branches.
-#[derive(Default)]
-pub struct TemporalPositionProgress {
+pub struct TemporalPositionProgress<T = TemporalTransition> {
     /// Guard result when the visit starts an activation.
     pub activation: Option<AtomReading>,
     /// Capture result and declaration-order values for a true activation.
     pub captures: Option<(CaptureReading, Vec<Value>)>,
     /// Ordered branches, settled before the position loan is released.
-    pub transitions: Vec<TemporalTransition>,
+    pub transitions: Vec<T>,
 }
 
 /// Exact position-owned C4 atom source for one TL progression call.
@@ -340,7 +339,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
     /// `position` is the product's semantic stream position. The optional
     /// closing authority validates the exact loop scope before any atom read.
     #[implements("FR-1097-AC-10")]
-    pub fn progress_position(
+    pub fn progress_position<T>(
         &self,
         reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
         instance: &ModelInstance,
@@ -351,9 +350,13 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         progress: impl FnOnce(
             &TemporalProgram,
             &mut TemporalPositionAtoms<'_, '_, '_>,
-        ) -> Result<Vec<TemporalTransition>, TemporalReadError<TemporalRowError>>,
-    ) -> Result<TemporalPositionProgress, TemporalRowError> {
-        let mut result = TemporalPositionProgress::default();
+        ) -> Result<Vec<T>, TemporalReadError<TemporalRowError>>,
+    ) -> Result<TemporalPositionProgress<T>, TemporalRowError> {
+        let mut result = TemporalPositionProgress {
+            activation: None,
+            captures: None,
+            transitions: Vec::new(),
+        };
         result.transitions = self
             .with_position_atoms(
                 reader,
