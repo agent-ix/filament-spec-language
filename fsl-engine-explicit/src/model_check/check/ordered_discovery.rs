@@ -989,9 +989,9 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     ctx: &mut EvalContext<'_>,
     materialized: impl FnOnce() -> Run<'r, 'capture, ModelSystem<'a>>,
 ) -> Result<(ModelCheckOutcome, Option<RunSettlementBinding<'a>>), ModelCheckRefusal> {
-    if let (Item::Invariant { name }, Some(claim)) =
-        (item, ModelCheckRequest::check_item(&request.item, None))
-    {
+    if let Item::Invariant { name } = item {
+        let claim = ModelCheckRequest::check_item(&request.item, None)
+            .ok_or_else(|| fault("invariant-has-checked-claim"))?;
         let (outcome, binding) = decide_borrowed_invariant(
             system,
             claim,
