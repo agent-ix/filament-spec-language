@@ -269,7 +269,7 @@ pub struct ObservationContext<'a> {
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
-    pub(super) origin_custody: OriginCustody,
+    pub(super) origin_custody: OriginCustody<'a>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -282,13 +282,13 @@ pub struct ObservationContext<'a> {
 
 /// Authority for the reference origins carried by this observation.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum OriginCustody {
+pub(super) enum OriginCustody<'a> {
     Unbound,
     Original,
-    Committed,
+    Committed(&'a RetainedRowOrigins),
 }
 
-impl OriginCustody {
+impl OriginCustody<'_> {
     pub(super) fn is_authenticated(self) -> bool {
         !matches!(self, Self::Unbound)
     }
@@ -936,11 +936,12 @@ impl RetainedOriginPublisher {
     #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
     pub fn prepare_root(
         &mut self,
-        ordinal: NativeParentOrdinal,
         root: &AdmittedRoot<'_>,
         source: ModelRowSourceWitness<'_>,
     ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
-        self.check_source(ordinal, root.row(), &source)?;
+        if !source.matches(root.row()) {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
         self.prepare_new(source.id(), root.retain_origins())
     }
 
@@ -948,41 +949,38 @@ impl RetainedOriginPublisher {
     #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
     pub fn prepare_step(
         &mut self,
-        ordinal: NativeParentOrdinal,
         step: StepRef<'_>,
         source: ModelRowSourceWitness<'_>,
     ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
-        self.check_source(ordinal, step.post_state(), &source)?;
+        if !source.matches(step.post_state()) {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
         let origins = step
             .retain_origins()
             .map_err(|_| ExpansionFailure::fault(super::model::BROKEN))?;
         self.prepare_new(source.id(), origins)
     }
 
-    fn check_source(
-        &self,
-        ordinal: NativeParentOrdinal,
-        row: RowRef<'_>,
-        source: &ModelRowSourceWitness<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        if ordinal.0 != self.next_ordinal || !source.matches(row) {
-            return Err(ExpansionFailure::fault(super::model::BROKEN));
-        }
-        Ok(())
-    }
-
     /// Reuse a prior position's committed custody for the same physical row.
     #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
     pub fn prepare_alias(
         &mut self,
-        row_id: ModelRowId,
-        ordinal: NativeParentOrdinal,
-        bound: &RetainedRowOrigins,
+        parent: &ObservationContext<'_>,
     ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
-        if ordinal.0 != self.next_ordinal || bound.committed.is_none() {
-            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        let broken = || ExpansionFailure::fault(super::model::BROKEN);
+        let OriginCustody::Committed(bound) = parent.origin_custody else {
+            return Err(broken());
+        };
+        let binding = bound.committed.as_ref().ok_or_else(broken)?;
+        let Some((relation, ordinal, ..)) = parent.relation else {
+            return Err(broken());
+        };
+        if parent.phase() != ObservationPhase::Parent
+            || !self.owns(BorrowedRelationKey(relation), binding.row, ordinal, bound)
+        {
+            return Err(broken());
         }
-        self.prepare_new(row_id, bound.clone())
+        self.prepare_new(binding.row, bound.clone())
     }
 
     /// Prepare origin custody for this store's next committed position.

@@ -165,24 +165,11 @@ mod materialized_tests {
                     let copied_row = copy.row().unwrap();
                     assert_eq!(arena.find(copied_row).unwrap(), Some(root));
                     let copied_source = arena.find_source(copied_row).unwrap().unwrap();
-                    assert!(publisher
-                        .prepare_root(root_ordinal, &loan, copied_source)
-                        .is_err());
+                    assert!(publisher.prepare_root(&loan, copied_source).is_err());
                     let source = arena.find_source(row).unwrap().unwrap();
-                    assert!(publisher.prepare_root(step_ordinal, &loan, source).is_err());
-                    let source = arena.find_source(row).unwrap().unwrap();
-                    let root_origins = publisher
-                        .prepare_root(root_ordinal, &loan, source)?
-                        .commit();
-                    assert!(other_publisher
-                        .prepare_alias(root, root_ordinal, &root_origins)
-                        .is_err());
+                    let root_origins = publisher.prepare_root(&loan, source)?.commit();
                     let other_origins = other_publisher
-                        .prepare_root(
-                            root_ordinal,
-                            &loan,
-                            arena.find_source(row).unwrap().unwrap(),
-                        )?
+                        .prepare_root(&loan, arena.find_source(row).unwrap().unwrap())?
                         .commit();
                     assert!(relation
                         .context_with_bound_origins(
@@ -202,6 +189,9 @@ mod materialized_tests {
                         &root_origins,
                         &publisher,
                     )?;
+                    assert!(other_publisher.prepare_alias(&parent).is_err());
+                    assert!(publisher.prepare_alias(&raw).is_err());
+                    assert!(publisher.prepare_alias(&loan.observation_context()).is_err());
                     let mut child_arena = ModelRowArena::new();
                     let mut sink = CommitGraphStep {
                         relation: &relation,
@@ -219,20 +209,11 @@ mod materialized_tests {
                         &mut sink,
                     )?;
                     let (child, child_origins) = sink.retained.take().unwrap();
-                    assert!(publisher
-                        .prepare_alias(child, alias_ordinal, &root_origins)
-                        .is_err());
-                    assert!(publisher
-                        .prepare_alias(root, alias_ordinal, &raw_origins)
-                        .is_err());
                     {
                         // Simulate a C2 refusal after the origin reservation.
-                        let _aborted =
-                            publisher.prepare_alias(root, alias_ordinal, &root_origins)?;
+                        let _aborted = publisher.prepare_alias(&parent)?;
                     }
-                    let alias = publisher
-                        .prepare_alias(root, alias_ordinal, &root_origins)?
-                        .commit();
+                    let alias = publisher.prepare_alias(&parent)?.commit();
                     assert!(std::sync::Arc::ptr_eq(
                         root_origins.origins.as_ref().unwrap(),
                         alias.origins.as_ref().unwrap(),
@@ -318,9 +299,7 @@ mod materialized_tests {
                         &mut rejected,
                     )?;
                     assert!(rejected.observed);
-                    let next = publisher
-                        .prepare_alias(root, NativeParentOrdinal(3), &alias)?
-                        .commit();
+                    let next = publisher.prepare_alias(&alias_view)?.commit();
                     assert!(relation
                         .context_with_bound_origins(
                             NativeParentOrdinal(3),
@@ -361,7 +340,7 @@ mod materialized_tests {
             let wrong = self.arena.reserve_row_slot(copy.row().unwrap()).unwrap();
             assert!(self
                 .publisher
-                .prepare_step(self.ordinal, step, wrong.source_witness())
+                .prepare_step(step, wrong.source_witness())
                 .is_err());
             drop(wrong);
             let slot = self.arena.reserve_row_slot(step.post_state()).unwrap();
@@ -370,9 +349,7 @@ mod materialized_tests {
             let snapshot = step.retain_observation()?;
             let unregistered = self.relation.retained_context(self.ordinal, &snapshot)?;
             assert_origin_read_refused(self.relation, &unregistered, eval);
-            let prepared =
-                self.publisher
-                    .prepare_step(self.ordinal, step, slot.source_witness())?;
+            let prepared = self.publisher.prepare_step(step, slot.source_witness())?;
             assert_eq!(slot.stage().unwrap().commit(), child);
             let origins = prepared.commit();
             self.retained = Some((child, origins));
@@ -407,7 +384,7 @@ mod materialized_tests {
             let slot = arena.reserve_row_slot(step.post_state()).unwrap();
             assert!(self
                 .publisher
-                .prepare_step(NativeParentOrdinal(3), step, slot.source_witness(),)
+                .prepare_step(step, slot.source_witness())
                 .is_err());
             let retained = step.retain_observation()?;
             let parent = self
@@ -490,7 +467,7 @@ mod materialized_tests {
                     let row_id = arena.intern(loan.row()).unwrap();
                     let mut publisher = relation.graph_origin_publisher().unwrap();
                     let source = arena.find_source(loan.row()).unwrap().unwrap();
-                    let origins = publisher.prepare_root(ordinal, &loan, source)?.commit();
+                    let origins = publisher.prepare_root(&loan, source)?.commit();
                     let parent = relation.context_with_bound_origins(
                         ordinal, &arena, row_id, &origins, &publisher,
                     )?;

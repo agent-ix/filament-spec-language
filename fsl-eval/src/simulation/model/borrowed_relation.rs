@@ -484,7 +484,7 @@ impl BorrowedRelation<'_, '_> {
             self.system.native_candidate_meter().limit(),
         )?;
         context.parent_origins = origins.origins.as_deref();
-        context.origin_custody = OriginCustody::Committed;
+        context.origin_custody = OriginCustody::Committed(origins);
         Ok(context)
     }
 
