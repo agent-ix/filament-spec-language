@@ -5283,9 +5283,6 @@ pub(crate) struct RecordingReportOwner {
     pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
     pub(crate) assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
     pub(crate) accounting: fsl_replay::outcome::recording_accounting::RecordingAccountingStorage,
-    /// The lease of the publication's bytes from the original native owner,
-    /// held as long as the report keeps them.
-    pub(crate) storage: Option<filament_exact::StorageLease>,
 }
 
 impl RecordingReportOwner {

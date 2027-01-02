@@ -269,7 +269,6 @@ fn recording_payload_key(
     name: &'static str,
     funds: &mut dyn PublicationFunds,
 ) -> Result<String, RecordingRefusal> {
-    // The JSON builder's object-node metadata for one member.
-    funds.reserve(4 * std::mem::size_of::<(String, Value)>())?;
+    funds.poll()?;
     recording_output_text(name, funds)
 }
