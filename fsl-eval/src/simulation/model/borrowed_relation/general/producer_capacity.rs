@@ -5,6 +5,73 @@ use super::*;
 
 type Occurrence = (u128, u128);
 
+/// The staged parent shares the coordinator's existing producer lease.
+/// Growth admits the complete replacement while the old allocation is live.
+pub(super) struct StageCapacity<'a> {
+    pub(super) usage: &'a mut ResidentUsage,
+    pub(super) resize: &'a mut dyn FnMut(ResidentUsage) -> Result<(), ExpansionFailure>,
+}
+
+impl StageCapacity<'_> {
+    pub(super) fn restore(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
+        (self.resize)(usage)?;
+        *self.usage = usage;
+        Ok(())
+    }
+
+    pub(super) fn add(&mut self, slots: u128, bytes: u128) -> Result<(), ExpansionFailure> {
+        let mut next = *self.usage;
+        next.staged_output_slots += slots;
+        next.staged_output_bytes += bytes;
+        (self.resize)(next)?;
+        *self.usage = next;
+        Ok(())
+    }
+
+    pub(super) fn reserve<T>(
+        &mut self,
+        buffer: &mut Scratch<T>,
+        needed: usize,
+        counts_slots: bool,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let previous = buffer.retained_bytes();
+        let slots = |bytes| {
+            if counts_slots {
+                u128::from(bytes) / std::mem::size_of::<T>() as u128
+            } else {
+                0
+            }
+        };
+        let prior = *self.usage;
+        let result = buffer.reserve_admitted(needed, eval, |bytes| {
+            self.add(slots(bytes), u128::from(bytes))
+        });
+        let retained = buffer.retained_bytes();
+        let mut current = prior;
+        current.staged_output_bytes += u128::from(retained - previous);
+        current.staged_output_slots += slots(retained) - slots(previous);
+        let released = if *self.usage != current {
+            self.restore(current)
+        } else {
+            Ok(())
+        };
+        result?;
+        released
+    }
+
+    pub(super) fn push<T>(
+        &mut self,
+        buffer: &mut Scratch<T>,
+        value: T,
+        counts_slots: bool,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        self.reserve(buffer, buffer.len().saturating_add(1), counts_slots, eval)?;
+        buffer.push(value, eval)
+    }
+}
+
 impl FixedStageWorkspace {
     /// The last row is scratch for checking a candidate after the page fills.
     #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
@@ -38,11 +105,7 @@ impl FixedStageWorkspace {
         };
         let target = positions.min(order::WINDOW_EDGES);
         if new_owner.is_none() && self.stride == stride && self.page_capacity >= target {
-            let mut current = self.retained_usage();
-            if self.page_capacity < positions {
-                current.merge_workspace_bytes = std::mem::size_of::<Option<usize>>() as u128;
-            }
-            sink.resize_producer(current)?;
+            sink.resize_producer(self.retained_usage())?;
             self.occurrences.clear();
             return Ok(());
         }
@@ -61,9 +124,7 @@ impl FixedStageWorkspace {
             // returns its original slot/byte refusal before the continuation.
             capacity = capacity.min(usize::try_from(slots).unwrap_or(usize::MAX).max(1));
             if new_owner.is_none() && self.stride == stride && self.page_capacity >= capacity {
-                let mut current = retained;
-                current.merge_workspace_bytes = std::mem::size_of::<Option<usize>>() as u128;
-                sink.resize_producer(current)?;
+                sink.resize_producer(retained)?;
                 self.occurrences.clear();
                 return Ok(());
             }
@@ -78,9 +139,6 @@ impl FixedStageWorkspace {
             peak.candidate_tile_bytes += stride as u128;
             peak.staged_output_slots += capacity as u128;
             peak.staged_output_bytes += capacity as u128 * per_position as u128;
-            if capacity < positions {
-                peak.merge_workspace_bytes = std::mem::size_of::<Option<usize>>() as u128;
-            }
             // Keep both pages admitted until the replacement is ready. A stop
             // at either owner leaves the two original buffers untouched.
             sink.resize_producer(peak)?;
@@ -93,9 +151,7 @@ impl FixedStageWorkspace {
                     if let Some(owner) = new_owner {
                         self.owner = Some(owner);
                     }
-                    let mut current = self.retained_usage();
-                    current.merge_workspace_bytes = peak.merge_workspace_bytes;
-                    return sink.resize_producer(current);
+                    return sink.resize_producer(self.retained_usage());
                 }
                 Err(error) => {
                     sink.resize_producer(retained)?;
@@ -160,14 +216,13 @@ mod tests {
         with_ctx(|eval| {
             let stride = 16;
             let per_step = stride + std::mem::size_of::<Occurrence>();
-            let continuation = std::mem::size_of::<Option<usize>>() as u64;
             for slots in [1, 3] {
                 let limits = NativeExecutionLimitsV1 {
                     candidate_tile_rows: 1,
                     candidate_tile_bytes: stride as u64,
                     staged_output_slots: slots + 1,
                     staged_output_bytes: slots * per_step as u64,
-                    merge_workspace_bytes: continuation,
+                    merge_workspace_bytes: 0,
                     parent_task_descriptors: 0,
                 };
                 let budget = NativeExecutionBudget::new(limits);
@@ -184,10 +239,6 @@ mod tests {
                 assert_eq!(owner.0.available(), ResidentUsage::default());
                 let storage = stage.rows.as_ptr();
                 owner.resize_producer(stage.retained_usage()).unwrap();
-                assert_eq!(
-                    owner.0.available().merge_workspace_bytes,
-                    continuation as u128
-                );
                 stage.prepare(stride, 17, eval, &mut owner).unwrap();
                 assert_eq!(stage.rows.as_ptr(), storage);
                 assert_eq!(owner.0.available(), ResidentUsage::default());

@@ -92,10 +92,7 @@ impl<'s> PreparedActions<'s> {
         if total != u128::from(count) {
             return Ok(None);
         }
-        let Some(executor) = plan.position_executor() else {
-            return Ok(None);
-        };
-        if fixed_width != 0 && !executor.supports_reselection() {
+        if plan.position_executor().is_none() {
             return Ok(None);
         }
         let mut positions = Vec::new();
@@ -750,6 +747,7 @@ mod tests {
             root: [u8; 8],
             actions: Vec<(usize, NativeScalarAction)>,
             invoked: Arc<Mutex<Vec<u32>>>,
+            fail_second: bool,
         }
 
         impl NativeScalarPlan for FaultingPlan {
@@ -779,9 +777,6 @@ mod tests {
         }
 
         impl NativeScalarPositionExecutor for FaultingPlan {
-            fn supports_reselection(&self) -> bool {
-                true
-            }
             fn execute_position(
                 &self,
                 index: u32,
@@ -789,7 +784,7 @@ mod tests {
                 post: &mut [u8],
             ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
                 self.invoked.lock().unwrap().push(index);
-                if index == 0 {
+                if index == 0 || !self.fail_second {
                     post.copy_from_slice(parent);
                     return Ok(NativeScalarPositionOutcome::Enabled);
                 }
@@ -799,6 +794,9 @@ mod tests {
 
         struct StopSink {
             provider_failed: bool,
+            paged: bool,
+            preflight: bool,
+            observed: usize,
         }
         impl SuccessorSink for StopSink {
             type Error = ExpansionFailure;
@@ -806,14 +804,26 @@ mod tests {
                 false
             }
             fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
-                panic!("the private provider scan faulted")
+                assert!(self.paged, "the private provider scan faulted");
+                assert!(!self.preflight);
+                self.preflight = true;
+                Ok(())
+            }
+            fn producer_room(&self) -> Option<ResidentUsage> {
+                self.paged.then_some(ResidentUsage {
+                    staged_output_slots: 1,
+                    staged_output_bytes: 8 + std::mem::size_of::<(u128, u128)>() as u128,
+                    ..ResidentUsage::default()
+                })
             }
             fn observe(
                 &mut self,
                 _: ExpansionEvent<'_>,
                 _: &mut EvalContext<'_>,
             ) -> Result<(), Self::Error> {
-                panic!("the first row must stay private")
+                assert!(self.preflight, "the first row must stay private");
+                self.observed += 1;
+                Ok(())
             }
             fn native_provider_failure(
                 &mut self,
@@ -886,8 +896,20 @@ mod tests {
             let invoked = Arc::new(Mutex::new(Vec::new()));
             let plan = Box::new(FaultingPlan {
                 root,
-                actions,
+                actions: actions
+                    .iter()
+                    .map(|(operation, label)| {
+                        (
+                            *operation,
+                            NativeScalarAction {
+                                key: label.key.clone(),
+                                transition: label.transition.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
                 invoked: Arc::clone(&invoked),
+                fail_second: true,
             });
             let positions = relation
                 .general
@@ -897,6 +919,9 @@ mod tests {
             relation.general.install_packed_positions(positions);
             let mut sink = StopSink {
                 provider_failed: false,
+                paged: false,
+                preflight: false,
+                observed: 0,
             };
             let result = relation
                 .root()
@@ -922,6 +947,47 @@ mod tests {
                 .expect("the failed parent entered C3");
             assert!(entered.staged);
             assert!(!entered.direct);
+
+            invoked.lock().unwrap().clear();
+            let positions = relation
+                .general
+                .bind_packed_positions(
+                    Box::new(FaultingPlan {
+                        root,
+                        actions,
+                        invoked: Arc::clone(&invoked),
+                        fail_second: false,
+                    }),
+                    &ir,
+                    system,
+                    &relation.layout,
+                    eval,
+                )
+                .unwrap()
+                .expect("fixed positions with one output slot");
+            relation.general.install_packed_positions(positions);
+            let mut sink = StopSink {
+                provider_failed: false,
+                paged: true,
+                preflight: false,
+                observed: 0,
+            };
+            relation
+                .root()
+                .with_row_view(|row| {
+                    let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                    relation.expand(
+                        row,
+                        &context,
+                        eval,
+                        &mut ExpansionScratch::new(&mut []),
+                        &mut sink,
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(sink.observed, 2);
+            assert_eq!(*invoked.lock().unwrap(), [0, 1]);
         });
     }
 

@@ -165,12 +165,13 @@ impl Group {
         &mut self,
         layout: &PackedLayout,
         frame: &Frame<'_>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         if self.fields.is_some() {
             return Ok(());
         }
-        self.fields = Some(bind_fields(layout, frame, eval)?);
+        self.fields = Some(bind_fields(layout, frame, capacity, eval)?);
         Ok(())
     }
 }
@@ -178,6 +179,7 @@ impl Group {
 fn bind_fields(
     layout: &PackedLayout,
     frame: &Frame<'_>,
+    capacity: &mut StageCapacity<'_>,
     eval: &EvalContext<'_>,
 ) -> Result<Scratch<Field>, ExpansionFailure> {
     let mut fields = Scratch::default();
@@ -188,13 +190,15 @@ fn bind_fields(
             .field_id(population, object, declaration)
             .map_err(read_failure)?;
         let handle = layout.field(id).map_err(read_failure)?;
-        fields.push(
+        capacity.push(
+            &mut fields,
             Field {
                 population: population.clone(),
                 object: object.clone(),
                 declaration: declaration.clone(),
                 handle,
             },
+            false,
             eval,
         )?;
     }
@@ -210,6 +214,7 @@ impl CheckedOrder {
         relation: &BorrowedRelation<'_, '_>,
         invocation: &Invocation<'_>,
         frame: &mut Frame<'_>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<u64>, ExpansionFailure> {
         // This proof postpones the row-key demand until the first page.
@@ -228,16 +233,16 @@ impl CheckedOrder {
         if width == 0 {
             return Ok(None);
         }
-        let Some(mut checked) = CheckedFrame::bind(frame, false, eval)? else {
+        let Some(mut checked) = CheckedFrame::bind(frame, false, capacity, eval)? else {
             return Ok(None);
         };
         let transition = action_label(relation.system, invocation)
             .encode(eval)
             .map_err(|failure| super::super::canonical::expansion_failure(failure.into()))?;
-        let group = self.group(invocation.rank, transition, eval)?;
+        let group = self.group(invocation.rank, transition, capacity, eval)?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
-        let fields = bind_fields(&relation.layout, frame, eval)?;
-        group.runs.reserve(1, eval)?;
+        let fields = bind_fields(&relation.layout, frame, capacity, eval)?;
+        capacity.reserve(&mut group.runs, 1, true, eval)?;
         checked.take_domains(frame)?;
         checked.accept_all(width);
         group.runs.push(
@@ -299,9 +304,10 @@ impl CheckedOrder {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        capacity: &mut StageCapacity<'_>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let group = self.group(invocation.rank, transition, eval)?;
+        let group = self.group(invocation.rank, transition, capacity, eval)?;
         let layout = &*relation.layout;
         let effect = invocation.action.application.declaration.effect();
         let fixed_membership = effect.creates.is_empty()
@@ -320,8 +326,8 @@ impl CheckedOrder {
                     invocation.action.application.declaration.result(),
                     Some(ValueType::Boolean)
                 );
-                if let Some(checked) = CheckedFrame::bind(frame, boolean_result, eval)? {
-                    let fields = bind_fields(layout, frame, eval)?;
+                if let Some(checked) = CheckedFrame::bind(frame, boolean_result, capacity, eval)? {
+                    let fields = bind_fields(layout, frame, capacity, eval)?;
                     let mut membership = Scratch::default();
                     for ((population, object), create) in effects
                         .removed
@@ -329,16 +335,19 @@ impl CheckedOrder {
                         .map(|member| (member, false))
                         .chain(effects.created.iter().map(|member| (member, true)))
                     {
-                        membership.push(
+                        capacity.push(
+                            &mut membership,
                             MembershipEdit {
                                 population: (*population).clone(),
                                 object: (*object).clone(),
                                 create,
                             },
+                            false,
                             eval,
                         )?;
                     }
-                    group.runs.push(
+                    capacity.push(
+                        &mut group.runs,
                         MembershipRun {
                             base,
                             membership,
@@ -348,6 +357,7 @@ impl CheckedOrder {
                             origins: origins.cloned(),
                             deferred_key_validation: false,
                         },
+                        true,
                         eval,
                     )?;
                 }
@@ -361,16 +371,18 @@ impl CheckedOrder {
                 relation
                     .validate_canonical_key(post, eval)
                     .map_err(super::super::canonical::expansion_failure)?;
-                let result = run
-                    .results
-                    .accept(result_space, result_rank, result, eval)?;
-                return run.frame.accept(choice, result, eval);
+                let result =
+                    run.results
+                        .accept(result_space, result_rank, result, capacity, eval)?;
+                return run.frame.accept(choice, result, capacity, eval);
             }
         }
         let key = relation
             .canonical_key_bytes(post, eval)
             .map_err(super::super::canonical::expansion_failure)?;
-        let key = self.store_key(key, eval)?;
+        let key = self.store_key(key, capacity, eval)?;
+        let needed = self.entries.len() + 1;
+        capacity.reserve(&mut self.entries, needed, true, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
             fixed_membership
                 && origins.is_none()
@@ -381,15 +393,17 @@ impl CheckedOrder {
         });
         let saved = if let Some(choice) = choice_word {
             let group = &mut self.groups.as_mut_slice()[group as usize];
-            group.bind_fields(layout, frame, eval)?;
+            group.bind_fields(layout, frame, capacity, eval)?;
             let mut bytes = [0; 8];
             bytes[..post.bytes().len()].copy_from_slice(post.bytes());
             let saved = saved_index(self.compact.len())?;
-            self.compact.push(
+            capacity.push(
+                &mut self.compact,
                 CompactStep {
                     choice,
                     post: bytes,
                 },
+                false,
                 eval,
             )?;
             saved | COMPACT_BIT
@@ -397,13 +411,34 @@ impl CheckedOrder {
             let unchanged = layout
                 .equivalent_rows(parent, layout, post)
                 .map_err(read_failure)?;
+            let bytes = StagedStep::capture_bytes(
+                invocation,
+                parent,
+                post,
+                &effects,
+                result.as_ref(),
+                origins,
+                eval,
+            )?;
+            capacity.add(0, bytes as u128)?;
             let step = StagedStep::capture(
-                invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
-                None, eval,
+                invocation,
+                occurrence,
+                choice,
+                parent,
+                post,
+                unchanged,
+                result,
+                effects,
+                origins,
+                Some(bytes),
+                eval,
             )?;
             let saved = saved_index(self.retained.len())?;
-            self.retained.push(
+            capacity.push(
+                &mut self.retained,
                 Some(TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?),
+                false,
                 eval,
             )?;
             saved
@@ -424,6 +459,7 @@ impl CheckedOrder {
         &mut self,
         binding: u128,
         transition: Arc<[u8]>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<u32, ExpansionFailure> {
         if let Some(last) = self.groups.last() {
@@ -435,11 +471,13 @@ impl CheckedOrder {
             }
         }
         let group = index(self.groups.len())?;
+        capacity.add(0, transition.len() as u128)?;
         let _key_lease = eval
             .builder()
             .reserve(transition.len() as u64)
             .map_err(ExpansionFailure::from_stop)?;
-        self.groups.push(
+        capacity.push(
+            &mut self.groups,
             Group {
                 binding,
                 transition,
@@ -448,6 +486,7 @@ impl CheckedOrder {
                 checked_base: None,
                 _key_lease,
             },
+            false,
             eval,
         )?;
         Ok(group)
@@ -458,10 +497,12 @@ impl CheckedOrder {
     fn store_key(
         &mut self,
         key: Vec<u8>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<KeySlice, ExpansionFailure> {
         let Some((anchor, _)) = self.anchor.as_ref() else {
             let prefix = index(key.len())?;
+            capacity.add(0, key.capacity() as u128)?;
             let lease = eval
                 .builder()
                 .reserve(key.capacity() as u64)
@@ -483,8 +524,8 @@ impl CheckedOrder {
             .count();
         let start = index(self.key_bytes.len())?;
         let differing = &key[prefix..key.len() - suffix];
-        self.key_bytes
-            .reserve(self.key_bytes.len().saturating_add(differing.len()), eval)?;
+        let needed = self.key_bytes.len().saturating_add(differing.len());
+        capacity.reserve(&mut self.key_bytes, needed, false, eval)?;
         for &byte in differing {
             self.key_bytes.push(byte, eval)?;
         }
@@ -677,10 +718,14 @@ mod tests {
     fn compressed_keys_preserve_unsigned_order_and_prefix_ties() {
         crate::simulation::test_route::with_ctx(|ctx| {
             let mut order = CheckedOrder::default();
+            let mut capacity = StageCapacity {
+                usage: &mut ResidentUsage::default(),
+                resize: &mut |_| Ok(()),
+            };
             let keys: [&[u8]; 5] = [b"aabbzz", b"aab", b"\xffzz", b"aabczz", b"aabbzz"];
             let slices: Vec<_> = keys
                 .iter()
-                .map(|key| order.store_key(key.to_vec(), ctx).unwrap())
+                .map(|key| order.store_key(key.to_vec(), &mut capacity, ctx).unwrap())
                 .collect();
             let anchor = &order.anchor.as_ref().unwrap().0;
             for (left, expected) in slices.iter().zip(keys) {

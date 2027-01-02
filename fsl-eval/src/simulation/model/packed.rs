@@ -1548,7 +1548,7 @@ impl PackedLayout {
             .and_then(|ordinal| u32::try_from(ordinal).ok())
     }
 
-    fn from_model_system(
+    pub(super) fn from_model_system(
         system: &ModelSystem<'_>,
         bounds: &Bounds,
     ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {

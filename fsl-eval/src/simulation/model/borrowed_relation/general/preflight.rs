@@ -32,18 +32,25 @@ impl RejectionWindow {
         &mut self,
         occurrence: ActionOccurrence,
         reason: Option<Arc<ClauseOutcome>>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        capacity.add(
+            0,
+            reason.as_deref().map_or(0, retained::arc_allocation) as u128,
+        )?;
         let lease = reason
             .as_deref()
             .map(|reason| reserve(retained::arc_allocation(reason), eval))
             .transpose()?;
-        self.events.push(
+        capacity.push(
+            &mut self.events,
             StagedRejection {
                 occurrence,
                 reason,
                 _lease: lease,
             },
+            true,
             eval,
         )
     }
@@ -84,6 +91,7 @@ impl Preflight {
         candidate: Option<&crate::simulation::StateKey>,
         clause: String,
         outcome: Arc<ClauseOutcome>,
+        capacity: Option<&mut StageCapacity<'_>>,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let bytes = std::mem::size_of::<StagedFinding>()
@@ -91,10 +99,25 @@ impl Preflight {
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(clause.len().saturating_mul(2))
             .saturating_add(retained::arc_allocation(outcome.as_ref()));
+        let old = self.findings.capacity();
+        let replacement = u128::from(old == self.findings.len()) * (old as u128);
+        let mut capacity = capacity;
+        if let Some(capacity) = &mut capacity {
+            capacity.add(
+                1 + replacement,
+                bytes as u128 + replacement * std::mem::size_of::<StagedFinding>() as u128,
+            )?;
+        }
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
+        if let Some(capacity) = capacity.filter(|_| replacement != 0) {
+            let mut usage = *capacity.usage;
+            usage.staged_output_slots -= replacement;
+            usage.staged_output_bytes -= replacement * std::mem::size_of::<StagedFinding>() as u128;
+            capacity.restore(usage)?;
+        }
         // The published finding and the rejection share this original
         // outcome through the existing retained-refusal API.
         let finding = ModelFinding::ContractUndetermined {

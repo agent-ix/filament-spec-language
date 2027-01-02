@@ -54,6 +54,7 @@ mod order;
 mod packed_positions;
 mod preflight;
 mod producer_capacity;
+use producer_capacity::StageCapacity;
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -403,6 +404,28 @@ impl<'s> PreparedActions<'s> {
         .resolve(ctx)
     }
 
+    pub(super) fn label_at(
+        &self,
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        parent: RowRef<'_>,
+        index: u128,
+        ctx: &EvalContext<'_>,
+    ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
+        let binding = index / self.frame_stride;
+        let action = self.action_at(binding)?;
+        if !layout
+            .variant(parent, &action.object)
+            .map_err(read_failure)?
+            .is_some_and(|variant| {
+                system.type_key_of(&action.receiver) == Some(variant.declaration())
+            })
+        {
+            return Err(stop(BROKEN).into());
+        }
+        self.label(system, index, ctx)
+    }
+
     fn action_at(&self, binding: u128) -> Result<&ActionBinding<'_>, ExpansionFailure> {
         self.actions
             .get(
@@ -436,14 +459,14 @@ impl<'s> PreparedApplication<'s> {
         let mut radices = Vec::new();
         let mut binding_count = 1_u128;
         for (name, ty) in application.declaration.parameters() {
-            let domain = if loan_type(ty, compile_actions) {
-                if compile_actions {
+            let domain = if compile_actions {
+                if loan_type(ty, true) {
                     system.lowered_value_domain(ty, references, ctx)?
                 } else {
-                    system.value_domain(ty, references, ctx)?
+                    None
                 }
             } else {
-                None
+                system.value_domain(ty, references, ctx)?
             };
             let Some(domain) = domain else {
                 return lowering::decline_binding(system, application, Some(name), compile_actions);
@@ -484,7 +507,7 @@ impl<'s> PreparedApplication<'s> {
         };
         if let PreparedAction::Interpreted { kernel, decline } = &implementation {
             if let Some(ty) = application.declaration.result() {
-                if !loan_type(ty, false) || system.value_domain(ty, references, ctx)?.is_none() {
+                if system.value_domain(ty, references, ctx)?.is_none() {
                     return decline_action(decline);
                 }
             }
@@ -960,8 +983,7 @@ impl BorrowedRelation<'_, '_> {
                 record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
                 stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
-                let paged = stage.page_capacity < order.len();
-                let result = self.traverse_general(
+                return self.traverse_general(
                     parent,
                     context,
                     eval,
@@ -973,13 +995,6 @@ impl BorrowedRelation<'_, '_> {
                     },
                     &mut owner,
                 );
-                if paged {
-                    let released = sink.resize_producer(scratch.fixed_stage.retained_usage());
-                    let summary = result?;
-                    released?;
-                    return Ok(summary);
-                }
-                return result;
             } else {
                 record_action_flags(&self.action_execution, ENTERED_DIRECT);
                 let retained = scratch.fixed_stage.retained_usage();
@@ -1073,6 +1088,7 @@ impl BorrowedRelation<'_, '_> {
             &mut usage,
             sink,
         )?;
+        let base_usage = usage;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         let stage_limit = free / 2;
         if !finding_bearing {
@@ -1094,6 +1110,8 @@ impl BorrowedRelation<'_, '_> {
                     overflowed: &mut overflowed,
                     stage_limit,
                     stage_retained: &mut stage_retained,
+                    stage_usage: &mut usage,
+                    base_usage,
                 },
                 owner,
             );
@@ -1107,6 +1125,8 @@ impl BorrowedRelation<'_, '_> {
                     rejections = preflight::RejectionWindow::default();
                     overflowed = true;
                     stage_retained = 0;
+                    usage = base_usage;
+                    sink.resize_producer(usage)?;
                     owner.charged_prefix = owner.candidates.used();
                 }
                 Err(StageStop::Local(failure)) => return Err(failure.into()),
@@ -1646,6 +1666,8 @@ enum Distribution<'a, S> {
         overflowed: &'a mut bool,
         stage_limit: u64,
         stage_retained: &'a mut u64,
+        stage_usage: &'a mut ResidentUsage,
+        base_usage: ResidentUsage,
     },
     Reselect {
         packed: &'a reselection::PackedCustody,
@@ -1752,6 +1774,9 @@ impl<S> Distribution<'_, S> {
             rejected,
             overflowed,
             stage_retained,
+            stage_usage,
+            base_usage,
+            sink,
             ..
         } = self
         {
@@ -1762,6 +1787,9 @@ impl<S> Distribution<'_, S> {
             **rejected = preflight::RejectionWindow::default();
             **stage_retained = 0;
             **overflowed = true;
+            **stage_usage = *base_usage;
+            // Lowering this lease only returns storage to the coordinator.
+            let _ = sink.resize_producer(*base_usage);
         }
     }
 
@@ -1853,6 +1881,10 @@ impl<S: SuccessorSink> SuccessorSink for StageSink<'_, S> {
 
     fn native_provider_failure(&mut self, stop: NativeExpansionProviderStop) -> Self::Error {
         StageStop::Provider(self.0.native_provider_failure(stop))
+    }
+
+    fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
+        self.0.resize_producer(usage)
     }
 
     fn observe(
@@ -2002,69 +2034,49 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let stride = self.parent.bytes().len();
-        let mut resume = None;
-        for (index, &binding) in order.iter().enumerate() {
+        let mut preflight_pending = true;
+        // The prepared order is canonical and this route has no parent
+        // findings. Completed pages are an eligible publication prefix.
+        for &binding in order {
             let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
             let offset = stage.occurrences.len() * stride;
             let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
             if let Some((choice, tail)) =
                 self.check_prepared_position(plan, position, binding, post, true, eval)?
             {
-                if stage.occurrences.len() == stage.page_capacity {
-                    resume.get_or_insert(index);
+                self.charge_attempt_range(tail, eval)?;
+                if stage.page_capacity == 0 {
+                    self.finish_fixed_preflight(&mut preflight_pending, eval)?;
+                    let action = self.relation.general.action_at(binding)?;
+                    self.emit_prepared_position(
+                        plan, position, action, binding, choice, post, builder, eval,
+                    )?;
                 } else {
                     stage.occurrences.push((binding, choice), eval)?;
-                }
-                self.charge_attempt_range(tail, eval)?;
-            }
-        }
-        let Distribution::Direct { sink, .. } = &mut self.distribution else {
-            return Err(stop(BROKEN).into());
-        };
-        sink.preflight_complete(eval)?;
-        self.publish_fixed_page(plan, stage, builder, eval)?;
-        if resume.is_some() {
-            if let Some(probe) = self.relation.system.input().native_probe() {
-                probe.borrowed_reselection();
-            }
-        }
-        if stage.page_capacity == 0 {
-            if let Some(start) = resume {
-                let row = &mut stage.rows.as_mut_slice()[..stride];
-                for &binding in &order[start..] {
-                    let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
-                    if let Some((choice, _)) =
-                        self.check_prepared_position(plan, position, binding, row, false, eval)?
-                    {
-                        let action = self.relation.general.action_at(binding)?;
-                        self.emit_prepared_position(
-                            plan, position, action, binding, choice, row, builder, eval,
-                        )?;
+                    if stage.occurrences.len() == stage.page_capacity {
+                        self.finish_fixed_preflight(&mut preflight_pending, eval)?;
+                        self.publish_fixed_page(plan, stage, builder, eval)?;
+                        stage.occurrences.clear();
                     }
                 }
             }
-            return Ok(());
         }
-        // Overflow is exceptional. The first scan settled every position and
-        // charged it exactly once. Resume at the first output outside the
-        // retained page and reconstruct later rows with the same instructions.
-        while let Some(start) = resume.take() {
-            stage.occurrences.clear();
-            for (index, &binding) in order.iter().enumerate().skip(start) {
-                if stage.occurrences.len() == stage.page_capacity {
-                    resume = Some(index);
-                    break;
-                }
-                let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
-                let offset = stage.occurrences.len() * stride;
-                let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
-                if let Some((choice, _)) =
-                    self.check_prepared_position(plan, position, binding, post, false, eval)?
-                {
-                    stage.occurrences.push((binding, choice), eval)?;
-                }
-            }
-            self.publish_fixed_page(plan, stage, builder, eval)?;
+        self.finish_fixed_preflight(&mut preflight_pending, eval)?;
+        self.publish_fixed_page(plan, stage, builder, eval)?;
+        stage.occurrences.clear();
+        Ok(())
+    }
+
+    fn finish_fixed_preflight(
+        &mut self,
+        pending: &mut bool,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), S::Error> {
+        if std::mem::take(pending) {
+            let Distribution::Direct { sink, .. } = &mut self.distribution else {
+                return Err(stop(BROKEN).into());
+            };
+            sink.preflight_complete(eval)?;
         }
         Ok(())
     }
@@ -2471,11 +2483,22 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     && frame.width() <= u128::from(self.candidates.limit() - self.candidates.used())
                     && !self.distribution.owner_overflowed()
                 {
-                    if let Distribution::Stage { order, .. } = &mut self.distribution {
+                    if let Distribution::Stage {
+                        order,
+                        stage_usage,
+                        sink,
+                        ..
+                    } = &mut self.distribution
+                    {
+                        let mut capacity = StageCapacity {
+                            usage: stage_usage,
+                            resize: &mut |usage| sink.resize_producer(usage),
+                        };
                         match order.stage_unconditional(
                             self.relation,
                             &invocation,
                             &mut frame,
+                            &mut capacity,
                             eval,
                         ) {
                             Ok(Some(width)) => {
@@ -2818,7 +2841,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
                     preflight.event(preflight::Event::Enabled(step), eval)?;
                 }
-                Distribution::Stage { order, .. } => {
+                Distribution::Stage {
+                    order,
+                    stage_usage,
+                    sink,
+                    ..
+                } => {
                     if transition.is_none() {
                         *transition =
                             Some(action_label(system, invocation).encode(eval).map_err(
@@ -2837,6 +2865,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         continue;
                     }
                     let before = eval.builder().live();
+                    let mut capacity = StageCapacity {
+                        usage: stage_usage,
+                        resize: &mut |usage| sink.resize_producer(usage),
+                    };
                     let staged = order.stage(
                         self.relation,
                         invocation,
@@ -2852,6 +2884,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         selected_result,
                         effects,
                         observations.origins.as_ref(),
+                        &mut capacity,
                         eval,
                     );
                     if let Err(failure) = staged {
@@ -2939,11 +2972,18 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             | Distribution::Selected { .. }
             | Distribution::Direct { .. } => Ok(()),
             Distribution::Stage {
-                rejected: window, ..
+                rejected: window,
+                stage_usage,
+                sink,
+                ..
             } => {
                 if !overflowed {
                     let before = eval.builder().live();
-                    if let Err(failure) = window.stage(occurrence, reason, eval) {
+                    let mut capacity = StageCapacity {
+                        usage: stage_usage,
+                        resize: &mut |usage| sink.resize_producer(usage),
+                    };
+                    if let Err(failure) = window.stage(occurrence, reason, &mut capacity, eval) {
                         self.distribution.absorb_bulk_pressure(failure)?;
                     }
                     self.distribution.record_stage_growth(before, eval);
@@ -3082,20 +3122,28 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         state_key.as_ref(),
                         clause,
                         outcome.clone(),
+                        None,
                         eval,
                     )?;
                 }
                 Distribution::Stage {
                     findings: Some(preflight),
+                    stage_usage,
+                    sink,
                     ..
                 } if !overflowed => {
                     let before = eval.builder().live();
+                    let mut capacity = StageCapacity {
+                        usage: stage_usage,
+                        resize: &mut |usage| sink.resize_producer(usage),
+                    };
                     if let Err(failure) = preflight.finding_shared(
                         occurrence.disabled(),
                         label.as_ref().ok_or_else(|| stop(BROKEN))?,
                         state_key.as_ref(),
                         clause,
                         outcome.clone(),
+                        Some(&mut capacity),
                         eval,
                     ) {
                         self.distribution.absorb_bulk_pressure(failure)?;

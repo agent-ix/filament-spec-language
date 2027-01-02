@@ -45,6 +45,7 @@ impl CheckedResults {
         source: &InvocationResults<'_>,
         rank: u128,
         result: Option<Value>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<ResultChoice, ExpansionFailure> {
         if let Some(value) = ScalarResult::bind(result.as_ref()) {
@@ -53,15 +54,15 @@ impl CheckedResults {
         if matches!(self.projection, ResultProjection::Unselected) {
             self.projection = match source {
                 InvocationResults::Constants(_) => ResultProjection::Constants,
-                InvocationResults::Enumerated(domain) => match reserve_selected(domain, eval) {
-                    Ok(Some(lease)) => ResultProjection::Domain {
-                        domain: None,
-                        _lease: lease,
-                    },
-                    // Retaining the whole domain is optional. The selected
-                    // exact Value can still fit the original builder budget.
-                    _ => ResultProjection::Save,
-                },
+                InvocationResults::Enumerated(domain) => {
+                    match reserve_selected(domain, capacity, eval)? {
+                        Some(lease) => ResultProjection::Domain {
+                            domain: None,
+                            _lease: lease,
+                        },
+                        None => ResultProjection::Save,
+                    }
+                }
                 _ => ResultProjection::Save,
             };
         }
@@ -76,12 +77,13 @@ impl CheckedResults {
             .checked_retained_bytes(eval.bounds())
             .map_err(ExpansionFailure::from_stop)?;
         let resident = bytes.saturating_sub(std::mem::size_of::<Value>());
+        capacity.add(0, resident as u128)?;
         let _lease = eval
             .builder()
             .reserve(resident as u64)
             .map_err(ExpansionFailure::from_stop)?;
         let index = self.saved.len();
-        self.saved.push(SavedValue { value, _lease }, eval)?;
+        capacity.push(&mut self.saved, SavedValue { value, _lease }, false, eval)?;
         Ok(ResultChoice::Saved(index))
     }
 
