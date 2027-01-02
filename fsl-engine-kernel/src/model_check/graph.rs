@@ -1292,6 +1292,13 @@ where
 /// An exact product identity retained in the typed state/reconstruction pair.
 /// The label for a partial frontier is a model key, separate from membership.
 pub trait RetainedTypedIdentity<S: RetainedTransitionSystem> {
+    /// Prepare an opt-in digest on the canonical candidate before publication.
+    fn prepare_inexact(
+        &self,
+        state: &mut S::State,
+        options: FingerprintOptions,
+    ) -> Result<(), filament_canonical::Error>;
+
     /// Select candidate identities in the shared C2 index.
     fn fingerprint(&self, state: &S::State) -> u64;
 
@@ -1735,6 +1742,7 @@ where
                 group,
                 identity_limits,
                 fingerprint_options,
+                typed,
                 &key,
                 expansion.successors,
                 &mut fingerprint_key_inputs,
@@ -1985,6 +1993,7 @@ fn canonicalize_successors<S, Key>(
     group: &SymmetryGroup,
     identity_limits: IdentityLimits,
     fingerprint_options: Option<FingerprintOptions>,
+    typed: Option<&dyn RetainedTypedIdentity<S>>,
     key: &Key,
     raw: Vec<(
         <S as TransitionSystem>::TransitionId,
@@ -2003,18 +2012,26 @@ where
 {
     let mut successors = Vec::with_capacity(raw.len());
     for (occurrence, (transition, state)) in raw.into_iter().enumerate() {
-        let (state, permutation) = match canonical(system, group, state, identity_limits, ctx) {
+        let (mut state, permutation) = match canonical(system, group, state, identity_limits, ctx) {
             Ok(canonical) => canonical,
             Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
             Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.catalog_code())),
         };
         let order = encode(&transition, identity_limits)?;
         let state_key = key(&state)?;
-        if let Some(options) = fingerprint_options {
+        let state_identity = if let Some(options) = fingerprint_options {
+            let identity = if let Some(typed) = typed {
+                typed.prepare_inexact(&mut state, options)?;
+                None
+            } else {
+                Some(fingerprint(options, &state_key))
+            };
             record_fingerprint_input(fingerprint_key_inputs, accounting, options);
             *graph_fingerprint_key_inputs = *fingerprint_key_inputs;
-        }
-        let state_identity = fingerprint_options.map(|options| fingerprint(options, &state_key));
+            identity
+        } else {
+            None
+        };
         successors.push((
             order,
             state_key,

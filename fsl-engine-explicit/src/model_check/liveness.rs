@@ -93,6 +93,7 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+mod fingerprint;
 mod roots;
 
 use filament_checked::model::temporal::CheckedTemporalClause;
@@ -178,7 +179,7 @@ use super::graph::{
     RetainedTransitionSystem, RetainedTypedIdentity, StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
-use super::product::ProductTransition;
+use super::product::{ProductKey, ProductTransition};
 use super::temporal_product::{
     LiveTemporalProduct, TemporalPositionProgress, TemporalPositionRead, TemporalProduct,
     TemporalProductBinding, TemporalProductError, TemporalProductVisit, TemporalRowError,
@@ -1667,6 +1668,7 @@ struct LState<State> {
     /// FR-101's exact key, computed when the model state's letter was read.
     model_key: StateKey,
     property: Property,
+    digest: Option<[u8; 16]>,
     depth: usize,
     occurrence: usize,
 }
@@ -1676,6 +1678,7 @@ struct LStateReconstruction<Record> {
     model: Record,
     model_key: StateKey,
     property: Property,
+    digest: Option<[u8; 16]>,
     depth: usize,
 }
 
@@ -2592,6 +2595,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     model: model.clone(),
                     model_key: model_key.clone(),
                     property,
+                    digest: None,
                     depth: 0,
                     occurrence: source,
                 };
@@ -2799,6 +2803,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                         model: model.clone(),
                         model_key: model_key.clone(),
                         property,
+                        digest: None,
                         depth: state.depth.saturating_add(1),
                         occurrence,
                     },
@@ -2853,6 +2858,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                             model,
                             model_key,
                             property: state.property.clone(),
+                            digest: None,
                             depth: state.depth,
                             occurrence: state.occurrence,
                         },
@@ -2884,6 +2890,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     model,
                     model_key,
                     property: state.property.clone(),
+                    digest: None,
                     depth: state.depth,
                     occurrence: state.occurrence,
                 },
@@ -2908,6 +2915,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
                 .reconstruction(&state.model, &state.model_key, ctx)?,
             model_key: state.model_key.clone(),
             property: state.property.clone(),
+            digest: state.digest,
             depth: state.depth,
         })
     }
@@ -2927,6 +2935,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
             )?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
+            digest: reconstruction.digest,
             depth: reconstruction.depth,
             occurrence: 0,
         })
@@ -2934,7 +2943,22 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
 }
 
 impl<S: LiveSubject> RetainedTypedIdentity<Self> for LassoSystem<'_, S> {
+    fn prepare_inexact(
+        &self,
+        state: &mut LState<S::State>,
+        options: super::FingerprintOptions,
+    ) -> Result<(), filament_canonical::Error> {
+        state.digest = Some(fingerprint::digest(
+            options, &state.model_key, &state.property, self.identity.input_bytes,
+        )?);
+        Ok(())
+    }
+
     fn fingerprint(&self, state: &LState<S::State>) -> u64 {
+        if let Some(digest) = state.digest {
+            let prefix = digest.first_chunk::<8>().expect("a digest holds its index prefix");
+            return u64::from_be_bytes(*prefix);
+        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         state.model_key.hash(&mut hasher);
         if let Property::After(property) = &state.property {
@@ -2944,6 +2968,9 @@ impl<S: LiveSubject> RetainedTypedIdentity<Self> for LassoSystem<'_, S> {
     }
 
     fn matches(&self, state: &LState<S::State>, retained: &LStateReconstruction<S::Reconstruction>) -> bool {
+        if state.digest.is_some() || retained.digest.is_some() {
+            return state.digest == retained.digest;
+        }
         state.model_key == retained.model_key && match (&state.property, &retained.property) {
             (Property::After(left), Property::After(right)) => left == right,
             (Property::Undefined { .. }, Property::Undefined { .. }) => true,

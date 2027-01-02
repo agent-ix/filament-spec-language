@@ -30,7 +30,7 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
     let mut roots = Vec::new();
     while let Some(state) = initial.next_with(ctx) {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
-        let (state, _) = match canonical(system, group, state, identity, ctx) {
+        let (mut state, _) = match canonical(system, group, state, identity, ctx) {
             Ok(value) => value,
             Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
             Err(ModelKeyExpansionError::Expansion(stop)) => {
@@ -40,12 +40,13 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
             }
         };
         let order = key(&state)?;
+        if let Some(options) = fingerprint_options {
+            typed.prepare_inexact(&mut state, options)?;
+            record_fingerprint_input(&mut graph.fingerprint_key_inputs, accounting, options);
+        }
         let entry = (order, typed.root_source(&state), state);
         roots.try_reserve(1).map_err(|_| StoreError::allocation(std::mem::size_of_val(&entry)))?;
         roots.push(entry);
-        if let Some(options) = fingerprint_options {
-            record_fingerprint_input(&mut graph.fingerprint_key_inputs, accounting, options);
-        }
     }
     roots.sort_by(|(left_key, left_source, _), (right_key, right_source, _)| {
         left_key.cmp(right_key).then_with(|| left_source.cmp(right_source))

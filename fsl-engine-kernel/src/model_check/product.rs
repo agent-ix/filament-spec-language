@@ -142,19 +142,27 @@ impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
         property: P,
         max_bytes: u64,
     ) -> Result<Vec<u8>, filament_canonical::Error> {
-        let key = ProductKey {
-            model: CanonicalValueRef(model),
-            property,
-        };
         let mut bytes = Vec::new();
+        Self::write_canonical_with_model_value(&mut bytes, model, property, max_bytes)?;
+        Ok(bytes)
+    }
+
+    /// Stream the ordered product key with its already validated model key.
+    pub fn write_canonical_with_model_value<S: Sink + ?Sized>(
+        sink: &mut S,
+        model: &canonical_api::CanonicalValue,
+        property: P,
+        max_bytes: u64,
+    ) -> Result<(), filament_canonical::Error> {
+        let key = ProductKey { model: CanonicalValueRef(model), property };
         canonical_api::encode_in_order_with_reservation(
-            &mut bytes,
+            sink,
             &key,
             canonical_api::Limits::new(max_bytes),
             &mut Unmetered,
         )
-        .map_err(legacy_error)?;
-        Ok(bytes)
+        .map(|_| ())
+        .map_err(legacy_error)
     }
 }
 

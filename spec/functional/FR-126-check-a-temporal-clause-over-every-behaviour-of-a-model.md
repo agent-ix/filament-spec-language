@@ -201,6 +201,12 @@ engine computes HMAC-SHA-256 keyed by that seed and uses the first `b` output
 bits, where `b` is the selected width. Equal requests and seeds therefore
 select the same fingerprints and exploration order.
 
+For a discrete liveness product the canonical input pairs the model state
+with the complete reached remainder, including phase, signed assertions,
+past memory, and reached acceptance. Only the opt-in route feeds that input
+to the HMAC writer. The shared discovery store receives the selected digest.
+Exact liveness compares the model key and the typed remainder directly.
+
 Let `fingerprint_key_inputs` count every fingerprint-key input occurrence in
 the run: initial state keys and successor candidates, including repeated
 occurrences. This count `N` conservatively bounds the number `q` of distinct adaptive queries

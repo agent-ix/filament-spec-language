@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-126-AC-33: opt-in, keyed state fingerprints for inexact exploration.
 
+use filament_canonical::{Error, Sink};
 use ix_trace_rs::implements;
 use sha2::{Digest, Sha256};
 
@@ -98,7 +99,45 @@ pub fn fingerprint_into(options: FingerprintOptions, key: &[u8], output: &mut [u
     length
 }
 
+/// The FR-126 HMAC destination for a canonical encoder.
+pub struct FingerprintSink {
+    options: FingerprintOptions,
+    inner: Sha256,
+    outer: Sha256,
+}
+
+impl FingerprintSink {
+    /// Start the selected seeded fingerprint without retaining input bytes.
+    pub fn new(options: FingerprintOptions) -> Self {
+        let (inner, outer) = hmac_sha256_init(&options.seed.bytes());
+        Self { options, inner, outer }
+    }
+
+    /// Return the selected digest width. Bytes beyond that width are zero.
+    pub fn finish(mut self) -> [u8; 16] {
+        self.outer.update(self.inner.finalize());
+        let length = self.options.bits.byte_len();
+        let mut digest = [0; 16];
+        digest[..length].copy_from_slice(&self.outer.finalize()[..length]);
+        digest
+    }
+}
+
+impl Sink for FingerprintSink {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.inner.update(bytes);
+        Ok(())
+    }
+}
+
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let (mut inner, mut outer) = hmac_sha256_init(key);
+    inner.update(message);
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
+fn hmac_sha256_init(key: &[u8]) -> (Sha256, Sha256) {
     const BLOCK: usize = 64;
     let mut key_block = [0; BLOCK];
     if key.len() > BLOCK {
@@ -115,12 +154,9 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     }
     let mut inner = Sha256::new();
     inner.update(inner_pad);
-    inner.update(message);
-    let digest = inner.finalize();
     let mut outer = Sha256::new();
     outer.update(outer_pad);
-    outer.update(digest);
-    outer.finalize().into()
+    (inner, outer)
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
@@ -192,6 +228,26 @@ mod tests {
             .len(),
             16
         );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-126-AC-33")]
+    fn streaming_preserves_the_selected_hmac_width() {
+        use filament_canonical::Sink;
+
+        let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
+        let key = b"[\"model\",[\"after\",\"origin\",[],[],[]]]";
+        for bits in [FingerprintBits::Bits64, FingerprintBits::Bits128] {
+            let options = FingerprintOptions { bits, seed };
+            let mut streaming = super::FingerprintSink::new(options);
+            for chunk in key.chunks(3) {
+                streaming.write_bytes(chunk).expect("the digest accepts canonical bytes");
+            }
+            let digest = streaming.finish();
+            let width = bits.byte_len();
+            assert_eq!(&digest[..width], fingerprint(options, key));
+            assert!(digest[width..].iter().all(|&byte| byte == 0));
+        }
     }
 
     #[test]
