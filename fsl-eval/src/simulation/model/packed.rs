@@ -6811,7 +6811,7 @@ impl PackedLayout {
             self.schema
                 .payload_issuer
                 .push_owned_component(out, component.id, bytes)
-                .map_err(Into::into)?;
+                .map_err(super::super::runtime_contract::RowLayoutError::from)?;
             *write.lease = Some(payload);
         }
         self.schema
