@@ -539,6 +539,8 @@ mod tests {
 
     fn with_counter_product(
         formula: &str,
+        contract: &str,
+        binding_context: TemporalBindingContext,
         check: impl for<'p, 's, 'm> FnOnce(
             &TemporalProduct<'p, 's, 'm>,
             &BorrowedRelation<'s, 'm>,
@@ -552,9 +554,8 @@ mod tests {
             &document,
             "profile t = \"filament.temporal.event-position.false-extension/v1\";\n",
             &format!(
-                "{}temporal Progress using t over (c: M::Counter) clock \"model-steps\" \
+                "{contract}temporal Progress using t over (c: M::Counter) clock \"model-steps\" \
                  on origin {{ {formula} }}",
-                counter::CONTRACT,
             ),
         );
         let mut documents = ModelDocuments::new(document);
@@ -596,16 +597,7 @@ mod tests {
                 instance: &instance,
                 captures: &[],
                 identity: TemporalBindingIdentity::new(1),
-                context: TemporalBindingContext {
-                    stream: ExecutionStream {
-                        extent: DiscreteExtent::Closed { last: 1 },
-                        origin: 0,
-                        cutoff: Some(1),
-                        active: true,
-                    },
-                    distance: DistanceMode::Position,
-                    activation: TemporalActivationMode::Origin,
-                },
+                context: binding_context,
                 limits: TemporalLimits {
                     max_states: 16,
                     max_marks: 16,
@@ -620,11 +612,26 @@ mod tests {
         check(&product, &relation, &foreign, &initial, &mut eval);
     }
 
+    fn two_position_binding() -> TemporalBindingContext {
+        TemporalBindingContext {
+            stream: ExecutionStream {
+                extent: DiscreteExtent::Closed { last: 1 },
+                origin: 0,
+                cutoff: Some(1),
+                active: true,
+            },
+            distance: DistanceMode::Position,
+            activation: TemporalActivationMode::Origin,
+        }
+    }
+
     #[test]
     #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
     fn qsl5113_c5_tl_successor_sink_keeps_marks_and_the_first_error() {
         with_counter_product(
             "eventually[1,1] holds(c.value = 1)",
+            counter::CONTRACT,
+            two_position_binding(),
             |product, relation, foreign, initial, eval| {
                 let cancel = eval.bounds().cancel().clone();
                 relation
@@ -683,6 +690,8 @@ mod tests {
     fn qsl5113_c5_tl_root_sink_keeps_ordered_accepting_and_pending_marks() {
         with_counter_product(
             "eventually[0,1] holds(c.value = 0)",
+            counter::CONTRACT,
+            two_position_binding(),
             |product, relation, _, initial, eval| {
                 let cancel = eval.bounds().cancel().clone();
                 relation.with_admitted_root(initial, eval, |root, eval| {
@@ -728,6 +737,112 @@ mod tests {
                         assert!(payload.loop_target.is_none());
                     }
                     Ok(())
+                }).unwrap();
+            },
+        );
+    }
+
+    struct ClosingVisit<'a, 'p, 's, 'm> {
+        product: &'a TemporalProduct<'p, 's, 'm>,
+        relation: &'a BorrowedRelation<'s, 'm>,
+        foreign: &'a BorrowedRelation<'s, 'm>,
+        row: fsl_eval_kernel::row_view::RowRef<'a>,
+        target: &'a TemporalState,
+        cancel: &'a Cancel,
+        closed: bool,
+    }
+
+    impl SuccessorSink for ClosingVisit<'_, '_, '_, '_> {
+        type Error = ProgressFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                return Ok(());
+            };
+            let context = self.relation.step_observation_context(NativeParentOrdinal(0), step)?;
+            assert_eq!(context.current_state(), Some(self.row));
+            let visit = || TemporalProductVisit {
+                position: 1,
+                counted_edge: false,
+                active: false,
+                closure: TemporalClosure::Loop { target: self.target },
+            };
+            let authorizations = std::cell::Cell::new(0);
+            let mut authorize = |scope: &tl_mltl::discrete::TemporalPullLoopScope<'_>| {
+                authorizations.set(authorizations.get() + 1);
+                scope.target() == self.target
+                    && scope.target_position() == 0
+                    && scope.closing_position() == 1
+                    && !scope.counted_edge()
+            };
+            let foreign = self.product.advance_checked_loop(
+                self.target, visit(), &context, self.foreign.predicate_reader(eval), self.cancel, &mut authorize,
+            );
+            assert!(matches!(foreign, Err(TemporalProductError::Read(TemporalRowError::Observation(_)))));
+            assert_eq!(authorizations.get(), 0);
+
+            let stale = self.product.advance_checked_loop(
+                self.target, visit(), &context, self.relation.predicate_reader(eval), self.cancel,
+                &mut |scope| scope.closing_position() == 2,
+            );
+            assert!(matches!(stale, Err(TemporalProductError::Temporal(TemporalError::InvalidClosure))));
+
+            self.product.advance_checked_loop(
+                self.target, visit(), &context, self.relation.predicate_reader(eval), self.cancel, &mut authorize,
+            )?.emit_successors(&mut |_, edge: TemporalProductEdge| {
+                self.closed |= edge.loop_target.as_ref() == Some(self.target);
+                Ok::<_, ProgressFailure>(())
+            })?;
+            assert_eq!(authorizations.get(), 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
+    fn c5_checked_loop_uses_the_closing_loan_and_rejects_stale_authority() {
+        with_counter_product(
+            "eventually[0,0] holds(c.value = 1)",
+            "post Inc using v on M::Counter::inc { self.value = pre(self.value) }\n",
+            TemporalBindingContext {
+                stream: ExecutionStream {
+                    extent: DiscreteExtent::Open { origin: 0 },
+                    origin: 0,
+                    cutoff: None,
+                    active: true,
+                },
+                distance: DistanceMode::Counted,
+                activation: TemporalActivationMode::Origin,
+            },
+            |product, relation, foreign, initial, eval| {
+                let cancel = eval.bounds().cancel().clone();
+                relation.with_admitted_root(initial, eval, |root, eval| {
+                    let mut targets = Vec::new();
+                    product.initial(
+                        &TemporalProductVisit {
+                            position: 0, counted_edge: true, active: true, closure: TemporalClosure::Open,
+                        },
+                        &root.observation_context(),
+                        relation.predicate_reader(eval),
+                        &cancel,
+                    )?.emit_initial(&mut |state, _: TemporalProductEdge| {
+                        targets.push(state);
+                        Ok::<_, ProgressFailure>(())
+                    })?;
+                    let [target] = targets.as_slice() else {
+                        panic!("the bounded false letter leaves one pending target");
+                    };
+                    let parent = relation.context(NativeParentOrdinal(0), root.row())?;
+                    let mut sink = ClosingVisit {
+                        product, relation, foreign, row: root.row(), target, cancel: &cancel, closed: false,
+                    };
+                    relation.expand(root.row(), &parent, eval, &mut ExpansionScratch::new(&mut []), &mut sink)?;
+                    assert!(sink.closed);
+                    Ok::<_, ProgressFailure>(())
                 }).unwrap();
             },
         );
