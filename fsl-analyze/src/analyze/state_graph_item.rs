@@ -32,7 +32,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::evidence::EvidenceMode;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{RequestIndex, Setting};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
@@ -235,6 +235,7 @@ enum SymbolicDecline {
 }
 
 impl SymbolicDecline {
+    #[implements("FR-628-AC-6")]
     fn reason(self) -> &'static str {
         match self {
             Self::IneligibleRequest => "ineligible-request",
@@ -251,11 +252,12 @@ impl SymbolicDecline {
 /// Explicit zero turns sampling off even when a seed or step bound is present.
 #[cfg(unix)]
 #[implements("FR-628-AC-6")]
-fn sampling_requested(form: &TemporalItem) -> bool {
+fn sampling_requested(form: &TemporalItem, engines: &super::EngineBounds) -> bool {
     match form.witness_samples {
         Some(count) => count != 0,
         None => {
             form.seed.is_some()
+                || engines.get(Setting::ModelCheckMaxWalkSteps).is_some()
                 || form
                     .requested_limits
                     .contains(&fsl_replay::ModelCheckLimit::MaxWalkSteps)
@@ -277,7 +279,7 @@ fn try_symbolic(
     let horizon = request
         .max_depth
         .ok_or(SymbolicDecline::IneligibleRequest)?;
-    if sampling_requested(read.form) {
+    if sampling_requested(read.form, &read.limits.engines) {
         return Err(SymbolicDecline::RequestedSampling);
     }
     if read.symbolic == SymbolicSelection::Automatic
@@ -305,7 +307,14 @@ fn try_symbolic(
         || request.limits.identity != fsl_replay::ModelCheckLimits::default().identity
         || read.limits.value != published.value
         || read.limits.evaluation != published.evaluation
-        || read.limits.engines != published.engines
+        // The item has absorbed both sampling settings. Every other override
+        // still requires an engine that enforces it.
+        || super::ENGINE_SETTINGS.iter().any(|&setting| {
+            !matches!(
+                setting,
+                Setting::ModelCheckWitnessSamples | Setting::ModelCheckMaxWalkSteps
+            ) && read.limits.engines.get(setting).is_some()
+        })
         || !read.input.terminals.as_ref().is_ok_and(Vec::is_empty)
         || !read.input.probabilistic.random_parameters().is_empty()
     {
@@ -771,20 +780,16 @@ fn run_with_accounting(
                     ..
                 }
         );
-    // This result cause is issued only after concrete replay reproduced every
-    // path. Keep those paths for a completed, horizon-open Possible search.
-    let bounded_witness = record.witness_samples() == 0
-        && matches!(
-            record.value().native_value(),
-            TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. }
-            )
-        )
-        && matches!(
-            &instance.outcome,
-            StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
-                if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
-        );
+    // The open horizon limits the verdict. A retained path still carries
+    // its original sampled, explored or unrolled source.
+    let bounded_witness = matches!(
+        record.value().native_value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. })
+    ) && matches!(
+        &instance.outcome,
+        StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
+            if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
+    );
     let witnessed = proved_witness || bounded_witness;
     let wire = spelled.and_then(Result::ok);
     if (refuted || witnessed) && wire.is_none() {

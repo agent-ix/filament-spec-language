@@ -23,6 +23,8 @@ Verify FR-628's request and result. Scope: FR-628-AC-1 to FR-628-AC-3 and FR-628
    Compare automatic and required `symbolic-possible` selection with and
    without the solver. Compare first-hit paths with the packed search at
    zero walks. Exercise a seed and a walk-step limit with the count omitted.
+   Compare request-wide zero with item-level zero. Repeat request-wide zero
+   with a one-state limit.
 5. Analyze a closed-graph Possible claim with an unreachable target, with
    automatic and required `symbolic-possible` selection. Require
    `symbolic-possible` for an `always possible` claim.
@@ -37,8 +39,12 @@ Verify FR-628's request and result. Scope: FR-628-AC-1 to FR-628-AC-3 and FR-628
   `well-definedness-unchecked` with replayed paths. The automatic 3- and
   5-participant requests identify packed exploration and the 7-participant
   requests identify `symbolic-possible`. The required symbolic search gives
-  the same paths as the packed search for the same request. Positive counts
-  retain the requested walks. A seed or walk-step limit alone retains 64.
+  the same canonical paths as packed exploration at zero walks. At the first
+  hit with packed sampling enabled, check replay and the original sampled or
+  explored source. Request-wide and item-level zero give the same symbolic
+  witness. With a state limit of one, packed exploration reports the limit
+  and the required method declines. Positive counts retain the requested
+  walks. A seed or walk-step limit alone retains 64.
   Without a solver, automatic exploration retains the original walk count
   or its default of 64. Check the selection reason and effective sampling
   in accounting and the typed reason for unavailable required searches.
