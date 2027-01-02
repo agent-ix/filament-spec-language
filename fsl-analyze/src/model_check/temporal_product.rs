@@ -271,53 +271,55 @@ where
     K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
 {
     let parent_id = parent.parent_id;
-    parent.publisher.with_prepared_step(step, ctx, |publisher, ctx| {
-        for (state, mut edge) in branches {
-            edge.occurrence = Some(TemporalProductOccurrence::Model(step.occurrence()));
-            let fingerprint = temporal_fingerprint(&state);
-            let equality_state = state.clone();
-            let miss_state = state;
-            let existing_edge = edge.clone();
-            let miss_edge = edge;
-            let equality_graph = Rc::clone(graph);
-            let existing_graph = Rc::clone(graph);
-            let miss_graph = Rc::clone(graph);
-            publisher.discover_prepared(
-                fingerprint,
-                move |id| temporal_equals_retained(&equality_graph, id, &equality_state),
-                ctx,
-                move |_id, _row| {
-                    let edge_reservation =
-                        existing_graph.borrow_mut().reserve_outgoing(parent_id)?;
-                    Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                        graph: existing_graph,
-                        position: None,
-                        edge: Some((edge_reservation, existing_edge)),
-                        root: None,
-                    })
-                },
-                move |_id, row, _step, _ctx| {
-                    let mut graph = miss_graph.borrow_mut();
-                    let reservation = graph.reserve_position(Some(parent_id))?;
-                    let edge_reservation = graph.reserve_outgoing(parent_id)?;
-                    drop(graph);
-                    Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                        graph: miss_graph,
-                        position: Some((
-                            reservation,
-                            ProductState {
-                                model: [row],
-                                property: miss_state,
-                            },
-                        )),
-                        edge: Some((edge_reservation, miss_edge)),
-                        root: None,
-                    })
-                },
-            )?;
-        }
-        Ok(())
-    })
+    parent
+        .publisher
+        .with_product_step(step, ctx, |mut publisher, ctx| {
+            for (state, mut edge) in branches {
+                edge.occurrence = Some(TemporalProductOccurrence::Model(step.occurrence()));
+                let fingerprint = temporal_fingerprint(&state);
+                let equality_state = state.clone();
+                let miss_state = state;
+                let existing_edge = edge.clone();
+                let miss_edge = edge;
+                let equality_graph = Rc::clone(graph);
+                let existing_graph = Rc::clone(graph);
+                let miss_graph = Rc::clone(graph);
+                publisher.discover(
+                    fingerprint,
+                    move |id| temporal_equals_retained(&equality_graph, id, &equality_state),
+                    ctx,
+                    move |_id, _row| {
+                        let edge_reservation =
+                            existing_graph.borrow_mut().reserve_outgoing(parent_id)?;
+                        Ok::<_, TemporalProductError>(TemporalPreparedCommit {
+                            graph: existing_graph,
+                            position: None,
+                            edge: Some((edge_reservation, existing_edge)),
+                            root: None,
+                        })
+                    },
+                    move |_id, row, _step, _ctx| {
+                        let mut graph = miss_graph.borrow_mut();
+                        let reservation = graph.reserve_position(Some(parent_id))?;
+                        let edge_reservation = graph.reserve_outgoing(parent_id)?;
+                        drop(graph);
+                        Ok::<_, TemporalProductError>(TemporalPreparedCommit {
+                            graph: miss_graph,
+                            position: Some((
+                                reservation,
+                                ProductState {
+                                    model: [row],
+                                    property: miss_state,
+                                },
+                            )),
+                            edge: Some((edge_reservation, miss_edge)),
+                            root: None,
+                        })
+                    },
+                )?;
+            }
+            Ok(())
+        })
 }
 
 /// Publish one C5 terminal or requested stutter alias over its retained C1
