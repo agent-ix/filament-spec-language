@@ -378,6 +378,7 @@ fn decide_reachability_with_blocked(
     Ok(result)
 }
 
+#[implements("FR-198-AC-3")]
 fn reachability(
     product: &ProbProduct,
     target: &[bool],
@@ -399,6 +400,15 @@ fn reachability(
     let chain = product.kind == ProductKind::Dtmc
         || (product.states.iter().all(|state| state.pending.is_none())
             && graph.choices.iter().all(|choices| choices.len() <= 1));
+    // Graph::build groups a DTMC row into one choice and checks its unit
+    // total. With one positive edge in each such row, a path to the target
+    // is certain. The qualitative pass already finds every such state.
+    let deterministic = product.kind == ProductKind::Dtmc
+        && graph
+            .choices
+            .iter()
+            .flatten()
+            .all(|choice| choice.edges.len() == 1);
     let zero = item.zero()?;
     let one = item.one()?;
     let fixed_zero = match (chain, objective) {
@@ -423,7 +433,7 @@ fn reachability(
             fixed[i] = Some(one.clone());
         } else if fixed_zero[i] || blocked.is_some_and(|blocked| blocked[i]) {
             fixed[i] = Some(zero.clone());
-        } else if min_prob_one.as_ref().is_some_and(|set| set[i]) {
+        } else if deterministic || min_prob_one.as_ref().is_some_and(|set| set[i]) {
             fixed[i] = Some(one.clone());
         }
     }

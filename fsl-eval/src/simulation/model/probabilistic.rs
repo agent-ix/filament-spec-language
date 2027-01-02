@@ -1748,12 +1748,6 @@ impl ModelSystem<'_> {
                     .map_err(ExpansionFailure::from_stop)?,
             }]));
         }
-        let key = match key_policy {
-            Some(policy) => policy.key(self, state.state())?,
-            None => self
-                .canonical_state_key(state, ctx)
-                .map_err(super::state_key_stop)?,
-        };
         let unmarkov = actions.iter().enumerate().find_map(|(at, action)| {
             let drawn = action
                 .draws
@@ -1762,6 +1756,15 @@ impl ModelSystem<'_> {
             Some((at, drawn))
         });
         if let Some((at, drawn)) = unmarkov {
+            // The model key is only part of a NotMarkov refusal. Do not
+            // serialize every ordinary source row just in case this scan
+            // finds a multi-post draw.
+            let key = match key_policy {
+                Some(policy) => policy.key(self, state.state())?,
+                None => self
+                    .canonical_state_key(state, ctx)
+                    .map_err(super::state_key_stop)?,
+            };
             let action = &actions[at];
             let draw = &action.draws[drawn];
             let post_state_examples = match key_policy {

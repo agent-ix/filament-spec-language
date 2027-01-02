@@ -210,28 +210,10 @@ pub(super) fn cell(system: &ModelSystem<'_>, name: &str) -> Cell {
     }
 }
 pub(super) fn observe(system: &ModelSystem<'_>, state: &ModelSimState) -> Observation {
-    let identity = DocumentRef {
-        authority: "test".to_owned(),
-        identity: "custody-read".to_owned(),
-    };
     let (bounds, storage) = owner();
-    match state.origin_custody() {
-        Some((indices, writes)) => system
-            .reference_model()
-            .observation_with_origins_with_budget(
-                state.state(),
-                identity,
-                indices,
-                writes.map(|writes| writes.as_ref()),
-                &bounds,
-                &storage,
-            )
-            .expect("same original observer"),
-        None => system
-            .reference_model()
-            .observation(state.state(), identity, &bounds, &storage)
-            .expect("same original observer"),
-    }
+    system
+        .observation_of_state(state, &bounds, &storage)
+        .expect("ordinary observation")
 }
 fn origins_for(
     system: &ModelSystem<'_>,
@@ -308,6 +290,10 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
                 .state_key_of(state.state(), &ctx)
                 .expect("native canonical key");
             let observation = observe(system, state);
+            assert!(matches!(
+                system.reference_model().prepared_observation_facts(),
+                Some(Ok(_))
+            ));
             assert!(
                 parent_has_population(system, state, &observation),
                 "raw explicit target P was not lost"

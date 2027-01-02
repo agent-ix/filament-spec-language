@@ -2278,6 +2278,42 @@ impl StateModel {
         self.observation_facts.get().map(Result::as_ref)
     }
 
+    /// Observe a state with its original reference origins and the model's
+    /// shared declaration facts. The state and origins must belong to this run.
+    ///
+    /// # Errors
+    /// The original observation, origin installation or caller stop.
+    #[implements("FR-120-AC-29", "FR-226-AC-9", "FR-226-AC-13")]
+    pub fn observation_with_origins(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Observation, crate::model::observation::ObservationPreparationError> {
+        let facts = self.cached_observation_facts(bounds, storage)?;
+        let observation = observe_state_with_budget(
+            &self.views,
+            &self.types,
+            state,
+            identity,
+            facts,
+            bounds,
+            storage,
+        )?;
+        crate::model::observation::install_origins(
+            self,
+            state,
+            observation,
+            indices,
+            writes,
+            bounds,
+            storage,
+        )
+    }
+
     /// The SAME observer/custody installer with original preparation charged
     /// to the caller. Before this call, its actual retained field and index
     /// roots must have been registered through the SAME native ledgers.
