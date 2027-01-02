@@ -31,6 +31,31 @@ impl<T> Deref for Scratch<T> {
 }
 
 impl<T> Scratch<T> {
+    /// Allocate a replacement under an already admitted resident peak.
+    /// The old buffer keeps its builder lease until the replacement succeeds.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    pub(super) fn with_exact_capacity(
+        capacity: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        if capacity == 0 {
+            return Ok(Self::default());
+        }
+        let requested = storage_bytes::<T>(capacity)?;
+        let lease = ctx
+            .builder()
+            .reserve(requested)
+            .map_err(ExpansionFailure::from_stop)?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(capacity)
+            .map_err(|_| ExpansionFailure::allocation(requested as usize))?;
+        Ok(Self {
+            values,
+            lease: Some(lease),
+        })
+    }
+
     pub(super) fn retained_bytes(&self) -> u64 {
         self.lease.as_ref().map_or(0, StorageLease::bytes)
     }

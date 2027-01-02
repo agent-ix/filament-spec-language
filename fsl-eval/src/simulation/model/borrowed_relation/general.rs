@@ -13,6 +13,7 @@ use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowObject, ValueRef};
+use fsl_foundation::native_execution_limits::ResidentUsage;
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -52,6 +53,7 @@ use super::NativeIrExportError;
 mod order;
 mod packed_positions;
 mod preflight;
+mod producer_capacity;
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -80,6 +82,7 @@ pub(in crate::simulation) struct FixedStageWorkspace {
     occurrences: Scratch<(u128, u128)>,
     owner: Option<filament_exact::StorageLease>,
     page_capacity: usize,
+    stride: usize,
 }
 
 impl std::fmt::Debug for FixedStageWorkspace {
@@ -88,73 +91,6 @@ impl std::fmt::Debug for FixedStageWorkspace {
             .debug_struct("FixedStageWorkspace")
             .field("has_storage_owner", &self.owner.is_some())
             .finish_non_exhaustive()
-    }
-}
-
-impl FixedStageWorkspace {
-    fn prepare(
-        &mut self,
-        stride: usize,
-        positions: usize,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let owner = eval
-            .builder()
-            .reserve(0)
-            .map_err(ExpansionFailure::from_stop)?;
-        let new_owner = match &mut self.owner {
-            Some(previous) => previous.merge(owner).err(),
-            None => Some(owner),
-        };
-        if let Some(owner) = new_owner {
-            *self = Self {
-                owner: Some(owner),
-                ..Self::default()
-            };
-        }
-        let retained = self
-            .rows
-            .retained_bytes()
-            .saturating_add(self.occurrences.retained_bytes());
-        let available = eval
-            .builder()
-            .bound()
-            .saturating_sub(eval.builder().live())
-            .saturating_add(retained);
-        let per_position = stride
-            .checked_add(std::mem::size_of::<(u128, u128)>())
-            .ok_or_else(allocation::<u8>)?;
-        // Allow for the spare row and geometric buffer growth while leaving
-        // room for discovery to reserve a newly admitted row.
-        let allowance = usize::try_from(available / 4).unwrap_or(usize::MAX);
-        let mut capacity = (allowance.saturating_sub(stride) / per_position).min(positions);
-        if retained > available / 2 {
-            self.rows = Scratch::default();
-            self.occurrences = Scratch::default();
-        }
-        loop {
-            self.occurrences.clear();
-            let bytes = capacity
-                .checked_add(1)
-                .and_then(|count| count.checked_mul(stride))
-                .ok_or_else(allocation::<u8>)?;
-            let reserved = self
-                .occurrences
-                .reserve(capacity, eval)
-                .and_then(|()| self.rows.resize(bytes, 0, eval));
-            match reserved {
-                Ok(()) => {
-                    self.page_capacity = capacity;
-                    return Ok(());
-                }
-                Err(failure) if capacity > 0 && reselection::builder_pressure(&failure) => {
-                    self.rows = Scratch::default();
-                    self.occurrences = Scratch::default();
-                    capacity /= 2;
-                }
-                Err(failure) => return Err(failure),
-            }
-        }
     }
 }
 
@@ -1016,8 +952,9 @@ impl BorrowedRelation<'_, '_> {
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
             if plan.plan.fixed_root().is_some() {
                 let stage = &mut scratch.fixed_stage;
-                stage.prepare(parent.bytes().len(), order.len(), eval)?;
-                return self.traverse_general(
+                stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
+                let paged = stage.page_capacity < order.len();
+                let result = self.traverse_general(
                     parent,
                     context,
                     eval,
@@ -1029,20 +966,37 @@ impl BorrowedRelation<'_, '_> {
                     },
                     &mut owner,
                 );
+                if paged {
+                    let released = sink.resize_producer(scratch.fixed_stage.retained_usage());
+                    let summary = result?;
+                    released?;
+                    return Ok(summary);
+                }
+                return result;
             } else {
-                sink.preflight_complete(eval)?;
-                return self.traverse_general(
-                    parent,
-                    context,
-                    eval,
-                    scratch,
-                    Distribution::Direct {
-                        sink,
+                let retained = scratch.fixed_stage.retained_usage();
+                let mut usage = retained;
+                usage.candidate_tile_rows += 1;
+                usage.candidate_tile_bytes += std::mem::size_of::<u64>() as u128;
+                sink.resize_producer(usage)?;
+                let result = sink.preflight_complete(eval).and_then(|()| {
+                    self.traverse_general(
+                        parent,
                         context,
-                        staged: false,
-                    },
-                    &mut owner,
-                );
+                        eval,
+                        scratch,
+                        Distribution::Direct {
+                            sink,
+                            context,
+                            staged: false,
+                        },
+                        &mut owner,
+                    )
+                });
+                let released = sink.resize_producer(retained);
+                let summary = result?;
+                released?;
+                return Ok(summary);
             }
         }
         scratch.frame_arms.prepare(self, eval)?;

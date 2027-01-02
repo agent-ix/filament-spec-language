@@ -1295,6 +1295,17 @@ pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
 
+    /// Replace the resident reservation for this producer's scratch. The
+    /// coordinator keeps a single lease across parents for the same workspace.
+    /// A refusal leaves the old capacity and its custody intact.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn resize_producer(
+        &mut self,
+        _usage: fsl_foundation::native_execution_limits::ResidentUsage,
+    ) -> Result<(), ExpansionFailure> {
+        Ok(())
+    }
+
     /// Whether the consumer uses individual ordinary disabled positions.
     /// A false answer permits a proved range of disabled positions to be
     /// charged together. Typed findings and failures are still delivered.
