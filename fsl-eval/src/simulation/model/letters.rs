@@ -809,6 +809,23 @@ pub(super) struct Observed {
 }
 
 impl<'a> ModelSystem<'a> {
+    /// Lend a C4 observation for a row admitted by this model.
+    #[implements("FR-1097-AC-10")]
+    pub fn c4_observation<'s>(
+        &self,
+        state: &'s ModelSimState,
+    ) -> Result<C4MaterializedPosition<'s>, BorrowedPredicateError> {
+        self.check_c4_owner(state)?;
+        Ok(C4MaterializedPosition { row: std::borrow::Cow::Borrowed(state), step: None })
+    }
+
+    pub(crate) fn check_c4_owner(&self, state: &ModelSimState) -> Result<(), BorrowedPredicateError> {
+        if !state.admitted_by(&self.observation_owner) {
+            return Err(fault("foreign-materialized-c4-row").into());
+        }
+        Ok(())
+    }
+
     /// The [`ModelLetters`] of `node` over this system.
     ///
     /// # Errors
@@ -1349,14 +1366,18 @@ impl ClauseLetters<'_, '_> {
         ctx: &mut EvalContext<'_>,
         visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
     ) -> Result<T, BorrowedPredicateError> {
+        self.with_position_readings(instance, &position.row, position.step, ctx, visit)
+    }
+
+    fn with_position_readings<T>(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        step: Option<Arc<StepPosition>>,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
         self.preparation.check_position_binding(instance)?;
-        let (state, step) = match position {
-            C4MaterializedPosition::Model(state) => (state, None),
-            C4MaterializedPosition::Protocol(observation) => (
-                observation.row.as_ref(),
-                observation.step.as_ref().cloned().map(Arc::new),
-            ),
-        };
         if step.is_none() && self.preparation.step_reads.reads_any() {
             return Err(BorrowedPredicateError::ProtocolStepRequired);
         }
@@ -2100,7 +2121,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<TimedLetter, AtomStop> {
-        self.with_materialized_position(instance, C4MaterializedPosition::Model(state), ctx, |bound| {
+        self.with_position_readings(instance, state, None, ctx, |bound| {
             self.read_timed_bound_position(plan, bound)
         })
         .map_err(|error| self.timed_atom_stop(error))?

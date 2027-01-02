@@ -493,6 +493,7 @@ impl ModelTraceRefusal {
             }
             Self::NotSimulated(refusal) => not_simulated_code(refusal),
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
+            | Self::Automaton(fsl_eval::automaton::AutomatonError::Allocation { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 Code::ResourceExhausted
             }

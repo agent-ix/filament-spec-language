@@ -15,7 +15,7 @@
 //! clause evaluator (FR-107), as the trace evaluator reads them through
 //! [`crate::temporal::TemporalLetters`].
 
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::{CaptureSite, FormulaNodeId};
@@ -31,7 +31,7 @@ use crate::simulation::model::{
     BorrowedPredicateError, BoundPredicateReader, ClauseOutcome, ModelSimState,
     ModelSimulationRequest, PreparedClauseLetters,
 };
-use crate::simulation::protocol::{ProtocolC4Observation, ResolvedMemory, StepReads};
+use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop, UndefinedCause};
 
@@ -68,12 +68,10 @@ pub enum TimedLetter {
     Undefined(TimedLetterLocus, UndefinedCause),
 }
 
-/// A row observation from a materialized C3 route.
-pub enum C4MaterializedPosition<'a> {
-    /// An ordinary model position.
-    Model(&'a ModelSimState),
-    /// A protocol position retaining its checked step context.
-    Protocol(&'a ProtocolC4Observation<'a>),
+/// An authenticated materialized visit issued by the model or protocol producer.
+pub struct C4MaterializedPosition<'a> {
+    pub(crate) row: Cow<'a, ModelSimState>,
+    pub(crate) step: Option<Arc<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 /// Read the single atom demanded by a timed invariant or window position.

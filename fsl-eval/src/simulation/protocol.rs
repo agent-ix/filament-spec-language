@@ -60,6 +60,7 @@ use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
@@ -76,7 +77,7 @@ use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
-use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
+use crate::model_subject::{AtomStop, C4MaterializedPosition, CapacityBinding, ModelInstance, ProtocolSubject};
 use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::footprint::Location;
@@ -85,7 +86,8 @@ use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
 use crate::simulation::model::{
-    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, FootprintError, ModelEvaluator,
+    verdict, BorrowedPredicateError, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome,
+    FootprintError, ModelEvaluator,
     ModelFinding, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
 };
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
@@ -1388,12 +1390,8 @@ pub struct ProtocolState<M: MemoryModel> {
     /// undefined expression at that position is settled by the ordinary
     /// finding path, with the empty prefix.
     initial_findings: Vec<ModelFinding>,
-}
-
-/// A protocol-issued temporal observation of the reached model row and step.
-pub struct ProtocolC4Observation<'a> {
-    pub(crate) row: Cow<'a, ModelSimState>,
-    pub(crate) step: Option<fsl_semantics::model::object_environment::StepPosition>,
+    /// Custody shared with the exact C4 successor transition that reached this row.
+    c4_visit: Option<Arc<()>>,
 }
 
 /// Compact reconstruction data for a retained protocol state. The model
@@ -1416,6 +1414,7 @@ impl<M: MemoryModel> Clone for ProtocolState<M> {
             memory: self.memory.clone(),
             over: self.over.clone(),
             initial_findings: self.initial_findings.clone(),
+            c4_visit: self.c4_visit.clone(),
         }
     }
 }
@@ -2497,11 +2496,43 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         state: &'state ProtocolState<M>,
         transition: Option<&ProtocolTransition>,
-    ) -> ProtocolC4Observation<'state> {
-        ProtocolC4Observation {
-            row: self.atom_state(state),
-            step: self.step_position(transition),
+    ) -> Result<C4MaterializedPosition<'state>, BorrowedPredicateError> {
+        self.model.check_c4_owner(&state.model)?;
+        if let Some(transition) = transition {
+            if !matches!((&transition.c4_visit, &state.c4_visit),
+                (Some(step), Some(row)) if Arc::ptr_eq(step, row))
+            {
+                return Err(AtomStop::Fault(InternalFault::new(
+                    "protocol-c4", "foreign-materialized-successor",
+                )).into());
+            }
         }
+        Ok(C4MaterializedPosition {
+            row: self.atom_state(state),
+            step: self.step_position(transition).map(Arc::new),
+        })
+    }
+
+    /// Produce the bounded discrete successors and issue C4 custody for each pair.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn c4_successors(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Bounded<ProtocolTransition, ProtocolState<M>>, crate::simulation::model::ModelKeyExpansionError> {
+        self.model.check_c4_owner(&state.model).map_err(|_| {
+            crate::simulation::model::ModelKeyExpansionError::Expansion(
+                ProtocolRefusal::fault("foreign-materialized-protocol-parent").into(),
+            )
+        })?;
+        let (mut expansion, cut) = self.successors_bounded_with_identity(state, identity, ctx)?;
+        for (transition, child) in &mut expansion.successors {
+            let owner = Arc::new(());
+            transition.c4_visit = Some(Arc::clone(&owner));
+            child.c4_visit = Some(owner);
+        }
+        Ok((expansion, cut))
     }
 
     #[cfg(test)]
@@ -2567,6 +2598,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             memory: reconstruction.memory.clone(),
             over: reconstruction.over.clone(),
             initial_findings: reconstruction.initial_findings.clone(),
+            c4_visit: None,
         })
     }
 
@@ -3345,6 +3377,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             memory: self.memory.initial(),
             over: over.clone(),
             initial_findings,
+            c4_visit: None,
         })
     }
 

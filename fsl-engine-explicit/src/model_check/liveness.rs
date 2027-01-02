@@ -125,6 +125,7 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
 use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters, ProtocolSubject};
+use fsl_eval::simulation::model::BorrowedPredicateError;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
     ModelSystem, PredicateReading,
@@ -791,7 +792,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         state: &Self::State,
         transition: Option<&Tr<Self>>,
         visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
-    ) -> R;
+    ) -> Result<R, BorrowedPredicateError>;
 
     /// Heap storage owned by a successor state beyond its canonical key.
     #[implements("FR-259-AC-7")]
@@ -944,8 +945,8 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         state: &Self::State,
         _transition: Option<&ModelTransition>,
         visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
-    ) -> R {
-        visit(C4MaterializedPosition::Model(state))
+    ) -> Result<R, BorrowedPredicateError> {
+        Ok(visit(self.c4_observation(state)?))
     }
 
     #[implements("FR-255-AC-42")]
@@ -1210,9 +1211,8 @@ where
         state: &Self::State,
         transition: Option<&ProtocolTransition>,
         visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
-    ) -> R {
-        let observation = self.c4_observation(state, transition);
-        visit(C4MaterializedPosition::Protocol(&observation))
+    ) -> Result<R, BorrowedPredicateError> {
+        Ok(visit(self.c4_observation(state, transition)?))
     }
 
     const COUNTED_STEPS: bool = true;
@@ -1293,7 +1293,7 @@ where
         identity: IdentityLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError> {
-        self.successors_bounded_with_identity(state, identity, ctx)
+        self.c4_successors(state, identity, ctx)
     }
 
     #[implements("FR-255-AC-42")]
@@ -2133,7 +2133,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         };
         self.system.with_c4_observation(state, transition, |observation| {
             self.temporal.visit_materialized(self.letters, observation, previous, visit, read, ctx)
-        })
+        }).map_err(TemporalRowError::Observation)?
     }
 
     fn live_properties(
@@ -2527,9 +2527,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             };
             reading = Some(check());
         };
-        self.system.with_c4_observation(state, transition, |observation| {
+        let observed = self.system.with_c4_observation(state, transition, |observation| {
             self.letters.with_c4_position(self.binding, observation, ctx, &mut read)
         }).map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
+        observed.map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
         reading
             .ok_or_else(|| self.record(Halt::Refusal(fault("missing-materialized-reading"))))?
             .map_err(|error| self.temporal_failure(TemporalProductError::Read(error), ctx))
