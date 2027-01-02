@@ -767,6 +767,31 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-8", "FR-1097-AC-9")]
+    fn source_witness_distinguishes_equal_loans_on_both_misses_and_hits() {
+        let schema = schema(1, 1);
+        let first_bytes = [1_u8];
+        let second_bytes = [1_u8];
+        let first = checked_row(&first_bytes, schema);
+        let second = checked_row(&second_bytes, schema);
+        let mut arena = ModelRowArena::new();
+        let slot = arena.reserve_row_slot(first).unwrap();
+        let witness = slot.source_witness();
+        assert!(witness.matches(first));
+        assert!(!witness.matches(second));
+        let id = slot.stage().unwrap().commit();
+        assert_eq!(witness.id(), id);
+        let hit = arena.find_source(second).unwrap().unwrap();
+        assert_eq!(hit.id(), id);
+        assert!(hit.matches(second));
+        assert!(!hit.matches(first));
+        assert!(arena
+            .find_source(checked_row(&[0], schema))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     #[trace("FR-1097-AC-7", "FR-1097-AC-8", "FR-203-AC-14")]
     fn prospective_row_slot_copies_nothing_and_staged_row_rolls_back() {
         use crate::row_view::{PayloadIssuer, RowBuffer};
