@@ -181,6 +181,7 @@ impl ExactSizeIterator for RowTiles<'_> {}
 
 #[derive(Debug)]
 struct RowRecord {
+    admission: u64,
     issued: bool,
     schema: RowSchema,
     header: crate::row_view::SegmentSlice,
@@ -195,6 +196,7 @@ struct RowRecord {
 #[derive(Debug)]
 pub struct ModelRowArena {
     owner: u64,
+    next_admission: u64,
     rows: Vec<RowRecord>,
     segments: Vec<Vec<u8>>,
     values: segments::ValueIndex,
@@ -216,10 +218,68 @@ pub struct ModelRowSlot<'arena, 'row> {
     arena: &'arena mut ModelRowArena,
     row: RowRef<'row>,
     id: ModelRowId,
+    admission: u64,
     vacant_hash: Option<u64>,
 }
 
-impl<'arena> ModelRowSlot<'arena, '_> {
+/// Owner-issued reservation identity. An aborted row's index can be reused,
+/// but its admission number cannot be reassigned in this arena.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelRowAdmission {
+    id: ModelRowId,
+    admission: u64,
+}
+
+impl ModelRowAdmission {
+    /// C1 identity to which this publication belongs.
+    #[implements("FR-1097-AC-7")]
+    pub fn id(self) -> ModelRowId {
+        self.id
+    }
+}
+
+/// A C1 admission query's exact, still-live source and owner-scoped identity.
+/// Consume this inside the miss transaction before releasing the source loan.
+#[must_use]
+#[derive(Clone, Copy)]
+pub struct ModelRowSourceWitness<'row> {
+    row: RowRef<'row>,
+    binding: ModelRowAdmission,
+}
+
+impl ModelRowSourceWitness<'_> {
+    /// Identity selected by this exact C1 query.
+    #[implements("FR-1097-AC-7")]
+    pub fn id(&self) -> ModelRowId {
+        self.binding.id
+    }
+
+    /// Keep the publication identity after checking the producer's source.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn admission(&self) -> ModelRowAdmission {
+        self.binding
+    }
+
+    /// Check that the producer lent the very source used by C1.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
+    pub fn matches(&self, row: RowRef<'_>) -> bool {
+        self.row.same_source(row)
+    }
+}
+
+impl<'arena, 'row> ModelRowSlot<'arena, 'row> {
+    /// Lend the checked query source before staging its reserved identity.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn source_witness(&self) -> ModelRowSourceWitness<'row> {
+        ModelRowSourceWitness {
+            row: self.row,
+            binding: ModelRowAdmission {
+                id: self.id,
+                admission: self.admission,
+            },
+        }
+    }
+
     /// The exact row identity for the borrowed discovery query.
     pub fn id(&self) -> ModelRowId {
         self.id
@@ -232,6 +292,7 @@ impl<'arena> ModelRowSlot<'arena, '_> {
             arena,
             row,
             id,
+            admission,
             vacant_hash,
         } = self;
         let staged = if let Some(hash) = vacant_hash {
@@ -270,6 +331,7 @@ impl<'arena> ModelRowSlot<'arena, '_> {
             };
             Some(StagedModelRow {
                 record: RowRecord {
+                    admission,
                     issued: row.issued_by_layout(),
                     schema: row.schema(),
                     header,
@@ -353,6 +415,7 @@ impl ModelRowArena {
         let owner = crate::row_view::try_next_owner().ok_or(ModelRowError::OffsetOverflow)?;
         Ok(Self {
             owner,
+            next_admission: 0,
             rows: Vec::new(),
             segments: Vec::new(),
             values: segments::ValueIndex::default(),
@@ -405,6 +468,7 @@ impl ModelRowArena {
                 index,
             };
             return Ok(ModelRowSlot {
+                admission: self.publication_number(index)?,
                 arena: self,
                 row,
                 id,
@@ -413,6 +477,10 @@ impl ModelRowArena {
         }
 
         let index = u64::try_from(self.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
+        let admission = self.next_admission;
+        self.next_admission = admission
+            .checked_add(1)
+            .ok_or(ModelRowError::OffsetOverflow)?;
         let id = ModelRowId {
             owner: self.owner,
             index,
@@ -421,6 +489,7 @@ impl ModelRowArena {
             arena: self,
             row,
             id,
+            admission,
             vacant_hash: Some(hash),
         })
     }
@@ -434,6 +503,40 @@ impl ModelRowArena {
             owner: self.owner,
             index,
         }))
+    }
+
+    /// Keep the original input loan on a physical hit for a new product position.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn find_source<'row>(
+        &self,
+        row: RowRef<'row>,
+    ) -> Result<Option<ModelRowSourceWitness<'row>>, ModelRowError> {
+        let Some(id) = self.find(row)? else {
+            return Ok(None);
+        };
+        Ok(Some(ModelRowSourceWitness {
+            row,
+            binding: ModelRowAdmission {
+                id,
+                admission: self.publication_number(id.index)?,
+            },
+        }))
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn publication_number(&self, index: u64) -> Result<u64, ModelRowError> {
+        let index = usize::try_from(index).map_err(|_| ModelRowError::UnknownRow)?;
+        self.rows
+            .get(index)
+            .map(|record| record.admission)
+            .ok_or(ModelRowError::UnknownRow)
+    }
+
+    /// Authenticate the published reservation even if a rollback reused its offset.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn certifies(&self, binding: ModelRowAdmission) -> bool {
+        binding.id.belongs_to(self.owner)
+            && self.publication_number(binding.id.index) == Ok(binding.admission)
     }
 
     fn find_index(&self, row: RowRef<'_>, schema: RowSchema, hash: u64) -> Option<u64> {
@@ -725,6 +828,31 @@ mod tests {
 
     fn checked_row(bytes: &[u8], schema: RowSchema) -> RowRef<'_> {
         RowRef::try_from_bytes(bytes, schema).expect("test row is canonical")
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7", "FR-1097-AC-8", "FR-1097-AC-9")]
+    fn source_witness_distinguishes_equal_loans_on_both_misses_and_hits() {
+        let schema = schema(1, 1);
+        let first_bytes = [1_u8];
+        let second_bytes = [1_u8];
+        let first = checked_row(&first_bytes, schema);
+        let second = checked_row(&second_bytes, schema);
+        let mut arena = ModelRowArena::new();
+        let slot = arena.reserve_row_slot(first).unwrap();
+        let witness = slot.source_witness();
+        assert!(witness.matches(first));
+        assert!(!witness.matches(second));
+        let id = slot.stage().unwrap().commit();
+        assert_eq!(witness.id(), id);
+        let hit = arena.find_source(second).unwrap().unwrap();
+        assert_eq!(hit.id(), id);
+        assert!(hit.matches(second));
+        assert!(!hit.matches(first));
+        assert!(arena
+            .find_source(checked_row(&[0], schema))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

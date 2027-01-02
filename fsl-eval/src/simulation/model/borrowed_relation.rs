@@ -469,7 +469,10 @@ impl BorrowedRelation<'_, '_> {
         origins: &'a RetainedRowOrigins,
         publisher: &RetainedOriginPublisher,
     ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
-        if !publisher.owns(self.discovery_key(), row, ordinal, origins) {
+        if !publisher
+            .owned_admission(self.discovery_key(), row, ordinal, origins)
+            .is_some_and(|admission| arena.certifies(admission))
+        {
             return Err(stop(BROKEN).into());
         }
         let row = arena.row(row).map_err(|_| stop(BROKEN))?;
@@ -484,7 +487,7 @@ impl BorrowedRelation<'_, '_> {
             self.system.native_candidate_meter().limit(),
         )?;
         context.parent_origins = origins.origins.as_deref();
-        context.origin_custody = OriginCustody::Committed;
+        context.origin_custody = OriginCustody::Committed(origins);
         Ok(context)
     }
 

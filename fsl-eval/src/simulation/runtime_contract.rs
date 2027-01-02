@@ -3,7 +3,7 @@
 
 use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
-use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
+use super::model::{AdmittedRoot, FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
 use super::{NativeParentOrdinal, NativeRowOrdinal};
@@ -13,7 +13,9 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference, StorageLease, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
+use fsl_eval_kernel::model_rows::{
+    ModelRowAdmission, ModelRowError, ModelRowId, ModelRowSourceWitness, SchemaRows,
+};
 use fsl_eval_kernel::row_view::{
     FieldId, RetainedRow, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
     RowVariant,
@@ -269,7 +271,7 @@ pub struct ObservationContext<'a> {
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
-    pub(super) origin_custody: OriginCustody,
+    pub(super) origin_custody: OriginCustody<'a>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -282,13 +284,13 @@ pub struct ObservationContext<'a> {
 
 /// Authority for the reference origins carried by this observation.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum OriginCustody {
+pub(super) enum OriginCustody<'a> {
     Unbound,
     Original,
-    Committed,
+    Committed(&'a RetainedRowOrigins),
 }
 
-impl OriginCustody {
+impl OriginCustody<'_> {
     pub(super) fn is_authenticated(self) -> bool {
         !matches!(self, Self::Unbound)
     }
@@ -891,7 +893,7 @@ pub struct RetainedRowOrigins {
 #[derive(Clone, Debug)]
 pub(super) struct RetainedOriginBinding {
     publisher: Arc<()>,
-    row: ModelRowId,
+    admission: ModelRowAdmission,
     ordinal: NativeParentOrdinal,
 }
 
@@ -932,14 +934,72 @@ impl RetainedOriginPublisher {
         }
     }
 
+    /// Reserve custody from the admitted root whose row C1 actually queried.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_root(
+        &mut self,
+        root: &AdmittedRoot<'_>,
+        source: ModelRowSourceWitness<'_>,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        if !source.matches(root.row()) {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
+        self.prepare_new(source.admission(), root.retain_origins())
+    }
+
+    /// Reserve custody from the enabled occurrence that lent C1 its post row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_step(
+        &mut self,
+        step: StepRef<'_>,
+        source: ModelRowSourceWitness<'_>,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        if !source.matches(step.post_state()) {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
+        let origins = step
+            .retain_origins()
+            .map_err(|_| ExpansionFailure::fault(super::model::BROKEN))?;
+        self.prepare_new(source.admission(), origins)
+    }
+
+    /// Reuse a prior position's committed custody for the same physical row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn prepare_alias(
+        &mut self,
+        parent: &ObservationContext<'_>,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        let broken = || ExpansionFailure::fault(super::model::BROKEN);
+        let OriginCustody::Committed(bound) = parent.origin_custody else {
+            return Err(broken());
+        };
+        let binding = bound.committed.as_ref().ok_or_else(broken)?;
+        let Some((relation, ordinal, ..)) = parent.relation else {
+            return Err(broken());
+        };
+        if parent.phase() != ObservationPhase::Parent
+            || self
+                .owned_admission(
+                    BorrowedRelationKey(relation),
+                    binding.admission.id(),
+                    ordinal,
+                    bound,
+                )
+                .is_none()
+        {
+            return Err(broken());
+        }
+        self.prepare_new(binding.admission, bound.clone())
+    }
+
     /// Prepare origin custody for this store's next committed position.
     ///
     /// A previously bound token is accepted only as an alias of the same
     /// committed row from an earlier position in this publisher.
     #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
-    pub fn prepare_new(
+    fn prepare_new(
         &mut self,
-        row_id: ModelRowId,
+        admission: ModelRowAdmission,
         mut origins: RetainedRowOrigins,
     ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
         let broken = || ExpansionFailure::fault(super::model::BROKEN);
@@ -948,7 +1008,7 @@ impl RetainedOriginPublisher {
         }
         if let Some(source) = &origins.committed {
             if !Arc::ptr_eq(&source.publisher, &self.identity)
-                || source.row != row_id
+                || source.admission != admission
                 || source.ordinal.0 >= self.next_ordinal
             {
                 return Err(broken());
@@ -957,7 +1017,7 @@ impl RetainedOriginPublisher {
         let following_ordinal = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
         origins.committed = Some(RetainedOriginBinding {
             publisher: Arc::clone(&self.identity),
-            row: row_id,
+            admission,
             ordinal: NativeParentOrdinal(self.next_ordinal),
         });
         Ok(PreparedOriginReservation {
@@ -967,20 +1027,21 @@ impl RetainedOriginPublisher {
         })
     }
 
-    pub(super) fn owns(
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn owned_admission(
         &self,
         relation: BorrowedRelationKey,
         row: ModelRowId,
         ordinal: NativeParentOrdinal,
         origins: &RetainedRowOrigins,
-    ) -> bool {
-        self.relation == relation
+    ) -> Option<ModelRowAdmission> {
+        let binding = origins.committed.as_ref()?;
+        (self.relation == relation
             && origins.relation == relation
-            && origins.committed.as_ref().is_some_and(|binding| {
-                Arc::ptr_eq(&binding.publisher, &self.identity)
-                    && binding.row == row
-                    && binding.ordinal == ordinal
-            })
+            && Arc::ptr_eq(&binding.publisher, &self.identity)
+            && binding.admission.id() == row
+            && binding.ordinal == ordinal)
+            .then_some(binding.admission)
     }
 }
 
