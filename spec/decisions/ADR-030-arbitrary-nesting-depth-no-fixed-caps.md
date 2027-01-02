@@ -104,13 +104,12 @@ wire format.
    A representation whose depth its schema fixes needs neither, and
    `filament-exact`, a leaf with no dependency, keeps hand-written iterative
    traits (D-4.7).
-3. **Heap stacks and retained state are charged.** Every heap stack, and
-   a constant per node already charged against a node, byte or work limit.
-   Retained exploration state is charged against a byte or count limit before
-   it is allocated. So the configured limits bound memory.
+3. **Heap stacks and retained state follow their structure.** The owned
+   stack grows with the admitted nodes. Search state count follows the
+   configured search bound. Allocation failure retains its typed cause.
 4. **Reaching a limit is a stated outcome.** A stage limit settles as
-   `stage_limit_exceeded` (ADR-014 B-3, FR-096), and an execution budget as
-   `incomplete { limit_kind, ... }` at the denied charge (ADR-014 B-2). Each
+   `stage_limit_exceeded` (ADR-014 B-3, FR-096), and an execution bound as
+   `incomplete { limit_kind, ... }` at the reached bound (ADR-014 B-2). Each
    names the limit, its value and how to raise it (D-3). A host stack limit
    is never an outcome, because no stage reaches one.
 5. **Every limit has a default.** A limit the caller does not configure takes
@@ -175,7 +174,7 @@ under a larger limit.
    The locus stays as FR-096 defines it.
 2. **One setting name per limit.** Every configurable limit has one stable
    dotted name built from its stage and its counter, for example `s1.tokens`,
-   `s3.nodes`, `s3.work_units` or `intake.input_bytes`. The same name is used
+   `s3.nodes` or `intake.input_bytes`. The same name is used
    at every entry point:
    - the library limits type, through its builder for that field;
    - the replay request, as the `stage_limits` entry of that name;

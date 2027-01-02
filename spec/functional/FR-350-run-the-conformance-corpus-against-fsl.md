@@ -202,9 +202,8 @@ retains the original snapshot member order and every reference-valued field
 needed by native subsetting checks. Both sides of a subset relation retain
 their original field identities even when an inherited or redefining slot
 supplies their values; optional, empty and collection values keep their
-admitted meanings. Population arguments use the applicable caller-supplied
-admission and conversion settings, including `supplied.admission_work_units`;
-the runner adds no binding-admission allowance or cumulative evaluator budget.
+admitted meanings. Population arguments use the caller's value-size bounds and original
+cancellation.
 ### Native clause request inputs
 
 For a runtime `run` vector, one listed `kind: input` file MAY carry the

@@ -30,20 +30,15 @@ relationships:
 
 The S3 checker SHALL type, check obligations for, lower and key expressions
 and types of any depth, bounded only by the checking node limit, the
-per-declaration preimage byte limit and the checking work budget (ADR-030
+per-declaration preimage byte limit and the caller's deadline (ADR-030
 D-4.3, NFR-011). FSpec FR-146 defines no expression depth or nesting limit
 for checking; this requirement carries that rule through FSL's checker.
 
 ## Behavior
 
-1. **Limits.** `CheckingLimits` SHALL hold the node limit (`s3.nodes`), the
-   declaration preimage byte limit (`s3.input_bytes`) and the work budget
-   (`s3.work_units`), each set through its builder method. Constructing
-   `CheckingLimits` SHALL always succeed. The checked-family contract's
-   per-declaration stage limit SHALL be input bytes, with the work budget
-   charged through the contract meter (FR-062). The node limit SHALL be
-   charged per node, at the node whose entry crosses it; no per-declaration
-   node count is compared before typing.
+1. **Limits.** `CheckingLimits` holds `s3.nodes` and `s3.input_bytes`.
+   The checker compares the structural node count and each declaration's
+   encoded preimage size with their bounds and observes caller cancellation.
 2. **Arena checked nodes.** The checker SHALL store the checked `Node` as one
    vector of nodes per checked body, with each child named by a typed index, so
    that cloning, comparing, hashing, formatting for debug and dropping a
@@ -53,14 +48,11 @@ for checking; this requirement carries that rule through FSL's checker.
    other walk over parsed forms, checked nodes or `ValueType` SHALL run at any
    depth without native recursion. The checker is in the qualified core, so
    no checker walk SHALL grow or switch the native stack. Each stack SHALL
-   grow by at most a constant per node or composite already charged against
-   `s3.nodes` or `s3.work_units`.
+   grow by at most a constant per node or composite of the admitted syntax or type.
 4. **Iterative text-leaf walk.** FR-093's text-leaf walk SHALL run on the
    walker toolkit with one typed frame per entered type, holding the
    type being walked and, for a composite, its field cursor and the open-list
-   length on entry. It SHALL charge one node unit per leaf it appends and one
-   work unit per composite it enters, as FR-093 defines, and nothing per
-   level.
+   length on entry. It SHALL check the size of the produced leaf list and observe cancellation.
 5. **Stratified semantic terms.** FSL's semantic term SHALL be a set of
    stratified types matching the v2 body grammar of FSpec FR-322: a leaf
    term, a group term, a tuple term, a member term and a body term, none
@@ -68,7 +60,7 @@ for checking; this requirement carries that rule through FSL's checker.
    node, reached by reference. Node keying over a body term SHALL be a
    fixed-depth match, so every node-key preimage has a depth fixed by that
    grammar.
-6. **Limit outcomes.** When the next checking charge would exceed a
+6. **Limit outcomes.** When a checked size exceeds a
    `CheckingLimits` bound, the checker SHALL stop with `stage_limit_exceeded`
    naming that limit, its configured value, the count reached and its
    setting (FR-255), at the locus FR-096 gives the producer.

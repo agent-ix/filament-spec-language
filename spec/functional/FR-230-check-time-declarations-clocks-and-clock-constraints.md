@@ -751,9 +751,7 @@ what each such position means.
   only those values and keeps the selected branch, and stops when no
   recursive call remains, so the recorded guard holds atomic clock
   constraints only and the measure (FR-146) bounds the number of
-  unfoldings. Each unfolding is charged one unit of the checker's work
-  budget, and a budget stop refuses `stage_limit_exceeded`/
-  `work-budget-exceeded` at the call. A recursive call whose data arguments
+  unfoldings. The unfolding traversal observes the caller's cancellation. A recursive call whose data arguments
   are not all constants at the call site, or whose unfolding reaches a
   condition that reads a non-constant value, SHALL be refused
   `invalid_timed_model`/`clock-read-outside-constraint` at that call, naming
@@ -1292,7 +1290,7 @@ declaration and `clock-type` for a `Clock` in a type position. An unqualified
 
 - The checker SHALL accept any number of clocks, any constant and any
   period that the exact number types represent. The work of checking timed
-  members is charged to the existing S3 work meter.
+  members follows the checked graph and observes cancellation.
 
 ## Acceptance Criteria
 

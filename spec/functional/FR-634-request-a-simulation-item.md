@@ -126,10 +126,8 @@ reader; refusing to report it would hide a real violating run.
   context. An entry is identified by the canonical state key, anchor and all
   expansion-relevant state payload. Only complete expansions with stable
   findings are retained; undefined findings, refusals and incomplete
-  expansions use the native evaluator. The default retained-byte bound is
-  64 MiB. Retention is measured with the native state retention estimator,
-  including successor states and their origin custody. An entry that cannot
-  be measured or admitted, or a full cache, falls back to native expansion;
+  expansions use the native evaluator. A failed cache allocation leaves
+  native expansion available;
   retained entries remain until the request ends. Cache reuse preserves
   ordered successor ordinals and semantic results. Cancellation during a
   reused expansion returns the route's typed cancellation outcome.

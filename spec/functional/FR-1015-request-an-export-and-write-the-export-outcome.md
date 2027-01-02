@@ -60,23 +60,16 @@ writes no target bytes of its own, so the two give byte-identical files.
   value.
 - A request below its floor SHALL write `status` `refused` with
   `below-fidelity-floor`, no `target_text`, exit `21`.
-- A denied export charge SHALL write `status` `incomplete` naming
+- A reached export bound SHALL write `status` `incomplete` naming
   `export.<counter>`, exit `22`. The outcome carries FSpec FR-817's `cause`
   `limit-reached{limit, value, setting}`: `limit` the counter
   (`output_bytes`, `nodes` or `steps`), `value` its effective bound
   and `setting` its FR-255 name, with `records` `[]`.
-- FSL SHALL charge FSpec FR-817's counters as that requirement counts
-  them. Classification charges one `export.nodes` unit and one
-  `export.steps` unit for each distinct node of the union of the
-  requested obligations' dependency closures, so a node that two closures
-  share is read, and charged, once. A node's `export.nodes` charge is made
-  before its `export.steps` charge, so a node that would exceed both
-  names `export.nodes`. Writing the text charges one `export.steps`
-  unit for each export definition it writes, beside the
-  `export.output_bytes` charge for its bytes. FSL counts FSpec FR-817's
-  "per output region written" by export definition; it does not count the
-  byte spans that FSpec FR-121, FR-125, FR-812 and FR-813 call output
-  regions, which a record claims and which are not charged.
+- The exporter SHALL check the number of distinct dependency nodes and the
+  combined count of classified nodes and top-level definitions. The same
+  dependency node contributes once across all requested closures. If both
+  bounds fail at a node, the node bound is reported first. The generated
+  target text SHALL fit the canonical output size bound.
 - An *export definition* SHALL be one item of the list of top-level
   definitions the text writes, in the order it writes them. The list holds
   every definition the export emits, with or without an `fsl:` comment:
@@ -95,15 +88,12 @@ writes no target bytes of its own, so the two give byte-identical files.
   particular, when a TLA+ export has an uninitialized object and emits the
   conditional prelude, its `CONSTANTS` declaration is one export definition,
   each `ASSUME` declaration is one export definition, and its `VARIABLES`
-  declaration is one export definition. Those prelude definitions are charged
+  declaration is one export definition. Those prelude definitions count
   separately even though the emitted prelude is contiguous. In the ordinary
   layout, blank-line-separated blocks other than the header block (the module
   or namespace line with its `EXTENDS` or `open` lines) and the footer happen
   to correspond to definitions, but that visual layout does not change the
   counting rule.
-- FSL SHALL charge exactly one `export.steps` unit for each export
-  definition, before it writes that definition, so a text of N export
-  definitions charges N units for writing.
 - An assembled export SHALL write FSpec FR-817's `package` member: the
   source package reference, the target profile, the generator identity and
   version, and the effective value of each of the three export limits. The

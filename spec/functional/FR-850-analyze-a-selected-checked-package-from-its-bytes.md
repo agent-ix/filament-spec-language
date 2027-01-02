@@ -237,13 +237,9 @@ allowance. These intake stops retain FR-026's `resource_exhausted`, category
 `incomplete`, exit `22`, configured bound and option hint, rather than being
 translated into a malformed-artifact refusal.
 
-Strict package reads and native joins for the root and closure SHALL use the
-configured strict-reader heap and native logical-storage limits respectively
-(FR-531, FR-255). Native joins across the closure share one logical-storage
-allowance. A denied charge retains the original setting, bound, attempted
-count and typed refusal. No item runs on a partially admitted closure.
-The writer's `native_join` allowance serves the complete write.
-Cancellation checkpoints remain active during admission.
+Strict package reads apply configured document sizes and structural counts.
+The root and each selected dependency retain their original typed admission
+failure or cancellation. Items run only after the closure is admitted.
 
 ### Admission
 
@@ -254,9 +250,7 @@ Cancellation checkpoints remain active during admission.
   `ReadIdentityRows::read(bytes, package)` against the admitted package, and,
   when the directory holds `equality.json`, that file by
   `ReadEqualityRows::read(bytes, package)` (FR-531). The rows SHALL be
-  attached to the package by `BarePackage::with_supply`, using one logical-storage
-  allowance from caller configuration or the published default for
-  `i2.native_join_storage` (FR-255, FR-531 "The native join budget").
+  attached to the package by `BarePackage::with_supply`.
   No row SHALL be derived from the package bytes or any other file.
 - A `directory` that does not exist or holds no `checked-package.json`
   SHALL refuse the whole request at the request stage, `invalid_package`,
@@ -320,10 +314,7 @@ Cancellation checkpoints remain active during admission.
   the `package` member's `equality` (FR-1039); that file is admitted by the
   same `ReadEqualityRows::read`, and without it a package that holds an
   equality application refuses with this code and exit.
-- A denied native join charge SHALL refuse the request
-  `stage_limit_exceeded`, naming `i2.native_join_storage` (FR-531 "The
-  native join budget"), exit 20,
-  before any engine runs.
+- Native join failure SHALL retain its typed cause before any engine runs.
 - Bytes that are not JSON, are not a `filament.checked-package/v2` document,
   or that the reader refuses (a foreign `format`, an unknown member, a broken
   graph or source-map invariant) SHALL refuse the whole request at the
@@ -453,7 +444,7 @@ The Counter fixture is FR-620's.
 | FR-850-AC-12 | A compiled root calls `test/z::answer`, which calls `test/a::answer` returning Integer `42`. Running the root function from source and from its FR-517 directory returns `42` on both routes. Its Counter temporal claim `always holds(c.value <= z::answer() - 40)` is analyzed with the same models/documents/items on both routes and gives equal item records, counterexamples and reproduced replays except the request selection. Deleting all unit/library source files and the handoff's `sources/` before the package run and analyze/replay changes neither result. Removing `dependencies.json` refuses `invalid_package`/`missing-file` even for an import-free unit; no compile fallback occurs. | Test |
 | FR-850-AC-13 | FR-517-AC-28's diamond is admitted once per unique library and settles the source route's result. A missing transitive artifact refuses before an item runs; a manifest entry for a foreign or conflicting library refuses `conflicting-definition`; an unreachable row, a duplicate identity, reversed rows, an unknown row member, a nonindexed path, `../escape`, an absolute path and a selected symlink/non-regular file each refuse by the dependency admission table at their own file or pointer. A lock cycle refuses `definition-cycle`. The malformed-manifest and omitted-selection mutations in the supplemental AC-13 table give exactly its code, cause and location; none reaches source or an engine. | Test |
 | FR-850-AC-14 | For AC-12's transitive handoff, removal of either dependency's `identities.json` or `equality.json` refuses `missing-file` naming that indexed file even when the equality lists would be empty. Swapping non-empty witness files between distinct admitted libraries refuses their original identity/equality join error at the foreign file, before any item runs; no dependency receives the root's witness. The unchanged handoff completes. | Test |
-| FR-850-AC-15 | For AC-12's handoff, compute `B` as the bytes of exactly the root, manifest, unique dependency package/witness files and selected model/runtime files read. At `dependent_bytes = B` intake completes; at `B - 1` it settles `incomplete`, `resource_exhausted`, exit `22`, naming `dependent_bytes` and its configured bound. A handoff whose manifest expands the selected-file total from 16,384 to 16,385 stops at the same phase naming the shared file limit before opening file 16,385. A diamond charges its shared triple once. For strict-read heap and native-join logical storage, the measured sufficient allowance admits the closure and one unit below it refuses naming `i2.read_storage_bytes` or `i2.native_join_storage`, respectively. Native joins share their allowance across dependencies. The transitive replay in supplemental AC-15 tests the existing encoded-request `replay.input_bytes` baseline separately for each route, then that baseline plus the same unique consumed external dependency package bytes, with exact attempted totals, item-local refusal and unaffected siblings. | Test |
+| FR-850-AC-15 | For AC-12's handoff, compute `B` as the bytes of exactly the root, manifest, unique dependency package/witness files and selected model/runtime files read. At `dependent_bytes = B` intake completes; at `B - 1` it settles `incomplete`, `resource_exhausted`, exit `22`, naming `dependent_bytes` and its configured bound. A handoff whose manifest expands the selected-file total from 16,384 to 16,385 stops at the same phase naming the shared file limit before opening file 16,385. A diamond counts its shared triple once in the selected input size. The transitive replay in supplemental AC-15 tests the existing encoded-request `replay.input_bytes` baseline separately for each route, then that baseline plus the same unique consumed external dependency package bytes, with exact attempted totals, item-local refusal and unaffected siblings. | Test |
 | FR-850-AC-16 | A library in AC-12's closure selects domain document `test/library-domain`, which the root does not select, and the request supplies both that document and the root's domain documents. Admission binds each document to the selecting package and completes without an extraneous-model refusal. Removing the library-only document refuses `missing_import`/`missing-selection` naming its identity; replacing it by content the library selection refuses preserves that reader refusal at the dependency package. No witness from the root is substituted. | Test |
 | FR-850-AC-17 | Compile each authored-order variant of FR-941's worked two-refuting-requirements example into its own handoff; the source request and the corresponding package request after source deletion select the same canonical requirement, with equal temporal disposition, counterexample, diagnostic, replay and exit code, subject to this requirement's existing request-selection and replay-byte-budget exceptions only. Reversing the authored requirements does not select another deciding clause or its evidence; no authored-order field or source-region inference is used. | Test |
 | FR-850-AC-18 | A package with timed source models in two linked units retains both roots at their own `SourceOwner` qualified paths. Each root names its exact checked object type and resolved time unit. A unit that times its source model and a selected domain package emits both roots at distinct paths, with the selected root named as in AC-9, and the strict reader admits the emitted package. A repeated timed root key refuses emission with a typed conflict naming both model bindings. | Test |

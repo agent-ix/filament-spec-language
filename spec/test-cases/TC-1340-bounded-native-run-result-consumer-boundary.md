@@ -25,15 +25,13 @@ from an integration test that names only `fsl_replay` crate-root items.
    witness to a non-witness record, an extra witness member, a `temporal`
    disposition, an unknown top-level and an unknown disposition member, and malform the command-error shape. Assert the exact
    refusal variant and member named in FR-535-AC-2.
-3. Read the same valid document with `max_input_bytes` one below its length,
-   and with a small `max_working_bytes`. Assert the input-byte limit and
-   `WorkingBytes` refusals and that no result is returned. Read it again with
-   limits exactly sufficient and assert the original result.
+3. Read the same valid document with `max_input_bytes` one below its length. Assert the input-size refusal
+   and absence of a result. Read it again at its exact length and assert the
+   original result.
 
 4. Destructure `NativeRunLimits` exhaustively and assert a written document's
    member set equals the FR-267 set (FR-535-AC-4).
 
 ## Expected Results
 
-Every refusal is the owning typed refusal. The in-budget read is identical to
-the unbounded read.
+Every refusal is the owning typed refusal. The exact-size read yields the original typed result.

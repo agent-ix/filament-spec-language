@@ -67,7 +67,7 @@ no matching partner run survives past the named position.
 - FR-098's request, with each alias's subject: initial snapshots in the
   byte provision and the alias's universes.
 - Effective caller `IdentityLimits`, owner-specific finite state/edge visit
-  bounds and retained-byte limits, and the invocation's original `Cancel`,
+  search bounds and the invocation's original `Cancel`,
   with FR-163's resource scope.
 - A `WitnessEnvelope<HyperCounterexample>` (FR-070):
 

@@ -100,12 +100,12 @@ consumption with code `invalid_runtime_input` and the existing typed cause
 from the table below. The binding's stable message reason is
 `malformed-receipt`; it is not a new catalog cause.
 
-FSL SHALL charge every provisioned receipt file's actual bytes to the same
-aggregate dependent-file ceiling as other selected files. Receipt selector
+The total encoded size of selected input files SHALL include each
+provisioned receipt file once. Receipt selector
 bytes belong to the request-byte ceiling. A reached ceiling SHALL keep
 [FR-624](FR-624-name-every-analyze-refusal-and-every-unrouted-verb.md)'s
 `resource_exhausted` incomplete outcome, exit 22, naming the original
-ceiling; the byte after an exact allowance is the first unpaid byte.
+ceiling; crossing it reports the configured input size bound.
 Canonical admission SHALL NOT provide an uncharged alternate file read.
 FSL SHALL keep the receipt bytes out of the subject's observation, source
 and proof-premise inputs; provisioning the file does not make it one of

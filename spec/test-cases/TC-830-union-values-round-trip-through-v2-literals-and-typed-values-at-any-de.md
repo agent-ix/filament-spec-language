@@ -28,35 +28,17 @@ FR-277-AC-5.
    replace its leaf/member/child shape with a newly invented Tree.
    Use public supplied-value APIs, with no shrunken or private substitute.
    Admit at occurrence bounds 29,998 and 29,999 with other bounds permitting
-   progress. Independently enumerate the reviewed FSV event sequence under
-   its trusted-admitted-value boundary; call its successful total A. Set
-   `supplied.admission_work_units` to A-1 and A, keeping evaluation limits
-   identical and sufficient. For the unchanged Tree A is 79,996: 9,999
-   branch levels of 8 events plus the leaf's 4 events. By kind: 29,999
-   value visits, 10,000 descriptor queries, 29,998 child schedulings and
-   9,999 type comparisons.
-5. Supply multiple arguments and retain one cumulative admission budget.
-   Cancel the original handle before the first helper and during a later
-   argument, once with each original cause. Exercise zero helper ceiling,
-   checked counter overflow, wrong-kind input and failed storage/capacity
-   reservation. Compare the next event and successful spend against an
-   independent enumerator; verify a cache-hit lookup still has its owning
-   logical event. Preserve FSV's admitted nested-value trust boundary;
-   do not revalidate trusted descendants just to increase the event count.
+   progress.
+5. Supply multiple arguments. Cancel the original handle before admission
+   and during a later argument. Exercise a wrong-kind input and an original
+   fallible allocation failure. Verify that previously admitted nested values
+   retain the FSV membership boundary.
 
 Tag each test `#[trace("TC-830", "<AC id>")]`.
 
 ## Expected Results
 
-- Step 1: each round trip gives an equal kernel value.
-- Step 2: admitted, converted, equal to itself; no host stack overflow.
-- Step 3: the value-occurrence limit, named, with its configured value.
-- Step 4: 29,998 denies before evaluation; 29,999 admits. A-1 denies the
-  actual next admission event unspent and A admits when other bounds fit.
-  Denial names the phase, parameter, typed event, setting, configured bound,
-  successful spend and denied amount, with zero evaluation consumption.
-- Step 5: no reset/fresh Cancel/free logical lookup/double debit. Cancel
-  remains Requested or Deadline, not a limit. Invalid input retains its
-  original refusal. Storage and capacity remain distinct from limits,
-  reserve before mutation, and yield no partial success. Wrong next-event
-  metadata or a FunctionCall charge is a failure of this test.
+The round trips retain the original values, including the deep Tree. The
+one-short occurrence bound names the original value setting and needed
+count. Cancellation and physical allocation failure preserve their typed
+causes. A wrong-kind argument refuses before evaluation.

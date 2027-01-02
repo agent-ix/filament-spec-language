@@ -598,7 +598,7 @@ outcomes, which precede every product, are the item's.
   (ADR-025 MB-4 within a binding), and another binding's refutation SHALL be
   reported past them.
 - The run-level ends are exactly `max_states`, `max_transitions`, caller
-  evaluation bounds, `analysis.retained_bytes` (FR-255) and cancellation; the
+  evaluation bounds and cancellation. The
   digital-clock route (FR-243) adds its subject-level `model_check.max_clocks`.
   When one stops a binding, the engine SHALL decide no later binding. After an
   earlier binding that is not proved, a run-level end other than cancellation
@@ -629,10 +629,9 @@ outcomes, which precede every product, are the item's.
   engine SHALL end the first phase with the `UndefinedEvaluation` violation.
 - If the pass reads a refused contract conjunction, then the engine SHALL
   return `Undecided(UndecidedSuccessor)`.
-- The pass SHALL charge each state it creates to `max_states` and each edge
-  it follows to `max_transitions`, and exhausting either SHALL settle
-  `Stopped{ResourceExhausted, {MaxStates | MaxTransitions, value}}`: an
-  uncharged pass would be unbounded.
+- The pass SHALL bound its state and edge counts by `max_states` and
+  `max_transitions`. Reaching either SHALL settle
+  `Stopped{ResourceExhausted, {MaxStates | MaxTransitions, value}}`.
 - The engine SHALL count a state of the pass in no product-state or
   product-edge total, so ADR-018 §6's example reports 15 product states per
   bound instance whatever the pass reads.

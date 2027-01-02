@@ -1058,8 +1058,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 54] = {
-    let mut settings = [Setting::IdentityInputBytes; 54];
+pub const ENGINE_SETTINGS: [Setting; 53] = {
+    let mut settings = [Setting::IdentityInputBytes; 53];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1071,7 +1071,6 @@ pub const ENGINE_SETTINGS: [Setting; 54] = {
         Setting::SmtMaxSolverTime,
         Setting::CertificateCheckMaxCertificateEdges,
         Setting::CertificateCheckMaxCertificateBytes,
-        Setting::CertificateCheckMaxWorkingBytes,
         Setting::SmtEncodingMaxConstants,
         Setting::SmtEncodingMaxApplications,
         Setting::SmtEncodingMaxMonitorAtoms,

@@ -145,20 +145,6 @@ impl MonitorPreparationLimits {
     }
 }
 
-impl SettingLimits for MonitorPreparationLimits {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![(Setting::MonitorPreparationSteps, self.work)]
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        match setting {
-            Setting::MonitorPreparationSteps => self.work = bound,
-            _ => return false,
-        }
-        true
-    }
-}
-
 /// A monitor plan preparation that reached one of its allowances.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreparationRefusal {
@@ -255,7 +241,6 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::MonitorRetainedIdentities,
     Setting::ProgressCoveredPositions,
     Setting::MonitorMaxActivations,
-    Setting::MonitorPreparationSteps,
 ];
 
 /// What `replay` executes beyond [`COMMON`]: the reader bound, the package
@@ -267,16 +252,6 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
-];
-
-/// The step counters of the removed work-budget interface. The replay wire
-/// still names them, but no command lists or accepts them.
-const REMOVED_COUNTERS: &[Setting] = &[
-    Setting::S3Steps,
-    Setting::EnvironmentSteps,
-    Setting::ModelSteps,
-    Setting::AdmissionSteps,
-    Setting::EmitUseLocationSteps,
 ];
 
 /// What `generate` consumes beyond the shared request and package settings.
@@ -385,12 +360,6 @@ impl CommandLimits {
     #[implements("FR-255-AC-49")]
     #[implements("FR-255-AC-82")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
-        // These counters belong to the removed work-budget interface. Keep
-        // them out even when an underlying engine or emission catalog still
-        // lists them; callers cannot configure or discover them here.
-        if REMOVED_COUNTERS.contains(&setting) {
-            return false;
-        }
         if matches!(
             setting,
             Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
@@ -482,7 +451,7 @@ impl CommandLimits {
     ) -> Result<(), SettingUnavailable> {
         for setting in self.stage.keys() {
             if ENGINE_SETTINGS.contains(setting)
-                || (setting.is_emission_limit() && !authenticates)
+                || (*setting == Setting::EmitOutputBytes && !authenticates)
                 || (*setting == Setting::MonitorMaxActivations && !has_target)
             {
                 return Err(SettingUnavailable {
@@ -494,15 +463,10 @@ impl CommandLimits {
         Ok(())
     }
 
-    /// The monitor plan preparation allowances, including any stage-setting
-    /// overrides.
+    /// The monitor target provider's preparation configuration.
     #[must_use]
     pub fn preparation(&self) -> MonitorPreparationLimits {
-        let mut preparation = self.preparation;
-        for (setting, bound) in &self.stage {
-            preparation.set_bound(*setting, *bound);
-        }
-        preparation
+        self.preparation
     }
 
     /// The caller's required activation capacity for a request carrying a
@@ -563,10 +527,8 @@ impl CommandLimits {
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
-        for (setting, bound) in &self.stage {
-            if setting.is_emission_limit() {
-                limits.subject.emit.set_bound(*setting, *bound);
-            }
+        if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
+            limits.subject.emit.set_bound(Setting::EmitOutputBytes, *bound);
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
@@ -710,7 +672,6 @@ impl SettingLimits for CommandLimits {
                     monitor.retained_identities,
                 ),
             ]);
-            bounds.extend(self.preparation().bounds());
             if let Some(bound) = self.stage.get(&Setting::MonitorMaxActivations) {
                 bounds.push((Setting::MonitorMaxActivations, *bound));
             }
@@ -840,7 +801,6 @@ mod tests {
                 "monitor.retained_positions",
                 "monitor.retained_identities",
                 "progress.covered_positions",
-                "monitor.preparation_steps",
                 "emit.output_bytes",
             ];
             monitor.extend(
@@ -891,9 +851,6 @@ mod tests {
         let replay = CommandLimits::replay();
         let mut mismatched = Vec::new();
         for &setting in Setting::ALL {
-            if REMOVED_COUNTERS.contains(&setting) {
-                continue;
-            }
             let on_request_stage = <fsl_replay::StageLimits as StageLimitsExt>::decode(
                 BTreeMap::from([(setting.name().to_owned(), 1)]),
                 false,
@@ -1094,6 +1051,8 @@ mod tests {
                 Setting::I2ReadStorageBytes,
                 Setting::EmitUseLocationStorage,
                 Setting::MonitorPreparationStorage,
+                Setting::MonitorPreparationSteps,
+                Setting::CertificateCheckMaxWorkingBytes,
             ] {
                 assert!(!limits.exposes(setting));
                 assert!(!limits.set_bound(setting, 1));

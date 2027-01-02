@@ -214,9 +214,8 @@ edges, automaton states and stored zone bytes.
   bound the product uses the published symbolic budgets and cancellation,
   and the checker keeps its published visit bound.
 - **Task-product symbolic pass.** The symbolic pass over a task product SHALL
-  count each symbolic state and transition against its search bound, reserve
-  each stored zone byte and retained byte (`analysis.retained_bytes`) before
-  storing it, count each distinct discrete task location against
+  bound its symbolic state and transition counts. It SHALL check the size of
+  each zone before storing it and count each distinct discrete location against
   `zone_check.max_automaton_states`, and count each search visit against
   `zone_check.max_check_work`. A reached bound returns a typed stop naming the
   setting, bound and needed amount before the denied state, transition or

@@ -39,8 +39,8 @@ and the EN-1 pre-check SHALL settle every other shape (ADR-025 MA-4).
 EN-1 SHALL distinguish potential footprints from enabled footprints.
 EN-1 SHALL derive potential footprints over the subject's universes and
 argument domains without evaluating selected effective preconditions or
-attempt constraints. Potential locations shared by branches SHALL reserve
-only the memory-model backing needed to preserve operations that may become
+attempt constraints. Potential locations shared by branches SHALL share
+the memory-model backing needed to preserve operations that may become
 enabled, including their store-buffer or message behavior. Potential
 footprints SHALL NOT make a location shared for access classification or
 cause a V-8 refusal. At each reachable state, enabled footprints SHALL

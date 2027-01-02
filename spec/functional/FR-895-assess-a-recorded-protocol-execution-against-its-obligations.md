@@ -561,13 +561,9 @@ looking like success, which FSpec FR-059-AC-3 requires.
    the evaluator SHALL NOT add a charge schedule or poll position to make
    cancellation behavior depend on per-operation accounting.
 
-4. Any remaining owner-specific retained-data limit, including FR-255's
-   `analysis.retained_bytes` rule and separate engine, model, evaluation,
-   result or optional-cache limits, SHALL keep its own stated unit, effective
-   bound and scope. This subsection neither replaces nor resets those limits.
-   A memory mode that lacks a supported owner remains explicitly unsupported;
-   it SHALL NOT be substituted with another mode merely to provide a size
-   estimate.
+4. Existing input size, search and time bounds retain their declared unit
+   and scope. Each operation preserves its original typed cancellation and
+   allocation failures.
 
 ## Acceptance Criteria
 

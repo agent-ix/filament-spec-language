@@ -73,7 +73,7 @@ which locations are shared.
   footprints with the shared locations they decide (ADR-025 MA-1).
 - The registered backends and their FSpec FR-290 provider manifests
   (FR-075).
-- The caller's diagnostic allowance, with candidate, retained-byte and
+- The caller's diagnostic allowance, with candidate and
   cancellation bounds independent of the verdict search's limits.
 
 ## Outputs

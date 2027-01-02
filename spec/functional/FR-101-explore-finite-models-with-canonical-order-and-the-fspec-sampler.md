@@ -432,12 +432,8 @@ or FR-142, the engine SHALL bound the run's optional packing workspace
 by the shared limit resolver's `analysis.packing_workspace_bytes`
 (`Setting::AnalysisPackingWorkspaceBytes`), an optional `u64` byte
 capacity. An absent or zero value selects native retention. The
-workspace SHALL remain independent of the caller's builder, pending, spill, work,
-cache and deterministic retained-byte owners. Its capacity SHALL cover
-all simultaneously live layout data, packed payloads, ownership handles,
-restoration shells and temporary conversion storage, including retained
-descriptor and index capacities, allocator capacity, and packing or restoration
-scratch. The measured row-count crossover SHALL include the one-time layout
+workspace SHALL be checked as a concrete packing buffer capacity. The
+layout descriptor and scratch space use fallible allocation. The measured row-count crossover SHALL include the one-time layout
 descriptor cost and SHALL identify when native retention is smaller.
 
 Before replacing a state's native directory in `Packing::Auto`, the

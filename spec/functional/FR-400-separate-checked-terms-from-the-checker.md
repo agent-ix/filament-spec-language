@@ -203,44 +203,14 @@ each semantic node it holds, under the node's `NodeKey`: whether the node is a
 the parameter keys when the node is a function. It holds every semantic node
 of the graph and no other, in the semantic graph's key order.
 
-### Graph lookups and work charges
+### Graph lookups
 
-A lookup in the moved graph SHALL charge its caller exactly what the same
-lookup charged before the move, in the same order. `filament-checked` defines
-the budget the keyed lookups charge:
-
-```rust
-pub trait GraphBudget {
-    type Error;
-    fn work(&mut self, units: u64) -> Result<(), Self::Error>;
-    fn compare(&mut self, left: &NodeKey, right: &NodeKey, count: u64)
-        -> Result<(), Self::Error>;
-}
-```
-
-`compare` receives the keys, because the caller's charge depends on their
-structure. In FSL an adapter in `model` maps `work` to `FootprintBudget::work`
-and `compare` to `admit_node_comparisons`. The sequences are:
-
-- **Projection lookup.** `work(1)`; then, over the held keys in order,
-  `work(1)` before each advance, including the one that finds no further key,
-  and `compare(held, key, 1)` for each held key. The walk does not stop at the
-  sought key.
-- **Point among a location's occurrences.** `work(1)` before each advance over
-  the rows, including the last; a projection lookup of each row's node; the
-  first application row is the answer, else the first row.
-- **Point at a location.** The location-match admission of the queried
-  location; `work(1)`; over the recorded locations in ascending order,
-  `work(1)` before each advance, including the last, and the
-  location-equality charge of each candidate; then, when the location has
-  occurrences, the point among them, and otherwise no point.
-- **Every point.** `work(1)`; `work(1)` before each advance over the recorded
-  locations, including the last; the point among each location's occurrences.
-- **Checked-body authentication, protocol keys and joins** keep their work and
-  comparison closures and their sequences.
-
-The first denied call's error is returned unchanged, and the lookup makes no
-further call.
+A projection lookup returns the held projection of the selected key.
+At a location, the first application occurrence wins, followed by the
+first other occurrence if no application is present. Enumerating locations
+preserves recorded location order. Body authentication, protocol keys and
+imports remain bound to their original graph. A cancelled lookup preserves
+the caller's cause.
 
 ### Imported graphs
 
@@ -631,7 +601,7 @@ fields with no key.
 | FR-400-AC-60 | From another crate, a write to the `identity` field of a `CheckedBody` fails to compile, and so does assigning a new token through the reference `CheckedBody::identity` returns. | Test |
 | FR-400-AC-61 | With the `std` feature, each record named here is built with one key in every field listed for it and no node or occurrence key anywhere else, and the pair of the record with itself is formatted through `node_table::scoped`: the `value` part writes each listed field, in the listed order, as `#0` and holds no `NodeKey(`, and `nodes` holds one entry. `CheckedAttempt` (`anchor`, `frame`, `contracts`); `CheckedFunction` (`identity`); `CheckedFunctions` (each function's `identity`); `CheckedJoinPolicy::Predicate` (`function`); `CheckedParallel` (`policy`); `CheckedModelRelation` (`identity`); `CheckedOperationFrame` (`anchor`, `frame`); `CheckedOperationNodes` (`anchor`, `frame`); `CheckedProtocolBinderKey` (`node`, `semantic_type`); `CheckedProtocolNodeKeys` (`clause`, `nodes`, `channels`, `roles`, `compensations`, `terminal`, `binders`, `expressions`); `CheckedProtocol` (`attempts`, `compensation_operations`, `node`); `CheckedRefinement` (`populations`, `concrete_protocol`, `abstract_protocol`, `abstract_subject`, `concrete_subject`); `CheckedPopulationRow` (`order_key`); `CheckedStateClause` (`identity`); `CheckedTemporalClause` (`clock_binding`); `CheckedTemporalClauseNode` (`clause`, `identity`, `over`); `CheckedTypeNode::Composite` (`node`, `declaration`); `TypeSlot::Composite` (its key); `CheckedTypeInvariant` (`applies_to`); `CheckedTaskSet` (`unit_node`, `dimension_node`); `CheckedTaskSets` (`task_sets`); `CheckedTimeSourceRef` (`model_node`); `CheckedTimedModel` (`model_node`, `place_nodes`); `CheckedVariantType` (`node`); `OccurrenceMap` (each entry's node). | Test |
 | FR-400-AC-62 | For every semantic node of the FR-400-AC-8 fixture unit, the projection answers the same value-node flag, application `Operator` and function parameter keys as the `SemanticGraph` node, holds no other key, and lists its keys in the semantic graph's order. | Test |
-| FR-400-AC-63 | A projection lookup in a graph of `n` semantic nodes makes `n + 2` calls of `work(1)` and `n` calls of `compare(held, key, 1)`, interleaved as under Graph lookups and work charges, with the same log for a present and an absent key. | Test |
+| FR-400-AC-63 | Projection and location lookups select the original held occurrence. Location enumeration preserves recorded order. | Test |
 | FR-400-AC-64 | Over the corpus, a recording budget's log of `(operation, keys, count)` for the point-at-a-location lookup, the point among occurrences and the walk over every point equals the log recorded from `origin/main` before the move and committed as a fixture. | Test |
 | FR-400-AC-65 | For each of those lookups, a budget that denies its `k`-th `compare`, and one that denies its `k`-th `work`, receives its own error back unchanged and no later call, at the same step as before the move. | Test |
 | FR-400-AC-66 | In a unit that imports one library under two qualifiers, `imported_graphs()` yields that library once, at the first qualifier's position, and the sequence of package names and the diagnostic work charged over it equal those before the move. | Test |
@@ -675,7 +645,7 @@ fields with no key.
 - [FR-185](FR-185-declare-random-parameters-workloads-and-rewards.md): the
   reward evaluator port.
 - [FR-226](FR-226-state-the-code-link-preconditions-of-a-weak-memory-verdict.md)-AC-13 and AC-16:
-  the diagnostic work charges the graph lookups keep.
+  the owning graph's selected occurrence order.
 - AD-001 slice S2 (IR-586). S0 (IR-583) and S1 (IR-585) move the evaluation
   vocabulary (FR-401),
   and S6 (IR-590) builds the no_std evaluator on this boundary.

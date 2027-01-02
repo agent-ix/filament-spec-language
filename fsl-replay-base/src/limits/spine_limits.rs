@@ -416,9 +416,10 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
             | Setting::GenerateSteps
-            // No limits type applies these two work-budget counters.
             | Setting::S3Steps
             | Setting::EnvironmentSteps
+            | Setting::ModelSteps
+            | Setting::AdmissionSteps
     ) && !setting.is_item_engine_setting()
 }
 

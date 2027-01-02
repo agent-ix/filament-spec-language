@@ -1592,8 +1592,7 @@ The candidate SHALL use QF_NIRA, with genuine Int terms and explicit
 SHALL select one whole original initial row. Every Decimal field SHALL
 have a selector for its original coefficient and scale, constrained with
 its Real value and preserved through each operation and encoding stutter.
-The query SHALL charge these symbols and bounded arithmetic definitions
-against `max_constants`, and the raw candidates used to build exact
+The query's `max_constants` size includes these symbols and bounded arithmetic definitions, and the raw candidates used to build exact
 definedness guards against a request-wide `max_candidates` cap, separately
 from the existing per-application counter. It SHALL preserve builder,
 script byte, cancellation and deadline stops and yield no partial query.

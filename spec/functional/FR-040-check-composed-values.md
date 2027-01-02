@@ -120,11 +120,9 @@ redefine the selected profile's complete admitted forms.
 
 ## Bounds
 
-The active spine checker SHALL use its owner-specific finite value, storage and
-discrete search bounds, with the setting and typed common stop required by
-FR-255. A stop leaves unfinished values unchecked and cannot erase a known
-refusal. Retained output reserves measured bytes before retention and releases
-them when dropped. The dedicated composed checking-accounting contract, its
+The active spine checker SHALL use the applicable value-size and search
+bounds with the setting and typed stop required by FR-255. A stop leaves
+unfinished values unchecked and cannot erase a known refusal. The dedicated composed checking-accounting contract, its
 charge table and per-report capacities are historical and retired with
 FR-040-AC-9.
 

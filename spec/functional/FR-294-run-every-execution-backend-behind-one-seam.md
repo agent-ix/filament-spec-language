@@ -149,7 +149,7 @@ As the trait signatures state.
   `prepare` operation shall count one `translation_nodes` visit and poll
   `&Cancel` before translating the node.
 - When a backend's `prepare` has a block of generated code or a built
-  artifact to keep, the `prepare` operation shall charge its byte length to
+  artifact to keep, the `prepare` operation SHALL compare its size to
   `code_bytes` and poll `&Cancel` before keeping it.
 - The `prepare` operation shall name in each `Untranslatable` cause the
   first untranslatable construct's kind and identity and its `Location`.

@@ -384,10 +384,6 @@ impl SettingLimits for EngineLimits {
                 Setting::CertificateCheckMaxCertificateBytes,
                 self.certificate.max_certificate_bytes,
             ),
-            (
-                Setting::CertificateCheckMaxWorkingBytes,
-                exact.document.storage_bytes,
-            ),
             (Setting::CertificateCheckMaxRank, self.certificate_max_rank),
             (
                 Setting::ScheduleMaxDemandPoints,
@@ -482,7 +478,6 @@ impl SettingLimits for EngineLimits {
                 self.certificate.max_certificate_bytes = bound;
                 exact.document.bytes = bound;
             }
-            Setting::CertificateCheckMaxWorkingBytes => exact.document.storage_bytes = bound,
             Setting::CertificateCheckMaxRank => self.certificate_max_rank = bound,
             Setting::ScheduleMaxDemandPoints => self.schedule_max_demand_points = bound,
             Setting::HybridMaxSolverSteps => self.hybrid[0] = bound,

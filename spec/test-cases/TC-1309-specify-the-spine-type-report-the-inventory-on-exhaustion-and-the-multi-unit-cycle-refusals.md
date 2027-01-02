@@ -23,7 +23,7 @@ x }`, a state `post` clause on an object operation, and a protocol with one
 | --- | --- | --- |
 | 1 | `T0`, defaults | `type_report()` lists declarations in ascending `NodeRef` order with value types, one `RequirementRecord` per requirement, one `PendingObligation` per claim and per protocol requirement obligation, each `Pending` with its claim form's kind; no source reference field |
 | 2 | FR-480-AC-2's units `A` and `B` | two `CheckedUnit`s, each report listing its own declarations only |
-| 3 | `T0`, `s3.work_units` one below measured need | `check` is the limit outcome; inventory `Incomplete`, one requirement row per requirement form, no obligation row, cause (S3, work budget, `s3.work_units`) |
+| 3 | `T0`, `s3.nodes` one below the checked node count | `check` is the limit outcome; inventory `Incomplete`, one requirement row per requirement form, no obligation row, cause (S3, work budget, `s3.nodes`) |
 | 4 | `T0`, `s1.nodes` below the node count | `Incomplete`, zero rows, cause (S1, node count, `s1.nodes`) |
 | 5 | `T0` with an ill-typed body | an error, no rows |
 | 6 | `T0`, sufficient limits | `Complete` |
@@ -32,7 +32,7 @@ x }`, a state `post` clause on an object operation, and a protocol with one
 | 9 | document 1 `unit z : T = z2 * rational(2, 1); unit z2 : T = z * rational(2, 1);`, document 2 `dimension L;` | `invalid_package`/`definition-cycle`, both edges, naming document 1 |
 | 10 | the FSpec TC-187 dimension-cycle vector split across documents 1 and 2 (vector referenced by case ID, not copied) | `invalid_package`/`definition-cycle`, naming the first document in list order |
 | 11 | the pieces table of FR-514 against FR-480's acceptance criteria | every FR-480-AC id present; only AC-2 in two rows, with disjoint sentences |
-| 12 | `T0` with an `enum` beside the forms, `s3.work_units` one below need | `Incomplete`; one requirement-form row each for `f`, the state clause and the protocol with ordinals 0, 1, 2; no row for the `enum` |
+| 12 | `T0` with an `enum` beside the forms, `s3.nodes` one below the checked node count | `Incomplete`; one requirement-form row each for `f`, the state clause and the protocol with ordinals 0, 1, 2; no row for the `enum` |
 | 13 | `T0`, sufficient limits | `Complete`; one row per requirement record and per pending obligation; each obligation row's IR identity holds the exact capability kind name, the owning requirement form ordinal, unit 0 and the span |
 | 14 | the limits of rows 3 and 4 | the IR cause holds stage, setting, dimension `constraints` / `expressions`, `limit` the bound, `observed` the actual value, no prior, no requested, no native site |
 | 15 | `parsed` `None` over an S1 limit, an S3 limit and `Ok(unit)` | `Incomplete` with zero rows; `MissingParsedUnit`; `MissingParsedUnit` |

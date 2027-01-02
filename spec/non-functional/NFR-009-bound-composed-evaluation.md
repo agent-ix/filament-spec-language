@@ -39,7 +39,6 @@ checked-term evaluation limits.
 | Metric | Target | Threshold | Method |
 | --- | --- | --- | --- |
 | Individual checked value | Owning value-size limit | The value's setting, bound and needed amount | boundary tests |
-| Retained evaluation data | Owner-specific byte limits | The storage owner's setting, bound and needed amount | reservation and release tests |
 | Active evaluator frames | `evaluation.live_occurrences` | Frame count and configured bound | recursive boundary tests |
 | Source/model/observation intake | Stage-specific limits owned by FR-056 and FR-106 | Stage refusal or stop record | negative-abuse-testing |
 
@@ -48,9 +47,8 @@ checked-term evaluation limits.
 FR-046 owns predicate and ordered-query semantics; FR-047 owns finite graph
 traversal and identity; FR-107 owns state-clause evaluation; FR-390 owns
 protocol-slot evaluation and shared-context ordering. Each owner preserves its
-semantic order and names the applicable value or storage bound. A bound is
-checked before the operation that would exceed it; a denied reservation leaves
-the retained value unchanged.
+semantic order and names the applicable value or search bound. A failed
+size check leaves the retained value unchanged.
 
 Nesting depth is not itself a limit (ADR-030 D-1). The checked-term, family and
 graph implementations use explicit heap stacks where their owning requirements

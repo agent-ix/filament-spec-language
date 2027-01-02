@@ -27,22 +27,16 @@ Normalization SHALL bound declaration records, derivation facts, effective
 declarations and dispatch candidates independently. Conformance and dispatch
 family walks SHALL bound supertype edges and distinct redefinition edges,
 respectively. Population admission SHALL bound member records and its own
-supertype-edge walks. Every normalization and admission phase SHALL also have
-its own finite discrete visit bound, defaulting to 16777216 visits per phase;
-no phase shares a cumulative visit allowance with another phase. Each walk
+supertype-edge walks. Each walk
 uses an explicit stack; its edge count is the
 number of distinct edges followed for that walk or stage as defined by FR-082
 and FR-083, never a recursion depth. Limits are caller supplied, independently
 adjustable and used as given.
 
-Each component that retains normalized declarations, derivation facts,
-flattened checker slots, dispatch entries, or admitted population records
-SHALL reserve storage through its own storage owner before growth. That owner
-SHALL enforce a finite byte bound and report its setting, bound and needed
-amount when reservation is denied. Storage limits are independent of record,
-fact, candidate, edge and member counts. Normalization and admission SHALL also
-observe a finite operation deadline; a deadline stop returns no completed
-result and is not a refusal or semantic verdict.
+Retained declaration, fact, dispatch and population collections stay within
+the owning structural count bounds. Allocation is fallible. Normalization and
+admission observe the original deadline and cancellation and return no partial
+completed result after a stop.
 
 The unit model binder SHALL keep lookup and selection over declaration and
 field records proportional to the records it examines. It SHALL NOT require a

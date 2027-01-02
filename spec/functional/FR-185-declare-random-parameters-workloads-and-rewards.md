@@ -230,13 +230,9 @@ name.
   checked when that domain becomes finite: model admission (FR-187) runs the
   same evaluation and refusal over the bounded domain. No domain is finite
   earlier, so this is the first stage at which the sign is decidable.
-- S3 SHALL count each argument vector once against its stage-local
-  `s3.work_units` visit bound before evaluating the reward on it. If the next
-  vector would exceed that bound, S3 SHALL stop with a common `StopRecord`
-  whose cause is `search-limit`, setting is `s3.work_units`, and bound and
-  needed count identify the denied visit. S3 SHALL NOT report
-  `negative-reward` for that reward. This count is owned by S3 and is separate
-  from value evaluation.
+- The argument-vector traversal SHALL observe the originating cancellation.
+  A cancelled proof preserves that cause and supplies no negative-reward
+  finding for an unexamined vector.
 
 #### The reward evaluator port
 

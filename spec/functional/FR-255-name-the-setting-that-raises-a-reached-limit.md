@@ -129,7 +129,6 @@ engine limits and the typed inspection operation's limit have their own table
 | `s1.diagnostics` | S1 | diagnostic count | `fsl_cst::SyntaxLimits` reported syntax diagnostics (FR-762; reaching it cuts the report and keeps the refusal) | 100 diagnostics |
 | `s3.nodes` | S3 | node count | `CheckingLimits` nodes | 100000 units |
 | `s3.input_bytes` | S3 | input bytes | `CheckingLimits` declaration preimage bytes | 16777216 bytes |
-| `s3.work_units` | S3 | node visit count | `CheckingLimits` discrete checker visits | 16777216 visits |
 | `s3.rational_bits` | S3 | rational bits | `CheckingLimits` rational bits | 65536 bits |
 | `s3.decimal_scale` | S3 assembly | scale bound | `AssemblyLimits` decimal scale | 4096 digits |
 | `s3.decimal_literal_scale` | S3 | scale bound | `AssemblyLimits` decimal literal limits (`DecimalLiteralLimits` scale), carried onto the package declarations and into checking | 65535 digits |
@@ -344,14 +343,12 @@ its row (FR-315 "Size limits").
 | `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
 | `certificate_check.max_certificate_bytes` | `max_certificate_bytes` | certificate checkers | `CertificateCheckLimits` max_certificate_bytes; EN-5 `ExactProbLimits.document.bytes` | 1073741824 bytes | FR-245, FR-201 |
-| `certificate_check.max_working_bytes` | `max_working_bytes` | probability document writer/reader, the EN-5 dense linear solver (`dense_system`, FR-203-AC-28) | `ExactProbLimits.document.storage_bytes`; source checker document storage ceiling | 1073741824 working bytes | FR-201, FR-203, FR-282 |
 | `certificate_check.max_rank` | `max_rank` | exact reachability document writer | closed-profile Count representability ceiling; a stop requires a different supported representation, not a larger Count | 9007199254740991 rank units | FR-201 |
 | `schedule.max_demand_points` | `max_demand_points` | schedulability analysis | `ScheduleLimits` max_demand_points | 1048576 points | FR-247 |
 | `monitor.max_activations` | `max_activations` | unbounded temporal monitor instances | `MonitorTarget.max_activations` / plan-root `activation_capacity` (FR-251) | required caller value when `native-monitor/1` has `target`; no default for target preparation | FR-251 |
 | `monitor.max_window_values` | `max_window_values` | window aggregates | the monitor run's max_window_values | 1048576 values | FR-194 |
 | `monitor.retained_positions` | `retained_positions` | monitor evidence retention | the monitor run's retained_positions | 1048576 positions | FR-194, FR-643 |
 | `monitor.retained_identities` | `retained_identities` | monitor evidence retention | the monitor run's retained_identities | 4096 identities | FR-194, FR-643 |
-| `monitor.preparation_work_units` | `work_units` | monitor plan preparation | `MonitorPreparationLimits.work` | required caller-supplied value; no default specified here | FR-194 |
 | `inspect.max_view_entries` | `max_view_entries` | typed view construction | `fsl_inspect::InspectLimits` max_view_entries | 10000000 entries | FR-297 |
 | `hybrid.max_solver_steps` | `max_solver_steps` | hybrid provider; `fsl-hybrid-reference` publishes this default in its descriptor `bounds` and counts one step per Picard attempt (FR-1019) | `hybrid.limits` max_solver_steps | 1000000 steps | FR-250, FR-1019 |
 | `hybrid.max_solver_time` | `max_solver_time` | hybrid provider; `fsl-hybrid-reference` publishes this default in its descriptor `bounds` (FR-1019) | `hybrid.limits` max_solver_time | 60 seconds | FR-250, FR-1019 |
@@ -430,7 +427,7 @@ When an item states an engine limit in its own member (a `simulation` item's `ma
 `analyze` SHALL accept these source, package, normalization, admission,
 observation, identity, I2-read, value-size and storage settings:
 `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`, `s3.nodes`,
-`s3.input_bytes`, `s3.work_units`, `s3.rational_bits`, `s3.decimal_scale`,
+`s3.input_bytes`, `s3.rational_bits`, `s3.decimal_scale`,
 `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`,
 `environment.ancestor_steps`, `environment.work_units`,
 `model.declaration_records`, `model.sequence_maximum`,
@@ -462,7 +459,7 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `evaluation.live_occurrences`,
 `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
-`certificate_check.max_working_bytes` and `certificate_check.max_rank` when
+`certificate_check.max_rank` when
 the corresponding analysis items are selected. Analyze does not consume
 `render.*`, `prepare.*`, `explore.*`, `progress.covered_positions`,
 `monitor.*`, `temporal_evidence.*` or
@@ -472,7 +469,7 @@ the corresponding analysis items are selected. Analyze does not consume
 
 `monitor` SHALL accept the source, package, admission and evidence settings
 it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`,
-`s3.nodes`, `s3.input_bytes`, `s3.work_units`, `s3.rational_bits`,
+`s3.nodes`, `s3.input_bytes`, `s3.rational_bits`,
 `s3.decimal_scale`, `s3.decimal_literal_scale`,
 `s3.decimal_literal_scale_total`, `environment.ancestor_steps`,
 `environment.work_units`, `model.declaration_records`,
@@ -489,12 +486,11 @@ all `value.*` settings, `evaluation.live_occurrences`,
 `library.dependency_edges`, `library.artifact_bytes`,
 `library.single_artifact_bytes`, `intake.input_bytes`,
 `monitor.max_window_values`, `monitor.retained_positions`,
-`monitor.retained_identities`, `progress.covered_positions`, and `monitor.preparation_steps`. It SHALL also accept `monitor.max_activations`
+`monitor.retained_identities` and `progress.covered_positions`. It SHALL also accept `monitor.max_activations`
 if and only if the request has `target`; a present target requires an
 effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
-work. The preparation settings are accepted but unused without a target; with
-a target they bound plan preparation. If `items` requests provider-routed analysis,
+work. If `items` requests provider-routed analysis,
 monitor also accepts all twelve existing `model_check.*` settings, all thirteen `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`,
 `analysis.packing_workspace_bytes`,
@@ -505,7 +501,7 @@ four `statistical.*`, all five `zone_check.*`,
 `expansion.max_candidates`, `simulation.max_steps`, and the four applicable
 certificate-check settings `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
-`certificate_check.max_working_bytes` and `certificate_check.max_rank`.
+`certificate_check.max_rank`.
 With routed analysis items, it also accepts `emit.output_bytes`, because
 that path emits the checked dependency package. Without routed items, the
 engine settings are operation-unavailable, and the `emit.*` settings are
@@ -621,7 +617,7 @@ The operation lists' grouped names expand to these exact `--limit` spellings:
   `smt_encoding.max_script_bytes`.
 - The four certificate names are `certificate_check.max_certificate_edges`,
   `certificate_check.max_certificate_bytes`,
-  `certificate_check.max_working_bytes`, and `certificate_check.max_rank`.
+  and `certificate_check.max_rank`.
 - The eight value-size names and the storage-owner names are listed in the
   setting table; there are no accounting namespace settings.
 - The thirteen temporal-evidence names (not accepted by replay under this
@@ -872,7 +868,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
 | FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.steps` with defaults 16777216, 100000 and 16777216; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.steps` 1 stops `incomplete` naming `export.steps`, bound 1, exit 22. | Test (TC-2993) |
 | FR-255-AC-23 | Native analyze probability items enforce their local `expansion.max_candidates` bound and each engine's other discrete stage counts independently. An analyze verification-plan `model_based_test` step with omitted candidate setting uses `AnalyzeLimits.expansion.max_candidates` 200000. No candidate count shares an allowance with clause or kernel visits. | Test |
-| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. Monitor accepts `monitor.preparation_work_units` and `monitor.preparation_storage`; for a request with `target`, it requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. With a target, preparation visit exhaustion returns the common `StopRecord` with cause `search-limit`, setting, bound and needed count before reading records; storage exhaustion uses cause `storage-limit`. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
+| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. For a request with `target`, monitor requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. A cancelled preparation returns its typed stop before records are read. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
 | FR-255-AC-25 | An `analyze` request whose item states an engine limit in its own member (for example a `simulation` item with `max_steps` 5 or a probabilistic item with `limits.max_states` 5) and whose caller also passes that setting (`--limit simulation.max_steps=2`) is refused `invalid-request` naming the item and the setting, exit 20, with no item run; with the item silent, the caller's bound takes effect on the source route and the package route alike. | Test (TC-721) |
 | FR-255-AC-26 | For every setting-table row, setting its value to the maximum representable value of the bound's type is accepted and preserved unchanged by every entry point listed for that row; a setting above that type's maximum cannot be represented and is refused at the entry point's input boundary. No setting applies an additional configured ceiling. | Test (TC-720) |
 | FR-255-AC-27 | The settings operation publishes the configured defaults for `s1.tokens`, `emit.output_bytes` and `zone_check.max_symbolic_states`. | Test |
@@ -899,7 +895,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-57 | When an `analyze` run is given `--limit i2.input_bytes=B` (or a supported structural `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
 | FR-255-AC-58 | If a replay re-read exceeds a package size or structural bound, the item settles `inconclusive` with a replay refusal naming the setting, bound and needed size or count. | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
-| FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
+| FR-255-AC-60 | Settings lists `generate.output_bytes=16777216`. A generated artifact above that size is refused with the same setting and exact configured bound. | Test |
 | FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`, whose four fields default to FR-239-AC-7's bounds from the setting table. | Test |
 | FR-255-AC-62 | A monitor caller sets `progress.covered_positions` to 2 and runs FR-993-AC-3's third fingerprinted sample. Batch monitoring returns its original progress-limit result naming `progress.covered_positions` with bound 2. A stepping session that already holds two fingerprints refuses the progress assertion that would cover a third and retains that ledger unchanged, including after a clause has settled. The command's resolved monitor limits carry the caller's 2 into the shared carried-clause limit view; absent the setting they carry its published default. | Test |
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry their resolved model-subject bounds, including normalization, observation, per-expansion candidates, `temporal_evidence.evaluation_steps` as the S6a temporal-node visit bound, and emission, through the declared subject limits. `evaluation_steps` counts temporal-node visits, not evaluator tasks. A caller that sets distinct values sees each unchanged in the limits the route uses. | Test |
@@ -957,7 +953,7 @@ here for QSL-600; their implementation is not yet complete.
   refusal (FR-260-AC-4).
 - FR-255-AC-3 compares the limits types against the table in this file.
 - FR-255-AC-4 is stage-driven through the settings operation and a request's
-  `stage_limits` for `s1.tokens`, `s3.nodes`, `s3.work_units` and
+  `stage_limits` for `s1.tokens`, `s3.nodes` and
   `identity.input_bytes`, and through the stage's own limit raise for
   `library.*`, `admission.population_members`, `admission.work_units` and
   `model.dispatch_candidates`; every other row is checked at the entry

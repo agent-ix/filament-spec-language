@@ -57,7 +57,7 @@ The contract's six parts (ADR-012 §2):
 3. **Checked input (typing context).** A family's `check` SHALL receive a
    mutable typing context through which resolved declarations, the type
    environment and limits are read-only, and through which only a
-   discrete `s3.work_units` visit counter, a diagnostic sink and a scope stack
+   diagnostic sink and a scope stack
    are mutable.
    `check` SHALL read no global or thread-local state.
 4. **Requirements.** A pure function of a checked item SHALL yield one
@@ -104,7 +104,7 @@ a family that sits out the stage SHALL have an explicit arm that returns
 
 - Parsed forms produced by a family's own grammar productions (ADR-012 §3).
 - The mutable typing context (`CheckContext`): resolved declarations, the
-  type environment, limits, the discrete `s3.work_units` visit counter, a diagnostic sink, a scope
+  type environment, limits, a diagnostic sink, a scope
   stack.
 - For evaluation: the checked node, an evaluation environment and caller
   value, storage and search bounds.
