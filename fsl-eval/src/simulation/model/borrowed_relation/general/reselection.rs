@@ -267,12 +267,21 @@ impl Reselection {
                     }
                     rank::Component::Post => {
                         if let Some(row) = post {
-                            fragment.length = Some(relation.write_canonical_key_fragment(
-                                row,
-                                eval,
-                                offset,
-                                &mut fragment.bytes,
-                            )?);
+                            fragment.length = Some(capacity.with_transient_merge(|capacity| {
+                                fund_key_projection(
+                                    capacity,
+                                    |fund| {
+                                        relation.write_canonical_key_fragment(
+                                            row,
+                                            eval,
+                                            offset,
+                                            &mut fragment.bytes,
+                                            fund,
+                                        )
+                                    },
+                                    super::super::canonical::expansion_failure,
+                                )
+                            })?);
                         }
                     }
                     rank::Component::Clause => {
@@ -432,12 +441,10 @@ impl Reselection {
         capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-        relation
-            .leased_canonical_key(row, eval, |bytes| capacity.reserve_merge(u128::from(bytes)))
-            .map_err(|failure| {
-                self.capture_pressure = builder_pressure(&failure);
-                failure
-            })
+        funded_post_key(relation, row, capacity, eval).map_err(|failure| {
+            self.capture_pressure = builder_pressure(&failure);
+            failure
+        })
     }
 
     fn offer(
@@ -750,7 +757,7 @@ impl Reselection {
                             .map_err(|_| allocation::<u8>())?;
                         copied.extend_from_slice(post);
                         Ok::<_, ExpansionFailure>(
-                            crate::simulation::StateKey::from_canonical_bytes(copied),
+                            crate::simulation::StateKey::from_owned_canonical_bytes(copied),
                         )
                     })
                     .transpose()?;
@@ -961,7 +968,7 @@ fn selected_slots_bytes(slots: usize) -> u64 {
 }
 
 fn state_key_bytes(bytes: &[u8]) -> usize {
-    state_key_control_bytes().saturating_add(super::super::super::retained::arc_allocation(bytes))
+    state_key_control_bytes().saturating_add(bytes.len())
 }
 
 pub(super) fn state_key_control_bytes() -> usize {

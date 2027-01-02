@@ -13,7 +13,6 @@ use super::super::{
 use super::{stop, BorrowedRelation, EvalContext, ExpansionFailure, RowRef};
 
 use filament_canonical::{Error, Sink};
-use filament_exact::{length_amount, StorageLease};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::exact_key_index::{ExactKeyAccessError, ExactKeyView};
 
@@ -141,51 +140,6 @@ impl BorrowedRelation<'_, '_> {
         bounded::row_key_bytes(self.system, &self.layout, &self.canonical_key, row, ctx)
     }
 
-    /// Retain the key of an exceptional ordering candidate under Builder custody.
-    pub(super) fn leased_canonical_key(
-        &self,
-        row: RowRef<'_>,
-        ctx: &EvalContext<'_>,
-        admit: impl FnOnce(u64) -> Result<(), ExpansionFailure>,
-    ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-        let mut length = KeyLength(0);
-        bounded::write_row_key(
-            self.system,
-            &self.layout,
-            &self.canonical_key,
-            row,
-            ctx,
-            &mut length,
-        )
-        .map_err(expansion_failure)?;
-        let needed = length_amount(length.0);
-        admit(needed)?;
-        let mut lease = ctx.builder().reserve(needed)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(length.0)
-            .map_err(|_| ExpansionFailure::allocation(length.0))?;
-        lease.resize(length_amount(bytes.capacity()))?;
-
-        let mut output = KeyOutput {
-            bytes,
-            length: length.0,
-        };
-        bounded::write_row_key(
-            self.system,
-            &self.layout,
-            &self.canonical_key,
-            row,
-            ctx,
-            &mut output,
-        )
-        .map_err(expansion_failure)?;
-        if output.bytes.len() != length.0 {
-            return Err(stop(BROKEN));
-        }
-        Ok((output.bytes, lease))
-    }
-
     /// Copy one range of canonical bytes into the cursor's fixed merge workspace.
     pub(super) fn write_canonical_key_fragment(
         &self,
@@ -193,21 +147,22 @@ impl BorrowedRelation<'_, '_> {
         ctx: &EvalContext<'_>,
         start: usize,
         bytes: &mut [u8],
-    ) -> Result<usize, ExpansionFailure> {
+        fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
+    ) -> Result<usize, RowKeyExpansionError> {
         let mut output = KeyFragment {
             bytes,
             skip: start,
             written: 0,
         };
-        bounded::write_row_key(
+        bounded::write_funded_row_key(
             self.system,
             &self.layout,
             &self.canonical_key,
             row,
             ctx,
+            fund,
             &mut output,
-        )
-        .map_err(expansion_failure)?;
+        )?;
         Ok(output.written)
     }
 
@@ -288,22 +243,6 @@ impl BorrowedRelation<'_, '_> {
 
 struct Discard;
 
-struct KeyLength(usize);
-
-impl Sink for KeyLength {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.0 = self.0.checked_add(bytes.len()).ok_or(Error::Allocation {
-            requested: usize::MAX,
-        })?;
-        Ok(())
-    }
-}
-
-struct KeyOutput {
-    bytes: Vec<u8>,
-    length: usize,
-}
-
 struct KeyFragment<'a> {
     bytes: &'a mut [u8],
     skip: usize,
@@ -319,18 +258,6 @@ impl Sink for KeyFragment<'_> {
         let end = self.written + copied;
         self.bytes[self.written..end].copy_from_slice(&remaining[..copied]);
         self.written = end;
-        Ok(())
-    }
-}
-
-impl Sink for KeyOutput {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        if bytes.len() > self.length - self.bytes.len() {
-            return Err(Error::ReservationDenied {
-                requested: bytes.len(),
-            });
-        }
-        self.bytes.extend_from_slice(bytes);
         Ok(())
     }
 }

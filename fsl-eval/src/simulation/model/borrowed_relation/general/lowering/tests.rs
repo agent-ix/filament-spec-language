@@ -521,6 +521,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
     }
 
     struct SelectedBudget<'a> {
+        budget: &'a NativeExecutionBudget,
         lease: ResidentLease<'a>,
         prepared: bool,
         seen: bool,
@@ -536,6 +537,14 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                 .map_err(|record| ExpansionFailure::Stopped(*record))
         }
 
+        fn with_label_reservation<R>(
+            &mut self,
+            visit: impl FnOnce(&mut Self, Option<ResidentLease<'_>>) -> R,
+        ) -> R {
+            let lease = self.budget.reserve(ResidentUsage::default()).unwrap();
+            visit(self, Some(lease))
+        }
+
         fn observe(
             &mut self,
             event: ExpansionEvent<'_>,
@@ -546,8 +555,17 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
             };
             assert_ne!(step.post_state().bytes(), step.parent.bytes());
             let available = self.lease.available();
-            assert_eq!(step.encode_transition(eval).unwrap(), self.label);
-            assert!(available.merge_workspace_bytes <= 1024 * 1024 - self.label.len() as u128);
+            let encoded = step.encode_transition(eval).unwrap();
+            let after_label = self.lease.available();
+            assert_eq!(encoded, self.label);
+            assert!(Arc::ptr_eq(
+                &encoded,
+                &step.encode_transition(eval).unwrap()
+            ));
+            assert!(
+                after_label.merge_workspace_bytes
+                    <= available.merge_workspace_bytes - self.label.len() as u128
+            );
             if self.prepared {
                 assert_eq!(available.staged_output_slots, 0);
                 assert_eq!(available.staged_output_bytes, 0);
@@ -637,6 +655,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                 };
                 let budget = NativeExecutionBudget::new(limits);
                 let mut sink = SelectedBudget {
+                    budget: &budget,
                     lease: budget.reserve(ResidentUsage::default()).unwrap(),
                     prepared,
                     seen: false,
@@ -2099,6 +2118,33 @@ fn cold_wide_transition_label_admits_text_and_wire_before_retention() {
         assert!(wide_peak > narrow_peak);
         measure(&wide, wide_peak - 1, false);
         measure(&wide, wide_peak, true);
+
+        let many = vec![wide[0].clone(); 16];
+        let transition_peak = |arguments: &[(String, Value)]| {
+            let label = ActionLabel {
+                system: &system,
+                action,
+                arguments,
+            };
+            let mut usage = ResidentUsage::default();
+            let mut peak = 0;
+            let transition = label
+                .funded_transition(
+                    eval,
+                    &mut StageCapacity {
+                        usage: &mut usage,
+                        resize: &mut |next| {
+                            peak = peak.max(next.merge_workspace_bytes);
+                            Ok(())
+                        },
+                    },
+                )
+                .unwrap();
+            (peak, transition.retained_bytes() as u128)
+        };
+        let (single_peak, _) = transition_peak(&wide);
+        let (many_peak, many_retained) = transition_peak(&many);
+        assert!(many_peak <= single_peak + many_retained);
     });
 }
 
@@ -2145,14 +2191,17 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
         }
     }
 
-    let measure = |operation: &'static str, limit, admitted| {
+    let measure = |operation: &'static str, memo: &str, limit, admitted| {
         let model = Model {
             package: "test/cold-finding",
             object: "Cell",
             population: "cells",
             key: "a",
             integers: vec![("Digit", 0, 1)],
-            fields: vec![("x", "ix://test/cold-finding/Digit".into())],
+            fields: vec![
+                ("x", "ix://test/cold-finding/Digit".into()),
+                ("memo", "ix://filament/native/String".into()),
+            ],
             operations: vec![Operation {
                 name: operation,
                 parameters: Vec::new(),
@@ -2163,7 +2212,10 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
                  post Partial using vc on M::Cell::{operation} {{ remainder(self.x - self.x) = 0 }}\n\
                  function remainder using vc(x: Integer): Integer pure {{ 1 mod x }}"
             ),
-            initial: json!({"x": {"integer": "0"}}),
+            initial: json!({
+                "x": {"integer": "0"},
+                "memo": {"kind": "string", "text": memo},
+            }),
         };
         let fixture = World::with_check_mode(
             &model,
@@ -2210,11 +2262,14 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
             u64::try_from(sink.peak).unwrap()
         })
     };
-    let wide = Box::leak("write".repeat(2048).into_boxed_str());
-    let narrow_peak = measure("write", 16 * 1024 * 1024, true);
-    measure(wide, narrow_peak, false);
-    let wide_peak = measure(wide, 16 * 1024 * 1024, true);
-    measure(wide, wide_peak, true);
+    let wide_operation: &'static str = Box::leak("write".repeat(2048).into_boxed_str());
+    let wide_post = "x".repeat(16 * 1024);
+    let narrow_peak = measure("write", "x", 16 * 1024 * 1024, true);
+    for (operation, memo) in [(wide_operation, "x"), ("write", wide_post.as_str())] {
+        measure(operation, memo, narrow_peak, false);
+        let wide_peak = measure(operation, memo, 16 * 1024 * 1024, true);
+        measure(operation, memo, wide_peak, true);
+    }
 }
 
 #[test]

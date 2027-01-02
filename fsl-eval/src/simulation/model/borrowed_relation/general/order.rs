@@ -411,8 +411,11 @@ impl CheckedOrder {
                 return run.frame.accept(choice, result, capacity, eval);
             }
         }
-        let (key, lease) = relation
-            .leased_canonical_key(post, eval, |bytes| capacity.add(0, u128::from(bytes)))?;
+        let (key, lease) = capacity.with_transient_merge(|capacity| {
+            let (key, lease) = funded_post_key(relation, post, capacity, eval)?;
+            capacity.add(0, u128::from(lease.bytes()))?;
+            Ok((key, lease))
+        })?;
         let key = self.store_key(key, Some(lease), capacity, eval)?;
         let needed = self.entries.len() + 1;
         capacity.reserve(&mut self.entries, needed, true, eval)?;
@@ -1127,10 +1130,15 @@ impl Delivery<'_, '_, '_, '_> {
                                     )
                                 },
                             )?;
-                            let (key, _scratch) =
-                                self.relation.leased_canonical_key(row, eval, |bytes| {
-                                    page.admit_key_scratch(bytes, sink)
-                                })?;
+                            let (key, _scratch) = funded_post_key(
+                                self.relation,
+                                row,
+                                &mut StageCapacity {
+                                    usage: &mut page.live_usage(),
+                                    resize: &mut |next| sink.resize_producer(next),
+                                },
+                                eval,
+                            )?;
                             let absolute = run
                                 .base
                                 .checked_add(u128::from(choice))
@@ -1153,15 +1161,11 @@ impl Delivery<'_, '_, '_, '_> {
                         if page.usage.candidate_tile_bytes != base.candidate_tile_bytes {
                             out.discard_candidate_payloads();
                         }
-                        let released = if page.usage != base {
-                            page.resize_candidate(
-                                base.candidate_tile_bytes,
-                                base.merge_workspace_bytes,
-                                sink,
-                            )
-                        } else {
-                            Ok(())
-                        };
+                        let released = page.resize_candidate(
+                            base.candidate_tile_bytes,
+                            base.merge_workspace_bytes,
+                            sink,
+                        );
                         offered?;
                         released?;
                     }
@@ -1397,16 +1401,6 @@ impl CheckedPage {
         let mut usage = self.usage;
         usage.staged_output_bytes += u128::from(self.key_bytes);
         usage
-    }
-
-    fn admit_key_scratch(
-        &self,
-        bytes: u64,
-        sink: &mut impl SuccessorSink,
-    ) -> Result<(), ExpansionFailure> {
-        let mut usage = self.live_usage();
-        usage.merge_workspace_bytes += u128::from(bytes);
-        sink.resize_producer(usage)
     }
 
     fn new(

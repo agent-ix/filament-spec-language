@@ -1510,6 +1510,53 @@ pub(in crate::simulation::model) fn row_key_bytes(
     })
 }
 
+pub(in crate::simulation::model) fn funded_row_key_bytes(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
+) -> Result<Vec<u8>, super::super::RowKeyExpansionError> {
+    with_funded_row_key(system, layout, prepared, row, ctx, fund, |sink| {
+        let mut output = Output {
+            scope: sink.scope,
+            bytes: Vec::new(),
+        };
+        finish_row_key(sink, &mut output)?;
+        Ok(output.bytes)
+    })
+}
+
+pub(in crate::simulation::model) fn write_funded_row_key<S: Sink + ?Sized>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
+    output: &mut S,
+) -> Result<(), super::super::RowKeyExpansionError> {
+    with_funded_row_key(system, layout, prepared, row, ctx, fund, |sink| {
+        finish_row_key(sink, output)
+    })
+}
+
+fn with_funded_row_key<T>(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
+    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
+) -> Result<T, super::super::RowKeyExpansionError> {
+    let owner = KeyBounds::new(ctx.bounds(), ctx.builder());
+    let mut scope = Scope::admitted(system.identity_limits(), &owner);
+    scope.fund = Some(fund);
+    project_row_key(&scope, system, layout, prepared, row, ctx, finish)
+}
+
 /// Write the canonical row key into bounded borrowed-comparison chunks.
 pub(in crate::simulation::model) fn row_key_fragments(
     system: &super::super::ModelSystem<'_>,
@@ -1593,7 +1640,19 @@ fn with_row_key<T>(
     finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
 ) -> Result<T, super::super::RowKeyExpansionError> {
     let scope = Scope::admitted(system.identity_limits(), ctx);
-    let mut sink = Bounded::new(&scope);
+    project_row_key(&scope, system, layout, prepared, row, ctx, finish)
+}
+
+fn project_row_key<T>(
+    scope: &Scope<'_>,
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::PackedLayout,
+    prepared: &super::super::packed::PreparedRowKey,
+    row: RowRef<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
+) -> Result<T, super::super::RowKeyExpansionError> {
+    let mut sink = Bounded::new(scope);
     scope.poll()?;
     projection::project_row_state(&mut sink, system, layout, prepared, row, ctx)?;
     scope.poll()?;

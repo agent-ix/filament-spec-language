@@ -1061,15 +1061,50 @@ impl ActionLabel<'_, '_> {
             arguments.push(text);
             capacity.set_merge(base + live as u128)?;
         }
-        let transition = ModelTransition::new_with_funding(
+        use filament_canonical::{ReservationRequest, WorkKind};
+
+        let mut encoding = false;
+        let mut comparing = false;
+        let validation_base = base + live as u128;
+        let transition = ModelTransition::new_with_admission(
             operation,
             Some(receiver),
             arguments,
             frames::text_limits(),
-            &mut |bytes| {
-                capacity
-                    .reserve_merge(bytes as u128)
-                    .map_err(LabelCapacityRefusal)
+            &mut |request| {
+                match request {
+                    ReservationRequest::Work {
+                        kind: WorkKind::DocumentVisit,
+                        ..
+                    } => {
+                        encoding = true;
+                    }
+                    ReservationRequest::Work {
+                        kind: WorkKind::InputScan,
+                        ..
+                    } if encoding => {
+                        // In text validation the reader scans first, then the
+                        // encoder visits the document. Input scans resume only
+                        // for the allocation-free canonical comparison.
+                        comparing = true;
+                    }
+                    ReservationRequest::Capacity { bytes } => {
+                        if comparing {
+                            // A new growth after comparison belongs to the next
+                            // text. The previous document and wire are gone.
+                            capacity
+                                .set_merge(validation_base)
+                                .map_err(LabelCapacityRefusal)?;
+                            comparing = false;
+                            encoding = false;
+                        }
+                        capacity
+                            .reserve_merge(bytes as u128)
+                            .map_err(LabelCapacityRefusal)?;
+                    }
+                    _ => {}
+                }
+                Ok(())
             },
         )
         .map_err(|failure| label_funding_error(failure, self.system.identity_limits()))?;
@@ -1119,6 +1154,16 @@ fn fund_label_projection<T>(
     capacity: &mut StageCapacity<'_>,
     project: impl FnOnce(&dyn Fn(usize) -> Result<(), ModelKeyError>) -> Result<T, ModelKeyError>,
 ) -> Result<T, ExpansionFailure> {
+    fund_key_projection(capacity, project, |error| {
+        super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
+    })
+}
+
+fn fund_key_projection<T, E>(
+    capacity: &mut StageCapacity<'_>,
+    project: impl FnOnce(&dyn Fn(usize) -> Result<(), ModelKeyError>) -> Result<T, E>,
+    map_error: impl FnOnce(E) -> ExpansionFailure,
+) -> Result<T, ExpansionFailure> {
     let capacity = std::cell::RefCell::new(capacity);
     let refusal = std::cell::RefCell::new(None);
     let result = project(&|bytes| {
@@ -1127,15 +1172,13 @@ fn fund_label_projection<T>(
             .reserve_merge(bytes as u128)
             .map_err(|failure| {
                 *refusal.borrow_mut() = Some(failure);
-                ModelKeyError::Unsupported("transition text workspace")
+                ModelKeyError::Unsupported("canonical projection workspace")
             })
     });
     if let Some(failure) = refusal.into_inner() {
         return Err(failure);
     }
-    result.map_err(|error| {
-        super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
-    })
+    result.map_err(map_error)
 }
 
 fn label_funding_error(
@@ -1173,9 +1216,44 @@ impl TransitionLabel for ActionLabel<'_, '_> {
     }
 }
 
-impl TransitionLabel for Arc<[u8]> {
-    fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        Ok(self.clone())
+struct FundedActionLabel<'a, 'm, 'budget> {
+    label: &'a ActionLabel<'a, 'm>,
+    key: std::cell::OnceCell<Arc<[u8]>>,
+    lease:
+        std::cell::RefCell<Option<fsl_foundation::native_execution_limits::ResidentLease<'budget>>>,
+}
+
+impl TransitionLabel for FundedActionLabel<'_, '_, '_> {
+    fn encode(&self, eval: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        if let Some(key) = self.key.get() {
+            return Ok(key.clone());
+        }
+        let mut lease = self.lease.borrow_mut();
+        let Some(lease) = lease.as_mut() else {
+            return self.label.encode(eval);
+        };
+        let mut usage = ResidentUsage::default();
+        let key = self.label.funded_identity(
+            eval,
+            &mut StageCapacity {
+                usage: &mut usage,
+                resize: &mut |next| {
+                    lease
+                        .resize(next)
+                        .map_err(|record| ExpansionFailure::Stopped(*record))
+                },
+            },
+        );
+        let key = match key {
+            Ok(key) => key,
+            Err(failure) => {
+                lease
+                    .resize(ResidentUsage::default())
+                    .map_err(|record| ExpansionFailure::Stopped(*record))?;
+                return Err(failure.into());
+            }
+        };
+        Ok(self.key.get_or_init(|| key).clone())
     }
 }
 
@@ -1191,21 +1269,14 @@ fn with_funded_label<S: SuccessorSink>(
         &mut S,
     ) -> Result<(), S::Error>,
 ) -> Result<(), S::Error> {
-    let result = (|| {
-        let mut usage = base;
-        let key = label.funded_identity(
-            eval,
-            &mut StageCapacity {
-                usage: &mut usage,
-                resize: &mut |next| sink.resize_producer(next),
-            },
-        )?;
-        publish(&key, usage, eval, sink)
-    })();
-    let released = sink.resize_producer(base);
-    result?;
-    released?;
-    Ok(())
+    sink.with_label_reservation(|sink, lease| {
+        let label = FundedActionLabel {
+            label,
+            lease: std::cell::RefCell::new(lease),
+            key: std::cell::OnceCell::new(),
+        };
+        publish(&label, base, eval, sink)
+    })
 }
 
 fn action_label<'a, 'm>(
@@ -3674,8 +3745,7 @@ fn funded_finding_key(
     let Some(row) = candidate else {
         return Ok((None, None));
     };
-    let (bytes, mut lease) =
-        relation.leased_canonical_key(row, eval, |bytes| capacity.reserve_merge(bytes.into()))?;
+    let (bytes, mut lease) = funded_post_key(relation, row, capacity, eval)?;
     let control = reselection::state_key_control_bytes();
     capacity.reserve_merge(control as u128)?;
     lease.resize(
@@ -3689,6 +3759,35 @@ fn funded_finding_key(
         )),
         Some(lease),
     ))
+}
+
+fn funded_post_key(
+    relation: &BorrowedRelation<'_, '_>,
+    row: RowRef<'_>,
+    capacity: &mut StageCapacity<'_>,
+    eval: &EvalContext<'_>,
+) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
+    let base = capacity.usage.merge_workspace_bytes;
+    let bytes = fund_key_projection(
+        capacity,
+        |fund| {
+            super::super::encode::bounded::funded_row_key_bytes(
+                relation.system,
+                &relation.layout,
+                &relation.canonical_key,
+                row,
+                eval,
+                fund,
+            )
+        },
+        super::canonical::expansion_failure,
+    )?;
+    let retained = bytes.capacity();
+    let lease = eval
+        .builder()
+        .reserve(filament_exact::length_amount(retained))?;
+    capacity.set_merge(base + retained as u128)?;
+    Ok((bytes, lease))
 }
 
 fn surviving_references_are_live(

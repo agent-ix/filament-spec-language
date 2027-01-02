@@ -1324,6 +1324,22 @@ pub trait SuccessorSink {
         None
     }
 
+    /// Lend the observer and a separate reservation on its producer's ledger.
+    /// A demanded transition label keeps its reservation until observation
+    /// returns. The reservation begins empty.
+    fn with_label_reservation<R>(
+        &mut self,
+        visit: impl FnOnce(
+            &mut Self,
+            Option<fsl_foundation::native_execution_limits::ResidentLease<'_>>,
+        ) -> R,
+    ) -> R
+    where
+        Self: Sized,
+    {
+        visit(self, None)
+    }
+
     /// Whether the consumer uses individual ordinary disabled positions.
     /// A false answer permits a proved range of disabled positions to be
     /// charged together. Typed findings and failures are still delivered.
