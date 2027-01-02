@@ -14,7 +14,7 @@ use filament_exact::Rational;
 use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::model_subject::{ModelInstance, TimedLetterLocus};
 use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop, ModelFinding};
 use fsl_eval::simulation::protocol::{BlockedThread, ThreadPath, WaitCause};
 use fsl_eval::simulation::Location;
@@ -153,6 +153,16 @@ pub enum UndefinedLocus {
     /// fraction or long-run fraction (ADR-024 PF-2, PF-6), by its role;
     /// a `holds` atom of a claim's temporal event is an [`Self::Atom`].
     ClaimPredicate(ClaimPredicate),
+}
+
+impl From<TimedLetterLocus> for UndefinedLocus {
+    fn from(locus: TimedLetterLocus) -> Self {
+        match locus {
+            TimedLetterLocus::Activation => Self::Activation,
+            TimedLetterLocus::Capture(name) => Self::Capture(name),
+            TimedLetterLocus::Atom(atom) => Self::Atom(atom),
+        }
+    }
 }
 
 /// Which state predicate of a probabilistic claim's measure an undefined

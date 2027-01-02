@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{CaptureSite, FormulaNodeId};
 use filament_exact::{Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
@@ -26,10 +26,70 @@ use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
+use crate::automaton::{Atom, Letter};
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;
-use crate::temporal::{AtomReading, CaptureReading, LetterStop};
+use crate::temporal::{AtomReading, CaptureReading, LetterStop, UndefinedCause};
+
+/// The current letter demanded by a specialist timed property machine.
+#[derive(Clone, Copy)]
+pub struct TimedLetterPlan<'a> {
+    /// The letter slot for a checked activation guard, if present.
+    pub guard: Option<Atom>,
+    /// Capture sites admitted by the timed route.
+    pub captures: CaptureSite,
+    /// Whether the current position is the origin.
+    pub initial: bool,
+    /// Checked atom occurrences in the timed machine's letter order.
+    pub atoms: &'a [FormulaNodeId],
+}
+
+/// The original checked location of a timed letter without a Boolean value.
+#[derive(Clone, Debug)]
+pub enum TimedLetterLocus {
+    /// The activation guard.
+    Activation,
+    /// A capture initializer in declaration order.
+    Capture(String),
+    /// An original checked holds occurrence.
+    Atom(FormulaNodeId),
+}
+
+/// One complete position letter or its first undefined reading.
+#[derive(Clone, Debug)]
+pub enum TimedLetter {
+    /// All atoms required by this timed position were defined.
+    Defined(Letter),
+    /// The first undefined evaluation and its original checked locus.
+    Undefined(TimedLetterLocus, UndefinedCause),
+}
+
+/// Read the single atom demanded by a timed invariant or window position.
+pub fn read_timed_atom(
+    letters: &dyn ModelLetters,
+    atom: FormulaNodeId,
+    instance: &ModelInstance,
+    state: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
+) -> Result<AtomReading, AtomStop> {
+    let plan = TimedLetterPlan {
+        guard: None,
+        captures: CaptureSite::Never,
+        initial: false,
+        atoms: std::slice::from_ref(&atom),
+    };
+    Ok(match letters.read_timed_position(plan, instance, state, ctx)? {
+        TimedLetter::Defined(letter) if letter.bits() == 0 => AtomReading::False,
+        TimedLetter::Defined(letter) if letter.bits() == 1 => AtomReading::True,
+        TimedLetter::Undefined(TimedLetterLocus::Atom(demanded), cause) if demanded == atom => {
+            AtomReading::Undefined(cause)
+        }
+        _ => {
+            return Err(InternalFault::new("model-letters", "timed-single-atom-reading").into());
+        }
+    })
+}
 
 /// FR-125's model subject.
 pub struct ModelSubject<'a> {
@@ -248,6 +308,19 @@ impl From<AtomStop> for LetterStop {
 /// ([`crate::simulation::model::ModelSystem::instances`]), never supplied
 /// here.
 pub trait ModelLetters {
+    /// Read a timed claim's requested letter under one observation binding.
+    ///
+    /// The caller owns the timed automaton and its requested atom table.
+    fn read_timed_position(
+        &self,
+        _plan: TimedLetterPlan<'_>,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<TimedLetter, AtomStop> {
+        Err(InternalFault::new("model-letters", "timed-position-reader-disconnected").into())
+    }
+
     /// Admit the live state before reading a generated or replayed letter.
     fn begin_position(
         &self,

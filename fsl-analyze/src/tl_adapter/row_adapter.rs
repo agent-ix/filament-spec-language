@@ -10,16 +10,18 @@ use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    BorrowedPredicateError, BorrowedPredicateReader, ClauseOutcome, PredicateReading,
+    BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, ClauseOutcome, PredicateReading,
     PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::ObservationContext;
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 use tl_mltl::discrete::{
-    AtomCell, ExecutionRegistryIdentity, PlanPreparationError, PreparationLimits, PreparedPlan,
-    TemporalCompileError, TemporalProgram,
+    AtomAnswer, AtomCell, ExecutionRegistryIdentity, PlanPreparationError, PreparationLimits,
+    PreparedPlan, TemporalAtoms, TemporalCompileError, TemporalError, TemporalProgram,
+    TemporalPullLoopAdmission, TemporalPullLoopScope, TemporalReadError, TemporalTransition,
 };
+use tl_mltl::AtomCellKey;
 use tl_syntax::formula::discrete::{
     AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteInterval,
     DiscreteNode, DiscreteNodeKind, DiscreteProfile, PreparedFormulaIdentity,
@@ -96,6 +98,15 @@ pub enum TemporalRowError {
         /// Original typed reading, including its witness or refusal.
         reading: PredicateReading,
     },
+    /// A requested cell does not belong to the prepared occurrence and scoped visit.
+    #[error("the TL atom demand is outside this visit: {0:?}")]
+    Demand(AtomCellKey),
+    /// TL reported a blocked slot without a source diagnostic.
+    #[error("a blocked TL visit has no original atom diagnostic: {0:?}")]
+    UnmatchedBlock(AtomCellKey),
+    /// The prepared TL program could not progress.
+    #[error("the prepared TL program refused progression: {0:?}")]
+    Progress(TemporalError),
 }
 
 /// The reads requested by the product's policy for one visit.
@@ -118,6 +129,84 @@ pub struct TemporalPositionReading {
     pub captures: Option<(CaptureReading, Vec<Value>)>,
     /// Prepared TL cells for a progressing lane or a true activation with fixed captures.
     pub atoms: Vec<AtomCell>,
+}
+
+/// One scoped visit's checked activation and captures with owned TL branches.
+#[derive(Default)]
+pub struct TemporalPositionProgress {
+    /// Guard result when the visit starts an activation.
+    pub activation: Option<AtomReading>,
+    /// Capture result and declaration-order values for a true activation.
+    pub captures: Option<(CaptureReading, Vec<Value>)>,
+    /// Ordered branches, settled before the position loan is released.
+    pub transitions: Vec<TemporalTransition>,
+}
+
+/// Exact position-owned C4 atom source for one TL progression call.
+pub struct TemporalPositionAtoms<'read, 'owner, 'authority> {
+    position: u64,
+    atoms: &'read [(FormulaNodeId, usize)],
+    reader: Option<&'read mut BoundAtomReader<'owner>>,
+    authorize_loop: Option<&'read mut TemporalLoopAuthority<'authority>>,
+    diagnostics: Vec<(FormulaNodeId, TemporalRowError)>,
+}
+
+/// Authorization supplied by the product owner for its precise closing target.
+pub type TemporalLoopAuthority<'a> = dyn FnMut(&TemporalPullLoopScope<'_>) -> bool + 'a;
+
+impl TemporalAtoms for TemporalPositionAtoms<'_, '_, '_> {
+    type Error = TemporalRowError;
+
+    fn read(&mut self, key: AtomCellKey) -> Result<AtomAnswer, Self::Error> {
+        if key.position != self.position {
+            return Err(TemporalRowError::Demand(key));
+        }
+        let atom = usize::try_from(key.slot.value())
+            .map(FormulaNodeId::from_arena_index)
+            .map_err(|_| TemporalRowError::Demand(key))?;
+        if self.atoms.binary_search_by_key(&atom, |(atom, _)| *atom).is_err() {
+            return Err(TemporalRowError::Demand(key));
+        }
+        let reader = self.reader.as_mut().ok_or(TemporalRowError::Demand(key))?;
+        match atom_cell(atom, reader(atom)) {
+            Ok(cell) => Ok(AtomAnswer::Cell(cell)),
+            Err(error) if deferred_atom_diagnostic(&error) => {
+                self.diagnostics.try_reserve(1)?;
+                self.diagnostics.push((atom, error));
+                Ok(AtomAnswer::Blocked)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl TemporalPullLoopAdmission for TemporalPositionAtoms<'_, '_, '_> {
+    fn admits(&mut self, scope: &TemporalPullLoopScope<'_>) -> bool {
+        scope.closing_position() == self.position
+            && self.authorize_loop.as_mut().is_some_and(|authorize| authorize(scope))
+    }
+}
+
+impl TemporalPositionAtoms<'_, '_, '_> {
+    fn settle<T>(
+        self,
+        result: Result<T, TemporalReadError<TemporalRowError>>,
+    ) -> Result<T, TemporalRowError> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(TemporalReadError::Atom { source, .. }) => Err(source),
+            Err(TemporalReadError::Temporal(error)) => Err(TemporalRowError::Progress(error)),
+            Err(TemporalReadError::Blocked { key }) => {
+                let mut diagnostics = self.diagnostics;
+                diagnostics.sort_unstable_by_key(|(atom, _)| *atom);
+                let mut first_undefined = None;
+                for (_, error) in diagnostics {
+                    fold_atom_diagnostic(&mut first_undefined, error)?;
+                }
+                Err(first_undefined.unwrap_or(TemporalRowError::UnmatchedBlock(key)))
+            }
+        }
+    }
 }
 
 /// One compiled TL property and its C4 atom mapping for a checked occurrence.
@@ -231,10 +320,80 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         result: &mut TemporalPositionReading,
     ) -> Result<(), TemporalRowError> {
         result.atoms.clear();
+        self.with_position_atoms(
+            reader,
+            instance,
+            context,
+            read,
+            &mut result.activation,
+            &mut result.captures,
+            |read| {
+                read.map_or(Ok(()), |read| {
+                    read_ordered_cells(&self.atoms, &mut result.atoms, read)
+                })
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Progress TL within one authenticated C4 visit and return owned branches.
+    ///
+    /// `position` is the product's semantic stream position. The optional
+    /// closing authority validates the exact loop scope before any atom read.
+    #[implements("FR-1097-AC-10")]
+    pub fn progress_position(
+        &self,
+        reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+        read: TemporalPositionRead<'_>,
+        position: u64,
+        authorize_loop: Option<&mut TemporalLoopAuthority<'_>>,
+        progress: impl FnOnce(
+            &TemporalProgram,
+            &mut TemporalPositionAtoms<'_, '_, '_>,
+        ) -> Result<Vec<TemporalTransition>, TemporalReadError<TemporalRowError>>,
+    ) -> Result<TemporalPositionProgress, TemporalRowError> {
+        let mut result = TemporalPositionProgress::default();
+        result.transitions = self
+            .with_position_atoms(
+                reader,
+                instance,
+                context,
+                read,
+                &mut result.activation,
+                &mut result.captures,
+                |reader| {
+                    let mut source = TemporalPositionAtoms {
+                        position,
+                        atoms: &self.atoms,
+                        reader,
+                        authorize_loop,
+                        diagnostics: Vec::new(),
+                    };
+                    let progressed = progress(&self.program, &mut source);
+                    source.settle(progressed)
+                },
+            )?
+            .unwrap_or_default();
+        Ok(result)
+    }
+
+    fn with_position_atoms<T>(
+        &self,
+        reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+        read: TemporalPositionRead<'_>,
+        activation_reading: &mut Option<AtomReading>,
+        capture_reading: &mut Option<(CaptureReading, Vec<Value>)>,
+        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>) -> Result<T, TemporalRowError>,
+    ) -> Result<Option<T>, TemporalRowError> {
         if self.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
-            return reader
+            reader
                 .validate_observation(self.prepared, context)
-                .map_err(TemporalRowError::Observation);
+                .map_err(TemporalRowError::Observation)?;
+            return use_atoms(None).map(Some);
         }
         reader
             .with_position(self.prepared, instance, context, |bound| {
@@ -249,22 +408,20 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                             }
                         };
                         let active = activation == AtomReading::True;
-                        result.activation = Some(activation);
+                        *activation_reading = Some(activation);
                         if !active {
-                            return Ok(());
+                            return Ok(None);
                         }
                         let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
-                        let (reading, values) = result.captures.insert(captured);
+                        let (reading, values) = capture_reading.insert(captured);
                         if *reading != CaptureReading::Fixed {
-                            return Ok(());
+                            return Ok(None);
                         }
                         values.as_slice()
                     }
                     TemporalPositionRead::Progress { captures } => captures,
                 };
-                bound.with_atoms(captures, |read| {
-                    read_ordered_cells(&self.atoms, &mut result.atoms, read)
-                })
+                bound.with_atoms(captures, |read| use_atoms(Some(read)).map(Some))
             })
             .map_err(TemporalRowError::Observation)?
     }
@@ -477,22 +634,9 @@ fn read_ordered_cells(
     let result = (|| {
         let mut first_undefined = None;
         for &(atom, cell) in atoms {
-            match read(atom).map_err(|source| TemporalRowError::Read { atom, source })? {
-                PredicateReading::True => cells[cell] = AtomCell::Known(true),
-                PredicateReading::False => cells[cell] = AtomCell::Known(false),
-                reading @ PredicateReading::Undefined { .. } => {
-                    first_undefined.get_or_insert(TemporalRowError::NonBoolean { atom, reading });
-                }
-                PredicateReading::Refused(outcome)
-                    if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) =>
-                {
-                    return Err(TemporalRowError::Incomplete { atom, outcome });
-                }
-                reading @ PredicateReading::Refused(_) => {
-                    return Err(
-                        first_undefined.unwrap_or(TemporalRowError::NonBoolean { atom, reading })
-                    );
-                }
+            match atom_cell(atom, read(atom)) {
+                Ok(value) => cells[cell] = value,
+                Err(error) => fold_atom_diagnostic(&mut first_undefined, error)?,
             }
         }
         first_undefined.map_or(Ok(()), Err)
@@ -503,6 +647,68 @@ fn read_ordered_cells(
     result
 }
 
+fn atom_cell(
+    atom: FormulaNodeId,
+    reading: Result<PredicateReading, BorrowedPredicateError>,
+) -> Result<AtomCell, TemporalRowError> {
+    match reading.map_err(|source| TemporalRowError::Read { atom, source })? {
+        PredicateReading::True => Ok(AtomCell::Known(true)),
+        PredicateReading::False => Ok(AtomCell::Known(false)),
+        PredicateReading::Refused(outcome)
+            if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) =>
+        {
+            Err(TemporalRowError::Incomplete { atom, outcome })
+        }
+        reading @ (PredicateReading::Undefined { .. } | PredicateReading::Refused(_)) => {
+            Err(TemporalRowError::NonBoolean { atom, reading })
+        }
+    }
+}
+
+fn deferred_atom_diagnostic(error: &TemporalRowError) -> bool {
+    match error {
+        TemporalRowError::Read {
+            source: BorrowedPredicateError::MissingClaim,
+            ..
+        }
+        | TemporalRowError::Incomplete { .. }
+        | TemporalRowError::NonBoolean {
+            reading: PredicateReading::Undefined { .. },
+            ..
+        } => true,
+        TemporalRowError::NonBoolean {
+            reading: PredicateReading::Refused(outcome),
+            ..
+        } => !matches!(
+            outcome.as_ref(),
+            ClauseOutcome::Allocation { .. }
+                | ClauseOutcome::KernelStopped(_)
+                | ClauseOutcome::Stopped(_)
+        ),
+        _ => false,
+    }
+}
+
+fn fold_atom_diagnostic(
+    first_undefined: &mut Option<TemporalRowError>,
+    error: TemporalRowError,
+) -> Result<(), TemporalRowError> {
+    match &error {
+        TemporalRowError::NonBoolean {
+            reading: PredicateReading::Undefined { .. },
+            ..
+        } => {
+            first_undefined.get_or_insert(error);
+            Ok(())
+        }
+        TemporalRowError::NonBoolean {
+            reading: PredicateReading::Refused(_),
+            ..
+        } => Err(first_undefined.take().unwrap_or(error)),
+        _ => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,6 +716,69 @@ mod tests {
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::temporal::UndefinedCause;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1097-AC-10")]
+    fn temporal_demand_folds_only_visited_diagnostics_in_checked_order() {
+        let first = FormulaNodeId::from_arena_index(2);
+        let second = FormulaNodeId::from_arena_index(4);
+        let key = |slot| AtomCellKey {
+            position: 9,
+            slot: AtomSlotIdentity::new(slot),
+        };
+        let atoms = [(first, 1), (second, 0)];
+        let mut visited = Vec::new();
+        for missing_claim in [false, true] {
+            let mut read = |atom| {
+                visited.push(atom);
+                if atom == first {
+                    Ok(PredicateReading::Undefined {
+                        cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+                        location: None,
+                    })
+                } else if missing_claim {
+                    Err(BorrowedPredicateError::MissingClaim)
+                } else {
+                    Ok(PredicateReading::Refused(std::sync::Arc::new(
+                        ClauseOutcome::NotBoolean,
+                    )))
+                }
+            };
+            let mut source = TemporalPositionAtoms {
+                position: 9,
+                atoms: &atoms,
+                reader: Some(&mut read),
+                authorize_loop: None,
+                diagnostics: Vec::new(),
+            };
+            assert!(matches!(
+                source.read(key(3)),
+                Err(TemporalRowError::Demand(_))
+            ));
+            assert!(matches!(source.read(key(4)), Ok(AtomAnswer::Blocked)));
+            assert!(matches!(source.read(key(2)), Ok(AtomAnswer::Blocked)));
+            let settled = source.settle::<()>(Err(TemporalReadError::Blocked { key: key(4) }));
+            if missing_claim {
+                assert!(matches!(
+                    settled,
+                    Err(TemporalRowError::Read {
+                        atom,
+                        source: BorrowedPredicateError::MissingClaim,
+                    }) if atom == second
+                ));
+            } else {
+                assert!(matches!(
+                    settled,
+                    Err(TemporalRowError::NonBoolean {
+                        atom,
+                        reading: PredicateReading::Undefined { .. },
+                    }) if atom == first
+                ));
+            }
+            assert_eq!(visited.as_slice(), &[second, first]);
+            visited.clear();
+        }
+    }
 
     #[test]
     #[trace("FR-1097-AC-10")]

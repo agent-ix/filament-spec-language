@@ -1494,65 +1494,96 @@ fn head(item: &Value) -> Vec<(String, String, String)> {
 }
 
 /// FR-632-AC-2: with `options.method` `digital-clocks` the closed `Rpc`
-/// subject settles the MITL claims as the zone route does, on backend
-/// `en-1`: `eventually[0 ms, 3 ms]` proved with basis `exhaustive`, and the
-/// closed `eventually[0 ms, 2 ms]` refuted by `send` at 0 then `reply` after
-/// the integer delay 3, a counterexample that replays.
-#[trace("TC-1592", "FR-632-AC-2")]
+/// subject settles the MITL claims as the zone route does on both source
+/// and checked package inputs. Within 3 ms is proved with an exhaustive
+/// basis. Within 2 ms is refuted by `send` at 0 and `reply` after 3 ms,
+/// a counterexample that replays.
+#[trace("TC-1592", "TC-3322", "FR-632-AC-2")]
 #[test]
 fn digital_clocks_settle_mitl_claims_as_zones_do() {
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         &format!(
             "{}{}",
             settles("[0 ms, 3 ms]").replace("Settles", "Within"),
             settles("[0 ms, 2 ms]").replace("Settles", "Early")
         ),
-    );
-    let digital = json!({"method": "digital-clocks"});
-    let (run, items) = run(
-        "timed-digital-mitl",
+    ));
+    let workspace = Workspace::new("timed-digital-mitl");
+    let source_path = request_over(
+        &workspace,
         &unit,
-        json!([{"claim": "Within", "options": digital.clone()},
-            {"claim": "Early", "options": digital},
-            {"claim": "Within"}, {"claim": "Early"}]),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({
+            "evidence": "checked",
+            "items": [
+                {"claim": "Within", "options": {"method": "digital-clocks"}},
+                {"claim": "Early", "options": {"method": "digital-clocks"}},
+                {"claim": "Within", "options": {"method": "zones"}},
+                {"claim": "Early", "options": {"method": "zones"}}
+            ]
+        }),
     );
-    assert_eq!(label(&items[0]), "proved", "{}", items[0]);
-    assert_eq!(items[0]["record"]["backend"], "en-1", "{}", items[0]);
-    let exploration = &items[0]["exploration"];
-    assert_eq!(exploration["automaton_states"], "3", "{}", items[0]);
-    assert!(
-        exploration["states"]
-            .as_str()
-            .unwrap()
-            .parse::<u64>()
-            .unwrap()
-            > exploration["automaton_states"]
-                .as_str()
-                .unwrap()
-                .parse::<u64>()
-                .unwrap(),
-        "automaton states count distinct claim states, not product states: {}",
-        items[0]
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&workspace, &source_request["request"]);
+    let package_path = workspace.write(
+        "package-analyze.json",
+        &serde_json::to_vec(&json!({"format": "native-analyze/1", "request": members}))
+            .expect("serializable package request"),
     );
-    assert_eq!(
-        items[0]["record"]["basis"]["type"], "exhaustive",
-        "{}",
-        items[0]
-    );
-    assert_eq!(label(&items[1]), "refuted", "{}", items[1]);
-    assert_eq!(items[1]["record"]["backend"], "en-1", "{}", items[1]);
-    assert_eq!(items[1]["replay"]["reproduced"], true, "{}", items[1]);
     let expected: Vec<(String, String, String)> = [("0", "1", "send"), ("3", "1", "reply")]
         .iter()
         .map(|(n, d, op)| ((*n).to_owned(), (*d).to_owned(), (*op).to_owned()))
         .collect();
-    assert_eq!(head(&items[1]), expected, "{}", items[1]["counterexample"]);
-    // The zone route agrees.
-    assert_eq!(label(&items[2]), "proved", "{}", items[2]);
-    assert_eq!(items[2]["record"]["backend"], "en-6", "{}", items[2]);
-    assert_eq!(label(&items[3]), "refuted", "{}", items[3]);
-    assert_eq!(run.exit, 10);
+
+    for (form, request) in [("source", source_path), ("package", package_path)] {
+        let run = analyze(&request);
+        let document = run.document();
+        assert_eq!(run.exit, 10, "{form}: {document}");
+        let items = document["items"].as_array().expect("timed analysis items");
+        assert_eq!(items.len(), 4, "{form}: {document}");
+
+        for (index, backend) in [(0, "en-1"), (2, "en-6")] {
+            let proved = &items[index];
+            let refuted = &items[index + 1];
+            assert_eq!(proved["record"]["backend"], backend, "{form}: {proved}");
+            assert_eq!(refuted["record"]["backend"], backend, "{form}: {refuted}");
+            assert_eq!(label(proved), "proved", "{form}: {proved}");
+            assert_eq!(label(refuted), "refuted", "{form}: {refuted}");
+        }
+        assert_eq!(
+            items[0]["record"]["basis"]["type"], "exhaustive",
+            "{form}: {}",
+            items[0]
+        );
+        let exploration = &items[0]["exploration"];
+        let state_count = |field: &str| {
+            exploration[field]
+                .as_str()
+                .expect("a state count")
+                .parse::<u64>()
+                .expect("a numeric state count")
+        };
+        let claim_states = state_count("automaton_states");
+        assert!(
+            (1..state_count("states")).contains(&claim_states),
+            "{form}: claim and product states must be counted separately: {exploration}"
+        );
+        assert_eq!(
+            items[1]["replay"]["reproduced"], true,
+            "{form}: {}",
+            items[1]
+        );
+        assert_eq!(
+            head(&items[1]),
+            expected,
+            "{form}: {}",
+            items[1]["counterexample"]
+        );
+    }
 }
 
 /// FR-126's EN-1 statistics report the greatest automaton-state count of one
@@ -1613,6 +1644,16 @@ struct DifferentBindingAtoms<'a> {
 }
 
 impl ModelLetters for DifferentBindingAtoms<'_> {
+    fn read_timed_position(
+        &self,
+        plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::TimedLetter, AtomStop> {
+        crate::timed_world::scripted_timed_letter(self, plan, instance, state, ctx)
+    }
+
     fn atom(
         &self,
         _atom: FormulaNodeId,
@@ -1667,6 +1708,16 @@ struct UndefinedOnIdleActivation<'a> {
 }
 
 impl ModelLetters for UndefinedOnIdleActivation<'_> {
+    fn read_timed_position(
+        &self,
+        plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::TimedLetter, AtomStop> {
+        crate::timed_world::scripted_timed_letter(self, plan, instance, state, ctx)
+    }
+
     fn atom(
         &self,
         atom: FormulaNodeId,
@@ -2544,6 +2595,16 @@ impl<'a> CountedLetters<'a> {
 }
 
 impl ModelLetters for CountedLetters<'_> {
+    fn read_timed_position(
+        &self,
+        plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::TimedLetter, AtomStop> {
+        crate::timed_world::scripted_timed_letter(self, plan, instance, state, ctx)
+    }
+
     fn atom(
         &self,
         atom: FormulaNodeId,

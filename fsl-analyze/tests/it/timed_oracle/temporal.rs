@@ -510,6 +510,16 @@ struct UndefinedAt<'a> {
 }
 
 impl ModelLetters for UndefinedAt<'_> {
+    fn read_timed_position(
+        &self,
+        plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::TimedLetter, AtomStop> {
+        crate::timed_world::scripted_timed_letter(self, plan, instance, state, ctx)
+    }
+
     fn atom(
         &self,
         atom: filament_checked::model::temporal::FormulaNodeId,

@@ -14,10 +14,11 @@ use fsl_eval::simulation::runtime_contract::{
 use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::trace;
+use std::sync::atomic::AtomicBool;
 use tl_mltl::discrete::{
     AtomCell, DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
-    TemporalActivationMode, TemporalBindingContext, TemporalClosure, TemporalLimits,
-    TemporalObservation, TemporalState,
+    TemporalActivationMode, TemporalBindingContext, TemporalBindingIdentity, TemporalClosure,
+    TemporalLimits, TemporalObservation, TemporalState, TemporalVisit,
 };
 use tl_syntax::formula::discrete::{DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity};
 
@@ -136,19 +137,20 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 max_work: 64,
                 max_past_positions: 0,
             };
+            let binding_context = TemporalBindingContext {
+                stream: ExecutionStream {
+                    extent,
+                    origin: 0,
+                    cutoff: None,
+                    active: true,
+                },
+                distance: DistanceMode::Position,
+                activation: TemporalActivationMode::Origin,
+            };
             let initial = adapter
                 .program()
                 .initial(
-                    TemporalBindingContext {
-                        stream: ExecutionStream {
-                            extent,
-                            origin: 0,
-                            cutoff: None,
-                            active: true,
-                        },
-                        distance: DistanceMode::Position,
-                        activation: TemporalActivationMode::Origin,
-                    },
+                    binding_context,
                     TemporalObservation {
                         position: 0,
                         progressed: true,
@@ -161,6 +163,36 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 )
                 .unwrap();
             assert_eq!(initial.len(), 1);
+            let pulled = adapter
+                .progress_position(
+                    &mut relation.predicate_reader(eval),
+                    instance,
+                    &context,
+                    TemporalPositionRead::Activation,
+                    0,
+                    None,
+                    |program, source| {
+                        program.initial_pull_for_binding_cancellable(
+                            program.positive_root(),
+                            TemporalBindingIdentity::new(0),
+                            binding_context,
+                            TemporalVisit {
+                                position: 0,
+                                progressed: true,
+                                counted_edge: true,
+                                active: true,
+                                closure: TemporalClosure::Open,
+                            },
+                            source,
+                            execution_limits,
+                            &AtomicBool::new(false),
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(pulled.activation, Some(AtomReading::True));
+            assert_eq!(pulled.captures, Some((CaptureReading::Fixed, captures.clone())));
+            assert_eq!(pulled.transitions, initial);
             let root_cells = cells.clone();
             let parent_id = NativeParentOrdinal(0);
             let parent = relation.context(parent_id, loan.row())?;
@@ -214,6 +246,20 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                     instance,
                     &context,
                     TemporalPositionRead::Progress { captures: &[] },
+                ),
+                Err(TemporalRowError::Observation(
+                    BorrowedPredicateError::Expansion(_)
+                ))
+            ));
+            assert!(matches!(
+                constant.progress_position(
+                    &mut foreign.predicate_reader(eval),
+                    instance,
+                    &context,
+                    TemporalPositionRead::Progress { captures: &[] },
+                    0,
+                    None,
+                    |_, _| panic!("a foreign loan must fail before TL progression")
                 ),
                 Err(TemporalRowError::Observation(
                     BorrowedPredicateError::Expansion(_)
@@ -312,6 +358,37 @@ impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
         assert!(advance(self.root_cells).is_empty());
         let next = advance(&reading.atoms);
         assert_eq!(next.len(), 1);
+        let pulled = self
+            .adapter
+            .progress_position(
+                &mut self.relation.predicate_reader(eval),
+                self.instance,
+                &context,
+                TemporalPositionRead::Progress {
+                    captures: self.captures,
+                },
+                1,
+                None,
+                |program, source| {
+                    program.advance_pull_for_binding_cancellable(
+                        TemporalBindingIdentity::new(0),
+                        self.state,
+                        TemporalVisit {
+                            position: 1,
+                            progressed: true,
+                            counted_edge: true,
+                            active: false,
+                            closure: TemporalClosure::Open,
+                        },
+                        source,
+                        self.limits,
+                        &AtomicBool::new(false),
+                    )
+                },
+            )
+            .unwrap();
+        assert!(pulled.activation.is_none() && pulled.captures.is_none());
+        assert_eq!(pulled.transitions, next);
         self.advanced = true;
         Ok(())
     }

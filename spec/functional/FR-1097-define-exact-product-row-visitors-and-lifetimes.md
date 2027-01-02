@@ -1016,14 +1016,25 @@ own their mathematics. TL consumes its own discrete input and imports no FSL.
 FR-127 owns C6 settlement and witness reconstruction.
 
 FSL SHALL derive the discrete TL program from the admitted checked clause.
-Preparation SHALL associate TL's atom read order with the original checked
-`holds` occurrences once. The adapter SHALL read the cells through C4 at the
-supplied checked observation in checked occurrence order and deliver them
-in TL's prepared order. It SHALL authenticate observations even for
-properties with no atom cells. True and false become known Boolean cells.
-An undefined or refused reading SHALL preserve its original witness or
-refusal. Semantic incompleteness and C4 execution failures SHALL propagate
-separately. A failed read SHALL publish no partial cell row to TL.
+Preparation SHALL associate TL atom slots with the original checked `holds`
+occurrences once. One authenticated C4 visit SHALL cover the guard, capture
+initialization and the current atom cells that TL requests. A continuing lane
+uses its original captures. A property with no atom slots still authenticates
+its observation. TL SHALL request each demanded slot at most once per visit.
+TL uses its retained state for historical reads and supplies its own false
+extension cells.
+
+C4 SHALL supply known Boolean cells or retain the original typed diagnostic
+for a blocked demand. Genuine execution failures SHALL abort immediately.
+TL can complete independent demands after a semantic blockage. When the
+visit is blocked, FSL SHALL settle only its demanded diagnostics in checked
+occurrence order. The first undefined reading remains pending. A checked read
+error or semantic incompleteness prevails at its occurrence. An ordinary
+refusal ends settlement with the pending undefined reading if one exists.
+The settled failure retains its original occurrence, receiver and locus.
+Checked loop admission SHALL authenticate the exact target and closing visit
+under the same position loan. C5 SHALL release that loan before offering
+owned branches for publication. A failed TL visit publishes no branches.
 
 Each `PreparedProduct` SHALL own its property-machine identity and issue every
 position handle. A product SHALL validate all ordered model-row owners and its

@@ -5,7 +5,8 @@
 
 mod row_adapter;
 pub use row_adapter::{
-    TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
+    TemporalLoopAuthority, TemporalPositionAtoms, TemporalPositionProgress, TemporalPositionRead,
+    TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
 };
 
 use std::cell::OnceCell;

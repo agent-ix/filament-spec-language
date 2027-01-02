@@ -51,6 +51,51 @@ mod timed_fixture {
 mod inputs;
 pub(crate) use inputs::*;
 
+/// Assemble a letter from a test's independently scripted predicate answers.
+pub(crate) fn scripted_timed_letter(
+    source: &dyn fsl_eval::model_subject::ModelLetters,
+    plan: fsl_eval::model_subject::TimedLetterPlan<'_>,
+    instance: &fsl_eval::model_subject::ModelInstance,
+    state: &fsl_eval::simulation::model::ModelSimState,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
+) -> Result<fsl_eval::model_subject::TimedLetter, fsl_eval::model_subject::AtomStop> {
+    use filament_checked::model::temporal::CaptureSite;
+    use fsl_eval::automaton::{Atom, Letter};
+    use fsl_eval::model_subject::{TimedLetter, TimedLetterLocus};
+    use fsl_eval::temporal::{AtomReading, CaptureReading};
+
+    let mut letter = Letter::default();
+    if let Some(guard) = plan.guard {
+        match source.activation(instance, state, ctx)? {
+            AtomReading::True => letter = letter.with(guard),
+            AtomReading::False => {}
+            AtomReading::Undefined(cause) => {
+                return Ok(TimedLetter::Undefined(TimedLetterLocus::Activation, cause));
+            }
+        }
+    }
+    let capture = match plan.captures {
+        CaptureSite::Never => false,
+        CaptureSite::Origin => plan.initial,
+        CaptureSite::Activations => plan.guard.is_none_or(|guard| letter.holds(guard)),
+    };
+    if capture {
+        if let CaptureReading::Undefined { capture, cause } = source.captures(instance, state, ctx)? {
+            return Ok(TimedLetter::Undefined(TimedLetterLocus::Capture(capture), cause));
+        }
+    }
+    for (index, &atom) in plan.atoms.iter().enumerate() {
+        match source.atom(atom, instance, state, ctx)? {
+            AtomReading::True => letter = letter.with(Atom::new(index).unwrap()),
+            AtomReading::False => {}
+            AtomReading::Undefined(cause) => {
+                return Ok(TimedLetter::Undefined(TimedLetterLocus::Atom(atom), cause));
+            }
+        }
+    }
+    Ok(TimedLetter::Defined(letter))
+}
+
 /// The source package's byte evidence for a replay checker in timed fixtures.
 pub(crate) fn package_provision(
     package: &CheckedPackage,

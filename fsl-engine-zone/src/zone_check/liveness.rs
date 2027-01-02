@@ -45,10 +45,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
-use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::model_subject::{ModelInstance, TimedLetter, TimedLetterPlan};
 use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
-use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval::temporal::UndefinedCause;
 use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::{FairnessMember, NonZeno};
 use fsl_replay_base::instance_records::vocabulary::{
@@ -1434,67 +1434,27 @@ impl Run<'_, '_, '_, '_> {
         let claim = self
             .claim()
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
-        let letters = claim.letters;
-        let mut letter = Letter::default();
-        let mut reading = None;
-        let when = live.when();
-        if let Some(when) = when {
-            let read = letters.activation(live.instance, state, self.ctx_mut());
-            match read.map_err(|stop| self.atom_halt(stop))? {
-                AtomReading::True => letter = letter.with(when),
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined(UndefinedLocus::Activation, cause));
-                }
-            }
-        }
-        let capturing = match live.capture {
-            CaptureSite::Never => false,
-            CaptureSite::Origin => initial,
-            CaptureSite::Activations => when.is_none_or(|when| letter.holds(when)),
+        let atoms = live.atoms();
+        let plan = TimedLetterPlan {
+            guard: live.when(),
+            captures: live.capture,
+            initial,
+            atoms: &atoms,
         };
-        if capturing && reading.is_none() {
-            let read = letters.captures(live.instance, state, self.ctx_mut());
-            if let CaptureReading::Undefined { capture, cause } =
-                read.map_err(|stop| self.atom_halt(stop))?
-            {
-                reading = Some(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
-            }
-        }
-        for (index, atom) in live.atoms().into_iter().enumerate() {
-            if reading.is_some() {
-                break;
-            }
-            self.poll()?;
-            let read = letters.atom(atom, live.instance, state, self.ctx_mut());
-            match read.map_err(|stop| self.atom_halt(stop))? {
-                AtomReading::True => {
-                    let atom =
-                        Atom::new(index).map_err(|_| ZoneCheckRefusal::Fault("atom-in-range"))?;
-                    letter = letter.with(atom);
-                }
-                AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined(
-                        UndefinedLocus::Atom(
-                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
-                                atom.index(),
-                            ),
-                        ),
-                        cause,
-                    ));
-                }
-            }
-        }
-        // ADR-018 UE-6: a step guard with no value at the state is an
-        // undefined position like an undefined letter. Under a fairness the
-        // route stays undecided there (`steps_for`).
-        if reading.is_none() && self.refutes_undefined_guards() {
-            if let Some((locus, cause)) = self.undefined_of(state)? {
-                reading = Some(Reading::Undefined(locus, cause));
-            }
-        }
-        let reading = reading.unwrap_or(Reading::Defined(letter));
+        let read = claim
+            .letters
+            .read_timed_position(plan, live.instance, state, self.ctx_mut())
+            .map_err(|stop| self.atom_halt(stop))?;
+        let reading = match read {
+            TimedLetter::Undefined(locus, cause) => Reading::Undefined(locus.into(), cause),
+            // ADR-018 UE-6 settles undefined model guards after the claim letter.
+            TimedLetter::Defined(letter) if self.refutes_undefined_guards() => self
+                .undefined_of(state)?
+                .map_or(Reading::Defined(letter), |(locus, cause)| {
+                    Reading::Undefined(locus, cause)
+                }),
+            TimedLetter::Defined(letter) => Reading::Defined(letter),
+        };
         live.readings.insert(key, reading.clone());
         Ok(reading)
     }
