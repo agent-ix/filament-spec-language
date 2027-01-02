@@ -54,6 +54,7 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
     let graph = std::cell::RefCell::new(graph);
     let mut previous = None;
     let mut roots = roots.into_iter();
+    let cancel = ctx.bounds().cancel().clone();
     while let Some((label, source, state)) = roots.next() {
         let ordinal = match previous {
             Some((previous, ordinal)) if previous == source => ordinal,
@@ -80,7 +81,13 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
                 graph.reserve_materialized_position(true)?;
                 Ok(PreparedRetainedPayload(Some(reconstruction)))
             },
-            || Ok(()),
+            || {
+                if cancel.poll() && cancel.cause().is_some() {
+                    Err(ExactStoreError::Projection(RetainedPreparationError::Cancelled))
+                } else {
+                    Ok(())
+                }
+            },
         );
         match result {
             Ok(TypedRootDiscovery::Existing(_)) => {}
@@ -100,6 +107,13 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
                     }
                     ExactStoreError::Store(error) => return Err(error.into()),
                     ExactStoreError::Projection(error) => match error {
+                        RetainedPreparationError::Cancelled => {
+                            return Ok(Some(Outcome::Cancelled {
+                                stats,
+                                frontier: frontier(),
+                                cause: CatalogCode::new("cancelled", "caller-cancelled"),
+                            }));
+                        }
                         RetainedPreparationError::Admission(cause) => {
                             return Ok(Some(Outcome::Stopped { stats, frontier: frontier(), cause }));
                         }

@@ -342,7 +342,7 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
     let unit = fixture(
         INFINITE,
         "on each (q: Counter)",
-        "eventually once eventually holds(c.level = 1)",
+        "eventually once always holds(c.level = 1)",
     );
     let node = declaration(&unit);
     let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
@@ -351,7 +351,7 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
         past: Occurrence::new(vec![0], Polarity::Negative),
         operand: 0,
     };
-    let future = Occurrence::new(vec![0, 0], Polarity::Positive);
+    let future = Occurrence::new(vec![0, 0], Polarity::Negative);
     let mut branch = empty();
     branch.past.push(PastMemory::Flag {
         path: vec![0],
@@ -371,6 +371,14 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
         }],
     };
     let key = keys.history_key(&state).expect("waiting history key");
+    let producer = fsl_eval::automaton::BuchiStates::clause(
+        node.clause(), &context(node), SubjectKind::Ordinary,
+    ).expect("the producer's key context");
+    assert_eq!(producer.history_key(&state), Ok(key.clone()));
+    assert_eq!(
+        producer.admit(key.as_bytes()),
+        Ok((key.clone(), BuchiState::History(state.clone()))),
+    );
     assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
 
     let wrong_owner = altered(&key, |wire| wire[2][3][0][0][0] = serde_json::json!([]));
@@ -381,7 +389,7 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
     assert_eq!(keys.admit_history(&wrong_owner_sign), Err(KeyRefusal::Unresolved));
 
     let wrong_acceptance =
-        altered(&key, |wire| wire[2][4][0][1][1] = serde_json::json!("negative"));
+        altered(&key, |wire| wire[2][4][0][1][1] = serde_json::json!("positive"));
     assert_eq!(keys.admit_history(&wrong_acceptance), Err(KeyRefusal::Unresolved));
 
     let waiting_root_debt = altered(&key, |wire| {
@@ -448,6 +456,33 @@ fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
         keys.history_key(&facts).expect("reached virtual history key");
         assert!(strategy.successors(state, present).expect("eventual witness").is_empty());
     }
+}
+
+#[test]
+#[trace("FR-338-AC-7", "FR-126-AC-5")]
+fn checker_bounds_and_cancels_the_virtual_history_frontier() {
+    use super::super::translate::translate_live;
+    use fsl_eval::automaton::AutomatonError;
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,64] eventually[0,64] holds(c.level = 1)",
+    );
+    let clause = declaration(&unit).clause();
+    let mut limited = translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    let initial = limited.initial().expect("the seed is admitted");
+    assert_eq!(limited.demanded_guards(initial), Err(AutomatonError::StateLimit { limit: 32 }));
+
+    let cancel = filament_exact::Cancel::new();
+    let mut interrupted = translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    interrupted.bind_cancellation(cancel.clone());
+    let initial = interrupted.initial().expect("the seed is admitted");
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    assert_eq!(
+        interrupted.demanded_guards(initial),
+        Err(AutomatonError::Cancelled(filament_exact::CancelCause::Requested)),
+    );
 }
 
 #[test]

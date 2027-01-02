@@ -16,6 +16,7 @@ pub(super) fn virtual_seeds(
     translator: &Translator,
     origin: &Config,
 ) -> Result<Vec<Config>, AutomatonError> {
+    translator.poll_live()?;
     let boundary = Boundary::new(translator)?;
     let mut seeds = vec![origin.clone()];
     for &id in &translator.order {
@@ -37,14 +38,17 @@ pub(super) fn virtual_seeds(
         let mut through = upper;
         let mut alternatives: Vec<_> = seeds.into_iter().map(|seed| (seed, Vec::new())).collect();
         while age != 0 {
+            translator.poll_live()?;
             let mut expanded = Vec::new();
             let choices = boundary.operands(id, age)?;
             let youngest = u64::try_from(age).map_err(|_| invariant("virtual-sample-age"))?;
             for (seed, retained) in alternatives {
                 for (guard, witness, debts) in &choices {
+                    translator.reserve_live(&mut expanded, 1)?;
                     let mut seed = seed.clone();
                     merge(&mut seed.history, debts);
                     let mut retained = retained.clone();
+                    translator.reserve_live(&mut retained, 1)?;
                     retained.push(VirtualRun {
                         youngest,
                         oldest: through,
@@ -82,6 +86,7 @@ impl<'a> Boundary<'a> {
         let mut stable_age = vec![1_u128; translator.ir.len()];
         let mut booleans: Vec<Option<bool>> = vec![None; translator.ir.len()];
         for &id in &translator.order {
+            translator.poll_live()?;
             let node = translator.ir.node(id)?;
             let children = super::Ir::operands(node).into_iter().flatten();
             let span = children
@@ -165,6 +170,7 @@ impl<'a> Boundary<'a> {
         let mut readings = Vec::new();
         for (guard, guard_debts) in guards {
             for (witness, witness_debts) in &witnesses {
+                self.translator.reserve_live(&mut readings, 1)?;
                 let mut debts = guard_debts.clone();
                 merge(&mut debts, witness_debts);
                 readings.push((guard, *witness, debts));
@@ -182,11 +188,9 @@ impl<'a> Boundary<'a> {
             .ok_or_else(|| invariant("virtual-history-operand-plan"))?;
         let mut readings = Vec::new();
         for (truth, signed) in [(false, plan.truth.1), (true, plan.truth.0)] {
-            readings.extend(
-                self.assertion(owner, signed, age)?
-                    .into_iter()
-                    .map(|debts| (truth, debts)),
-            );
+            let assertions = self.assertion(owner, signed, age)?;
+            self.translator.reserve_live(&mut readings, assertions.len())?;
+            readings.extend(assertions.into_iter().map(|debts| (truth, debts)));
         }
         Ok(readings)
     }
@@ -197,6 +201,7 @@ impl<'a> Boundary<'a> {
         signed: AutomatonNodeId,
         age: u128,
     ) -> Result<Vec<Debts>, AutomatonError> {
+        self.translator.poll_live()?;
         if age == 0 {
             let next = Next {
                 must: [signed].into(),
@@ -215,11 +220,13 @@ impl<'a> Boundary<'a> {
             Node::And(left, right) => {
                 let left = self.assertion(owner, left, age)?;
                 let right = self.assertion(owner, right, age)?;
-                Ok(conjoin(left, &right))
+                conjoin(self.translator, left, &right)
             }
             Node::Or(left, right) => {
                 let mut cases = self.assertion(owner, left, age)?;
-                cases.extend(self.assertion(owner, right, age)?);
+                let right = self.assertion(owner, right, age)?;
+                self.translator.reserve_live(&mut cases, right.len())?;
+                cases.extend(right);
                 Ok(cases)
             }
             Node::Past { .. } => self.past_assertion(signed, age, true),
@@ -254,6 +261,7 @@ impl<'a> Boundary<'a> {
         };
         let mut cases = vec![(false, Debts::new())];
         loop {
+            self.translator.poll_live()?;
             let at = age
                 .checked_add(distance)
                 .ok_or_else(|| invariant("virtual-past-distance"))?;
@@ -261,6 +269,7 @@ impl<'a> Boundary<'a> {
             let mut extended = Vec::new();
             for (older, inherited) in cases {
                 for (guard, witness, sampled) in &samples {
+                    self.translator.reserve_live(&mut extended, 1)?;
                     let mut debts = inherited.clone();
                     merge(&mut debts, sampled);
                     let carried = older && (kind == PastKind::Once || *guard);
@@ -307,34 +316,43 @@ impl<'a> Boundary<'a> {
         let mut partial = vec![Debts::new()];
         let mut settled = Vec::new();
         loop {
+            self.translator.poll_live()?;
             if partial.is_empty() {
                 return Ok(settled);
             }
             if lower == 0 {
                 let witness = self.assertion(owner, right, age)?;
                 if kind.is_eventuality() {
-                    settled.extend(conjoin(partial.clone(), &witness));
+                    let witnessed = conjoin(self.translator, partial.clone(), &witness)?;
+                    self.translator.reserve_live(&mut settled, witnessed.len())?;
+                    settled.extend(witnessed);
                     if let Some(guard) = left {
-                        partial = conjoin(partial, &self.assertion(owner, guard, age)?);
+                        partial = conjoin(self.translator, partial, &self.assertion(owner, guard, age)?)?;
                     }
                 } else {
-                    partial = conjoin(partial, &witness);
+                    partial = conjoin(self.translator, partial, &witness)?;
                     if let Some(release) = left {
-                        settled.extend(conjoin(
+                        let released = conjoin(
+                            self.translator,
                             partial.clone(),
                             &self.assertion(owner, release, age)?,
-                        ));
+                        )?;
+                        self.translator.reserve_live(&mut settled, released.len())?;
+                        settled.extend(released);
                     }
                 }
             }
             if upper == Some(0) {
                 if !kind.is_eventuality() {
+                    self.translator.reserve_live(&mut settled, partial.len())?;
                     settled.extend(partial);
                 }
                 return Ok(settled);
             }
             if age == 1 {
+                self.translator.reserve_live(&mut settled, partial.len())?;
                 for mut branch in partial {
+                    self.translator.poll_live()?;
                     branch
                         .entry(owner)
                         .or_default()
@@ -351,16 +369,17 @@ impl<'a> Boundary<'a> {
     }
 }
 
-fn conjoin(left: Vec<Debts>, right: &[Debts]) -> Vec<Debts> {
+fn conjoin(translator: &Translator, left: Vec<Debts>, right: &[Debts]) -> Result<Vec<Debts>, AutomatonError> {
     let mut branches = Vec::new();
     for held in left {
         for extra in right {
+            translator.reserve_live(&mut branches, 1)?;
             let mut combined = held.clone();
             merge(&mut combined, extra);
             branches.push(combined);
         }
     }
-    branches
+    Ok(branches)
 }
 
 fn merge(debts: &mut Debts, extra: &Debts) {

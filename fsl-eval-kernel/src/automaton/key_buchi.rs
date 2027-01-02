@@ -55,6 +55,8 @@ pub enum BuchiState {
     /// `["each-buchi", phase, branch]`, only under activation `"each"`. A
     /// waiting branch holds no obligation and no window.
     Each(BuchiPhase, Configuration),
+    /// Extended state with explicit sample-owned future assertions.
+    History(HistoryBuchiState),
 }
 
 /// Which of the three alternatives a context's activation selects.
@@ -180,6 +182,7 @@ impl BuchiStates {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
             BuchiState::Guarded(phase, branch) => (BuchiForm::Guarded, Some(*phase), branch),
             BuchiState::Each(phase, branch) => (BuchiForm::Each, Some(*phase), branch),
+            BuchiState::History(state) => return self.history_key(state),
         };
         let tag = form.tag();
         let branch = normal(std::slice::from_ref(branch), self.max_bytes)?
@@ -223,8 +226,10 @@ impl BuchiStates {
             }
         }
         let body = state.enc(self.max_bytes)?;
-        canonical_state_key(&self.context, body, self.max_bytes)
-            .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))
+        let key = canonical_state_key(&self.context, body, self.max_bytes)
+            .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))?;
+        self.admit(key.as_bytes())?;
+        Ok(key)
     }
 
     /// Admit `octets` as a Büchi key of this clause's context, resolving
@@ -259,9 +264,30 @@ impl BuchiStates {
             boolean_obligations: true,
         };
         match tag {
+            "history-buchi/v1" => {
+                let [phase, branch, assertions, acceptance] = exactly(items).ok_or(KeyRefusal::Members)?;
+                let phase = match phase.node() {
+                    Node::String("origin") if self.form == BuchiForm::Origin => None,
+                    Node::String("waiting") if self.form != BuchiForm::Origin => Some(BuchiPhase::Waiting),
+                    Node::String("active") if self.form != BuchiForm::Origin => Some(BuchiPhase::Active),
+                    _ => return Err(KeyRefusal::Members),
+                };
+                let branch = reader.buchi_configuration(branch, true)?;
+                if phase == Some(BuchiPhase::Waiting)
+                    && (!branch.obligations.is_empty() || !branch.windows.is_empty())
+                {
+                    return Err(KeyRefusal::Members);
+                }
+                Ok(BuchiState::History(HistoryBuchiState {
+                    phase,
+                    branch,
+                    assertions: reader.history_assertions(assertions)?,
+                    acceptance: reader.history_membership(acceptance)?,
+                }))
+            }
             "buchi" if self.form == BuchiForm::Origin => {
                 let [branch] = exactly(items).ok_or(KeyRefusal::Members)?;
-                Ok(BuchiState::Elementary(reader.configuration(branch)?))
+                Ok(BuchiState::Elementary(reader.buchi_configuration(branch, false)?))
             }
             "guarded-buchi" | "each-buchi" if tag == self.form.tag() => {
                 let [phase, branch] = exactly(items).ok_or(KeyRefusal::Members)?;
@@ -270,7 +296,7 @@ impl BuchiStates {
                     Node::String("active") => BuchiPhase::Active,
                     _ => return Err(KeyRefusal::Members),
                 };
-                let branch = reader.configuration(branch)?;
+                let branch = reader.buchi_configuration(branch, false)?;
                 if phase == BuchiPhase::Waiting
                     && (!branch.obligations.is_empty() || !branch.windows.is_empty())
                 {

@@ -1691,7 +1691,8 @@ fn a_tp4_key_is_one_configuration_of_the_negated_formula() {
         acceptance: vec![root],
         ..Configuration::default()
     });
-    assert_eq!(response.key(&both), Err(KeyRefusal::NonNormal));
+    let reached = response.key(&both).expect("this visit discharged an occurrence also carried forward");
+    assert_eq!(response.admit(reached.as_bytes()), Ok((reached, both)));
     assert_eq!(
         response.key(&BuchiState::Elementary(Configuration::default())),
         Err(KeyRefusal::NonNormal)

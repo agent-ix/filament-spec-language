@@ -169,6 +169,7 @@ impl BuchiKeys {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
             BuchiState::Guarded(phase, branch) => (BuchiForm::Guarded, Some(*phase), branch),
             BuchiState::Each(phase, branch) => (BuchiForm::Each, Some(*phase), branch),
+            BuchiState::History(state) => return self.history_key(state),
         };
         let tag = form.tag();
         let branch = normal(std::slice::from_ref(branch), self.max_bytes)?
@@ -285,7 +286,7 @@ impl BuchiKeys {
                 subject: self.subject,
                 boolean_obligations: true,
             };
-            let branch = reader.configuration_with_discharge(branch, true)?;
+            let branch = reader.buchi_configuration(branch, true)?;
             if phase == Some(BuchiPhase::Waiting)
                 && (!branch.obligations.is_empty() || !branch.windows.is_empty())
             {
@@ -333,7 +334,7 @@ impl BuchiKeys {
         match tag {
             "buchi" if self.form == BuchiForm::Origin => {
                 let [branch] = exactly(items).ok_or(KeyRefusal::Members)?;
-                Ok(BuchiState::Elementary(reader.configuration(branch)?))
+                Ok(BuchiState::Elementary(reader.buchi_configuration(branch, false)?))
             }
             "guarded-buchi" | "each-buchi" if tag == self.form.tag() => {
                 let [phase, branch] = exactly(items).ok_or(KeyRefusal::Members)?;
@@ -342,7 +343,7 @@ impl BuchiKeys {
                     Node::String("active") => BuchiPhase::Active,
                     _ => return Err(KeyRefusal::Members),
                 };
-                let branch = reader.configuration(branch)?;
+                let branch = reader.buchi_configuration(branch, false)?;
                 if phase == BuchiPhase::Waiting
                     && (!branch.obligations.is_empty() || !branch.windows.is_empty())
                 {

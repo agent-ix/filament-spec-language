@@ -1226,6 +1226,27 @@ fn reached_history_debts_are_checked_across_the_counter_product() {
     ));
 }
 
+#[test]
+#[trace("FR-338-AC-7", "FR-339-AC-8")]
+fn a_reached_remainder_can_discharge_and_reintroduce_the_same_eventuality() {
+    let fixture = counter(
+        crate::counter::document(false),
+        "",
+        "eventually always holds(c.value = 3)",
+    );
+    let (certificate, _) = fixture.certified(is_three);
+    assert!(certificate.closure.states.iter().any(|state| {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("the reached key is canonical");
+        let branch = &key[2][1];
+        branch[0].as_array().is_some_and(|obligations| {
+            branch[3].as_array().is_some_and(|acceptance| {
+                obligations.iter().any(|debt| acceptance.contains(debt))
+            })
+        })
+    }), "the certificate preserves discharge membership beside the carried occurrence");
+}
+
 /// FR-339-AC-5 (TC-1215): the example unit under infinite-trace `on each`
 /// with the condition `c.versionNumber = 1` and a weak `each` constraint on
 /// `attemptUpdate`. For binding `a` the component of the active states at

@@ -1472,6 +1472,8 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             return Err(fault("tp4-clause-item").into());
         };
         let binding = binding.ok_or_else(|| fault("tp4-clause-binding"))?;
+        let cancel = self.exec.read(|ctx| ctx.bounds().cancel().clone());
+        translation.automaton.bind_cancellation(cancel);
         let start = translation
             .automaton
             .initial()
@@ -2093,6 +2095,11 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         match error {
             fsl_eval::automaton::AutomatonError::StateLimit { limit } => {
                 stopped(ModelCheckLimit::MaxAutomatonStates, limit)
+            }
+            fsl_eval::automaton::AutomatonError::Allocation { requested } => {
+                Halt::Kernel(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation { requested_bytes: requested },
+                ))
             }
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()

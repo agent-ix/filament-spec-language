@@ -2079,6 +2079,8 @@ struct LassoSystem<'r, S: LiveSubject> {
     anchor_reads: Option<BTreeSet<AnchorName>>,
     temporal: LiveTemporalProduct<'r, 'r, 'r>,
     max_automaton_states: u64,
+    /// Shared references to the distinct TL remainders admitted by this binding.
+    remainders: RefCell<HashSet<Arc<TemporalLiveState>>>,
     guarded: bool,
     each: bool,
     /// Exact raw expansions by model key, shared by all bindings and monitor
@@ -2228,6 +2230,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         use std::mem::{size_of, size_of_val};
         use tl_mltl::discrete::{HistoryBand, LivePastMemory};
 
+        let mut remainders = self.remainders.borrow_mut();
+        let new_remainder = match &state.property {
+            Property::After(temporal) if !remainders.contains(temporal) => {
+                if widen(remainders.len()) >= self.max_automaton_states {
+                    return Err(self.record(Halt::Automaton(self.max_automaton_states)).catalog_code());
+                }
+                remainders.try_reserve(1)
+                    .map_err(|_| self.record(Halt::ResourceExhausted).catalog_code())?;
+                Some(temporal)
+            }
+            _ => None,
+        };
         let property_bytes = match &state.property {
             Property::After(temporal) => {
                 let view = temporal.proof_view();
@@ -2250,6 +2264,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);
         let halt = match retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => {
+                if let Some(temporal) = new_remainder {
+                    remainders.insert(Arc::clone(temporal));
+                }
                 #[cfg(feature = "engine-probe")]
                 if let Some(probe) = self.probe {
                     probe.product_state();
@@ -4266,6 +4283,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             anchor_reads,
             temporal,
             max_automaton_states: self.request.limits.max_automaton_states,
+            remainders: RefCell::new(HashSet::new()),
             guarded: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { guarded: true }),
             each: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { .. }),
             expansions: Rc::clone(&self.expansions),

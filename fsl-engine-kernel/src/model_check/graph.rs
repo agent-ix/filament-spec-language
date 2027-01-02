@@ -1171,6 +1171,7 @@ impl From<StoreError> for RetainError {
 
 enum RetainedPreparationError {
     Admission(CatalogCode),
+    Cancelled,
     Key(filament_canonical::Error),
     Reconstruction(ReconstructionError),
     Storage(StoreError),
@@ -1815,6 +1816,7 @@ where
                 )
                 .map_err(identity_store_failure)?;
                 let discovery = {
+                    let cancel = ctx.bounds().cancel().clone();
                     let graph = std::cell::RefCell::new(&mut graph);
                     let mut prepare = |child: &S::State, key_size: usize|
                         -> Result<S::Reconstruction, RetainedPreparationError> {
@@ -1842,7 +1844,13 @@ where
                                 |_| Ok(PreparedRetainedPayload(None)),
                                 |_, child| prepare(child, 0).map(Some).map(PreparedRetainedPayload)
                                     .map_err(ExactStoreError::Projection),
-                                || Ok(()),
+                                || {
+                                    if cancel.poll() && cancel.cause().is_some() {
+                                        Err(ExactStoreError::Projection(RetainedPreparationError::Cancelled))
+                                    } else {
+                                        Ok(())
+                                    }
+                                },
                             ).map_err(|error| match error {
                                 ExactStoreError::Store(error) => RetainedDiscoveryError::Store(error),
                                 ExactStoreError::Projection(error) =>
@@ -1887,6 +1895,16 @@ where
                     Err(super::store::RetainedDiscoveryError::Preparation(
                         RetainedPreparationError::Storage(error),
                     )) => return Err(identity_store_failure(error).into()),
+                    Err(super::store::RetainedDiscoveryError::Preparation(
+                        RetainedPreparationError::Cancelled,
+                    )) => {
+                        stopped = Some(Outcome::Cancelled {
+                            stats: graph.stats(transitions),
+                            frontier: graph.frontier(source, frontier, typed_label)?,
+                            cause: CatalogCode::new("cancelled", "caller-cancelled"),
+                        });
+                        return Ok(false);
+                    }
                     Err(super::store::RetainedDiscoveryError::Preparation(
                         RetainedPreparationError::Admission(cause),
                     )) => {

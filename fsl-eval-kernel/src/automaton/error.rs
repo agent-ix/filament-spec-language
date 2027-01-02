@@ -39,6 +39,12 @@ pub enum AutomatonError {
         /// The limit that was reached.
         limit: u64,
     },
+    /// A tableau allocation failed before the successor row could be produced.
+    #[error("the automaton could not allocate {requested} bytes")]
+    Allocation {
+        /// Bytes requested by the failed reservation.
+        requested: usize,
+    },
     /// A structural history key cannot fit under its canonical input-byte
     /// ceiling and must be refused before expanding its offset set.
     #[error("the automaton state key exceeds its {limit}-byte encoding limit")]

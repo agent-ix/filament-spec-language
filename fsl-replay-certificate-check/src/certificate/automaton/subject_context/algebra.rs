@@ -858,23 +858,32 @@ impl Reader<'_> {
 
     #[implements("FR-338-AC-5", "FR-338-AC-7")]
     pub(super) fn configuration(&self, branch: NodeRef<'_>) -> Result<Configuration, KeyRefusal> {
-        self.configuration_with_discharge(branch, false)
+        self.read_configuration(branch, false, false)
     }
 
-    pub(super) fn configuration_with_discharge(
+    pub(super) fn buchi_configuration(
         &self,
         branch: NodeRef<'_>,
-        discharged: bool,
+        extended: bool,
+    ) -> Result<Configuration, KeyRefusal> {
+        self.read_configuration(branch, extended, true)
+    }
+
+    fn read_configuration(
+        &self,
+        branch: NodeRef<'_>,
+        extended: bool,
+        buchi: bool,
     ) -> Result<Configuration, KeyRefusal> {
         let [obligations, past, windows, acceptance] =
             exactly(members(branch)?.into_iter()).ok_or(KeyRefusal::Members)?;
         let configuration = Configuration {
             obligations: set(obligations, self.max_bytes, |entry| self.obligation(entry))?,
             past: set(past, self.max_bytes, |entry| self.past(entry))?,
-            windows: set(windows, self.max_bytes, |entry| self.window(entry, discharged))?,
+            windows: set(windows, self.max_bytes, |entry| self.window(entry, extended))?,
             acceptance: set(acceptance, self.max_bytes, |entry| self.accepted(entry))?,
         };
-        self.coherent(&configuration, discharged)?;
+        self.coherent(&configuration, extended, buchi)?;
         Ok(configuration)
     }
 
@@ -882,10 +891,10 @@ impl Reader<'_> {
     /// occurrence, no interval debt stored in both obligations and windows,
     /// and past memory for exactly the formula's past occurrences.
     #[implements("FR-338-AC-5", "FR-338-AC-7")]
-    fn coherent(&self, configuration: &Configuration, discharged: bool) -> Result<(), KeyRefusal> {
+    fn coherent(&self, configuration: &Configuration, extended: bool, buchi: bool) -> Result<(), KeyRefusal> {
         let mut windowed: Vec<&Occurrence> = Vec::new();
         for window in &configuration.windows {
-            if discharged && matches!(window, Window::Shift(..)) {
+            if extended && matches!(window, Window::Shift(..)) {
                 // This form stores each distinct pending shift, including
                 // alongside the completed shift's unbounded continuation.
                 continue;
@@ -909,7 +918,7 @@ impl Reader<'_> {
                 return Err(KeyRefusal::Members);
             }
         }
-        self.membership(configuration, discharged)?;
+        self.membership(configuration, extended, buchi)?;
         let mut held: Vec<&[u64]> = configuration
             .past
             .iter()
@@ -952,9 +961,9 @@ impl Reader<'_> {
     /// A branch belongs to a least-fixed-point occurrence's acceptance set
     /// exactly when that occurrence is not carried from this position.
     #[implements("FR-338-AC-5", "FR-338-AC-7")]
-    fn membership(&self, configuration: &Configuration, discharged: bool) -> Result<(), KeyRefusal> {
+    fn membership(&self, configuration: &Configuration, extended: bool, buchi: bool) -> Result<(), KeyRefusal> {
         for (path, node) in &self.shape.nodes {
-            if !self.has_acceptance(node) {
+            if !self.has_acceptance(node) || (extended && self.shape.nearest_past(path).is_some()) {
                 continue;
             }
             for polarity in [Polarity::Positive, Polarity::Negative] {
@@ -977,7 +986,7 @@ impl Reader<'_> {
                         .iter()
                         .any(|window| *window.checker_occurrence() == signed);
                 let member = configuration.acceptance.contains(&signed);
-                if (!member && !carried) || (!discharged && member && carried) {
+                if (!member && !carried) || (!buchi && member && carried) {
                     return Err(KeyRefusal::NonNormal);
                 }
             }

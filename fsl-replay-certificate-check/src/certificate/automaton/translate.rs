@@ -114,6 +114,10 @@ pub(crate) struct PropertyAutomaton {
 }
 
 impl PropertyAutomaton {
+    pub(crate) fn bind_cancellation(&mut self, cancel: filament_exact::Cancel) {
+        self.translator.cancel = Some(cancel);
+    }
+
     /// Export independently reached facts for comparison with an imported
     /// mixed-history product key.
     pub(crate) fn history_state(
@@ -770,6 +774,8 @@ fn build_translation(
         independent_live,
         common_intervals,
         constants,
+        max_states,
+        cancel: None,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
@@ -1012,6 +1018,8 @@ struct Translator {
     independent_live: bool,
     common_intervals: BTreeSet<AutomatonNodeId>,
     constants: Vec<Option<bool>>,
+    max_states: u64,
+    cancel: Option<filament_exact::Cancel>,
 }
 
 /// Checked constants that do not depend on a model letter or a time step.
@@ -1043,6 +1051,27 @@ fn live_constants(
 }
 
 impl Translator {
+    fn poll_live(&self) -> Result<(), AutomatonError> {
+        if let Some(cancel) = &self.cancel {
+            cancel.poll();
+            if let Some(cause) = cancel.cause() {
+                return Err(AutomatonError::Cancelled(cause));
+            }
+        }
+        Ok(())
+    }
+
+    fn reserve_live<T>(&self, rows: &mut Vec<T>, additional: usize) -> Result<(), AutomatonError> {
+        self.poll_live()?;
+        let total = rows.len().saturating_add(additional);
+        if u64::try_from(total).unwrap_or(u64::MAX) > self.max_states {
+            return Err(AutomatonError::StateLimit { limit: self.max_states });
+        }
+        rows.try_reserve(additional).map_err(|_| AutomatonError::Allocation {
+            requested: total.saturating_mul(std::mem::size_of::<T>()),
+        })
+    }
+
     fn past(&self, kind: super::formula::PastKind, window: Window) -> Past {
         let past = Past::new(kind, window, self.subject);
         if self.independent_live {
@@ -1400,7 +1429,10 @@ impl Translator {
         let mut transitions = Vec::new();
         for seed in seeds {
             for sample in SampleChoice::enumerate(&samples) {
-                transitions.extend(self.expand_sample(&seed, counted, sample)?);
+                self.poll_live()?;
+                let row = self.expand_sample(&seed, counted, sample)?;
+                self.reserve_live(&mut transitions, row.len())?;
+                transitions.extend(row);
             }
         }
         Ok(transitions)
