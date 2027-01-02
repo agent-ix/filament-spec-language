@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 102039)
-Total output lines: 10410
-
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120: [`ModelSystem`], the FR-101 [`TransitionSystem`] of a checked
 //! package's state family, and the entries that explore and sample it.
@@ -2028,7 +2025,6180 @@ impl NativeCandidateMeter {
 
     /// Advance the cursor. Amortize cancellation checks during long walks.
     pub fn advance(&mut self, ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        if s…62039 tokens truncated…   continue;
+        if self.position & 255 == 0 {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        }
+        if self.position == self.limit {
+            return Err(walk::exhausted(
+                ExpansionLimit::MaxCandidates,
+                self.limit,
+                self.limit.saturating_add(1),
+            ));
+        }
+        self.position += 1;
+        Ok(())
+    }
+
+    /// Physical positions visited so far.
+    #[must_use]
+    pub const fn used(&self) -> u64 {
+        self.position
+    }
+}
+
+struct InstalledNativeKernel {
+    kernel: Arc<dyn NativeSuccessorKernel>,
+    model: Arc<native_ir::NativeModelIr>,
+    retained: u64,
+    owner: Option<NativeKernelPreparationCapability>,
+}
+
+/// Forward every charge before the compiler retains its output. Keep the
+/// admitted amount so another request can budget a shared kernel exactly.
+struct KernelAdmission<'a> {
+    meter: &'a mut dyn NativeKernelPreparationMeter,
+    retained: u64,
+}
+
+impl NativeKernelPreparationMeter for KernelAdmission<'_> {
+    #[implements("FR-1070-AC-8")]
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.visit()
+    }
+
+    #[implements("FR-1070-AC-7")]
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.retain_code(bytes)?;
+        self.retained = self
+            .retained
+            .checked_add(bytes)
+            .ok_or(NativeKernelPreparationStopped)?;
+        Ok(())
+    }
+
+    #[implements("FR-1070-AC-8")]
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.check_reuse()
+    }
+
+    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+        self.meter.reuse_capability()
+    }
+}
+
+impl InstalledNativeKernel {
+    #[implements("FR-1070-AC-2", "FR-1070-AC-9")]
+    fn compile(
+        compiler: &dyn NativeKernelCompiler,
+        model: native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Self, NativeModelPreparationError> {
+        let model = Arc::new(model);
+        let mut admission = KernelAdmission { meter, retained: 0 };
+        let kernel = compiler
+            .compile(Arc::clone(&model), &mut admission)
+            .map_err(NativeModelPreparationError::Compile)?;
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&model, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        Ok(Self {
+            kernel,
+            model,
+            retained: admission.retained,
+            owner: admission.reuse_capability(),
+        })
+    }
+
+    #[implements("FR-1070-AC-7", "FR-1070-AC-8", "FR-1070-AC-9")]
+    fn admit_reuse(
+        &self,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<(), NativeKernelPreparationStopped> {
+        if self
+            .owner
+            .as_ref()
+            .zip(meter.reuse_capability())
+            .is_some_and(|(owner, request)| owner.same_owner(&request))
+        {
+            return meter.check_reuse();
+        }
+        meter.retain_code(self.retained)
+    }
+}
+
+impl std::ops::Deref for InstalledNativeKernel {
+    type Target = Arc<dyn NativeSuccessorKernel>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kernel
+    }
+}
+
+/// FR-120 transition system for exploring one checked package's state family.
+pub struct ModelSystem<'a> {
+    identity: IdentityLimits,
+    /// Optional compiled successor provider installed after complete model
+    /// admission. EN-1 remains the owner of all search and replay state.
+    native_successors: std::sync::OnceLock<InstalledNativeKernel>,
+    /// Action-only IR can serve checked C3 positions, but cannot answer a
+    /// complete successor request or issue invariant observations.
+    native_positions: std::sync::OnceLock<InstalledNativeKernel>,
+    /// Original constructor inputs for an independently scoped probability worker.
+    worker_request: ModelSimulationRequest<'a>,
+    /// The expansions this system shares with the request's other claims.
+    shared_expansions: Option<claim_expansions::SharedExpansions>,
+    /// One cumulative owner across every sampled and rebuilt trace of this request.
+    output_admission: std::sync::Mutex<OutputAdmission>,
+    worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+    worker_initial_set: InitialSet,
+    /// The identity of the one domain package this system is over, when it
+    /// is over one (FR-140's `WrongSystem` check reads it).
+    over: Option<String>,
+    types: &'a TypeEnvironment,
+    operations: &'a filament_checked::model::operation::OperationTable,
+    /// What the system reads of its package; its `terminal` declarations
+    /// (FR-411) resolved when the system was built.
+    input: ModelCheckInput<'a>,
+    model: AdmittedModel,
+    /// Original package input validated by the constructor's native ownership
+    /// check. Both the input and model remain private and immutable afterward.
+    original_package_owner: Option<&'a PackageModelInput<'a>>,
+    universes: BTreeMap<DeclarationKey, Vec<String>>,
+    /// The clock-reference candidates of this model universe, built on first
+    /// use for each distinct set of exploration selector maxima.
+    clock_candidates: ClockCandidateCache,
+    /// The initial documents' states, before any clock range.
+    initial_base: Vec<ModelSimState>,
+    /// No supplied initial state: range every field over its active domain.
+    initial_domain: bool,
+    /// The clock-collection and presence-bit ranges each initial state takes
+    /// every combination of; the combinations are generated on demand.
+    initial_stages: Vec<InitialStage>,
+    #[cfg(feature = "test-support")]
+    generated_initial: std::sync::atomic::AtomicU64,
+    /// The generated initial states, built by the first caller that needs a
+    /// complete set or an index; [`TransitionSystem::initial_iter`] never
+    /// builds it.
+    initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
+    /// Serializes fallible cache construction; only complete states enter
+    /// `initial_all`, so a native allocation failure can be retried.
+    initial_generation: std::sync::Mutex<()>,
+    /// The ORIGINAL first state consumed by protocol access prechecks. Its
+    /// generator result moves here once; source/package classifiers borrow the
+    /// same admission and post-settlement diagnostics may retain that authority
+    /// on their own allowance. This field is not a runtime state/key component.
+    precheck_observation: std::sync::OnceLock<Option<ModelSimState>>,
+    /// Serializes the original fallible first pull; only success is published.
+    precheck_generation: std::sync::Mutex<()>,
+    /// Identity of this system as the owner of the observations it builds:
+    /// only an observation this system made is lent back to a clause.
+    observation_owner: std::sync::Arc<()>,
+    /// The SAME first precheck state's native O, moved at its original first
+    /// walk synthesis and borrowed thereafter. Its admission failure remains
+    /// original too. This is prepared-owner storage, never a runtime/key field.
+    /// Exact original facts moved from a paid O construction. Ordinary O
+    /// keeps its original lower facts cache; no universe is reconstructed.
+    precheck_native_facts: std::sync::OnceLock<fsl_semantics::model::observation::ModelFacts>,
+    precheck_native_observation: std::sync::OnceLock<
+        Result<fsl_semantics::model::observation::Observation, AdmissionFailure>,
+    >,
+    /// The checked finite scalar layout, or `None` when this model requires
+    /// canonical-key fallback.
+    packed_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
+    /// Layout used by the existing reconstruction hook, with its original
+    /// eligibility so an independently retained graph keeps its fallback.
+    reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
+    /// FR-1000: subject-specific resolutions for checked reference literals.
+    reference_bindings: ReferenceBindings,
+    prepared_model_facts: Option<Arc<claim_preparation::PreparedModelFacts>>,
+    /// FR-125 "Instancing": the type of the member record the initial states
+    /// admit for each (universe, key) that has one type across them.
+    admitted_types: AdmittedTypes,
+    /// The keys whose member records have two or more types. A claim refuses
+    /// one only where its `over` type overlaps the populations of two of its
+    /// types, after its extent and initial-state checks (FR-125).
+    split_identities: SplitIdentities,
+    clauses: Clauses,
+    applications: BTreeMap<EffectiveId, Vec<Application<'a>>>,
+    fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
+    populations: Vec<fsl_semantics::model::state::StatePopulation>,
+    limits: ExpansionLimits,
+    diagnostic_budget: Option<DiagnosticAccounting>,
+    /// Finite replay only: the first kernel stop an evaluation met, behind
+    /// the expansion stop or finding it becomes (FR-941).
+    replay_denial: Option<std::sync::OnceLock<fsl_foundation::stop_record::StopRecord>>,
+    footprints: footprints::FootprintCache,
+    /// [`Self::universe_declaring`] per field, computed once.
+    declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
+    /// Whether this system serves a probability item or its worker, whose
+    /// expansions never read or fill the shared task-source memo.
+    probability_worker: bool,
+    /// The attempts' applications already computed, by observed state and
+    /// attempt: see [`application::AppliedMemo`].
+    applied: application::AppliedMemo,
+    /// The map-key names of the run's state keys: see
+    /// [`encode::KeyNames`].
+    key_names: encode::KeyNames,
+    /// The active FR-190 size bound, zero when no size-bounded roots are
+    /// admitted for this system call.
+    max_value_bits: std::sync::atomic::AtomicU8,
+    /// Admit exact singleton bounded quantities during a state tester run.
+    tester_quantities: std::sync::atomic::AtomicBool,
+    /// EN-1's explicit integer-range proof bounds, keyed by the same root
+    /// identity FR-331 uses for the subject's unbounded extent.
+    proof_integer_ranges: Arc<BTreeMap<DomainKey, IntegerInterval>>,
+    /// FR-752: value-bound cuts observed while building this run's successors.
+    value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
+    /// The transitions whose application was cut, in the order met, while a
+    /// first-cut search is capturing them.
+    cut_capture: std::sync::Mutex<Option<Vec<ModelTransition>>>,
+    /// The canonical writer of this system's keys, with the identities it
+    /// has already encoded.
+    canonical: encode::Canonicalizer,
+    transition_keys: std::sync::Mutex<TransitionKeys>,
+    /// The byte bound of this system's optional result caches: one
+    /// default-sized identity.
+    cache: filament_exact::StorageBudget,
+    symmetry_populations: symmetry::PreparedPopulations,
+    #[cfg(feature = "test-support")]
+    canonical_encodes: std::sync::atomic::AtomicU64,
+    /// FR-185's random parameters and rewards, as FR-187 reads them.
+    probabilistic: probabilistic::Tables<'a>,
+    /// FSpec FR-154's unit bounds on fields, each an invariant of every
+    /// state, in ascending constraint order.
+    member_bounds: Vec<fsl_semantics::model::state::MemberBound>,
+    /// Each record's slots in declaration order, for its enumerated domain
+    /// (FR-120, FR-215).
+    pub(crate) record_orders: domain::RecordOrders,
+    clock_size_record_orders: BTreeMap<filament_exact::NodeKey, Vec<String>>,
+    tuple_positions: BTreeMap<filament_exact::NodeKey, Vec<Option<usize>>>,
+    /// The element-count members of the pure-clock collections (FR-230
+    /// "Initial element count"): each object type holding one, the member,
+    /// and the collection's `min` and `max` (`None` with no declared
+    /// maximum).
+    pub(crate) clock_counts: Vec<ClockCount>,
+    nested_counts: Vec<nested_shape::Rows>,
+    clock_size_places: Vec<clock_size::SelectedPlace<'a>>,
+    /// The presence-bit members of the `Option<Clock>` fields (FR-230
+    /// "Presence bit"): each object type holding one and the member.
+    pub(crate) clock_bits: Vec<(DeclarationKey, StateField)>,
+    /// Whether FR-120's bound check admits the system ([`Self::bounded`]),
+    /// found once.
+    bounded: std::sync::OnceLock<bool>,
+}
+
+/// A diagnostic evaluator's actual owner and first original charge denial.
+struct DiagnosticAccounting {
+    budget: fsl_foundation::budget::DiagnosticBudget,
+    stopped: DiagnosticStopSlot,
+}
+
+type DiagnosticStopSlot =
+    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
+/// The session policy shared by native protocol preparation and diagnostics.
+#[must_use]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn native_protocol_session_policy() -> filament_eval::SessionLimits {
+    crate::value::native_protocol_session_policy()
+}
+
+impl ModelSystem<'_> {
+    /// Compare ordered findings using this request's persistent output owner.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed cause comparison exceeds its
+    /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn findings_equal(
+        &self,
+        actual: &[ModelFinding],
+        recorded: &[ModelFinding],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_findings_equal_for_request(actual, recorded, &self.output_admission, bounds, storage)
+    }
+
+    /// Compare the recorded trace, effects, attempted invocation and boundary
+    /// partitions using this request's persistent output owner. Operational
+    /// initial context is excluded, as in the original payload equality.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed finding comparison exceeds its
+    /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn traces_equal(
+        &self,
+        actual: &ModelTrace,
+        recorded: &ModelTrace,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_traces_equal_for_request(actual, recorded, &self.output_admission, bounds, storage)
+    }
+
+    /// Use this independently owned, already admitted system for diagnostics.
+    ///
+    /// Consumes the system; it cannot change a borrowed verdict evaluator.
+    /// The caller supplies both the request-wide diagnostic grant and the
+    /// per-expansion candidate bound. This neither admits a model nor explores
+    /// states; initial-model admission and retained model storage remain the
+    /// caller's responsibility.
+    #[must_use]
+    #[implements("FR-226-AC-13")]
+    pub fn for_diagnostics(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Self {
+        self.limits = expansion;
+        self.probability_worker = false;
+        // Optional key storage belongs to the old phase. Diagnostic key users
+        // recompute instead of inheriting that allowance.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        self.diagnostic_budget = Some(DiagnosticAccounting {
+            budget: budget.clone(),
+            stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        });
+        self
+    }
+
+    /// Fund the actual new local holders at their ORIGINAL construction steps.
+    /// The upstream admitted input/world/type tables remain original borrows;
+    /// this does not census or copy that parent.
+    ///
+    /// # Errors
+    /// The first original retained-data or cancellation refusal, before that
+    /// declined step. Native Arc::new/Clone keeps its physical contract.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn for_diagnostics_with_budget(
+        self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Result<Self, fsl_foundation::budget::BudgetStop> {
+        // Fixed logical holder payload + actual first outgoing handle.
+        budget.retain(256 + 8)?;
+        Ok(self.for_diagnostics(budget, expansion))
+    }
+
+    /// Move the first original charge stop out after terminating a diagnostic
+    /// invocation. No denied amount is reconstructed and no cause is cloned.
+    /// Ordinary verdict evaluators and completed diagnostic calls have none.
+    ///
+    /// # Panics
+    /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
+    #[implements("FR-226-AC-13")]
+    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::DiagnosticStop> {
+        self.diagnostic_budget.as_ref().and_then(|accounting| {
+            accounting
+                .stopped
+                .lock()
+                .expect("diagnostic stop lock")
+                .take()
+        })
+    }
+
+    /// The original native session policy of independent protocol expression
+    /// invocations on both routes. The ordinary Machine constructor consumes
+    /// the same owner accessor. This is separate from scalar limits and from
+    /// the request's cumulative diagnostic work/storage allowance.
+    #[must_use]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn native_protocol_session_policy(&self) -> filament_eval::SessionLimits {
+        native_protocol_session_policy()
+    }
+
+    /// Preserve the first original diagnostic cause by move. A caller without
+    /// the actual diagnostic owner receives its original cause back.
+    pub(crate) fn remember_diagnostic_stop(
+        &self,
+        cause: fsl_foundation::budget::DiagnosticStop,
+    ) -> Result<(), fsl_foundation::budget::DiagnosticStop> {
+        let Some(accounting) = &self.diagnostic_budget else {
+            return Err(cause);
+        };
+        let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
+        if first.is_none() {
+            *first = Some(cause);
+        }
+        Ok(())
+    }
+
+    /// Native receiver identity text and its type-owned canonical reference.
+    ///
+    /// # Errors
+    /// A state whose object reference cannot be reconstructed, or the stop
+    /// of the row walk under `ctx`.
+    pub fn invocation_receivers(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(String, filament_exact::ObjectReference)>, ExpansionFailure> {
+        walk::rows_of(self, state.state(), ctx).and_then(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    let text = encode::reference_canonical_text(&row.reference)
+                        .map_err(|_| walk::stop(BROKEN))?;
+                    Ok((text, row.reference))
+                })
+                .collect()
+        })
+    }
+
+    /// Visit operations in the supplied admitted declaration order, then
+    /// canonical receivers, then Boolean/finite-Int arguments in typed order.
+    /// The callback gates runtime evaluation; outcomes are delivered one at a
+    /// time through the same native apply/complete relation as other callers.
+    /// Cancellation is observed through the bounds of `ctx`.
+    ///
+    /// # Errors
+    /// Native expansion or evaluation failure; caller stops are returned as
+    /// `Stopped`, never converted to a model failure.
+    pub fn visit_plan_candidates(
+        &self,
+        state: &ModelSimState,
+        operations: &[(EffectiveId, String)],
+        visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
+        walk::visit_plan_candidates(self, state, operations, None, visitor, ctx)
+    }
+
+    /// Visit native plan candidates while deferring the timed model's guard
+    /// preconditions to its timed relation. Timed guards combine data and
+    /// clock predicates, so evaluating them in the discrete relation would
+    /// reject valid candidates before an elapsed delay is selected.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn visit_timed_plan_candidates(
+        &self,
+        state: &ModelSimState,
+        operations: &[(EffectiveId, String)],
+        timed_guards: &[(EffectiveId, String, String)],
+        visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
+        walk::visit_plan_candidates(self, state, operations, Some(timed_guards), visitor, ctx)
+    }
+}
+
+/// One element-count member of a pure-clock collection: the object type
+/// holding it, the member, and the count's `min` and `max`.
+pub(crate) type ClockCount = (DeclarationKey, StateField, u64, Option<u64>);
+
+/// The admitted member-record type for each key of each bounded population's
+/// object universe.
+type AdmittedTypes = BTreeMap<(UniverseId, String), DeclarationKey>;
+
+/// The (population, member type) records of each (universe, key) that the
+/// initial states give more than one type.
+type SplitIdentities = BTreeMap<(UniverseId, String), BTreeSet<(DeclarationKey, DeclarationKey)>>;
+
+/// The type of the member record an initial state admits for each key of each
+/// bounded population's object universe. FR-125 gives a universe key one type
+/// across the subject's initial states and every bounded population. Equal
+/// keys in two object universes (unrelated type hierarchies) name two objects.
+///
+/// # Errors
+///
+/// An admission failure for a record with no reference. Keys with two types
+/// are retained for the later claim-instance decision.
+#[implements("FR-125-AC-9", "FR-125-AC-23")]
+fn admitted_types(
+    model: &StateModel,
+    universes: &BTreeMap<DeclarationKey, Vec<String>>,
+    initial: &[ModelSimState],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(AdmittedTypes, SplitIdentities), AdmissionFailure> {
+    let mut records = SplitIdentities::new();
+    for state in initial {
+        for (population, objects) in &state.state().populations {
+            if !universes.contains_key(population) {
+                continue;
+            }
+            for (key, object) in objects.iter() {
+                let universe = model
+                    .object_reference(&object.type_identity, key, bounds, storage)?
+                    .universe()
+                    .clone();
+                records
+                    .entry((universe, key.to_string()))
+                    .or_default()
+                    .insert((population.clone(), object.type_identity.clone()));
+            }
+        }
+    }
+    let mut admitted = AdmittedTypes::new();
+    records.retain(|identity, held| {
+        let mut types = held.iter().map(|(_, object_type)| object_type);
+        let Some(first) = types.next() else {
+            return false;
+        };
+        if types.any(|other| other != first) {
+            return true;
+        }
+        admitted.insert(identity.clone(), first.clone());
+        false
+    });
+    Ok((admitted, records))
+}
+
+impl crate::simulation::ConflictingIdentity {
+    /// The typed admission refusal of this conflict (FR-125-AC-9): the key and
+    /// both types.
+    #[must_use]
+    pub fn admission_failure(&self) -> AdmissionFailure {
+        refused(
+            Code::InvalidRuntimeInput,
+            "conflicting-identity",
+            &[
+                ("key", self.key.clone()),
+                ("first_type", self.first_type.clone()),
+                ("second_type", self.second_type.clone()),
+            ],
+        )
+    }
+}
+
+fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionRecord {
+    AdmissionRecord {
+        catalog: filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause),
+        fields: fields.iter().cloned().collect(),
+        path: Vec::new(),
+        kernel: None,
+    }
+}
+
+impl<'a> ModelSystem<'a> {
+    /// The actual admitted model used by this system's reference operations.
+    /// Borrowing this owner preserves the connection to native state identity.
+    pub fn reference_model(&self) -> &StateModel {
+        &self.model
+    }
+
+    /// The genuine normalization owners retained by this actual runtime.
+    #[implements("FR-940-AC-61")]
+    pub fn reference_normalized_models(&self) -> &[fsl_semantics::model::intake::NormalizedModel] {
+        self.model.normalized_models().unwrap_or_default()
+    }
+
+    /// Observe this execution's exact prepared package model without creating
+    /// another normalization owner or admitting a foreign Bare context.
+    ///
+    /// # Errors
+    /// A broken invariant when this system has no original prepared package
+    /// model or input owner; the kernel stop of the admission under `ctx`.
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+    pub(super) fn package_protocol_observation(
+        &self,
+        selection: &filament_checked::model::domain_package::DomainPackageRef,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<
+        filament_semantic_value::admission::ObservationAdmission<
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
+        >,
+        ExpansionFailure,
+    > {
+        let AdmittedModel::Package(prepared) = &self.model else {
+            return Err(walk::stop(BROKEN));
+        };
+        let owner = self
+            .input
+            .package_owner()
+            .ok_or_else(|| walk::stop(BROKEN))?;
+        owner
+            .package()
+            .admit_prepared_protocol_state(
+                prepared,
+                selection,
+                state.state(),
+                state_document(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(walk::stopped)
+    }
+
+    /// Run only this model's exact retained first-O environment. An equal
+    /// independent state or observation carries no authority to replace it.
+    /// The constructor already validated the original package input; this
+    /// immutable owner supplies its original world and declaration table.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    #[cfg(test)]
+    pub(crate) fn evaluate_precheck_package_frame_diagnostic(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+        selected: (
+            &fsl_package_read::BareSlot,
+            &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        ),
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        let prepared = self
+            .precheck_package_context(current)
+            .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault)?;
+        crate::value::evaluate_owned_package_protocol_frame_diagnostic(
+            prepared,
+            selected,
+            frame,
+            &current.1.environment,
+            invocation,
+            budget,
+        )
+    }
+
+    /// Same original first-O owner with mandatory prepared native points.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    pub(crate) fn evaluate_precheck_package_frame_with_points_diagnostic(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+        selected: (
+            &fsl_package_read::BareSlot,
+            &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        ),
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        points.clear_invocation();
+        let prepared = self
+            .precheck_package_context(current)
+            .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault)?;
+        crate::value::evaluate_owned_package_protocol_frame_with_points_diagnostic(
+            prepared,
+            selected,
+            frame,
+            &current.1.environment,
+            invocation,
+            budget,
+            points,
+        )
+    }
+
+    /// Lend the same model-owned package authorities to protocol expression,
+    /// clause and static-reader consumers. This cannot construct a new O or
+    /// accept a caller-supplied world or declaration table.
+    #[implements("FR-226-AC-13", "FR-533-AC-5")]
+    pub(crate) fn precheck_package_context(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<
+        (
+            &fsl_package_read::BareWorld,
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        ),
+        filament_semantic_value::catalog::InternalFault,
+    > {
+        let invalid = || {
+            filament_semantic_value::catalog::InternalFault::new(
+                "model-simulation",
+                "package-native-frame-borrows-its-original-precheck-observation",
+            )
+        };
+        let (state, observation) = current;
+        let Some(original_state) = self.precheck_observation.get().and_then(Option::as_ref) else {
+            return Err(invalid());
+        };
+        let Some(Ok(original_observation)) = self.precheck_native_observation.get() else {
+            return Err(invalid());
+        };
+        if !std::ptr::eq(state, original_state) || !std::ptr::eq(observation, original_observation)
+        {
+            return Err(invalid());
+        }
+        let AdmittedModel::Package(prepared) = &self.model else {
+            return Err(invalid());
+        };
+        let owner = self.original_package_owner.ok_or_else(invalid)?;
+        Ok((owner.refinement_world(), prepared.clock_declarations()))
+    }
+
+    /// Lend the actual admitted BarePackage that owns this authenticated
+    /// original first-state/O context. Preparation borrows its existing world
+    /// through precheck_package_context; neither port creates an authority.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_package_owner(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<
+        &'a fsl_package_read::BarePackage<'a>,
+        filament_semantic_value::catalog::InternalFault,
+    > {
+        self.precheck_package_context(current)?;
+        self.original_package_owner
+            .map(|owner| owner.package())
+            .ok_or_else(|| {
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-simulation",
+                    "the-authenticated-precheck-context-retains-its-original-package-owner",
+                )
+            })
+    }
+
+    /// Lend the original package clause rows only after authenticating both
+    /// retained first-state/O pointers and their PackageModelInput owner.
+    /// These are the declaration fields moved by the original input builder;
+    /// this getter does not list, select, copy or prepare package nodes.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_package_state_clauses(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<&[input::StateClauseEntry], filament_semantic_value::catalog::InternalFault> {
+        self.precheck_package_context(current)?;
+        self.original_package_owner
+            .map(|owner| owner.state_clauses())
+            .ok_or_else(|| {
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-simulation",
+                    "the-authenticated-package-context-retains-its-original-clause-rows",
+                )
+            })
+    }
+
+    /// Lend every actual declared and derived field-vector backing retained by
+    /// this original model. Aliases are allowed; the request ledger owns
+    /// sharing recognition and admission, never this metadata visitor.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn try_for_each_prepared_field_product<E>(
+        &self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&std::sync::Arc<Vec<StateField>>) -> Result<(), E>,
+        native: &mut impl FnMut(AdmissionFailure) -> E,
+    ) -> Result<(), E> {
+        self.model.try_for_each_prepared_field_product(
+            work,
+            &mut |_, fields| visit(fields),
+            native,
+        )?;
+        work(1)?;
+        let mut fields = self.fields.values();
+        loop {
+            work(1)?;
+            let Some(fields) = fields.next() else {
+                break;
+            };
+            visit(fields)?;
+        }
+        Ok(())
+    }
+
+    /// Apply integer-range proof bounds to matching unbounded state-field
+    /// roots in an EN-1 model check. The ordinary FR-120 simulation API
+    /// remains unbounded unless a caller explicitly opts into this behavior.
+    ///
+    /// # Errors
+    /// The kernel stop of copying a range under `bounds` and `storage`.
+    #[implements("FR-281-AC-22")]
+    #[implements("FR-226-AC-13")]
+    pub fn with_proof_bounds(
+        mut self,
+        proof_bounds: &[ProofBound],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        self.precheck_observation = std::sync::OnceLock::new();
+        self.precheck_native_observation = std::sync::OnceLock::new();
+        self.precheck_native_facts = std::sync::OnceLock::new();
+        let mut ranges = BTreeMap::new();
+        for proof in proof_bounds {
+            if proof.kind() != Some(DomainKind::Integer) {
+                continue;
+            }
+            let DomainKey::Node { path, .. } = proof.domain() else {
+                continue;
+            };
+            if path.len() != 2 || path.first() != Some(&0) {
+                continue;
+            }
+            let FiniteBound::IntegerRange(range) = proof.bound() else {
+                continue;
+            };
+            ranges.insert(proof.domain().clone(), range.checked_copy(bounds, storage)?);
+        }
+        self.proof_integer_ranges = Arc::new(ranges);
+        Ok(self)
+    }
+
+    /// What this system reads of its package (FR-531, FR-940).
+    pub fn input(&self) -> &ModelCheckInput<'a> {
+        &self.input
+    }
+
+    /// The source package this system is over, for an engine with no
+    /// package form yet; `None` on the package route.
+    pub fn source_package(&self) -> Option<&'a CheckedPackage> {
+        self.input.source_package()
+    }
+
+    /// The evaluator of the package's checked forms.
+    pub(crate) fn evaluator(&self) -> &'a dyn ModelEvaluator {
+        self.input.evaluator
+    }
+
+    /// The package's `terminal` declarations (FR-411).
+    pub(crate) fn terminals(&self) -> &[input::ModelTerminal<'a>] {
+        self.input.terminals.as_deref().unwrap_or_default()
+    }
+
+    /// Resolve a checked operation's declaring type without substituting the
+    /// receiver's inheriting type. Owner-chain lookup work belongs to the caller.
+    ///
+    /// # Errors
+    /// Returns the work hook's first refusal unchanged.
+    pub fn declaration_key_with_work<E>(
+        &self,
+        effective: &EffectiveId,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<&DeclarationKey>, E> {
+        self.model.declaration_key_with_work(effective, work)
+    }
+
+    /// Every field some operation's frame grants: the fields it writes and
+    /// every field of a type it creates.
+    fn granted(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeSet<DeclarationKey>, Stop> {
+        let mut granted = BTreeSet::new();
+        for declaration in self.types.object_types() {
+            if self.model.type_key(declaration.key()).is_none() {
+                continue;
+            }
+            for operation in self.operations.declared_by(declaration.key()) {
+                let effect = operation.effect();
+                granted.extend(effect.written_fields().cloned());
+                for created in self.creatable_types(effect, bounds, storage)? {
+                    if let Some(type_fields) = self.fields.get(&created) {
+                        granted.extend(type_fields.iter().map(|field| field.key.clone()));
+                    }
+                }
+            }
+        }
+        Ok(granted)
+    }
+
+    /// Whether FR-120's requires-bound check ([`check_model_bounds`])
+    /// admits this system: every root of [`Self::domains`] is bounded.
+    /// Every expansion entry point runs that check before expanding.
+    ///
+    /// # Errors
+    /// The stop of the check under `ctx`; a stopped check is not cached.
+    pub(crate) fn bounded(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
+        if let Some(bounded) = self.bounded.get() {
+            return Ok(*bounded);
+        }
+        let bounded = match check_model_bounds(self, crate::simulation::BOUND_POSITIONS, ctx) {
+            Ok(()) => true,
+            Err(NotSimulated::Stopped(stop)) => return Err(stop),
+            Err(_) => false,
+        };
+        Ok(*self.bounded.get_or_init(|| bounded))
+    }
+
+    /// The declarations every value of this system is encoded under: the
+    /// package's record, tuple, union and variant types (FR-181).
+    /// The values a candidate gives `field` of an object of `type_key`
+    /// over the objects `references`: its FR-120 domain, except that the
+    /// element count of a pure-clock `Set` or `OrderedSet` whose `min`
+    /// exceeds 1 has no value (FR-230 "Initial element count": a set holds
+    /// at most one bare clock), so no object of the type is created.
+    pub(in crate::simulation::model) fn field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.field_domain_with_clock_selectors(type_key, field, references, None, ctx)
+    }
+
+    #[implements("FR-281-AC-22")]
+    #[implements("FSpec-FR-331-AC-50")]
+    fn field_domain_with_clock_selectors(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, selectors, false, ctx)
+    }
+
+    fn lowered_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_field_domain(type_key, field, references, None, true, ctx)
+    }
+
+    fn action_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        references: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        // A map's keys come from typed state input. A frame cannot enumerate
+        // replacements for a clock-bearing map as if it were a bare count.
+        if clock_size::selected_map(&self.clock_size_places, &field.key) {
+            return Ok(None);
+        }
+        let infeasible = self.clock_counts.iter().any(|(key, count, min, max)| {
+            key == type_key && count.key == field.key && max.is_some_and(|max| max < *min)
+        });
+        if infeasible {
+            return Ok(Some(domain::Domain::Listed(Vec::new())));
+        }
+        if !field.optional && matches!(&*field.value_type, ValueType::Integer) {
+            let Some(key) = self.field_domain_key(type_key, field, ctx)? else {
+                return Ok(None);
+            };
+            if let Some(range) = self.proof_integer_ranges.get(&key) {
+                let range = range
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionFailure::from_stop)?;
+                return self.action_value_domain(
+                    &ValueType::Int(range),
+                    references,
+                    selectors,
+                    lowered,
+                    ctx,
+                );
+            }
+        }
+        self.action_value_domain(&field.value_type, references, selectors, lowered, ctx)
+    }
+
+    /// The FSpec FR-331 member domain key of `field` of an object of
+    /// `type_key`: its declaring type's node and `[0, ordinal]`; none when
+    /// the field has no declaring attribute or ordinal.
+    fn field_domain_key(
+        &self,
+        type_key: &DeclarationKey,
+        field: &StateField,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<DomainKey>, ExpansionFailure> {
+        let Some(effective_type) = self
+            .types
+            .object_types()
+            .map(|declaration| declaration.key())
+            .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))
+        else {
+            return Ok(None);
+        };
+        let Some(attribute) = self
+            .types
+            .attributes(effective_type)
+            .and_then(|attributes| {
+                attributes
+                    .into_iter()
+                    .find(|attribute| attribute.field().name() == field.name)
+            })
+        else {
+            return Ok(None);
+        };
+        let owner = attribute.owner();
+        let original = owner.original();
+        let node = fsl_semantics::model::key::model_node_key(
+            original.package(),
+            "model",
+            "object_type",
+            original.node(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionFailure::from_stop)?;
+        Ok(self
+            .own_field_ordinal(&owner, &field.name)
+            .and_then(|ordinal| u32::try_from(ordinal).ok())
+            .map(|ordinal| DomainKey::Node {
+                node,
+                path: vec![0, ordinal],
+            }))
+    }
+
+    pub(crate) fn typing(&self) -> encode::Typing<'_> {
+        encode::Typing::with_variants(self.types, self.input.variant_types)
+            .with_enums(self.input.enums)
+            .with_enum_members(self.input.enum_members)
+            .with_tuple_positions(&self.tuple_positions)
+            .with_clock_members(&self.clock_counts, &self.clock_bits)
+            .with_clock_sizes(&self.clock_size_places, &self.clock_size_record_orders)
+            .with_names(&self.key_names)
+            .with_state_fields(&self.fields)
+    }
+
+    /// [`Self::typing`] for values alone, which hold no element-count
+    /// member: it lives as long as the package.
+    pub(crate) fn value_typing(&self) -> encode::Typing<'a> {
+        encode::Typing::with_variants(self.types, self.input.variant_types)
+            .with_enums(self.input.enums)
+            .with_enum_members(self.input.enum_members)
+    }
+
+    /// Check the universes, then admit each initial document in the given
+    /// order, returning the first failure (FR-120 "Initial states").
+    ///
+    /// # Errors
+    ///
+    /// FR-106's [`AdmissionFailure`]: `Refused` or `Incomplete`, one record.
+    pub fn new(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        Self::over(request, selections, None, ctx)
+    }
+
+    /// Export and compile this exact admitted model, then install its provider
+    /// atomically. The caller supplies the request's preparation meter.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn prepare_native_successors(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<bool, NativeModelPreparationError> {
+        let Some(compiler) = self.input.native_kernel_compiler() else {
+            return Err(NativeModelPreparationError::CompilerUnavailable);
+        };
+        let ir = self
+            .native_model_ir(ctx, &mut || meter.visit())
+            .map_err(NativeModelPreparationError::Export)?;
+        let Some(ir) = ir else {
+            return Ok(false);
+        };
+        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, meter)?;
+        self.native_successors
+            .set(binding)
+            .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
+        Ok(true)
+    }
+
+    /// Visit a prepared provider's packed successors directly. EN-1 callers
+    /// remain responsible for candidate charging, settlement, and replay.
+    pub fn native_expand_live(
+        &self,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        self.native_successors
+            .get()?
+            .expand_live(self, parent, ctx, visit)
+    }
+
+    /// Start a retained native candidate walk for one parent. The cursor
+    /// holds `ctx` exclusively until it is dropped, preserving one route's
+    /// exact charging and cancellation state across calls. A bounded Ready
+    /// preflight token for this parent is required before the provider may
+    /// retain a packed parent copy or cursor state.
+    /// Invariant outcomes remain a separate prelude through
+    /// [`ModelSystem::native_invariant_outcomes`].
+    pub fn native_expansion_cursor<'cursor>(
+        &'cursor self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        preflight: &NativeParentPreflight,
+        ctx: &'cursor mut EvalContext<'_>,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let kernel = self.native_successors.get()?;
+        if preflight.parent_ordinal() != parent_ordinal
+            || preflight.global_base() != global_base
+            || !preflight.matches_kernel(kernel)
+        {
+            return Some(Err(NativeExpansionError::Provider(
+                NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                },
+            )));
+        }
+        let provider = self.native_successors.get()?.candidate_cursor(
+            self,
+            NativeExpansionParent::Packed(preflight.pinned_parent()),
+            ctx,
+        )?;
+        Some(provider.map(|cursor| {
+            NativeExpansionCursor::new(
+                cursor,
+                parent_ordinal,
+                global_base,
+                preflight.pinned_parent_len(),
+                preflight.token_id(),
+            )
+        }))
+    }
+
+    /// Start a retained ordered expansion session with a bounded phase hook.
+    /// Each supported phase callback contains exactly one row and runs before
+    /// the corresponding CPU evaluator. A successful hook result is compared
+    /// with that CPU result before the cursor yields its candidate.
+    ///
+    /// Frame membership and field-value generation remain CPU-owned. The hook
+    /// currently covers precondition and postcondition clause evaluation only.
+    pub fn native_expansion_cursor_with_observer<'cursor>(
+        &'cursor self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        preflight: &NativeParentPreflight,
+        ctx: &'cursor mut EvalContext<'_>,
+        observer: &'cursor mut dyn native_ir::NativeCandidatePhaseObserver,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let kernel = self.native_successors.get()?;
+        if preflight.parent_ordinal() != parent_ordinal
+            || preflight.global_base() != global_base
+            || !preflight.matches_kernel(kernel)
+        {
+            return Some(Err(NativeExpansionError::Provider(
+                NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                },
+            )));
+        }
+        let provider = self
+            .native_successors
+            .get()?
+            .candidate_cursor_with_observer(
+                self,
+                NativeExpansionParent::Packed(preflight.pinned_parent()),
+                ctx,
+                parent_ordinal,
+                global_base,
+                observer,
+            )?;
+        Some(provider.map(|cursor| {
+            NativeExpansionCursor::new(
+                cursor,
+                parent_ordinal,
+                global_base,
+                preflight.pinned_parent_len(),
+                preflight.token_id(),
+            )
+        }))
+    }
+
+    /// Evaluate ordered invariants through the installed compiled provider.
+    pub fn native_invariant_outcomes(
+        &self,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<NativeParentFindings<'_>, NativeExpansionError>> {
+        self.native_successors
+            .get()?
+            .invariant_outcomes(self, parent, ctx)
+    }
+
+    /// Preflight and materialize ordered invariant outcomes before opening a
+    /// candidate session. The provider bound is checked before its outcome
+    /// vector is allocated; the resulting token must be consumed by the
+    /// matching parent session.
+    pub fn native_parent_preflight(
+        &self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        max_output_bytes: u64,
+        max_scratch_bytes: u64,
+    ) -> Option<Result<NativeParentPreflightResult, NativeExpansionRangeStop>> {
+        let kernel = self.native_successors.get()?;
+        let (required_output_bytes, invariant_scratch_bytes) = kernel.invariant_outcome_bounds()?;
+        if matches!(&parent, NativeExpansionParent::State(_)) && self.packed_layout.get().is_none()
+        {
+            return Some(Err(native_expansion::range_stop(
+                parent_ordinal,
+                global_base.0,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::ScratchBoundUnknown,
+                }),
+            )));
+        }
+        let (logical_parent_bytes, owner_row_bytes, snapshot_copy_bytes) = match &parent {
+            NativeExpansionParent::Packed(bytes) => (bytes.len() as u64, bytes.len() as u64, 0),
+            NativeExpansionParent::State(_) => match self.packed_layout(ctx) {
+                Ok(Some(layout)) => (
+                    layout.logical_byte_len() as u64,
+                    layout.packed_row_bytes() as u64,
+                    layout.logical_byte_len() as u64,
+                ),
+                Ok(None) => return None,
+                Err(failure) => {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Semantic(NativeExpansionStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure,
+                        }),
+                    )));
+                }
+            },
+        };
+        let cursor_setup_bytes =
+            kernel.candidate_cursor_setup_scratch_bytes(logical_parent_bytes)?;
+        let pinned_arc_header_bytes = (3 * std::mem::size_of::<usize>()) as u64;
+        let required_scratch_bytes = invariant_scratch_bytes
+            .checked_add(owner_row_bytes)?
+            .checked_add(logical_parent_bytes)?
+            .checked_add(pinned_arc_header_bytes)?
+            .checked_add(snapshot_copy_bytes)?
+            .checked_add(cursor_setup_bytes)?;
+        if required_output_bytes > max_output_bytes || required_scratch_bytes > max_scratch_bytes {
+            return Some(Ok(NativeParentPreflightResult::Paused {
+                required_output_bytes,
+                required_scratch_bytes,
+            }));
+        }
+        let pinned_parent: std::sync::Arc<[u8]> = match parent {
+            NativeExpansionParent::Packed(bytes) => std::sync::Arc::from(bytes),
+            NativeExpansionParent::State(state) => {
+                let packed = match self.pack_state(state, ctx) {
+                    Ok(Some(packed)) => packed,
+                    Ok(None) => return None,
+                    Err(failure) => {
+                        return Some(Err(native_expansion::range_stop(
+                            parent_ordinal,
+                            global_base.0,
+                            NativeExpansionError::Semantic(NativeExpansionStop {
+                                ordinal: NativeExpansionOrdinal(0),
+                                failure,
+                            }),
+                        )));
+                    }
+                };
+                let mut snapshot = Vec::new();
+                if snapshot
+                    .try_reserve_exact(logical_parent_bytes as usize)
+                    .is_err()
+                {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure: NativeKernelProviderFailure::Allocation,
+                        }),
+                    )));
+                }
+                let copied = packed.with_row_bytes(|row| {
+                    snapshot.extend_from_slice(&row[..logical_parent_bytes as usize]);
+                });
+                if copied.is_err() {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Semantic(NativeExpansionStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure: ExpansionFailure::allocation(
+                                logical_parent_bytes.min(usize::MAX as u64) as usize,
+                            ),
+                        }),
+                    )));
+                }
+                std::sync::Arc::from(snapshot)
+            }
+        };
+        let findings = match kernel.invariant_outcomes(
+            self,
+            NativeExpansionParent::Packed(&pinned_parent),
+            ctx,
+        )? {
+            Ok(findings) => findings,
+            Err(error) => {
+                return Some(Err(native_expansion::range_stop(
+                    parent_ordinal,
+                    global_base.0,
+                    error,
+                )));
+            }
+        };
+        let output_bytes = (findings
+            .outcomes
+            .len()
+            .saturating_mul(std::mem::size_of::<native_ir::NativeInvariantOutcome>()))
+            as u64;
+        let scratch_bytes = (findings
+            .outcomes
+            .capacity()
+            .saturating_mul(std::mem::size_of::<native_ir::NativeInvariantOutcome>())
+            as u64)
+            .saturating_add(owner_row_bytes)
+            .saturating_add(logical_parent_bytes)
+            .saturating_add(pinned_arc_header_bytes)
+            .saturating_add(snapshot_copy_bytes)
+            .saturating_add(cursor_setup_bytes);
+        if output_bytes > required_output_bytes || scratch_bytes > required_scratch_bytes {
+            return Some(Err(native_expansion::range_stop(
+                parent_ordinal,
+                global_base.0,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                }),
+            )));
+        }
+        Some(Ok(NativeParentPreflightResult::Ready(
+            native_expansion::NativeParentPreflight::new_bound(
+                parent_ordinal,
+                global_base,
+                pinned_parent,
+                kernel.kernel.clone(),
+                findings.outcomes,
+                output_bytes,
+                scratch_bytes,
+            ),
+        )))
+    }
+
+    /// Start the native provider's per-parent cursor.
+    pub fn native_candidate_meter(&self) -> NativeCandidateMeter {
+        NativeCandidateMeter {
+            position: 0,
+            limit: self.limits.max_candidates,
+        }
+    }
+
+    /// Whether this checked operation declaration resolves for one exact
+    /// effective receiver type, including inherited methods and overrides.
+    #[must_use]
+    pub fn native_operation_applies(
+        &self,
+        receiver: &EffectiveId,
+        operation: &DeclarationKey,
+    ) -> bool {
+        self.applications
+            .get(receiver)
+            .is_some_and(|applications| applications.iter().any(|item| &item.key == operation))
+    }
+
+    /// Select this operation's canonical identity allowance without copying its backend.
+    #[must_use]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn with_identity_limits(mut self, identity: IdentityLimits) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    /// The canonical identity allowance selected for this owned operation.
+    pub fn identity_limits(&self) -> IdentityLimits {
+        self.identity
+    }
+
+    /// Admit the complete initial-state domain over supplied universes when
+    /// no initial snapshot is selected; with snapshots, admit them as `new` does.
+    /// Population and value bounds are checked before exploration or sampling.
+    ///
+    /// # Errors
+    /// The same model and universe admission failures as [`Self::new`].
+    #[implements("FR-120-AC-37", "FR-120-AC-38", "FR-752-AC-12")]
+    pub fn new_for_initial_domain(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        Self::over_with_initial_set(request, selections, None, InitialSet::Domain, ctx)
+    }
+
+    /// [`Self::new`] over the `model_selections` rows the subject reads: those
+    /// of the identities its universes cover (FR-124-AC-12). Only the derived
+    /// deadlock-freedom item reads a subject this way: it classifies the
+    /// terminal states of the identities the subject reads and no other. When
+    /// the universes cover every selection or none, this is [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[implements("FR-124-AC-12")]
+    pub fn new_over_read_identities(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        use fsl_semantics::model::observation::ModelSelections;
+
+        let read = selected_model_identities(request.input.model_selections, &request.universes);
+        if read.len() == request.input.model_selections.len() {
+            return Self::new(request, ctx);
+        }
+        let sources = request.input.source_packages;
+        Self::over(request, ModelSelections::new(&read, sources), None, ctx)
+    }
+
+    /// Admit a probability item's system, including reward admission before
+    /// any initial-state or claim reads.
+    ///
+    /// # Errors
+    /// Ordinary admission failures, or the kernel's own stop from a reward
+    /// read admitted under `ctx`.
+    #[implements("FR-921-AC-29")]
+    pub fn new_probability(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let selections = request.input.model_inputs();
+        Self::probability_over(request, selections, None, InitialSet::Snapshots, ctx)
+    }
+
+    #[implements("FR-921-AC-29")]
+    fn probability_over(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial_set: InitialSet,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let mut system =
+            Self::over_without_replay(request, selections, other_models, initial_set, ctx)?;
+        system.probability_worker = true;
+        system.check_rewards_stopping(ctx)?;
+        Ok(system)
+    }
+
+    /// Rebuild this exact original subject as an independent probability
+    /// worker with its own rewards admitted under `ctx`.
+    ///
+    /// Original model selections, universe handling and initial-state mode
+    /// are retained; evaluated states, graph rows and caches are reconstructed.
+    /// Reward admission uses the same constructor as a fresh item.
+    ///
+    /// # Errors
+    /// The original typed structural admission or the kernel's stop.
+    #[implements("FR-921-AC-29")]
+    pub fn probability_worker(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, ProbabilityAdmissionFailure> {
+        let request = self.worker_request.clone();
+        let other_models = self
+            .worker_other_populations
+            .as_ref()
+            .map(|_| {
+                StateModel::new(
+                    request.input.model_inputs(),
+                    request
+                        .input
+                        .types
+                        .checked_copy(ctx.bounds(), ctx.builder())?,
+                    request.packages,
+                    request.limits.normalization,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+            })
+            .transpose()?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &self.worker_selections,
+            request.input.source_packages,
+        );
+        Self::probability_over(
+            request,
+            selections,
+            other_models.as_ref(),
+            self.worker_initial_set,
+            ctx,
+        )
+    }
+
+    /// Admit an independent probability worker system; reward admission was
+    /// already done by the owner.
+    ///
+    /// # Errors
+    /// The structural admission failures of [`Self::new`], and the kernel
+    /// stop of the admission under `ctx`.
+    #[implements("FR-191-AC-8")]
+    pub fn new_probability_worker(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        let mut system =
+            Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx)?;
+        system.probability_worker = true;
+        Ok(system)
+    }
+
+    /// Whether this system serves a probability item or its worker.
+    #[implements("FR-191-AC-8")]
+    pub(crate) fn is_probability_worker(&self) -> bool {
+        self.probability_worker
+    }
+
+    /// Validate the shared structural binding of an all-probability request.
+    /// Reward evaluation belongs to each item's scoped constructor, so this
+    /// preflight neither evaluates rewards nor returns an executable system.
+    ///
+    /// # Errors
+    /// The structural admission failures of [`Self::new`]. Each item must
+    /// still admit its rewards through [`Self::new_with_work_scope`]; the
+    /// kernel stop of the admission under `ctx`.
+    pub fn validate_probability_binding(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx).map(|_| ())
+    }
+
+    /// The model system's selected populations in ascending declaration-key
+    /// order. This preserves a checked clause's population ordinal when a
+    /// replay reconstructs an object-parameter binding.
+    pub fn populations(&self) -> &[fsl_semantics::model::state::StatePopulation] {
+        &self.populations
+    }
+
+    /// Whether every admitted root has the same nonempty fixed population.
+    ///
+    /// This reads only the universes and original admitted state already
+    /// retained by this system; it performs no model export or metered work.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn native_fixed_population_preflight(&self) -> bool {
+        let mut universe = self.universes.iter();
+        let Some((population, keys)) = universe.next() else {
+            return false;
+        };
+        if universe.next().is_some()
+            || keys.is_empty()
+            || keys.len() > 64
+            || self.initial_base.is_empty()
+        {
+            return false;
+        }
+        self.initial_base.iter().all(|initial| {
+            let state = initial.state();
+            if !state.extents.is_empty() || state.populations.len() != 1 {
+                return false;
+            }
+            let Some(objects) = state.populations.get(population) else {
+                return false;
+            };
+            objects.len() == keys.len()
+                && objects
+                    .keys()
+                    .all(|key| keys.iter().any(|id| key.as_ref() == id))
+        })
+    }
+
+    /// The first population overlapping `over` that the initial snapshot did
+    /// not list. This is a request refusal check, performed after policy
+    /// declaration resolution and before policy instancing.
+    #[implements("FR-1012-AC-13", "FR-1013-AC-3")]
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query under `bounds` and `storage`.
+    pub fn unlisted_population_overlapping(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&fsl_semantics::model::state::StatePopulation>, Stop> {
+        let ValueType::Reference(parameter) = over else {
+            return Ok(None);
+        };
+        let Some(initial) = self.initial_base.first() else {
+            return Ok(None);
+        };
+        for population in &self.populations {
+            if !initial.state().populations.contains_key(&population.key)
+                && self.overlaps(population, parameter, bounds, storage)?
+            {
+                return Ok(Some(population));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The system of trace variable alias `alias` of a hyper clause (FR-173
+    /// "Event-position form": each trace is read over its own model). A unit
+    /// that selects several models gets [`Self::over_model`] the package the
+    /// alias names, so a trace ranges over its own model's executions alone;
+    /// a unit with one model gets [`Self::new`]. Admitted package inputs name
+    /// their model by its identity; a hyper clause resolves its aliases
+    /// through its authenticated subject mapping.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-173-AC-6")]
+    pub fn for_alias(
+        request: ModelSimulationRequest<'a>,
+        alias: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        if request.input.model_selections.len() < 2 {
+            return Self::new(request, ctx);
+        }
+        let model = request
+            .input
+            .model_identity(alias)
+            .ok_or_else(|| {
+                refused(
+                    Code::InvalidRuntimeInput,
+                    "wrong-role-mapping",
+                    &[("alias", alias.to_owned())],
+                )
+            })?
+            .to_owned();
+        Self::for_model_identity(request, &model, ctx)
+    }
+
+    /// Build an alias's model system from its own authenticated clause mapping
+    /// or the source package's checked model selection.
+    /// Snapshot admission keeps the original bytes and excludes only
+    /// populations belonging to another selected model, as in
+    /// [`Self::for_model_identity`].
+    ///
+    /// # Errors
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let models = clause.package_subject_models().or_else(|| {
+            request.source_package().and_then(|package| {
+                package
+                    .checked()
+                    .hyper_clauses()
+                    .iter()
+                    .find(|source| source.name() == clause.name())
+                    .and_then(|source| source.package_subject_models())
+            })
+        });
+        Self::for_hyper_alias_with_models(request, clause, alias, models, ctx)
+    }
+
+    /// Build a package-form alias's model system from its authenticated
+    /// subject mapping. The package route has no source graph to recover this
+    /// mapping from, so callers pass the metadata paired with the evaluator
+    /// clause.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias_with_package_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: &BTreeMap<String, Arc<str>>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_hyper_alias_with_models(request, clause, alias, Some(models), ctx)
+    }
+
+    #[implements("FR-173-AC-6")]
+    fn for_hyper_alias_with_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: Option<&BTreeMap<String, Arc<str>>>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let unknown_alias = || {
+            refused(
+                Code::InvalidRuntimeInput,
+                "wrong-role-mapping",
+                &[("alias", alias.to_owned())],
+            )
+        };
+        if !clause
+            .identity()
+            .aliases()
+            .iter()
+            .any(|declared| declared == alias)
+        {
+            return Err(unknown_alias());
+        }
+        let Some(models) = models else {
+            return Self::for_alias(request, alias, ctx);
+        };
+        let identity = models.get(alias).ok_or_else(unknown_alias)?;
+        if !request
+            .input
+            .model_selections
+            .iter()
+            .any(|model| model.identity.as_str() == identity.as_ref())
+        {
+            return Err(refused(
+                Code::InvalidRuntimeInput,
+                "wrong-role-mapping",
+                &[("model", identity.to_string())],
+            ));
+        }
+        Self::for_model_identity(request, identity, ctx)
+    }
+
+    /// The effective identity of the object type the declaration `key`
+    /// names, as the checked type environment knows it.
+    pub fn type_identity(&self, key: &DeclarationKey) -> Option<EffectiveId> {
+        self.model.type_identity(key)
+    }
+
+    /// Select an HP-1 subject by its admitted domain identity on either route.
+    /// Unlike an alias lookup, this needs no source graph. Other selected
+    /// models' universes and snapshot populations are scoped out as for a
+    /// source hyper subject; undeclared populations still refuse admission.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-170-AC-12", "FR-1051-AC-43")]
+    pub fn for_model_identity(
+        request: ModelSimulationRequest<'a>,
+        identity: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        if request.input.model_selections.len() > 1 {
+            Self::over_model_of(request, identity, true, InitialSet::Snapshots, ctx)
+        } else {
+            let selections = request.input.model_inputs();
+            Self::over(request, selections, None, ctx)
+        }
+    }
+
+    /// [`Self::new`] over the one domain package `model` names, for a unit
+    /// that selects several models (ADR-020 RM-1: a refinement's abstract
+    /// and concrete subjects are two models of one checked package). The
+    /// system holds that model's populations only.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_runtime_input`/`wrong-role-mapping` when the package selects
+    /// no model named `model`; otherwise as [`Self::new`].
+    #[implements("FR-940-AC-61")]
+    #[implements("FR-1051-AC-43")]
+    pub fn over_model(
+        request: ModelSimulationRequest<'a>,
+        model: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::over_model_of(request, model, false, InitialSet::Snapshots, ctx)
+    }
+
+    /// Admit the tester's selected model, generating initial states only
+    /// when the caller supplied no initial snapshot.
+    ///
+    /// # Errors
+    /// Returns the selected model's original admission failure.
+    #[implements("FR-752-AC-12", "FSpec-FR-824-AC-7")]
+    pub fn for_model_based_test_in_model(
+        request: ModelSimulationRequest<'a>,
+        model: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let initial = if request.initial.is_empty() {
+            InitialSet::Domain
+        } else {
+            InitialSet::Snapshots
+        };
+        Self::over_model_of(request, model, false, initial, ctx)
+    }
+
+    fn select_model(
+        request: &ModelSimulationRequest<'_>,
+        model: &str,
+    ) -> Result<Vec<filament_checked::model::domain_package::DomainPackageRef>, AdmissionFailure>
+    {
+        let selected: Vec<_> = request
+            .input
+            .model_selections
+            .iter()
+            .filter(|selection| selection.identity == model)
+            .cloned()
+            .collect();
+        if selected.is_empty() {
+            return Err(refused(
+                Code::InvalidRuntimeInput,
+                "wrong-role-mapping",
+                &[("model", model.to_owned())],
+            ));
+        }
+        Ok(selected)
+    }
+
+    /// [`Self::over_model`], skipping each universe of a population that
+    /// another selected model owns when `skip_other_models` (a hyper clause's
+    /// universes name the populations of every model its aliases range over).
+    /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
+    #[implements("FR-226-AC-9")]
+    #[implements("FR-1051-AC-43")]
+    fn over_model_of(
+        mut request: ModelSimulationRequest<'a>,
+        model: &str,
+        skip_other_models: bool,
+        initial: InitialSet,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selected = Self::select_model(&request, model)?;
+        let sources = request.input.source_packages;
+        request.input.prepare_normalized_models(
+            request.packages,
+            request.limits.normalization,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        let others = if skip_other_models {
+            Some(StateModel::from_prepared_models(
+                request.input.model_inputs(),
+                request
+                    .input
+                    .types
+                    .checked_copy(ctx.bounds(), ctx.builder())?,
+                request
+                    .input
+                    .normalized_models()
+                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
+            )?)
+        } else {
+            None
+        };
+        Self::over_with_initial_set(
+            request,
+            fsl_semantics::model::observation::ModelSelections::new(&selected, sources),
+            others.as_ref(),
+            initial,
+            ctx,
+        )
+    }
+
+    fn over(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::over_with_initial_set(
+            request,
+            selections,
+            other_models,
+            InitialSet::Snapshots,
+            ctx,
+        )
+    }
+
+    fn over_with_initial_set(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial: InitialSet,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let system = Self::over_without_replay(request, selections, other_models, initial, ctx)?;
+        system.check_rewards(ctx)?;
+        Ok(system)
+    }
+
+    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+    #[implements("FR-921-AC-29")]
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+    #[implements("FR-226-AC-13")]
+    #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-255-AC-70", "FR-941-AC-16")]
+    #[implements("FR-230-AC-78")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn over_without_replay(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        other_models: Option<&StateModel>,
+        initial_set: InitialSet,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let mut worker_request = request.clone();
+        let (worker_selections, worker_other_populations) =
+            worker_selection_inputs(selections, other_models);
+        let mut input = request.input;
+        input.prepare_normalized_models(
+            request.packages,
+            request.limits.normalization,
+            bounds,
+            storage,
+        )?;
+        worker_request.input = input.clone();
+        let types = input.types;
+        let only = selections.selections();
+        let selections = match input.clock_declarations {
+            Some(table) => selections.with_clock_declaration_table(table),
+            None => selections,
+        };
+        let original_package_owner = input.operation_package_owner()?;
+        let clock_size_places = clock_size::selected_places(&input);
+        let normalized_models = required_normalized_models(&input)?;
+        let model = match original_package_owner {
+            Some(owner) => AdmittedModel::Package(
+                owner
+                    .package()
+                    .prepare_protocol_model_with_retained_normalized_models(
+                        owner.refinement_world_owner(),
+                        selections,
+                        normalized_models,
+                        bounds,
+                        storage,
+                    )?,
+            ),
+            None => match input.source_package() {
+                Some(source) if std::ptr::eq(types, source.checked().scope().types()) => {
+                    AdmittedModel::Source(
+                        fsl_package_read::bare::state_model_with_population_domains_and_type_owner(
+                            selections,
+                            source.shared_graph(),
+                            normalized_models,
+                        )?,
+                    )
+                }
+                _ => AdmittedModel::Standalone(Arc::new(
+                    fsl_package_read::bare::state_model_with_population_domains(
+                        selections,
+                        types.checked_copy(bounds, storage)?,
+                        normalized_models,
+                    )?,
+                )),
+            },
+        };
+        let other_populations = worker_other_populations.as_deref().unwrap_or_default();
+
+        let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
+        let prepare = || {
+            claim_preparation::admit_roots(
+                &worker_request,
+                &input,
+                &model,
+                other_models,
+                other_populations,
+                selections,
+                initial_domain,
+                &clock_size_places,
+                bounds,
+                storage,
+            )
+        };
+        let preparation = input
+            .claim_expansions
+            .as_ref()
+            .and_then(|claims| claims.preparation(&worker_request))
+            .filter(|_| {
+                !initial_domain
+                    && other_models.is_none()
+                    && std::ptr::eq(only, input.model_selections)
+            });
+        let claim_preparation::AdmittedRoots {
+            populations,
+            universes,
+            initial,
+            admitted_types,
+            split_identities,
+            reference_bindings,
+            facts: prepared_model_facts,
+            ..
+        } = match preparation {
+            Some(preparation) => preparation.get_or_admit(
+                &worker_request,
+                &input,
+                normalized_models,
+                &clock_size_places,
+                bounds,
+                storage,
+                prepare,
+            )?,
+            None => prepare()?,
+        };
+        let mut fields = BTreeMap::new();
+        let mut applications = BTreeMap::new();
+        for declaration in types.object_types() {
+            let identity = declaration.key();
+            let Some(type_key) = model.type_key(identity.clone()).cloned() else {
+                continue;
+            };
+            let declared = model
+                .fields_shared(&type_key, bounds, storage)?
+                .ok_or_else(|| fault("type-fields"))?;
+            fields.insert(type_key, declared);
+            applications.insert(
+                identity.clone(),
+                Self::applications_of(
+                    input.types,
+                    input.operations,
+                    &model,
+                    identity,
+                    bounds,
+                    storage,
+                )?,
+            );
+        }
+
+        // FR-120-AC-26, FR-230 "Initial element count": a collection of bare
+        // clocks holds no data, so its element count is an eval-side member
+        // of each object's state, `[min, max]` (a `Set` or `OrderedSet` at
+        // most 1), rooted, enumerated and read by the slot places like a
+        // field. It is in no written or admitted document. An initial state
+        // ranges over every count; with no declared maximum, the timed
+        // subject ranges it up to `max_clocks` (`TimedSystem::initial`).
+        let mut counts: Vec<ClockCount> = Vec::new();
+        for timed in input.timed_models {
+            for clock in timed.clocks() {
+                let [filament_checked::model::timed::ClockPlaceStep::Field(name), filament_checked::model::timed::ClockPlaceStep::Slot(shape)] =
+                    clock.path()
+                else {
+                    continue;
+                };
+                // A set's elements differ in their data part, which a bare
+                // clock lacks (FR-120's `p` = 1).
+                let max = if shape.unique() {
+                    Some((*shape).max().unwrap_or(1).min(1))
+                } else {
+                    (*shape).max()
+                };
+                // FR-230 "Presence bit", FR-230-AC-41/42: a
+                // `Sequence<Option<Clock>>` holds one presence bit for each
+                // element, so its member is the sequence of the bits, whose
+                // length is the count.
+                let value_type = match max {
+                    Some(max) if clock.presence_bit() => ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            filament_exact::CollectionKind::Sequence,
+                            ValueType::Boolean,
+                            filament_exact::CardinalityBound::new((*shape).min().min(max), max)
+                                .ok(),
+                        ),
+                        bounds,
+                        storage,
+                    )?,
+                    Some(max) => ValueType::Int(filament_exact::IntegerInterval::construct(
+                        filament_exact::Integer::from((*shape).min().min(max)),
+                        filament_exact::Integer::from(max),
+                        bounds,
+                    )?),
+                    None => ValueType::Integer,
+                };
+                let value_type = StorageBox::admitted(value_type, bounds, storage)?;
+                // The owner and every object type below it holds the count.
+                for (type_key, declared) in &fields {
+                    let below = match model.type_identity(type_key) {
+                        Some(identity) => {
+                            types.conforms(&identity, clock.owner(), bounds, storage)?
+                        }
+                        None => false,
+                    };
+                    let held = declared.iter().any(|field| field.key == *clock.field())
+                        || counts.iter().any(|(key, field, _, _)| {
+                            key == type_key && field.key == *clock.field()
+                        });
+                    if !below || held {
+                        continue;
+                    }
+                    counts.push((
+                        type_key.clone(),
+                        StateField {
+                            key: clock.field().clone(),
+                            name: name.clone(),
+                            value_type: value_type.clone(),
+                            optional: false,
+                        },
+                        (*shape).min(),
+                        max,
+                    ));
+                }
+            }
+        }
+        let nested_counts =
+            nested_shape::register(&input, &model, &mut fields, &mut counts, bounds, storage)
+                .map_err(AdmissionFailure::from)?;
+        // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
+        // its presence is an eval-side Boolean member of each object's
+        // state, rooted and enumerated like a field; an initial state
+        // ranges over absent and present.
+        let mut bits: Vec<(DeclarationKey, StateField)> = Vec::new();
+        for timed in input.timed_models {
+            for clock in timed.clocks() {
+                let (true, [filament_checked::model::timed::ClockPlaceStep::Field(name)]) =
+                    (clock.presence_bit(), clock.path())
+                else {
+                    continue;
+                };
+                for (type_key, declared) in &fields {
+                    let below = match model.type_identity(type_key) {
+                        Some(identity) => {
+                            types.conforms(&identity, clock.owner(), bounds, storage)?
+                        }
+                        None => false,
+                    };
+                    let held = declared.iter().any(|field| field.key == *clock.field())
+                        || bits
+                            .iter()
+                            .any(|(key, field)| key == type_key && field.key == *clock.field());
+                    if !below || held {
+                        continue;
+                    }
+                    bits.push((
+                        type_key.clone(),
+                        StateField {
+                            key: clock.field().clone(),
+                            name: name.clone(),
+                            value_type: StorageBox::admitted(ValueType::Boolean, bounds, storage)?,
+                            optional: false,
+                        },
+                    ));
+                }
+            }
+        }
+        for (type_key, field) in &bits {
+            if let Some(declared) = fields.get_mut(type_key) {
+                std::sync::Arc::make_mut(declared).push(field.clone());
+            }
+        }
+        let mut initial_stages = clock_count_stages(
+            &counts,
+            &clock_size_places,
+            types,
+            !nested_counts.is_empty(),
+            ctx,
+        )
+        .map_err(expansion_failure)?;
+        for (type_key, field) in &bits {
+            initial_stages.push(InitialStage {
+                type_key: type_key.clone(),
+                field: field.key.clone(),
+                values: domain::Domain::Boolean,
+            });
+        }
+
+        let authored_record_orders = model.record_orders(bounds, storage)?;
+        let record_orders = domain::record_orders(types, &authored_record_orders, ctx)
+            .map_err(expansion_failure)?;
+        let clock_size_record_orders = if clock_size_places
+            .iter()
+            .any(clock_size::SelectedPlace::needs_snapshot_shape)
+        {
+            authored_record_orders
+        } else {
+            BTreeMap::new()
+        };
+        let tuple_positions = model.tuple_data_positions(bounds, storage)?;
+        let mut member_bounds = model.member_bounds();
+        member_bounds.sort_by(|left, right| left.constraint.cmp(&right.constraint));
+        // A field's bounds, read on each state; a parameter's and a result's
+        // are read where an invocation supplies them.
+        member_bounds.retain(|bound| {
+            fields
+                .values()
+                .flat_map(|fields| fields.iter())
+                .any(|field| field.key == bound.member)
+        });
+        input
+            .terminals
+            .as_ref()
+            .map_err(|_| fault("terminal-nodes-resolve"))?;
+        let mut clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
+        clauses.invariant_receivers =
+            predicate::InvariantReceivers::prepare(&clauses.invariants, types, bounds, storage)?;
+        let probabilistic = probabilistic::Tables::of(
+            input.probabilistic,
+            input.source_probabilistic,
+            input.read_rewards,
+            bounds,
+            storage,
+        )?;
+        let mut system = Self {
+            identity: input.operation_identity_limits(),
+            native_successors: std::sync::OnceLock::new(),
+            native_positions: std::sync::OnceLock::new(),
+            shared_expansions: None,
+            output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
+                &worker_request.limits.emit,
+            ))),
+            worker_request,
+            worker_selections,
+            worker_other_populations,
+            worker_initial_set: initial_set,
+            over: match only {
+                [only] => Some(only.identity.clone()),
+                _ => None,
+            },
+            types,
+            operations: input.operations,
+            input,
+            clauses,
+            model,
+            original_package_owner,
+            universes,
+            initial_base: initial,
+            initial_domain,
+            initial_stages,
+            #[cfg(feature = "test-support")]
+            generated_initial: std::sync::atomic::AtomicU64::new(0),
+            initial_all: std::sync::OnceLock::new(),
+            initial_generation: std::sync::Mutex::new(()),
+            precheck_observation: std::sync::OnceLock::new(),
+            precheck_generation: std::sync::Mutex::new(()),
+            observation_owner: std::sync::Arc::new(()),
+            precheck_native_facts: std::sync::OnceLock::new(),
+            precheck_native_observation: std::sync::OnceLock::new(),
+            packed_layout: std::sync::OnceLock::new(),
+            reconstruction_layout: std::sync::OnceLock::new(),
+            reference_bindings,
+            prepared_model_facts,
+            admitted_types,
+            split_identities,
+            applications: BTreeMap::new(),
+            fields,
+            populations,
+            limits: request.limits.expansion,
+            diagnostic_budget: None,
+            replay_denial: None,
+            footprints: footprints::FootprintCache::default(),
+            declaring: std::sync::Mutex::default(),
+            probability_worker: false,
+            applied: application::AppliedMemo::default(),
+            key_names: encode::KeyNames::default(),
+            max_value_bits: std::sync::atomic::AtomicU8::new(0),
+            tester_quantities: std::sync::atomic::AtomicBool::new(false),
+            proof_integer_ranges: Arc::default(),
+            value_bound_cuts: std::sync::Mutex::new(Vec::new()),
+            cut_capture: std::sync::Mutex::new(None),
+            canonical: encode::Canonicalizer::default(),
+            transition_keys: std::sync::Mutex::default(),
+            cache: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Cache,
+                identity_limits().input_bytes,
+            ),
+            symmetry_populations: symmetry::PreparedPopulations::default(),
+            #[cfg(feature = "test-support")]
+            canonical_encodes: std::sync::atomic::AtomicU64::new(0),
+            probabilistic,
+            member_bounds,
+            record_orders,
+            clock_size_record_orders,
+            tuple_positions,
+            clock_counts: counts,
+            nested_counts,
+            clock_size_places,
+            clock_bits: bits,
+            clock_candidates: Default::default(),
+            bounded: std::sync::OnceLock::new(),
+        };
+        for state in &mut system.initial_base {
+            state.bind_initial_owner(&system.observation_owner);
+        }
+        system.bind_applications(applications, bounds, storage)?;
+        Ok(system)
+    }
+
+    /// The RFC 8785 key bytes and `filament.simulation.state-key/v1` state key of
+    /// `state`, under the caller's identity byte bound.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::simulation::StateKeyError`] when the key has no RFC 8785
+    /// encoding under the supplied bound, or the kernel stops its encoding
+    /// under `ctx`.
+    #[implements("FR-262-AC-2")]
+    #[implements("FR-259-AC-3")]
+    #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn state_key(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::StateKeyError> {
+        let key = self.canonical_state_key_ref_with_identity(state, identity, ctx)?;
+        Ok((key.as_bytes().to_vec(), key.clone()))
+    }
+
+    /// The immutable layout derived from this system's checked populations
+    /// and effective field types, when every state component has a finite
+    /// scalar representation.
+    ///
+    /// # Errors
+    /// The kernel stop of an object reference built under `ctx`; a stopped
+    /// derivation is not cached.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, false, false, ctx)
+    }
+
+    /// Derive the packed layout for an installed native provider, preserving
+    /// resource stops rather than converting them to reference fallback.
+    pub fn native_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, true, false, ctx)
+    }
+
+    fn graph_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, true, true, ctx)
+    }
+
+    /// Ordinary exact execution can encode values outside the native layout
+    /// profile through C1's checked indirect slots.
+    fn residual_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<triomphe::Arc<PackedLayout>, ExpansionFailure> {
+        if let Some(layout) = self.graph_packed_layout(ctx)? {
+            return Ok(layout);
+        }
+        let mut layout = PackedLayout::from_model_system(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout
+            .prepare_graph_component(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout.probe = self.input().row_probe();
+        triomphe::Arc::try_new(layout)
+            .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_layout_for(
+        &self,
+        binary64: bool,
+        strict: bool,
+        graph_rows: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        let cache = if graph_rows {
+            None
+        } else if binary64 {
+            Some(&self.packed_layout)
+        } else {
+            Some(&self.reconstruction_layout)
+        };
+        if let Some(layout) = cache.and_then(std::sync::OnceLock::get) {
+            if layout.is_some() || !strict {
+                return Ok(layout.clone());
+            }
+        }
+        let prepare_references = || self.prepare_packed_references(strict, ctx);
+        let shared_references;
+        let local_references;
+        let references = match &self.prepared_model_facts {
+            Some(prepared) => {
+                shared_references =
+                    prepared.layout_references(ctx.bounds(), ctx.builder(), prepare_references)?;
+                shared_references.as_deref()
+            }
+            None => {
+                local_references = prepare_references()?;
+                local_references.as_ref()
+            }
+        };
+        let Some(references) = references else {
+            return Ok(None);
+        };
+        let layout = PackedLayout::new(
+            Some(self),
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            references,
+            binary64,
+            ctx.bounds(),
+            ctx.builder(),
+        );
+        let layout = match layout {
+            Ok(Some(mut layout)) => {
+                if graph_rows {
+                    layout
+                        .prepare_graph_component(self, ctx.bounds())
+                        .map_err(borrowed_relation::observation::read_failure)?;
+                }
+                layout.probe = self.input().row_probe();
+                match triomphe::Arc::try_new(layout) {
+                    Ok(layout) => Some(layout),
+                    Err(_) if strict => {
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
+                            PackedLayout,
+                        >()));
+                    }
+                    Err(_) => return Ok(None),
+                }
+            }
+            Ok(None) => None,
+            Err(stop @ Stop::Cancelled { .. }) => {
+                return Err(ExpansionFailure::from_stop(stop));
+            }
+            Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
+            Err(_) => return Ok(None),
+        };
+        if let Some(cache) = cache {
+            if strict && cache.get().is_some_and(Option::is_none) {
+                return Ok(layout);
+            }
+            return Ok(cache.get_or_init(|| layout).clone());
+        }
+        Ok(layout)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn prepare_packed_references(
+        &self,
+        strict: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<claim_preparation::LayoutReferences>, ExpansionFailure> {
+        let mut references = claim_preparation::LayoutReferences::new();
+        for population in &self.populations {
+            let Some(objects) = self.universes.get(&population.key) else {
+                continue;
+            };
+            for type_key in &population.member_types {
+                let Some(target) = self.model.type_identity(type_key) else {
+                    continue;
+                };
+                let values = references.entry(target).or_default();
+                for object in objects {
+                    let reference = match self.model.object_reference(
+                        type_key,
+                        object,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        Ok(reference) => reference,
+                        Err(AdmissionFailure::Stopped(stop @ Stop::Cancelled { .. })) => {
+                            return Err(ExpansionFailure::from_stop(stop));
+                        }
+                        Err(AdmissionFailure::Stopped(stop)) if strict => {
+                            return Err(ExpansionFailure::from_stop(stop));
+                        }
+                        Err(AdmissionFailure::Stopped(_)) => return Ok(None),
+                        Err(AdmissionFailure::Recorded(record)) => {
+                            return Err(ExpansionFailure::Stopped(record));
+                        }
+                        Err(_) => continue,
+                    };
+                    if !values.contains(&reference) {
+                        if values.try_reserve(1).is_err() {
+                            if strict {
+                                return Err(ExpansionFailure::allocation(
+                                    values
+                                        .len()
+                                        .saturating_add(1)
+                                        .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                                ));
+                            }
+                            return Ok(None);
+                        }
+                        values.push(reference);
+                    }
+                }
+            }
+        }
+        Ok(Some(references))
+    }
+
+    /// Pack `state` under the system's checked finite layout.
+    ///
+    /// # Errors
+    /// The kernel stop of deriving the layout under `ctx`.
+    #[implements("FR-101-AC-21")]
+    pub fn pack_state(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<PackedModelState>, ExpansionFailure> {
+        match self.packed_layout(ctx)? {
+            Some(layout) => match layout.pack(state.state(), ctx.bounds(), ctx.builder()) {
+                Ok(packed) => Ok(packed),
+                Err(stop @ Stop::Cancelled { .. }) => Err(ExpansionFailure::from_stop(stop)),
+                Err(_) => Ok(None),
+            },
+            None => Ok(None),
+        }
+    }
+
+    /// Export the evaluator's checked finite state layout for native
+    /// consumers. Packed offsets come from the existing `PackedLayout` owner.
+    pub fn native_state_layout<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        use native_ir::{
+            NativeIrExportError as Error, NativeIrNodeIdentity, NativeIrUnsupported,
+            NativeReferenceIdentity, NativeSourceLocus,
+        };
+        let locus = |declaration: DeclarationKey| NativeSourceLocus {
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            declaration,
+            artifact_id: None,
+            coordinates: None,
+        };
+        let mut references = Vec::<NativeReferenceIdentity>::new();
+        for population in &self.populations {
+            meter().map_err(Error::Meter)?;
+            let objects =
+                self.universes
+                    .get(&population.key)
+                    .ok_or_else(|| Error::Unsupported {
+                        kind: NativeIrUnsupported::RequiresExplicitBound,
+                        locus: locus(population.key.clone()),
+                    })?;
+            for type_key in &population.member_types {
+                meter().map_err(Error::Meter)?;
+                let Some(target) = self.model.type_identity(type_key) else {
+                    return Err(Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(type_key.clone()),
+                    });
+                };
+                for key in objects {
+                    meter().map_err(Error::Meter)?;
+                    let reference = self
+                        .model
+                        .object_reference(type_key, key, ctx.bounds(), ctx.builder())
+                        .map_err(Error::Admission)?;
+                    if reference.object_type() != &target {
+                        return Err(Error::UnrepresentableLayout);
+                    }
+                    references.push(NativeReferenceIdentity { reference });
+                }
+            }
+        }
+        let mut reference_domains =
+            BTreeMap::<EffectiveId, Vec<filament_exact::ObjectReference>>::new();
+        // Match the packed owner: the first occurrence fixes each reference
+        // rank. The IR's independent reference table is sorted separately.
+        let mut seen = std::collections::BTreeSet::new();
+        for reference in &references {
+            meter().map_err(Error::Meter)?;
+            if seen.insert(&reference.reference) {
+                reference_domains
+                    .entry(reference.reference.object_type().clone())
+                    .or_default()
+                    .push(reference.reference.clone());
+            }
+        }
+        references.sort();
+        references.dedup();
+        let layout = packed::PackedLayout::new_metered(
+            self,
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            &reference_domains,
+            true,
+            ctx.bounds(),
+            ctx.builder(),
+            meter,
+        )
+        .map_err(|error| match error {
+            packed::PackedLayoutBuildError::Meter(error) => Error::Meter(error),
+            packed::PackedLayoutBuildError::Model(stop) => {
+                Error::Model(ExpansionFailure::from_stop(stop))
+            }
+        })?;
+        let Some(layout) = layout else {
+            let mut refusal_references = Vec::with_capacity(references.len());
+            for reference in &references {
+                meter().map_err(Error::Meter)?;
+                refusal_references.push(reference.clone());
+            }
+            let domain_layout = native_ir::NativeStateLayout {
+                objects: Vec::new(),
+                references: refusal_references,
+                bit_len: 0,
+            };
+            for population in &self.populations {
+                meter().map_err(Error::Meter)?;
+                for type_key in &population.member_types {
+                    if let Some(fields) = self.fields.get(type_key) {
+                        for field in fields.iter() {
+                            meter().map_err(Error::Meter)?;
+                            match native_ir::native_value_domain_metered(
+                                &field.value_type,
+                                &domain_layout,
+                                &mut |integer| {
+                                    let text = integer
+                                        .to_decimal_text(ctx.bounds(), ctx.builder())
+                                        .map_err(|stop| {
+                                            Error::Model(ExpansionFailure::from_stop(stop))
+                                        })?;
+                                    let copy =
+                                        integer.checked_copy(ctx.bounds()).map_err(|stop| {
+                                            Error::Model(ExpansionFailure::from_stop(stop))
+                                        })?;
+                                    Ok((text.as_str().to_owned(), Arc::new(copy)))
+                                },
+                                meter,
+                            ) {
+                                Ok(_) => {}
+                                Err(native_ir::NativeDomainFailure::Unsupported(kind)) => {
+                                    return Err(Error::Unsupported {
+                                        kind,
+                                        locus: locus(field.key.clone()),
+                                    })
+                                }
+                                Err(native_ir::NativeDomainFailure::Export(error)) => {
+                                    return Err(error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let declaration = self
+                .populations
+                .first()
+                .map(|population| population.key.clone())
+                .ok_or(Error::UnrepresentableLayout)?;
+            return Err(Error::Unsupported {
+                kind: NativeIrUnsupported::RequiresExplicitBound,
+                locus: locus(declaration),
+            });
+        };
+        self.project_native_state_layout(&layout, references, false, ctx, meter)
+    }
+
+    /// Project only predicate-addressable fields of the existing C1 row.
+    /// Indirect fields still occupy their original bits and are available to
+    /// the ordinary evaluator. They do not prevent adjacent native reads.
+    #[implements("FR-1097-AC-10")]
+    fn native_predicate_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        let mut references = Vec::new();
+        for reference in layout.population_references().values().flatten() {
+            meter().map_err(native_ir::NativeIrExportError::Meter)?;
+            references.push(native_ir::NativeReferenceIdentity {
+                reference: reference.clone(),
+            });
+        }
+        references.sort();
+        references.dedup();
+        self.project_native_state_layout(layout, references, true, ctx, meter)
+    }
+
+    fn project_native_state_layout<E>(
+        &self,
+        layout: &PackedLayout,
+        references: Vec<native_ir::NativeReferenceIdentity>,
+        predicates_only: bool,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        use native_ir::{
+            NativeIrExportError as Error, NativeIrNodeIdentity, NativeIrUnsupported,
+            NativeSourceLocus,
+        };
+        let locus = |declaration: DeclarationKey| NativeSourceLocus {
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            declaration,
+            artifact_id: None,
+            coordinates: None,
+        };
+        let project_error = |error| match error {
+            packed::PackedLayoutProjectionError::Meter(error) => Error::Meter(error),
+            packed::PackedLayoutProjectionError::Model(stop) => {
+                Error::Model(ExpansionFailure::from_stop(stop))
+            }
+            packed::PackedLayoutProjectionError::InvalidDimensions => Error::UnrepresentableLayout,
+            packed::PackedLayoutProjectionError::Unsupported { field, kind } => {
+                Error::Unsupported {
+                    kind,
+                    locus: locus(field),
+                }
+            }
+        };
+        let field_domains = layout
+            .native_selected_domains(ctx.bounds(), ctx.builder(), predicates_only, meter)
+            .map_err(project_error)?;
+        let packed_view = layout
+            .view_selected_fields(predicates_only, meter)
+            .map_err(project_error)?;
+        let mut field_slots = BTreeMap::<(EffectiveId, String), u32>::new();
+        let mut objects = Vec::with_capacity(packed_view.objects.len());
+        for packed_object in &packed_view.objects {
+            meter().map_err(Error::Meter)?;
+            let Some(first_variant) = packed_object.variants.first() else {
+                return Err(Error::UnrepresentableLayout);
+            };
+            let object_reference = self
+                .model
+                .object_reference(
+                    &first_variant.identity,
+                    &packed_object.key,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(Error::Admission)?;
+            let mut variants = Vec::with_capacity(packed_object.variants.len());
+            for packed_variant in &packed_object.variants {
+                meter().map_err(Error::Meter)?;
+                let Some(effective) = self.model.type_identity(&packed_variant.identity) else {
+                    return Err(Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(packed_variant.identity.clone()),
+                    });
+                };
+                let attributes =
+                    self.types
+                        .attributes(effective.clone())
+                        .ok_or_else(|| Error::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus: locus(packed_variant.identity.clone()),
+                        })?;
+                let declared = self.fields.get(&packed_variant.identity).ok_or_else(|| {
+                    Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(packed_variant.identity.clone()),
+                    }
+                })?;
+                let mut fields = Vec::with_capacity(packed_variant.fields.len());
+                for packed_field in &packed_variant.fields {
+                    meter().map_err(Error::Meter)?;
+                    let source = declared
+                        .iter()
+                        .find(|field| field.key == packed_field.identity)
+                        .ok_or(Error::UnrepresentableLayout)?;
+                    let attribute = attributes
+                        .iter()
+                        .find(|attribute| attribute.field().name() == source.name)
+                        .ok_or_else(|| Error::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus: locus(source.key.clone()),
+                        })?;
+                    let owner = attribute.owner();
+                    let next = u32::try_from(field_slots.len())
+                        .map_err(|_| Error::UnrepresentableLayout)?;
+                    let index = *field_slots
+                        .entry((owner.clone(), source.name.clone()))
+                        .or_insert(next);
+                    let domain = match field_domains.get(&source.key) {
+                        Some(domain) => native_ir::clone_value_domain_metered(domain, meter)?,
+                        None if predicates_only => continue,
+                        None => return Err(Error::UnrepresentableLayout),
+                    };
+                    fields.push(native_ir::NativeFieldLayout {
+                        index,
+                        owner: Some(owner),
+                        declaration: source.key.clone(),
+                        name: source.name.clone(),
+                        domain,
+                        optional: source.optional,
+                        bit_offset: packed_field.bit_offset,
+                        bit_width: u8::try_from(packed_field.bit_width)
+                            .map_err(|_| Error::UnrepresentableLayout)?,
+                    });
+                }
+                variants.push(native_ir::NativeVariantLayout {
+                    declaration: packed_variant.identity.clone(),
+                    effective: Some(effective),
+                    conforms_to: Vec::new(),
+                    fields,
+                });
+            }
+            objects.push(native_ir::NativeObjectLayout {
+                identity: native_ir::NativeObjectIdentity {
+                    population: packed_object.population.clone(),
+                    key: packed_object.key.as_bytes().to_vec(),
+                    universe: Some(object_reference.universe().clone()),
+                },
+                variants,
+                presence_bit: packed_object.presence_bit_offset,
+                variant_bit: packed_object.type_tag_bit_offset,
+                variant_width: packed_object.type_tag_width,
+            });
+        }
+        let mut declarations = std::collections::BTreeSet::new();
+        for population in &self.populations {
+            for declaration in &population.member_types {
+                meter().map_err(Error::Meter)?;
+                declarations.insert(declaration.clone());
+            }
+        }
+        // FR-120 grants may name a supertype outside the population's
+        // declared members. Check the same targets as the ordinary frame
+        // before projecting creation and deletion choices onto fixed slots.
+        if !predicates_only {
+            for application in self.applications.values().flatten() {
+                meter().map_err(Error::Meter)?;
+                let effect = application.declaration.effect();
+                for target in effect.creates.iter().chain(&effect.deletes) {
+                    meter().map_err(Error::Meter)?;
+                    declarations.insert(target.clone());
+                }
+            }
+        }
+        for object in &mut objects {
+            for variant in &mut object.variants {
+                meter().map_err(Error::Meter)?;
+                let Some(effective) = variant.effective.as_ref() else {
+                    return Err(Error::UnrepresentableLayout);
+                };
+                for declaration in &declarations {
+                    meter().map_err(Error::Meter)?;
+                    let Some(target) = self.model.type_identity(declaration) else {
+                        continue;
+                    };
+                    if self
+                        .types
+                        .conforms(effective, &target, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| Error::Model(ExpansionFailure::from_stop(stop)))?
+                    {
+                        variant.conforms_to.push(declaration.clone());
+                    }
+                }
+            }
+        }
+        Ok(native_ir::NativeStateLayout {
+            objects,
+            references,
+            bit_len: packed_view.bit_len,
+        })
+    }
+
+    /// Reconstruct the canonical RFC 8785 state key from a packed state.
+    ///
+    /// # Errors
+    /// The kernel stop of deriving the layout under `ctx`.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_state_key(
+        &self,
+        packed: &PackedModelState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<crate::simulation::StateKey>, ModelKeyExpansionError> {
+        let Some(layout) = self.packed_layout(ctx)? else {
+            return Ok(None);
+        };
+        let Some(state) = layout
+            .unpack(packed, ctx.bounds(), ctx.builder())
+            .map_err(ModelKeyExpansionError::from)?
+        else {
+            return Ok(None);
+        };
+        self.encode_state_key(&state, identity_limits(), ctx)
+            .map(Some)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Stopped(stop) => {
+                    ModelKeyExpansionError::from(ExpansionFailure::Stopped(stop))
+                }
+                crate::simulation::StateKeyError::Encoding(refusal) => {
+                    ModelKeyError::Encoding(refusal).into()
+                }
+                crate::simulation::StateKeyError::NotAStop(stop) => {
+                    ModelKeyError::KernelFailure(stop).into()
+                }
+            })
+    }
+
+    /// The canonical key of a raw model state, its projection bounded by
+    /// `ctx` and its bytes by `identity`.
+    #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn encode_state_key(
+        &self,
+        state: &fsl_semantics::model::state::ModelState,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        #[cfg(feature = "test-support")]
+        self.canonical_encodes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
+        let bytes = encode::bounded::model_bytes(&self.model, state, self.typing(), identity, ctx)
+            .map_err(|error| encode::state_key_error(error, identity))?;
+        Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
+    }
+
+    /// Copy only this state's owned storage under original caller admission.
+    /// Immutable model populations and structural identity Arcs stay shared.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_state_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        clone_state_in(state, identity, ctx)
+    }
+
+    /// [`Self::clone_state_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    pub fn clone_state_within(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        clone_state_in(
+            state,
+            identity,
+            &key_budget::KeyBounds::new(bounds, storage),
+        )
+    }
+
+    /// Write an admitted typed value using this model's original typing owner.
+    ///
+    /// # Errors
+    /// Original identity, work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn write_value_with_budget<S: filament_canonical::Sink + ?Sized>(
+        &self,
+        value: &Value,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), ModelKeyError> {
+        encode::write_value_into(value, self.typing(), identity, ctx, writer)
+    }
+
+    /// Resolve only a genuine admitted population member, cloning its stored
+    /// identity after the existing reference-copy owner grants the allocation.
+    /// Unknown or ambiguous labels, foreign types and unheld identities return None.
+    ///
+    /// # Errors
+    /// Original work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn recording_reference_with_budget(
+        &self,
+        population: &PopulationKey,
+        key: &str,
+        declared: &EffectiveId,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ObjectReference>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope::new(identity, ctx);
+        let result = (|| {
+            // Labels are compared against complete original declaration text;
+            // no segment splitting or suffix matching creates a binding.
+            let mut selected = None;
+            let mut populations = self.populations.iter();
+            loop {
+                scope.poll()?;
+                let Some(candidate) = populations.next() else {
+                    break;
+                };
+                if scope
+                    .compare(
+                        candidate.key.node.as_bytes(),
+                        population.as_str().as_bytes(),
+                    )?
+                    .is_eq()
+                {
+                    if selected.is_some() {
+                        return Ok(None);
+                    }
+                    selected = Some(candidate);
+                }
+            }
+            let Some(selected) = selected else {
+                return Ok(None);
+            };
+            let Some(actual_key) = self.recording_population_key(selected, key, &scope)? else {
+                return Ok(None);
+            };
+            let held = self.recording_reference_components(
+                selected,
+                actual_key,
+                declared,
+                &scope,
+                |_, _| Ok(true),
+            )?;
+            let Some((universe, actual)) = held else {
+                return Ok(None);
+            };
+            // All three components originate in original admitted metadata;
+            // the object text is copied under the route's bounds and storage.
+            let object = filament_exact::ObjectId::construct(
+                actual_key.to_owned(),
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map_err(|stop| scope.fail(ModelKeyError::from(stop)))?;
+            Ok(Some(ObjectReference::construct(
+                universe.clone(),
+                actual.clone(),
+                object,
+            )))
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Check a borrowed caller root against this model's original admitted objects.
+    ///
+    /// All three identity components must match one original member. Population
+    /// names are read only from this owner; the supplied root creates no binding.
+    /// No reference or identity component is copied by this operation.
+    ///
+    /// # Errors
+    /// Original caller work, storage, allocation or cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-57", "FR-895-AC-58")]
+    pub fn recording_root_reference_with_budget(
+        &self,
+        reference: &ObjectReference,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope::new(identity, ctx);
+        let result = (|| {
+            let mut populations = self.populations.iter();
+            loop {
+                scope.poll()?;
+                let Some(selected) = populations.next() else {
+                    return Ok(false);
+                };
+                let Some(actual_key) =
+                    self.recording_population_key(selected, reference.object().as_str(), &scope)?
+                else {
+                    continue;
+                };
+                let held = self.recording_reference_components(
+                    selected,
+                    actual_key,
+                    reference.object_type(),
+                    &scope,
+                    |universe, actual| {
+                        scope.poll()?;
+                        Ok(universe == reference.universe() && actual == reference.object_type())
+                    },
+                )?;
+                if held.is_some() {
+                    return Ok(true);
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_population_key<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        key: &str,
+        scope: &key_budget::KeyScope<'_>,
+    ) -> Result<Option<&'m str>, crate::simulation::ExpansionFailure> {
+        use key_budget::KeyPolicy;
+        let mut members = None;
+        let mut universes = self.universes.iter();
+        loop {
+            scope.poll()?;
+            let Some((candidate, keys)) = universes.next() else {
+                break;
+            };
+            if scope
+                .compare(
+                    candidate.package.as_bytes(),
+                    selected.key.package.as_bytes(),
+                )?
+                .is_eq()
+                && scope
+                    .compare(candidate.node.as_bytes(), selected.key.node.as_bytes())?
+                    .is_eq()
+            {
+                members = Some(keys);
+                break;
+            }
+        }
+        let Some(members) = members else {
+            return Ok(None);
+        };
+        let mut actual_key = None;
+        let mut keys = members.iter();
+        loop {
+            scope.poll()?;
+            let Some(candidate) = keys.next() else { break };
+            if scope.compare(candidate.as_bytes(), key.as_bytes())?.is_eq() {
+                actual_key = Some(candidate.as_str());
+                break;
+            }
+        }
+        let Some(actual_key) = actual_key else {
+            return Ok(None);
+        };
+        Ok(Some(actual_key))
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
+    fn recording_reference_components<'m>(
+        &'m self,
+        selected: &fsl_semantics::model::state::StatePopulation,
+        actual_key: &str,
+        declared: &EffectiveId,
+        scope: &key_budget::KeyScope<'_>,
+        mut accept: impl FnMut(
+            &UniverseId,
+            &EffectiveId,
+        ) -> Result<bool, crate::simulation::ExpansionFailure>,
+    ) -> Result<Option<(&'m UniverseId, &'m EffectiveId)>, crate::simulation::ExpansionFailure>
+    {
+        use key_budget::KeyPolicy;
+        let conforms = |actual: &EffectiveId, expected: &EffectiveId| {
+            self.types
+                .conforms(actual, expected, scope.bounds(), scope.storage())
+                .map_err(|stop| scope.fail(ModelKeyError::from(stop)))
+        };
+        let mut covered =
+            |actual_type: &DeclarationKey,
+             universe: &UniverseId|
+             -> Result<Option<&EffectiveId>, crate::simulation::ExpansionFailure> {
+                let Some(actual) = self
+                    .model
+                    .type_identity_with_work(actual_type, &mut |_| scope.poll())?
+                else {
+                    return Ok(None);
+                };
+                if !accept(universe, actual)? {
+                    return Ok(None);
+                }
+                if !conforms(actual, declared)? {
+                    return Ok(None);
+                }
+                let mut member_types = selected.member_types.iter();
+                loop {
+                    scope.poll()?;
+                    let Some(member_type) = member_types.next() else {
+                        return Ok(None);
+                    };
+                    let Some(member_type) = self
+                        .model
+                        .type_identity_with_work(member_type, &mut |_| scope.poll())?
+                    else {
+                        continue;
+                    };
+                    if conforms(actual, member_type)? {
+                        return Ok(Some(actual));
+                    }
+                }
+            };
+        let mut held = None;
+        let mut admitted = self.admitted_types.iter();
+        loop {
+            scope.poll()?;
+            let Some(((universe, member), actual_type)) = admitted.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            if let Some(actual) = covered(actual_type, universe)? {
+                if held.is_some() {
+                    return Ok(None);
+                }
+                held = Some((universe, actual));
+            }
+        }
+        let mut split = self.split_identities.iter();
+        loop {
+            scope.poll()?;
+            let Some(((universe, member), records)) = split.next() else {
+                break;
+            };
+            if !scope
+                .compare(member.as_bytes(), actual_key.as_bytes())?
+                .is_eq()
+            {
+                continue;
+            }
+            let mut records = records.iter();
+            loop {
+                scope.poll()?;
+                let Some((population, actual_type)) = records.next() else {
+                    break;
+                };
+                if !scope
+                    .compare(
+                        population.package.as_bytes(),
+                        selected.key.package.as_bytes(),
+                    )?
+                    .is_eq()
+                    || !scope
+                        .compare(population.node.as_bytes(), selected.key.node.as_bytes())?
+                        .is_eq()
+                {
+                    continue;
+                }
+                if let Some(actual) = covered(actual_type, universe)? {
+                    if held.is_some() {
+                        return Ok(None);
+                    }
+                    held = Some((universe, actual));
+                }
+            }
+        }
+        Ok(held)
+    }
+
+    /// Copy a transition's complete operation, receiver and ordered argument texts
+    /// under the caller's original admission.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals. Admission
+    /// precedes ordinary Clone; its host allocations remain infallible.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_transition_with_budget(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        clone_transition_in(transition, identity, ctx)
+    }
+
+    /// [`Self::clone_transition_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals.
+    pub fn clone_transition_within(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        clone_transition_in(
+            transition,
+            identity,
+            &key_budget::KeyBounds::new(bounds, storage),
+        )
+    }
+
+    /// Start an invocation-local encoder for immutable native key fragments.
+    /// The caller lends the same original budget/cancellation on every encode.
+    /// # Errors
+    /// Original caller work or cancellation denial during construction.
+    #[implements("FR-120-AC-42")]
+    pub fn state_key_encoder<'s>(
+        &'s self,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelKeyEncoder<'s, 'a>, ModelKeyError> {
+        ModelKeyEncoder::new(self, identity, ctx)
+    }
+
+    /// Canonical raw model identity bytes under the context's builder budget.
+    ///
+    /// `identity` bounds raw identity bytes, independently of any certificate
+    /// transport limit. The context's builder budget and cancellation are
+    /// shared across calls; this method makes no duplicate state-key buffer.
+    ///
+    /// # Errors
+    /// [`ModelKeyError`] preserves caller denial, cancellation, identity byte
+    /// refusal and actual allocation failure separately.
+    #[implements("FR-262-AC-2")]
+    #[implements("FR-120-AC-4")]
+    #[implements("FR-120-AC-42")]
+    pub fn state_key_bytes_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::BudgetedStateEncode, 1);
+        encode::bounded::model_bytes(&self.model, state.state(), self.typing(), identity, ctx)
+    }
+
+    /// The full canonical state key used by the FR-101 simulator.
+    pub(crate) fn canonical_state_key(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref(state, ctx).cloned()
+    }
+
+    #[implements("FR-101-AC-2")]
+    pub(crate) fn canonical_state_key_ref<'s>(
+        &self,
+        state: &'s ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref_with_identity(state, self.identity_limits(), ctx)
+    }
+
+    /// Borrow the state's one complete canonical key under this caller allowance.
+    /// Failed cold encodes never publish a memo, and warm reads recheck the bound.
+    /// A kernel stop of the encoding under `ctx` is returned as it arose.
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-2")]
+    pub(crate) fn canonical_state_key_ref_with_identity<'s>(
+        &self,
+        state: &'s ModelSimState,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        let key = state.memoized_key(|state| self.encode_state_key(state, identity, ctx))?;
+        let actual = u128::try_from(key.as_bytes().len()).unwrap_or(u128::MAX);
+        if actual > u128::from(identity.input_bytes) {
+            // Re-admit through the writer so a warm refusal reports the same
+            // first denied write as a cold encode under this allowance.
+            return self
+                .encode_state_key(state.state(), identity, ctx)
+                .map(|_| key);
+        }
+        Ok(key)
+    }
+
+    /// Raw state encodes performed by the unmetered identity provider,
+    /// including refused attempts. Warm immutable-state memo reads perform no encode.
+    #[cfg(feature = "test-support")]
+    pub fn canonical_encode_count(&self) -> u64 {
+        self.canonical_encodes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Bytes this run's optional model-result caches hold.
+    #[cfg(feature = "test-support")]
+    pub fn optional_result_retention_units(&self) -> u64 {
+        self.cache.live()
+    }
+
+    #[cfg(feature = "engine-probe")]
+    fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
+        self.record_work_count(event, u64::try_from(count).unwrap_or(u64::MAX));
+    }
+
+    #[cfg(feature = "engine-probe")]
+    fn record_work_count(&self, event: probe::ModelWorkEvent, count: u64) {
+        if let Some(observer) = &self.input.work_observer {
+            observer.record(event, count);
+        }
+    }
+
+    /// The canonical writer of this system's keys.
+    pub(crate) fn canonical(&self) -> &encode::Canonicalizer {
+        &self.canonical
+    }
+
+    /// FR-101's canonical bytes of `transition`, which order successors.
+    ///
+    /// # Errors
+    ///
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the identity has no RFC
+    /// 8785 encoding under exploration's identity limits.
+    #[implements("FR-101-AC-1")]
+    pub fn transition_key(
+        &self,
+        transition: &ModelTransition,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        let shared = self.shared_transition_key(transition)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(shared.len()).map_err(|_| {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: shared.len(),
+            }
+        })?;
+        bytes.extend_from_slice(&shared);
+        Ok(bytes)
+    }
+
+    /// Canonical transition-order bytes, shared across occurrences of the
+    /// same transition while the memo's storage allowance admits retention.
+    ///
+    /// # Errors
+    /// The same identity refusal as [`Self::transition_key`].
+    #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn shared_transition_key(
+        &self,
+        transition: &ModelTransition,
+    ) -> Result<std::sync::Arc<[u8]>, fsl_foundation::diagnostic::EncodingRefusal> {
+        use filament_exact::length_amount;
+
+        let mut keys = self
+            .transition_keys
+            .lock()
+            .expect("transition key cache lock");
+        if let Some(key) = keys.entries.get(transition) {
+            let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
+            if actual > u128::from(self.identity_limits().input_bytes) {
+                if let Some(probe) = self.input().native_probe() {
+                    probe.transition_serialized();
+                }
+                return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
+                    .map(|_| key.clone());
+            }
+            return Ok(key.clone());
+        }
+        #[cfg(feature = "engine-probe")]
+        self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
+        if let Some(probe) = self.input().native_probe() {
+            probe.transition_serialized();
+        }
+        let bytes: std::sync::Arc<[u8]> =
+            crate::simulation::key::canonical_bytes(transition, self.identity_limits())?.into();
+        let units = length_amount(bytes.len())
+            .saturating_add(length_amount(transition.operation().len()))
+            .saturating_add(length_amount(transition.receiver().map_or(0, str::len)))
+            .saturating_add(
+                transition
+                    .arguments()
+                    .iter()
+                    .fold(0_u64, |total, argument| {
+                        total.saturating_add(length_amount(argument.len()))
+                    }),
+            )
+            .saturating_add(
+                length_amount(transition.arguments().len())
+                    .saturating_mul(length_amount(size_of::<String>())),
+            )
+            .saturating_add(
+                length_amount(size_of::<(ModelTransition, std::sync::Arc<[u8]>)>())
+                    .saturating_mul(3),
+            );
+        // Memo admission has its own byte bound: exhausting it recomputes a key
+        // rather than stopping the caller. It retains no more than one
+        // default-sized identity.
+        if self.retain_model_result(&mut keys, units) {
+            keys.entries.insert(transition.clone(), bytes.clone());
+        }
+        Ok(bytes)
+    }
+
+    #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
+    fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
+        if self.diagnostic_budget.is_some() {
+            return false;
+        }
+        let Ok(lease) = self.cache.reserve(units) else {
+            return false;
+        };
+        match &mut keys.retained {
+            Some(held) => held.merge(lease).is_ok(),
+            retained @ None => {
+                *retained = Some(lease);
+                true
+            }
+        }
+    }
+
+    fn try_retain_model_result(&self, units: u64) -> bool {
+        self.retain_model_result(
+            &mut self
+                .transition_keys
+                .lock()
+                .expect("transition key cache lock"),
+            units,
+        )
+    }
+
+    fn model_result_room(&self) -> u64 {
+        self.cache.bound().saturating_sub(self.cache.live())
+    }
+
+    /// Publish an optional source key only after the owning retention ledger
+    /// admits its new shared storage. An encoding refusal or a declined
+    /// retention leaves the memo empty (`None`); a kernel stop of the encoding
+    /// under `ctx` is returned.
+    #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
+    fn optional_source_key<'s>(
+        &self,
+        state: &'s ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<(&'s crate::simulation::StateKey, u64)>, StopRecord> {
+        enum Declined {
+            Refused,
+            Stopped(StopRecord),
+        }
+        if self.diagnostic_budget.is_some() {
+            return Ok(None);
+        }
+        let admitted = std::cell::Cell::new(0_u64);
+        let key = state.memoized_key(|state| {
+            let overhead = u64::try_from(
+                size_of::<crate::simulation::StateKey>()
+                    + 4 * size_of::<usize>()
+                    // Arc<[u8]>'s allocation layout pads its tail to the
+                    // atomic reference counts' alignment.
+                    + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+                    - 1,
+            )
+            .map_err(|_| Declined::Refused)?;
+            let room = self
+                .model_result_room()
+                .checked_sub(overhead)
+                .ok_or(Declined::Refused)?;
+            let key = self
+                .encode_state_key(state, identity_limits().with_input_bytes(room), ctx)
+                .map_err(|error| match error {
+                    crate::simulation::StateKeyError::Stopped(stop) => Declined::Stopped(stop),
+                    crate::simulation::StateKeyError::Encoding(_) => Declined::Refused,
+                    crate::simulation::StateKeyError::NotAStop(_) => Declined::Refused,
+                })?;
+            let units = u64::try_from(key.as_bytes().len())
+                .map_err(|_| Declined::Refused)?
+                .checked_add(overhead)
+                .ok_or(Declined::Refused)?;
+            if !self.try_retain_model_result(units) {
+                return Err(Declined::Refused);
+            }
+            admitted.set(units);
+            Ok(key)
+        });
+        match key {
+            Ok(key) => Ok(Some((key, admitted.get()))),
+            Err(Declined::Refused) => Ok(None),
+            Err(Declined::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    /// Expand an HP-1 subject with every satisfying operation result retained.
+    /// Results participate in edge identity even when the operation, arguments
+    /// and post-state coincide. Ordinary [`TransitionSystem::successors`] keeps
+    /// its first-result state-reachability semantics.
+    ///
+    /// # Errors
+    /// Stops on candidate or evaluation exhaustion or cancellation. A stopped
+    /// expansion returns no partial successor set.
+    pub fn relation_successors(
+        &self,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<ModelRelationTransition, ModelSimState, ModelFinding>, ExpansionFailure>
+    {
+        let expanded = walk::expand_relation_state(self, state, ctx)?;
+        Ok(Expansion {
+            successors: expanded
+                .successors
+                .into_iter()
+                .map(|(transition, state)| {
+                    let result = state.reached_by().and_then(|effect| effect.result.clone());
+                    (ModelRelationTransition { transition, result }, state)
+                })
+                .collect(),
+            findings: expanded.findings,
+        })
+    }
+
+    /// FR-187's canonical order key of a scheduled identity: the canonical
+    /// bytes of its transition identity without random arguments, the order
+    /// of [`Self::actions`]'s identities.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionFailure`] when the identity has no canonical encoding.
+    pub fn scheduled_identity_key(
+        &self,
+        identity: &ScheduledIdentity,
+    ) -> Result<Vec<u8>, ExpansionFailure> {
+        frames::identity_bytes(
+            &identity.operation,
+            &identity.receiver,
+            &identity.arguments,
+            self.typing(),
+        )
+    }
+
+    /// Canonical FR-196 drawn-state identity under cumulative caller admission.
+    /// The actual scheduled identity and drawn vector retain their typed values.
+    ///
+    /// # Errors
+    /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
+    pub fn pending_key_bytes_with_budget(
+        &self,
+        scheduled: &ScheduledIdentity,
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, ctx)
+    }
+
+    /// Canonical drawn-state identity of a complete scheduled transition,
+    /// including its concrete nonrandom clock-selector arguments.
+    ///
+    /// `scheduled` has already had its random arguments removed through
+    /// [`Self::scheduled_transition`]. Its remaining canonical argument
+    /// documents are retained without converting clock selectors to data values.
+    ///
+    /// # Errors
+    /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
+    pub fn pending_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_transition_bytes(scheduled, random, self.typing(), identity, ctx)
+    }
+
+    /// Encode the original complete scheduled transition, without a draw.
+    /// Opaque canonical clock-selector arguments remain unchanged.
+    ///
+    /// # Errors
+    /// Original identity, caller storage/work, cancellation and encoding refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn scheduled_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::scheduled_transition_bytes(scheduled, identity, ctx)
+    }
+
+    /// Encode a current draw using its already admitted complete Schedule.
+    /// The caller retains the Schedule of this same original invocation;
+    /// this representation operation does not authenticate source membership.
+    /// Random-value projection and the complete drawn body use the original
+    /// pending-key codec and this caller's cumulative admission.
+    ///
+    /// # Errors
+    /// Original canonical input, identity, caller and cancellation refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn pending_schedule_key_bytes_with_budget(
+        &self,
+        schedule: &[u8],
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_schedule_bytes(schedule, random, self.typing(), identity, ctx)
+    }
+
+    /// The object a transition applies to, when it names one, its identities
+    /// admitted under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop that ended admitting the receiver's identities.
+    pub fn transition_receiver(
+        transition: &ModelTransition,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ObjectReference>, Stop> {
+        match transition.receiver() {
+            Some(text) => encode::parse_reference(text, bounds, storage),
+            None => Ok(None),
+        }
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `name` declared by `declaring`, in declaration order.
+    pub fn operation_parameter_identities(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        let owner = self.model.type_key(declaring.clone())?;
+        self.model
+            .operation_declaration(owner, name)?
+            .parameters
+            .iter()
+            .map(|parameter| encode::declaration_identity_text(&parameter.key))
+            .collect()
+    }
+
+    /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
+    /// `scheduled`: the schedule member of its drawn pending form.
+    ///
+    /// # Errors
+    /// The identity owner's encoding failure, or the stop of `ctx`'s bounds.
+    pub fn schedule_value(
+        &self,
+        scheduled: &ScheduledIdentity,
+        ctx: &EvalContext<'_>,
+    ) -> Result<serde_json::Value, ModelKeyError> {
+        let bytes = encode::bounded::pending_bytes(
+            scheduled,
+            &[],
+            self.typing(),
+            IdentityLimits::default(),
+            ctx,
+        )?;
+        let drawn: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| ModelKeyError::Unsupported("schedule"))?;
+        drawn
+            .get(1)
+            .cloned()
+            .ok_or(ModelKeyError::Unsupported("schedule"))
+    }
+
+    /// The operation text a transition of `operation` carries (FR-181): the
+    /// declaration identity text of the operation `name` that `declaring`
+    /// declares, which [`ModelTransition::operation`] returns for each of its
+    /// applications. `None` when the subject's package declares no such
+    /// operation on a type the subject admits. A fairness constraint covers
+    /// the transitions that carry its operation's text (ADR-018 FA-1).
+    pub fn operation_text(&self, declaring: EffectiveId, name: &str) -> Option<&str> {
+        self.applications
+            .values()
+            .flatten()
+            .find(|application| application.declaring == declaring && application.name == name)
+            .map(|application| application.text.as_str())
+    }
+
+    /// Borrow an operation's existing declaration text under the original
+    /// caller's work and cancellation prefix. No declaration is cloned.
+    ///
+    /// # Errors
+    /// The original work or cancellation refusal, before the denied visit.
+    #[implements("FR-204-AC-45")]
+    pub fn operation_text_with_budget(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&str>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope::new(identity, ctx);
+        let result = (|| {
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.poll()?;
+                let Some(application) = applications.next() else {
+                    return Ok(None);
+                };
+                if Self::operation_declaration_order(
+                    &application.declaring,
+                    application.name.as_str(),
+                    declaring,
+                    name,
+                    &scope,
+                )?
+                .is_eq()
+                {
+                    return Ok(Some(application.text.as_str()));
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    /// The same canonical operation list as [`Self::operations`], with its
+    /// vector and each owning effective identity copied under the caller.
+    ///
+    /// # Errors
+    /// Original storage, work, cancellation or native allocation refusal.
+    #[implements("FR-204-AC-45")]
+    pub fn operations_with_budget(
+        &self,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(EffectiveId, &str, &str)>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope::new(identity, ctx);
+        let result = (|| {
+            let mut operations = Vec::new();
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.poll()?;
+                let Some(application) = applications.next() else {
+                    break;
+                };
+                key_budget::reserve(Some(&scope), &mut operations, 1)?;
+                // The identity shares its admitted owner chain; no bytes are copied.
+                let declaring = application.declaring.clone();
+                operations.push((
+                    declaring,
+                    application.name.as_str(),
+                    application.text.as_str(),
+                ));
+            }
+            key_budget::sort(&scope, &mut operations, |left, right| {
+                Self::operation_declaration_order(&left.0, left.1, &right.0, right.1, &scope)
+            })?;
+            let mut kept = 0;
+            for at in 0..operations.len() {
+                scope.poll()?;
+                if kept == 0
+                    || !Self::operation_declaration_order(
+                        &operations[kept - 1].0,
+                        operations[kept - 1].1,
+                        &operations[at].0,
+                        operations[at].1,
+                        &scope,
+                    )?
+                    .is_eq()
+                {
+                    operations.swap(kept, at);
+                    kept += 1;
+                }
+            }
+            operations.truncate(kept);
+            Ok(operations)
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Effective identities compare their original declaration chains, then
+    /// operation names, exactly as their ordinary Ord implementations do.
+    #[implements("FR-204-AC-45")]
+    fn operation_declaration_order(
+        left: &EffectiveId,
+        left_name: &str,
+        right: &EffectiveId,
+        right_name: &str,
+        policy: &dyn key_budget::KeyPolicy,
+    ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionFailure> {
+        let mut left = left.owner_chain().iter();
+        let mut right = right.owner_chain().iter();
+        loop {
+            policy.poll()?;
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) => {
+                    let package =
+                        policy.compare(left.package().as_bytes(), right.package().as_bytes())?;
+                    if !package.is_eq() {
+                        return Ok(package);
+                    }
+                    let node = policy.compare(left.node().as_bytes(), right.node().as_bytes())?;
+                    if !node.is_eq() {
+                        return Ok(node);
+                    }
+                }
+                (None, None) => return policy.compare(left_name.as_bytes(), right_name.as_bytes()),
+                (None, Some(_)) => return Ok(std::cmp::Ordering::Less),
+                (Some(_), None) => return Ok(std::cmp::Ordering::Greater),
+            }
+        }
+    }
+
+    /// Every transition identity of `state`, enabled or not, in canonical
+    /// transition order (FR-156 "Candidates").
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionFailure`] when the state cannot be walked or the identities
+    /// exceed the candidate bound, or the stop of the walk under `ctx`.
+    pub fn transition_identities(
+        &self,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
+        walk::identities_of(self, state, ctx)
+    }
+
+    /// The operation text of the operation `key` names: the text
+    /// [`Self::operation_text`] gives for the operation its declaring type's
+    /// declaration key and its identifier select. `None` when this subject
+    /// declares no such operation, as for the operation of another alias's
+    /// model.
+    pub fn operation_text_of(&self, key: &OperationKey) -> Option<&str> {
+        self.applications
+            .values()
+            .flatten()
+            .find(|application| {
+                application.name == key.operation.as_str()
+                    && self.model.type_key(application.declaring.clone()) == Some(&key.declaring)
+            })
+            .map(|application| application.text.as_str())
+    }
+
+    /// The operations of the subject's types, each once: its declaring type,
+    /// name, and the text its transitions carry (see
+    /// [`Self::operation_text`]). They come in canonical order: by the
+    /// declaring type's effective identity (not the admitted type that
+    /// inherits the operation), then by name bytes, so the order depends on
+    /// neither declaration order nor which type admits an operation.
+    pub fn operations(&self) -> Vec<(EffectiveId, &str, &str)> {
+        let mut operations: Vec<(EffectiveId, &str, &str)> = self
+            .applications
+            .values()
+            .flatten()
+            .map(|application| {
+                (
+                    application.declaring.clone(),
+                    application.name.as_str(),
+                    application.text.as_str(),
+                )
+            })
+            .collect();
+        operations.sort_by(|left, right| {
+            (left.0.clone(), left.1.as_bytes()).cmp(&(right.0.clone(), right.1.as_bytes()))
+        });
+        operations.dedup_by(|next, kept| (next.0.clone(), next.1) == (kept.0.clone(), kept.1));
+        operations
+    }
+
+    /// The operations in `identity`'s effective view (FR-103, FR-081), by name.
+    fn applications_of(
+        types: &TypeEnvironment,
+        operations: &'a filament_checked::model::operation::OperationTable,
+        model: &StateModel,
+        identity: EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Application<'a>>, AdmissionFailure> {
+        let mut names = BTreeSet::new();
+        for declaring in types.object_types() {
+            if types.conforms(&identity, &declaring.key(), bounds, storage)? {
+                for operation in operations.declared_by(declaring.key()) {
+                    names.insert(operation.name().to_owned());
+                }
+            }
+        }
+        let mut applications = Vec::new();
+        for name in names {
+            let filament_checked::model::operation::OperationLookup::Declared {
+                declaring,
+                operation,
+            } = operations.resolve(types, identity.clone(), &name, bounds, storage)?
+            else {
+                continue;
+            };
+            let owner = model
+                .type_key(declaring.clone())
+                .ok_or_else(|| fault("operation-owner"))?;
+            let key = DeclarationKey {
+                package: owner.package.clone(),
+                node: format!("{}/{name}", owner.node),
+            };
+            let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
+                .map_err(|_| fault("operation-identity-text"))?;
+            applications.push(Application {
+                clauses: action::BoundClauses::default(),
+                key,
+                name,
+                declaring,
+                declaration: operation,
+                text,
+            });
+        }
+        Ok(applications)
+    }
+
+    /// The package's state clauses by kind, each kind in ascending name order.
+    #[implements("FR-893-AC-6")]
+    fn clauses_of(
+        entries: &[StateClauseEntry],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Clauses, AdmissionFailure> {
+        let mut clauses = Clauses::default();
+        let mut precondition_ids = BTreeSet::new();
+        for (source_index, clause) in entries.iter().enumerate() {
+            let info = ClauseInfo {
+                source_index,
+                name: clause.name.clone(),
+                qualified: QualifiedName::unqualified(&clause.name, bounds, storage).map_err(
+                    |error| match error {
+                        fsl_foundation::qualified_name::QualifiedNameError::Stopped(stop) => {
+                            AdmissionFailure::from(stop)
+                        }
+                        fsl_foundation::qualified_name::QualifiedNameError::Invalid(_) => {
+                            fault("clause-name")
+                        }
+                    },
+                )?,
+                identity: clause.identity.clone(),
+                context: clause.context.clone(),
+                operation: clause.operation.clone(),
+                row_reference_bindings: std::sync::OnceLock::new(),
+            };
+            match clause.observation {
+                Observation::Current => clauses.invariants.push(info),
+                Observation::Pre => {
+                    precondition_ids.insert(info.identity.clone());
+                    clauses.preconditions.push(info);
+                }
+                Observation::Post => clauses.postconditions.push(info),
+            }
+        }
+        clauses.precondition_ids = Arc::new(precondition_ids);
+        for group in [
+            &mut clauses.invariants,
+            &mut clauses.preconditions,
+            &mut clauses.postconditions,
+        ] {
+            group.sort_by(|left, right| left.name.cmp(&right.name));
+        }
+        Ok(clauses)
+    }
+
+    /// FR-101's requires-bound roots (FR-120 "Bounds"): each operation
+    /// parameter and result, each field a `modifies` entry grants or a
+    /// creatable type declares, and each population the initial states hold.
+    /// A type this module cannot enumerate is listed as an unbounded domain.
+    ///
+    /// # Errors
+    /// The kernel stop of a key, type copy or domain expansion under `ctx`.
+    pub fn domains(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(NodeKey, ValueType)>, ModelKeyExpansionError> {
+        Ok(self
+            .rooted_domains(ctx)?
+            .into_iter()
+            .map(|(node, _, value_type)| (node, value_type))
+            .collect())
+    }
+
+    /// Whether the current native evaluator can enumerate a numeric result
+    /// type with its active bounds. Source planning uses this capability
+    /// before search rather than treating a missing domain as no outcomes.
+    pub fn has_native_result_domain(
+        &self,
+        value_type: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        self.value_domain(value_type, &[], ctx)
+            .map(|domain| domain.is_some())
+    }
+
+    /// The finite result constants proved by one operation's checked
+    /// postconditions, if an authored top-level conjunct equates `result`
+    /// with one typed constant or a finite disjunction of them.
+    ///
+    /// # Errors
+    /// The stop of copying or admitting a result constant under `ctx`'s bounds.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
+    pub fn finite_native_result_values(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<frames::CandidateValues>, ExpansionFailure> {
+        let operation_clauses = package
+            .checked()
+            .operation_clauses()
+            .iter()
+            .filter(|clause| {
+                clause.declaring() == declaring && clause.operation_name() == operation
+            });
+        if let Some(values) = frames::finite_result_constants(
+            operation_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionFailure::from_stop)?
+        {
+            return Ok(Some(values));
+        }
+        let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
+            clause.operation().is_some_and(|selected| {
+                selected.declaring() == declaring && selected.declaration().name() == operation
+            })
+        });
+        frames::finite_state_result_constants(
+            state_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionFailure::from_stop)
+    }
+
+    /// The source locus of the first result-bearing checked postcondition
+    /// for one operation, when such a predicate exists.
+    #[implements("FSpec-FR-806-AC-9")]
+    pub fn native_result_contract_locus(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+    ) -> Option<filament_semantic_value::location::ExpressionLocation> {
+        let operation_clauses = package
+            .checked()
+            .operation_clauses()
+            .iter()
+            .filter(|clause| {
+                clause.declaring() == declaring && clause.operation_name() == operation
+            });
+        frames::result_contract_locus(operation_clauses).or_else(|| {
+            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
+                clause.operation().is_some_and(|selected| {
+                    selected.declaring() == declaring && selected.declaration().name() == operation
+                })
+            });
+            frames::state_result_contract_locus(state_clauses)
+        })
+    }
+
+    /// Whether an operation result is completely enumerable either from its
+    /// declared type or from the finite checked result fragment.
+    ///
+    /// # Errors
+    /// Retains an original native domain-construction failure before checking
+    /// the finite result fragment.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
+    pub fn has_complete_native_result_domain(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionFailure> {
+        Ok(self.has_native_result_domain(result_type, ctx)?
+            || self
+                .finite_native_result_values(package, declaring, operation, result_type, ctx)?
+                .is_some())
+    }
+
+    /// Pull only the first member through the ORIGINAL initial generator.
+    /// Metadata loans return no Value; native choices use the same constructor
+    /// after those loans end. A stopped operation is never native exhaustion.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn first_initial_with_constructor(
+        &self,
+        construct: &walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<Option<ModelSimState>, ExpansionFailure> {
+        self.diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| walk::stop(BROKEN))?;
+        if self.initial_domain {
+            initial_domain::first_with_constructor(self, construct)
+        } else {
+            initial_domain::ranged::first_generated(self, construct)
+        }
+    }
+
+    /// The active FR-190 bounded domain for one value type. Without a
+    /// `max_value_bits` request, this is the ordinary FR-120 finite domain.
+    pub(in crate::simulation::model) fn value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.value_domain_with_clock_selectors(value_type, objects, None, ctx)
+    }
+
+    fn value_domain_with_clock_selectors(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, selectors, false, ctx)
+    }
+
+    fn lowered_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        self.action_value_domain(value_type, objects, None, true, ctx)
+    }
+
+    fn action_value_domain(
+        &self,
+        value_type: &ValueType,
+        objects: &[ObjectReference],
+        selectors: Option<&domain::ClockSelectorMaxima>,
+        lowered: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<domain::Domain>, ExpansionFailure> {
+        let Some(clock_references) = self.clock_references_for(value_type, selectors, ctx)? else {
+            return Ok(None);
+        };
+        let bits = match self
+            .max_value_bits
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => None,
+            bits => Some(bits),
+        };
+        let references = domain::ReferenceDomains::plain(objects, &clock_references, ctx)
+            .with_tester_quantities(self.tester_quantities());
+        let construct = if lowered {
+            domain::Domain::of_bounded_for_lowered_action
+        } else {
+            domain::Domain::of_bounded_with_references
+        };
+        construct(
+            value_type,
+            &references,
+            self.types,
+            &self.record_orders,
+            bits,
+        )
+        .map_err(clock_domain::construction_stop)
+    }
+
+    fn tester_quantities(&self) -> bool {
+        self.tester_quantities
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn reset_value_bound_cuts(&self) {
+        if let Ok(mut cuts) = self.value_bound_cuts.lock() {
+            cuts.clear();
+        }
+    }
+
+    /// Start (or stop, with `false`) capturing the transitions of cut
+    /// applications, returning those captured so far.
+    pub(super) fn capture_cut_transitions(&self, on: bool) -> Vec<ModelTransition> {
+        self.cut_capture
+            .lock()
+            .map(|mut capture| {
+                let taken = capture.take().unwrap_or_default();
+                if on {
+                    *capture = Some(Vec::new());
+                }
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_value_bound_cut(
+        &self,
+        operation: &str,
+        state: &str,
+        transition: &ModelTransition,
+    ) {
+        if let Ok(mut capture) = self.cut_capture.lock() {
+            if let Some(captured) = capture.as_mut() {
+                captured.push(transition.clone());
+            }
+        }
+        let entry = ModelBasedValueBoundCut {
+            operation: operation.to_owned(),
+            state: state.to_owned(),
+        };
+        if let Ok(mut cuts) = self.value_bound_cuts.lock() {
+            if !cuts.contains(&entry) {
+                cuts.push(entry);
+            }
+        }
+    }
+
+    pub(super) fn value_bound_cuts(&self) -> Vec<ModelBasedValueBoundCut> {
+        self.value_bound_cuts
+            .lock()
+            .map(|cuts| cuts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Generate inclusive endpoints and adjacent refusal values for every
+    /// finite integer field and parameter domain, in declaration order.
+    ///
+    /// # Errors
+    /// The kernel stop of a key, bound, copy or retained-value admission, or
+    /// a stopped domain expansion, under `ctx`.
+    pub fn boundary_partitions(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<ModelBoundaryPartition>, ModelKeyExpansionError> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let mut partitions = Vec::new();
+        let one = Integer::one();
+        let mut roots = self.rooted_domains(ctx)?;
+        roots.retain(|(_, path, _)| path.first() != Some(&2));
+        roots.sort_by(|(left_node, left_path, _), (right_node, right_path, _)| {
+            let rank = |path: &[u32]| match path.first() {
+                None => 0_u8,
+                Some(0) => 1,
+                Some(1) => 2,
+                Some(_) => 3,
+            };
+            rank(left_path)
+                .cmp(&rank(right_path))
+                .then_with(|| left_node.cmp(right_node))
+                .then_with(|| left_path.cmp(right_path))
+        });
+        for (node, path, value_type) in roots {
+            match &value_type {
+                ValueType::Int(domain) => {
+                    let lower = domain.lower();
+                    let upper = domain.upper();
+                    let domain = StorageBox::admitted(
+                        domain.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?;
+                    for (kind, value) in [
+                        (
+                            ModelBoundaryKind::LowerRefusal,
+                            integer_arithmetic(IntegerArithmetic::Subtract(lower, &one), ctx)?,
+                        ),
+                        (
+                            ModelBoundaryKind::LowerEndpoint,
+                            lower.checked_copy(bounds)?,
+                        ),
+                        (
+                            ModelBoundaryKind::UpperEndpoint,
+                            upper.checked_copy(bounds)?,
+                        ),
+                        (
+                            ModelBoundaryKind::UpperRefusal,
+                            integer_arithmetic(IntegerArithmetic::Add(upper, &one), ctx)?,
+                        ),
+                    ] {
+                        partitions.push(ModelBoundaryPartition {
+                            node: node.clone(),
+                            path: path.clone(),
+                            domain: domain.clone(),
+                            kind,
+                            value: StorageBox::admitted(value, bounds, storage)?,
+                            text_value: None,
+                            text_profile: None,
+                            status: None,
+                        });
+                    }
+                }
+                ValueType::Text(text_type) => {
+                    let domain = StorageBox::admitted(
+                        IntegerInterval::construct(
+                            Integer::from(text_type.min()),
+                            Integer::from(text_type.max()),
+                            bounds,
+                        )?,
+                        bounds,
+                        storage,
+                    )?;
+                    for (kind, length, text) in text_boundary_specs(text_type, bounds, storage)? {
+                        partitions.push(ModelBoundaryPartition {
+                            node: node.clone(),
+                            path: path.clone(),
+                            domain: domain.clone(),
+                            kind,
+                            value: StorageBox::admitted(Integer::from(length), bounds, storage)?,
+                            text_value: Some(text),
+                            text_profile: Some(text_type.profile()),
+                            status: None,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(partitions)
+    }
+
+    /// [`Self::domains`], each with the child-index path below its node at
+    /// which the root sits (FSpec FR-331): empty for a population, `[0, f]`
+    /// for a field, `[1, o, p]` for a parameter, `[2, o]` for a result.
+    ///
+    /// # Errors
+    /// The kernel stop of a key, type copy or domain expansion under `ctx`.
+    pub fn rooted_domains(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(NodeKey, Vec<u32>, ValueType)>, ModelKeyExpansionError> {
+        self.member_domains(MemberDomainView::Classified, ctx)
+    }
+
+    /// FR-190 bounded roots, retaining each declared value type rather than
+    /// reducing non-enumerable domains to the requires-bound marker type.
+    /// Includes operation results, which are computed rather than generated.
+    fn generation_domains(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(NodeKey, Vec<u32>, ValueType)>, ModelKeyExpansionError> {
+        self.member_domains(MemberDomainView::Declared, ctx)
+    }
+
+    #[implements("FSpec-FR-331-AC-50")]
+    pub(crate) fn own_field_ordinal(&self, owner: &EffectiveId, name: &str) -> Option<usize> {
+        if let Some(ordinal) = self.evaluator().own_field_ordinal(owner, name) {
+            return Some(ordinal);
+        }
+        let mut names = self
+            .types
+            .attributes(owner.clone())
+            .into_iter()
+            .flatten()
+            .filter(|attribute| attribute.owner() == *owner)
+            .map(|attribute| attribute.field().name().to_owned())
+            .collect::<Vec<_>>();
+        for timed in self.input.timed_models {
+            for clock in timed.clocks().iter().filter(|clock| clock.owner() == owner) {
+                if let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) =
+                    clock.path().first()
+                {
+                    names.push(name.clone());
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names
+            .binary_search_by(|candidate| candidate.as_str().cmp(name))
+            .ok()
+    }
+
+    #[implements("FR-281-AC-22", "FR-120-AC-38")]
+    #[implements("FSpec-FR-331-AC-50")]
+    fn member_domains(
+        &self,
+        view: MemberDomainView,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(NodeKey, Vec<u32>, ValueType)>, ModelKeyExpansionError> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let declared = matches!(view, MemberDomainView::Declared);
+        let classified = matches!(view, MemberDomainView::Classified);
+        let tester_quantities = classified && self.tester_quantities();
+        let finite = if tester_quantities {
+            domain::finite_tester_domain
+        } else {
+            domain::finite
+        };
+        let mut roots = Vec::new();
+        let mut root = |node: NodeKey,
+                        base: Vec<u32>,
+                        value_type: &ValueType|
+         -> Result<(), ModelKeyExpansionError> {
+            if declared {
+                roots.push((node, base, value_type.checked_copy(bounds, storage)?));
+                return Ok(());
+            }
+            let range = matches!(value_type, ValueType::Integer)
+                .then(|| {
+                    self.proof_integer_ranges.get(&DomainKey::Node {
+                        node: node.clone(),
+                        path: base.clone(),
+                    })
+                })
+                .flatten();
+            let value_type = match range {
+                Some(range) => ValueType::Int(range.checked_copy(bounds, storage)?),
+                None => value_type.checked_copy(bounds, storage)?,
+            };
+            if !classified {
+                roots.push((node, base, value_type));
+                return Ok(());
+            }
+            let value_type = if tester_quantities
+                && matches!(
+                    value_type,
+                    ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_)
+                ) {
+                value_type
+            } else {
+                root_classification_type(value_type)
+            };
+            let size_bits = self
+                .max_value_bits
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let bounded = if matches!(&value_type, ValueType::Population(_))
+                || domain::enumerable(&value_type)
+            {
+                value_type
+            } else if finite(&value_type, self.types, ctx)? {
+                // A finite enum, record or tuple (STD-508), its extent
+                // read whole.
+                ValueType::Boolean
+            } else if matches!(&value_type, ValueType::Integer) && size_bits > 0 {
+                let power =
+                    Integer::from(2_u64).pow(&Integer::from(u64::from(size_bits)), bounds)?;
+                let extent =
+                    integer_arithmetic(IntegerArithmetic::Subtract(&power, &Integer::one()), ctx)?;
+                let lower = integer_arithmetic(IntegerArithmetic::Negate(&extent), ctx)?;
+                ValueType::Int(IntegerInterval::construct(lower, extent, bounds)?)
+            } else {
+                value_type
+            };
+            roots.push((node, base, bounded));
+            Ok(())
+        };
+        // FSpec FR-331 "Model member domain keys": a member's domain is the
+        // model declaration node of its declaring type and the member's path
+        // (field `[0, f]`, parameter `[1, o, p]`, result `[2, o]`), `f` and
+        // `o` the ordinal among the type's own fields and operations in
+        // UTF-8 name order and `p` the declared parameter position.
+        let type_node = |id: &EffectiveId| {
+            let original = id.original();
+            fsl_semantics::model::key::model_node_key(
+                original.package(),
+                "model",
+                "object_type",
+                original.node(),
+                bounds,
+                storage,
+            )
+        };
+        for declaration in self.types.object_types() {
+            let owner = declaration.key();
+            if self.model.type_key(owner.clone()).is_none() {
+                continue;
+            }
+            let declared = self.operations.declared_by(owner.clone());
+            let mut names: Vec<&str> = declared.iter().map(|operation| operation.name()).collect();
+            names.sort_unstable();
+            for operation in declared {
+                let Some(ordinal) = names
+                    .binary_search(&operation.name())
+                    .ok()
+                    .and_then(|ordinal| u32::try_from(ordinal).ok())
+                else {
+                    continue;
+                };
+                let clocks: BTreeSet<usize> = operation
+                    .clock_parameters()
+                    .iter()
+                    .map(|(position, _)| *position)
+                    .collect();
+                let mut declared_positions =
+                    (0_usize..).filter(|position| !clocks.contains(position));
+                for (position, (_, value_type)) in operation.parameters().iter().enumerate() {
+                    let declared_position = declared_positions.next().unwrap_or(position);
+                    // A random parameter's finite domain is its support
+                    // (ADR-024 PM-1), whatever its declared type.
+                    if !domain::enumerable(value_type)
+                        && self
+                            .probabilistic
+                            .support(declaration.key(), operation.name(), position)
+                            .is_some()
+                    {
+                        continue;
+                    }
+                    let Ok(declared_position) = u32::try_from(declared_position) else {
+                        continue;
+                    };
+                    root(
+                        type_node(&owner)?,
+                        vec![1, ordinal, declared_position],
+                        value_type,
+                    )?;
+                }
+                if let Some(result) = operation.result() {
+                    root(type_node(&owner)?, vec![2, ordinal], result)?;
+                }
+            }
+        }
+        let granted = self.granted(bounds, storage)?;
+        let mut field_types: BTreeMap<&DeclarationKey, ValueType> = BTreeMap::new();
+        for field in self.fields.values().flat_map(|fields| fields.iter()) {
+            let declared = field.value_type.checked_copy(bounds, storage)?;
+            let value_type = if field.optional {
+                ValueType::option(declared, bounds, storage)?
+            } else {
+                declared
+            };
+            field_types.insert(&field.key, value_type);
+        }
+        // Each field's declaring type and ordinal among that type's own
+        // fields, found through the effective attribute set of every type
+        // (which lists a field in the same order as `self.fields`).
+        let mut field_homes: BTreeMap<&DeclarationKey, (EffectiveId, u32)> = BTreeMap::new();
+        for declaration in self.types.object_types() {
+            let Some(type_key) = self.model.type_key(declaration.key()) else {
+                continue;
+            };
+            let (Some(fields), Some(attributes)) = (
+                self.fields.get(type_key),
+                self.types.attributes(declaration.key()),
+            ) else {
+                continue;
+            };
+            let attributes: Vec<_> = attributes.into_iter().collect();
+            for field in fields.iter() {
+                // A field is found by name in the effective set: an eval-side
+                // member (a clock count or presence bit) is named for the
+                // clock field it stands for.
+                let Some(attribute) = attributes
+                    .iter()
+                    .find(|attribute| attribute.field().name() == field.name)
+                else {
+                    continue;
+                };
+                let owner = attribute.owner();
+                let Some(ordinal) = self
+                    .own_field_ordinal(&owner, attribute.field().name())
+                    .and_then(|ordinal| u32::try_from(ordinal).ok())
+                else {
+                    continue;
+                };
+                field_homes.insert(&field.key, (owner, ordinal));
+            }
+        }
+        // An eval-side clock member stands for a clock field its owner
+        // declares in a `time` declaration, outside the owner's data
+        // attributes: it is keyed under that owner by its place in the
+        // owner's one name-ordered sequence of own fields.
+        let mut clock_fields: BTreeMap<EffectiveId, BTreeMap<String, &DeclarationKey>> =
+            BTreeMap::new();
+        for timed in self.input.timed_models {
+            for clock in timed.clocks() {
+                let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) =
+                    clock.path().first()
+                else {
+                    continue;
+                };
+                if field_homes.contains_key(clock.field()) {
+                    continue;
+                }
+                clock_fields
+                    .entry(clock.owner().clone())
+                    .or_default()
+                    .insert(name.clone(), clock.field());
+            }
+        }
+        for (owner, named) in &clock_fields {
+            for (name, key) in named {
+                if let Some(ordinal) = self
+                    .own_field_ordinal(owner, name)
+                    .and_then(|ordinal| u32::try_from(ordinal).ok())
+                {
+                    field_homes.insert(key, (owner.clone(), ordinal));
+                }
+            }
+        }
+        // A pure-clock collection's count is a root only where a frame
+        // grants it: with no declared maximum it is then unbounded. An
+        // ungranted one ranges its initial count up to `max_clocks` (FR-230
+        // "Initial element count").
+        let root_fields: Vec<_> = if declared || self.initial_domain {
+            field_types.keys().copied().collect()
+        } else {
+            granted.iter().collect()
+        };
+        for key in root_fields {
+            // FR-190 classes E/C keep clock-bearing roots under FR-230;
+            // their eval-side count/presence encoding is not a size-bound
+            // mathematical Integer generation domain.
+            if !classified
+                && self
+                    .input
+                    .timed_models
+                    .iter()
+                    .any(|timed| timed.clocks().iter().any(|clock| clock.field() == key))
+            {
+                continue;
+            }
+            if let (Some(value_type), Some((owner, ordinal))) =
+                (field_types.get(key), field_homes.get(key))
+            {
+                if granted.contains(key) && clock_size::selected_map(&self.clock_size_places, key) {
+                    // FR-230 classifies a frame-granted clock map as an
+                    // unbounded collection domain. No finite ordinal count
+                    // can substitute for its unavailable clock values.
+                    let unbounded = ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            filament_exact::CollectionKind::Sequence,
+                            ValueType::Boolean,
+                            None,
+                        ),
+                        bounds,
+                        storage,
+                    )?;
+                    root(type_node(owner)?, vec![0, *ordinal], &unbounded)?;
+                } else {
+                    root(type_node(owner)?, vec![0, *ordinal], value_type)?;
+                }
+            }
+        }
+        let held: BTreeSet<&DeclarationKey> = self
+            .initial_base
+            .iter()
+            .flat_map(|state| state.state().populations.keys())
+            .collect();
+        for population in held {
+            let bound = self
+                .universes
+                .get(population)
+                .map(|keys| u64::try_from(keys.len()).unwrap_or(u64::MAX));
+            root(
+                fsl_semantics::model::key::population_node_key(population, bounds, storage)?,
+                Vec::new(),
+                &ValueType::Population(bound),
+            )?;
+        }
+        Ok(roots)
+    }
+
+    /// FR-125 Instancing: the instances of an `over (x: T)` parameter of
+    /// type `over` under this subject's universes, in the canonical order.
+    ///
+    /// A population admits `T` when one of its member types is `T`, a
+    /// subtype or a supertype of `T`. Each key held by at least one initial
+    /// state is one instance. A key held in multiple admitting populations
+    /// is listed at its first occurrence in canonical population and key order.
+    /// A type no population admits, and a type that is not an object
+    /// reference, has no instance.
+    ///
+    /// # Errors
+    ///
+    /// [`NotSimulated::RequiresBound`] naming every admitting population
+    /// with no universe, before any instance is listed (FR-120 "Bounds");
+    /// [`NotSimulated::Extent`] when that classification stops or a
+    /// population's identity text does not encode.
+    #[implements("FR-125-AC-19", "FR-125-AC-20")]
+    pub fn instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<ModelInstance>, NotSimulated> {
+        let ValueType::Reference(parameter) = over else {
+            return Ok(Vec::new());
+        };
+        let bind = || {
+            #[cfg(any(test, feature = "test-support"))]
+            claim_preparation::count(|counts| counts.bindings_enumerated += 1);
+            footprints::universe::instances_legacy(
+                self,
+                parameter,
+                &footprints::universe::Legacy { bounds, storage },
+            )
+        };
+        match &self.prepared_model_facts {
+            Some(prepared) => prepared.get_or_bind(parameter, bounds, storage, bind),
+            None => bind(),
+        }
+    }
+
+    /// Original reference-only instance query under the SAME constructor's
+    /// metadata loan. Native/static failures remain the complete original enum;
+    /// the caller checks its real constructor first stop before unwind.
+    #[implements("FR-125-AC-19", "FR-125-AC-20", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn reference_instances_with_constructor(
+        &self,
+        parameter: &EffectiveId,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<Vec<ModelInstance>, UniverseError>, ExpansionFailure> {
+        use footprints::universe::UniverseError;
+        walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
+            match footprints::universe::instances_with_values(self, parameter, values, identity) {
+                // A construction stop is the request's, never a universe error.
+                Err(UniverseError::Build(footprints::FootprintBuildError::Key(original))) => {
+                    Err(original)
+                }
+                other => Ok(other),
+            }
+        })
+    }
+
+    /// FR-125 "Instancing", the one admission and de-duplication rule of
+    /// [`Self::instances`] and [`Self::instances_with_context`]. The caller
+    /// offers each universe key in canonical population and key order; the
+    /// key is an instance when some initial state holds it in `population`
+    /// and it was not already selected from an earlier one.
+    #[implements("FR-125-AC-10")]
+    #[implements("FR-226-AC-13")]
+    fn selects_instance<'k, S: SelectedKeys<'k>>(
+        &self,
+        population: &DeclarationKey,
+        key: &'k str,
+        selected: &mut S,
+    ) -> Result<bool, S::Stop> {
+        // Generated stages change field values only. The base states
+        // supply every initial object's type identity and population.
+        let mut states = selected.states(&self.initial_base)?;
+        while let Some(state) = selected.next_state(&mut states)? {
+            if selected.contains(state.state(), population, key)? {
+                return selected.select(key);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Return the non-empty admitted instances for a claim's `over` type.
+    ///
+    /// FR-125-AC-13's order is extent/bound, no initial state, conflicting
+    /// identity, and no instance. Identity checks are deferred here so the
+    /// claim can report the earlier outcomes first.
+    #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-23")]
+    pub fn claim_instances(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimInstances, NoClaimInstances> {
+        let instances = self
+            .instances(over, bounds, storage)
+            .map_err(NoClaimInstances::NotSimulated)?;
+        if self.initial_base.is_empty() {
+            return Err(NoClaimInstances::NoInitialState);
+        }
+        if instances.is_empty() {
+            return Err(NoClaimInstances::NoInstance);
+        }
+        Ok(ClaimInstances(instances))
+    }
+
+    /// The `over` instances of a claim, from [`Self::claim_instances`], for a
+    /// caller that settles the two instancing outcomes itself: a subject with
+    /// no initial state or no instance is the typed [`ClaimBindings::Empty`],
+    /// never an empty list.
+    ///
+    /// # Errors
+    ///
+    /// The [`NotSimulated`] of [`Self::claim_instances`].
+    #[implements("FR-125-AC-13")]
+    pub fn claim_bindings(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over, bounds, storage) {
+            Ok(instances) => Ok(ClaimBindings::Instances(instances)),
+            Err(NoClaimInstances::NotSimulated(error)) => Err(error),
+            Err(NoClaimInstances::NoInitialState) => {
+                Ok(ClaimBindings::Empty(EmptyClaim::NoInitialState))
+            }
+            Err(NoClaimInstances::NoInstance) => Ok(ClaimBindings::Empty(EmptyClaim::NoInstance)),
+        }
+    }
+
+    /// The first of FR-125's outcomes a parameter of object type `object`
+    /// raises before any initial state is read: `RequiresBound` when an
+    /// overlapping population has no universe.
+    ///
+    /// # Errors
+    ///
+    /// [`NotSimulated`] naming that outcome, or the kernel stop of a
+    /// conformance query under `bounds` and `storage`.
+    pub fn check_parameter_bound(
+        &self,
+        object: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), NotSimulated> {
+        self.universe_members(object, bounds, storage).map(|_| ())
+    }
+
+    /// Whether some initial state of the subject exists.
+    #[must_use]
+    pub fn has_initial_state(&self) -> bool {
+        !self.initial_base.is_empty()
+    }
+
+    /// The conflicting identity two initial member records make, among the
+    /// populations that overlap the object type `parameter`.
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query under `bounds` and `storage`.
+    pub fn identity_conflict(
+        &self,
+        parameter: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<crate::simulation::ConflictingIdentity>, Stop> {
+        if self.split_identities.is_empty() {
+            return Ok(None);
+        }
+        let mut overlapping: BTreeSet<&DeclarationKey> = BTreeSet::new();
+        for population in &self.populations {
+            if self.overlaps(population, parameter, bounds, storage)? {
+                overlapping.insert(&population.key);
+            }
+        }
+        Ok(self.conflict_among(&|population| overlapping.contains(population)))
+    }
+
+    /// The one `conflicting-identity` rule: the first key whose records in the
+    /// populations `among` selects have two types.
+    #[implements("FR-125-AC-13", "FR-125-AC-23", "FR-1012-AC-14")]
+    fn conflict_among(
+        &self,
+        among: &dyn Fn(&DeclarationKey) -> bool,
+    ) -> Option<crate::simulation::ConflictingIdentity> {
+        self.split_identities
+            .iter()
+            .find_map(|((_, key), records)| {
+                let mut types = records
+                    .iter()
+                    .filter(|(population, _)| among(population))
+                    .map(|(_, object_type)| object_type);
+                let first = types.next()?;
+                let second = types.find(|other| *other != first)?;
+                Some(crate::simulation::ConflictingIdentity {
+                    key: key.clone(),
+                    first_type: first.node.clone(),
+                    second_type: second.node.clone(),
+                })
+            })
+    }
+
+    /// Every key a hyper parameter of object type `object` may name in an
+    /// identity or an encoding (FR-315 `instance-binding`): each of its
+    /// [`Self::instances`]; for a subject whose initial list is empty,
+    /// every key of the universes of the overlapping populations, since the
+    /// item then settles `NoInitialState`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::instances`], and the kernel stop of a conformance query
+    /// under `bounds` and `storage`.
+    #[implements("FR-315-AC-59")]
+    pub fn hyper_bindable(
+        &self,
+        object: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<ModelInstance>, NotSimulated> {
+        if !self.initial_base.is_empty() {
+            return self.instances(&ValueType::Reference(object.clone()), bounds, storage);
+        }
+        let mut seen = BTreeSet::new();
+        Ok(self
+            .universe_members(object, bounds, storage)?
+            .filter(|(_, key)| seen.insert(*key))
+            .map(|(population, key)| ModelInstance {
+                population: population.clone(),
+                key: key.to_owned(),
+            })
+            .collect())
+    }
+
+    /// [`Self::universe_members_where`] the populations that overlap the
+    /// object type `parameter`.
+    fn universe_members<'s>(
+        &'s self,
+        parameter: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
+        self.universe_members_where(
+            &|population| Ok(self.overlaps(population, parameter, bounds, storage)?),
+            bounds,
+            storage,
+        )
+    }
+
+    /// Every declared key in each population `admits` selects, including keys
+    /// no initial state holds. Populations follow declaration identity text
+    /// order and their keys keep the order of each universe list.
+    fn universe_members_where<'s>(
+        &'s self,
+        admits: &dyn Fn(
+            &fsl_semantics::model::state::StatePopulation,
+        ) -> Result<bool, NotSimulated>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
+        let admitting = footprints::universe::admitting(
+            self,
+            &mut |population| admits(population),
+            &footprints::universe::Legacy { bounds, storage },
+        )?;
+        Ok(admitting.into_iter().flat_map(move |(_, population)| {
+            self.universes
+                .get(population)
+                .into_iter()
+                .flatten()
+                .map(move |key| (population, key.as_str()))
+        }))
+    }
+
+    /// The universe keys that do not have an admitted initial member for an
+    /// `over` parameter, in canonical population and key order. Keys listed by
+    /// more than one overlapping population occur once. An object created only
+    /// by a reachable operation remains excluded because instancing is based
+    /// on initial states.
+    ///
+    /// # Errors
+    /// Returns the same bound and identity classification errors as
+    /// [`Self::instances`].
+    pub fn excluded_keys(
+        &self,
+        over: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<String>, NotSimulated> {
+        let ValueType::Reference(parameter) = over else {
+            return Ok(Vec::new());
+        };
+        footprints::universe::excluded_legacy(
+            self,
+            parameter,
+            &footprints::universe::Legacy { bounds, storage },
+        )
+    }
+
+    /// List policy instances in the existing deterministic order, reserving
+    /// full new capacities from the context's builder budget before growth.
+    /// The ordinary instance API remains unchanged.
+    ///
+    /// # Errors
+    /// The original instance admission, a storage stop, cancellation or
+    /// allocation/encoding refusal; no partial instance list is returned.
+    #[implements("FR-125-AC-8", "FR-125-AC-10")]
+    #[implements("FR-255-AC-69")]
+    pub fn instances_with_context(
+        &self,
+        over: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<ModelInstance>, crate::automaton::PolicyStateError> {
+        use crate::automaton::PolicyStateError;
+        use fsl_eval_kernel::policy_budget::{declaration_bytes, Budget};
+        let budget = Budget::new(ctx.bounds(), ctx.builder());
+        budget.work(0)?;
+        let ValueType::Reference(parameter) = over else {
+            return Ok(Vec::new());
+        };
+        let mut admitting = Vec::new();
+        for population in &self.populations {
+            budget.work(1)?;
+            if self.overlaps_with_budget(population, parameter, &budget)? {
+                let identity = declaration_bytes(&population.key, &budget)?;
+                budget.growth(&mut admitting, 1)?;
+                admitting.push((identity, &population.key));
+            }
+        }
+        let mut unbounded = Vec::new();
+        for (_, population) in &admitting {
+            budget.work(1)?;
+            if self.universe_with_budget(population, &budget)?.is_none() {
+                budget.growth(&mut unbounded, 1)?;
+                unbounded.push(*population);
+            }
+        }
+        let extent = fsl_semantics::family::classify_unbounded_populations_with(
+            &unbounded,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .map_err(Budget::<PolicyStateError>::stop)?;
+        if let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent {
+            return Err(crate::simulation::NotSimulated::RequiresBound(
+                crate::simulation::RequiresBound {
+                    domains: Some(domains),
+                    capacities: Vec::new(),
+                    clock_references: Vec::new(),
+                },
+            )
+            .into());
+        }
+        for records in self.split_identities.values() {
+            budget.work(records.len())?;
+        }
+        let conflict =
+            self.conflict_among(&|population| admitting.iter().any(|(_, key)| *key == population));
+        if let Some(conflict) = conflict {
+            return Err(NotSimulated::ConflictingIdentity(Box::new(conflict)).into());
+        }
+        // Insertion sort keeps the byte-comparison schedule caller-controlled:
+        // every inspected pair is admitted before comparison and movement.
+        for position in 1..admitting.len() {
+            let mut at = position;
+            while at > 0 {
+                let (left, right) = (&admitting[at - 1].0, &admitting[at].0);
+                let mut order = std::cmp::Ordering::Equal;
+                for (left, right) in left.iter().zip(right) {
+                    budget.work(1)?;
+                    order = left.cmp(right);
+                    if order != std::cmp::Ordering::Equal {
+                        break;
+                    }
+                }
+                if order == std::cmp::Ordering::Equal {
+                    budget.work(1)?;
+                    order = left.len().cmp(&right.len());
+                }
+                if order != std::cmp::Ordering::Greater {
+                    break;
+                }
+                budget.work(1)?;
+                admitting.swap(at - 1, at);
+                at -= 1;
+            }
+        }
+        let mut instances = Vec::new();
+        let mut selected = BoundedKeys {
+            budget: &budget,
+            keys: Vec::new(),
+        };
+        for (_, population) in admitting {
+            budget.work(1)?;
+            for key in self
+                .universe_with_budget(population, &budget)?
+                .into_iter()
+                .flatten()
+            {
+                budget.work(1)?;
+                if !self.selects_instance(population, key, &mut selected)? {
+                    continue;
+                }
+                let population = DeclarationKey {
+                    package: budget.text(&population.package)?,
+                    node: budget.text(&population.node)?,
+                };
+                let key = budget.text(key)?;
+                budget.growth(&mut instances, 1)?;
+                instances.push(ModelInstance { population, key });
+            }
+        }
+        Ok(instances)
+    }
+
+    fn universe_with_budget(
+        &self,
+        population: &DeclarationKey,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
+    ) -> Result<Option<&Vec<String>>, crate::automaton::PolicyStateError> {
+        for (candidate, keys) in &self.universes {
+            budget.work(1)?;
+            if budget.compare_declarations(candidate, population)? == std::cmp::Ordering::Equal {
+                return Ok(Some(keys));
+            }
+        }
+        Ok(None)
+    }
+
+    #[implements("FR-255-AC-69")]
+    fn overlaps_with_budget(
+        &self,
+        population: &fsl_semantics::model::state::StatePopulation,
+        parameter: &EffectiveId,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
+    ) -> Result<bool, crate::automaton::PolicyStateError> {
+        for member in &population.member_types {
+            budget.work(1)?;
+            let Some(member) = self.model.type_identity_with_work(member, &mut |units| {
+                budget.work(
+                    usize::try_from(units)
+                        .map_err(|_| crate::automaton::PolicyStateError::Invalid)?,
+                )
+            })?
+            else {
+                continue;
+            };
+            let (bounds, storage) = (budget.bounds(), budget.storage());
+            let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
+                self.types
+                    .conforms(sub, sup, bounds, storage)
+                    .map_err(|stop| {
+                        crate::automaton::PolicyStateError::NativeKey(ModelKeyError::from(stop))
+                    })
+            };
+            if conforms(member, parameter)? || conforms(parameter, member)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `population` overlaps the object type `parameter` (FR-125
+    /// Instancing): one of its member types conforms to `parameter` or
+    /// `parameter` conforms to one of them.
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query under `bounds` and `storage`.
+    pub fn overlaps(
+        &self,
+        population: &fsl_semantics::model::state::StatePopulation,
+        parameter: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        for member in &population.member_types {
+            let Some(member) = self.model.type_identity(member) else {
+                continue;
+            };
+            if self.types.conforms(&member, parameter, bounds, storage)?
+                || self.types.conforms(parameter, &member, bounds, storage)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The typed value an FR-338 key context binds for `instance` of a
+    /// parameter of object type `over`: the reference to its key in the
+    /// universe of `over`'s declared type. It is a function of the instance
+    /// and the parameter alone, never of a state's object.
+    ///
+    /// # Errors
+    ///
+    /// An [`InternalFault`] when no selected model declares `over`, or the
+    /// key, which [`ModelSystem::new`] admitted, has no reference.
+    #[implements("FR-125-AC-9")]
+    pub fn bound_reference(
+        &self,
+        over: EffectiveId,
+        instance: &ModelInstance,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, StopRecord> {
+        self.bound_reference_using(
+            over,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
+    }
+
+    #[implements("FR-125-AC-9", "FR-226-AC-13")]
+    fn bound_reference_using<Input, P: footprints::universe::ReferenceProvision<Input>>(
+        &self,
+        over: Input,
+        instance: &ModelInstance,
+        provision: &P,
+    ) -> Result<Result<ObjectReference, InternalFault>, P::Error> {
+        let Some(type_key) = provision.type_key(self, over)? else {
+            return Ok(Err(InternalFault::new(
+                "model-simulation",
+                "over-type-declared",
+            )));
+        };
+        Ok(provision
+            .reference(self, type_key, &instance.key)?
+            .ok_or_else(|| InternalFault::new("model-simulation", "universe-key-references")))
+    }
+
+    /// The reference a binding of `instance`, for a parameter of object type
+    /// `declared`, is written as (FR-125 "Instancing"): the universe of
+    /// `declared`, the type of the member record an initial state admits for
+    /// the key in that universe, and the key. Only a subject whose initial
+    /// list is empty, which admits no key, writes `declared`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::bound_reference`]; a fault for a key no initial state of a
+    /// non-empty initial list admits.
+    #[implements("FR-125-AC-9", "FR-125-AC-19")]
+    pub fn written_reference(
+        &self,
+        declared: EffectiveId,
+        instance: &ModelInstance,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<ObjectReference, InternalFault>, StopRecord> {
+        self.written_reference_using(
+            declared,
+            instance,
+            &footprints::universe::Legacy { bounds, storage },
+        )
+    }
+
+    #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13")]
+    fn written_reference_using<Input, P: footprints::universe::ReferenceProvision<Input>>(
+        &self,
+        declared: Input,
+        instance: &ModelInstance,
+        provision: &P,
+    ) -> Result<Result<ObjectReference, InternalFault>, P::Error> {
+        let declared = match self.bound_reference_using(declared, instance, provision)? {
+            Ok(declared) => declared,
+            Err(original) => return Ok(Err(original)),
+        };
+        // Legacy retains its original owned query and native logarithmic get.
+        // Paid borrows the exact universe/key and funds its actual iterator.
+        let query = provision.query(&declared, instance)?;
+        let mut held = None;
+        if let Some(records) = provision.lookup(&self.split_identities, &query)? {
+            for (population, object_type) in records.iter() {
+                if provision.population_equal(population, &instance.population)? {
+                    held = Some(object_type);
+                    break;
+                }
+            }
+        }
+        let admitted = match held {
+            Some(original) => Some(original),
+            None => provision.lookup(&self.admitted_types, &query)?,
+        };
+        let Some(admitted) = admitted else {
+            if self.initial_base.is_empty() {
+                drop(query);
+                return Ok(Ok(declared));
+            }
+            return Ok(Err(InternalFault::new(
+                "model-simulation",
+                "bound-key-admitted",
+            )));
+        };
+        let reference = provision.reference(self, admitted, &instance.key)?;
+        let result = reference
+            .ok_or_else(|| InternalFault::new("model-simulation", "admitted-key-references"));
+        // Keep Legacy's owned temporary alive through the original second
+        // construction/error classification. Paid's query owns no native identity.
+        drop(query);
+        Ok(result)
+    }
+
+    /// Produce the original declared reference through the SAME actual
+    /// controlled value constructor; the native semantic failure stays separate.
+    #[implements("FR-125-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    #[cfg(test)]
+    pub(crate) fn bound_reference_with_constructor(
+        &self,
+        over: &EffectiveId,
+        instance: &ModelInstance,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionFailure> {
+        self.reference_with_constructor(construct, &mut |values| {
+            self.bound_reference_using(over, instance, &std::cell::RefCell::new(values))
+        })
+    }
+
+    /// Same written-reference selection and original index authority, under
+    /// the mandatory actual constructor. No observation/member inference.
+    #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn written_reference_with_constructor(
+        &self,
+        declared: &EffectiveId,
+        instance: &ModelInstance,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionFailure> {
+        self.reference_with_constructor(construct, &mut |values| {
+            self.written_reference_using(declared, instance, &std::cell::RefCell::new(values))
+        })
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn reference_with_constructor(
+        &self,
+        construct: &DiagnosticValueConstructor<'_>,
+        build: &mut impl FnMut(
+            &mut domain::values::Values<'_>,
+        )
+            -> Result<Result<ObjectReference, InternalFault>, ModelKeyExpansionError>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionFailure> {
+        self.diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| walk::stop(BROKEN))?;
+        let mut native = None;
+        let constructed = construct(&mut |ctx, _session, _admission| {
+            let mut values = domain::values::Values::new(ctx);
+            let result = build(&mut values);
+            if let Some(original) = values.stopped.take() {
+                return Err(original);
+            }
+            let reference = match result? {
+                Ok(reference) => reference,
+                Err(original) => {
+                    native = Some(original);
+                    return Ok(None);
+                }
+            };
+            Ok(Some(Value::Reference(reference)))
+        })?;
+        if let Some(original) = native {
+            return Ok(Err(original));
+        }
+        match constructed {
+            Some(Value::Reference(reference)) => Ok(Ok(reference)),
+            Some(_) | None => Err(walk::stop(BROKEN)),
+        }
+    }
+
+    /// ADR-027 FT-3: every object of this subject's universe whose type
+    /// declares `field`, in canonical order, computed once per field.
+    ///
+    /// `None` when no object type declares it or a population has no
+    /// universe to list, including a reference that does not resolve. That
+    /// is intentional: the caller then keeps the field on any object, the
+    /// wider footprint, so a fault here costs precision and never a
+    /// dependence.
+    ///
+    /// # Errors
+    /// The kernel stop of a reference or conformance query under `bounds`
+    /// and `storage`; a stopped computation is not cached.
+    pub(crate) fn universe_declaring(
+        &self,
+        field: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<ObjectReference>>, fsl_foundation::stop_record::StopRecord> {
+        let cached = self
+            .declaring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(field)
+            .cloned();
+        if let Some(objects) = cached {
+            return Ok(objects);
+        }
+        let objects = self.compute_universe_declaring(field, bounds, storage)?;
+        Ok(self
+            .declaring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(field.clone())
+            .or_insert(objects)
+            .clone())
+    }
+
+    #[implements("FR-155-AC-2")]
+    fn compute_universe_declaring(
+        &self,
+        field: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<ObjectReference>>, fsl_foundation::stop_record::StopRecord> {
+        let mut objects = Vec::new();
+        for (type_key, fields) in &self.fields {
+            if !fields.iter().any(|declared| &declared.key == field) {
+                continue;
+            }
+            let Some(identity) = self.model.type_identity(type_key) else {
+                return Ok(None);
+            };
+            let over = ValueType::Reference(identity.clone());
+            let instances = match self.instances(&over, bounds, storage) {
+                Ok(instances) => instances,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
+            };
+            for instance in instances {
+                let Ok(reference) =
+                    self.bound_reference(identity.clone(), &instance, bounds, storage)?
+                else {
+                    return Ok(None);
+                };
+                objects.push(reference);
+            }
+            let excluded = match self.excluded_keys(&over, bounds, storage) {
+                Ok(excluded) => excluded,
+                Err(NotSimulated::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(None),
+            };
+            for key in excluded {
+                match self.model.object_reference(type_key, &key, bounds, storage) {
+                    Ok(reference) => objects.push(reference),
+                    Err(failure) => match failure.stop_record() {
+                        Some(record) => return Err(record),
+                        None => return Ok(None),
+                    },
+                }
+            }
+        }
+        objects.sort();
+        objects.dedup();
+        Ok((!objects.is_empty()).then_some(objects))
+    }
+
+    /// The non-abstract object types `effect` creates (FR-013): each conforms
+    /// to a `creates` entry.
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query under `bounds` and `storage`.
+    fn creatable_types(
+        &self,
+        effect: &OperationEffect,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<DeclarationKey>, Stop> {
+        let mut creatable = Vec::new();
+        for declaration in self.types.object_types() {
+            let Some(key) = self.model.type_key(declaration.key()) else {
+                continue;
+            };
+            if self.model.is_abstract(key) {
+                continue;
+            }
+            let mut conforms = false;
+            for grant in &effect.creates {
+                if let Some(target) = self.model.type_identity(grant) {
+                    if self
+                        .types
+                        .conforms(&declaration.key(), &target, bounds, storage)?
+                    {
+                        conforms = true;
+                        break;
+                    }
+                }
+            }
+            if conforms {
+                creatable.push(key.clone());
+            }
+        }
+        creatable.sort();
+        Ok(creatable)
+    }
+}
+
+/// A model key or domain expansion failure before any state is explored. A
+/// kernel stop stays the stop and a key with no encoding keeps its refusal;
+/// an explorer stop keeps its allocation, as native domain construction
+/// reports it; any other key refusal is a fault of the admitted model.
+impl From<ModelKeyExpansionError> for NotSimulated {
+    fn from(error: ModelKeyExpansionError) -> Self {
+        match error {
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => Self::Stopped(stop),
+            ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => {
+                Self::KeyEncoding(refusal)
+            }
+            ModelKeyExpansionError::Key(_) => {
+                Self::Extent(fsl_semantics::family::ClassifyFailure::Fault(
+                    InternalFault::new("model-simulation", "model-key-of-an-admitted-model"),
+                ))
+            }
+            ModelKeyExpansionError::Expansion(stop) => Self::native_construction(stop),
+        }
+    }
+}
+
+/// A state key error of a state this system built, as the explorer's stop:
+/// a kernel stop stays the stop; a state of this system with no canonical
+/// key is a broken invariant.
+pub(crate) fn state_key_stop(error: crate::simulation::StateKeyError) -> ExpansionFailure {
+    match error {
+        crate::simulation::StateKeyError::Stopped(stop) => ExpansionFailure::Stopped(stop),
+        crate::simulation::StateKeyError::Encoding(_) => walk::stop(BROKEN),
+        crate::simulation::StateKeyError::NotAStop(stop) => ExpansionFailure::from_stop(stop.0),
+    }
+}
+
+/// A restore failure as the explorer's stop: a kernel stop stays the stop;
+/// a payload this system packed that does not restore is a broken invariant.
+fn restore_stop(error: ModelRestoreError) -> ExpansionFailure {
+    match error {
+        ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => ExpansionFailure::Stopped(stop),
+        ModelRestoreError::Key(_) | ModelRestoreError::Malformed(_) => walk::stop(BROKEN),
+    }
+}
+
+/// A model key or domain expansion failure met while admitting a system. A
+/// kernel stop stays the stop, whether the key or the expansion carries it; an
+/// expansion incomplete for another reason keeps its catalog cause and the
+/// limit it reached, as the explorer reports it; a broken invariant or a key
+/// refusal outside a stop is a fault of the admitted model.
+fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
+    let stop = match error {
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            return AdmissionFailure::Recorded(stop)
+        }
+        ModelKeyExpansionError::Key(_) => return fault("model-key-of-an-admitted-model"),
+        ModelKeyExpansionError::Expansion(stop) => stop,
+    };
+    match stop {
+        ExpansionFailure::Stopped(record) => AdmissionFailure::Recorded(record),
+        ExpansionFailure::Allocation { requested_bytes } => {
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: fsl_foundation::diagnostic::ALLOCATION_FAILED,
+                fields: std::collections::BTreeMap::from([(
+                    "requested",
+                    requested_bytes.to_string(),
+                )])
+                .into(),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        }
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_))
+            if failure.is_internal_failure() =>
+        {
+            fault("model-domain-expansion")
+        }
+        failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: failure.catalog_code(),
+                fields: std::collections::BTreeMap::new().into(),
+                path: Vec::new(),
+                kernel: None,
+            }))
+        }
+    }
+}
+
+/// A universe admission failure as the system's admission failure: the
+/// original refusal, or the poll stop of the route's bounds unchanged.
+fn universe_failure(failure: FiniteReplayAdmissionError) -> AdmissionFailure {
+    match failure {
+        FiniteReplayAdmissionError::Admission(failure) => failure,
+        FiniteReplayAdmissionError::Setup(crate::automaton::PolicyStateError::Stopped(stop)) => {
+            AdmissionFailure::Recorded(stop)
+        }
+        FiniteReplayAdmissionError::Setup(crate::automaton::PolicyStateError::NativeKey(
+            ModelKeyError::Stopped(stop),
+        )) => AdmissionFailure::Recorded(stop),
+        FiniteReplayAdmissionError::Setup(_) => fault("universe-admission-polls-only-bounds"),
+    }
+}
+
+#[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+#[implements("FR-921-AC-29", "FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-87")]
+fn worker_selection_inputs<'a>(
+    selections: fsl_semantics::model::observation::ModelSelections<'a>,
+    other_models: Option<&StateModel>,
+) -> (
+    Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+) {
+    (
+        selections.selections().to_vec(),
+        other_models.map(|model| model.populations().to_vec()),
+    )
+}
+
+#[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+#[implements("FR-921-AC-29", "FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-87")]
+fn required_normalized_models<'a>(
+    input: &'a ModelCheckInput<'_>,
+) -> Result<&'a std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>, AdmissionFailure>
+{
+    input
+        .normalized_models()
+        .ok_or_else(|| fault("missing-prepared-model-owners"))
+}
+
+fn text_nul_value(length: u64) -> String {
+    let count = usize::try_from(length).expect("text boundary length fits this platform");
+    let mut value = String::new();
+    value
+        .try_reserve_exact(count)
+        .expect("text boundary length can be allocated");
+    value.extend(std::iter::repeat_n('\0', count));
+    value
+}
+
+fn text_boundary_specs(
+    text_type: &filament_exact::TextType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(ModelBoundaryKind, u64, String)>, Stop> {
+    let min = text_type.min();
+    let max = text_type.max();
+    let mut boundaries = Vec::new();
+    if min == 0 {
+        boundaries.push((ModelBoundaryKind::Empty, 0));
+    } else {
+        boundaries.push((ModelBoundaryKind::LowerEndpoint, min));
+    }
+    if min <= 1 && 1 <= max {
+        boundaries.push((ModelBoundaryKind::Singleton, 1));
+    }
+    boundaries.push((ModelBoundaryKind::UpperEndpoint, max));
+    if min > 0 {
+        boundaries.push((ModelBoundaryKind::LowerRefusal, min - 1));
+    }
+    if let Some(outside) = max.checked_add(1) {
+        boundaries.push((ModelBoundaryKind::UpperRefusal, outside));
+    }
+    let mut specs: Vec<_> = boundaries
+        .into_iter()
+        .map(|(kind, length)| (kind, length, text_nul_value(length)))
+        .collect();
+    specs.extend(text_normalization_specs(text_type, bounds, storage)?);
+    Ok(specs)
+}
+
+fn text_normalization_specs(
+    text_type: &filament_exact::TextType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(ModelBoundaryKind, u64, String)>, Stop> {
+    const WITNESSES: [&str; 8] = [
+        "\u{00e9}",
+        "e\u{0301}",
+        "d\u{0307}\u{0323}",
+        "d\u{0323}\u{0307}",
+        "\u{ac00}",
+        "\u{1100}\u{1161}",
+        "\u{212b}",
+        "\u{fb01}",
+    ];
+    let profile = text_type.profile();
+    // A witness longer than the domain is skipped below, not refused: it is
+    // retained under the profile alone, then measured against the domain.
+    // A minimum of 0 never exceeds the maximum, so the type always exists.
+    let Ok(unbounded) = filament_exact::TextType::new(0, u64::MAX, profile) else {
+        return Ok(Vec::new());
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut specs = Vec::new();
+    for spelling in WITNESSES {
+        let text = crate::value::stop::into_stop(filament_exact::text_from_str(
+            spelling, &unbounded, bounds, storage,
+        ))?;
+        let retained = text.retained().to_owned();
+        let length = profile.length(&retained, bounds)?;
+        if !(text_type.min()..=text_type.max()).contains(&length) || !seen.insert(retained.clone())
+        {
+            continue;
+        }
+        specs.push((ModelBoundaryKind::Normalization, length, retained));
+    }
+    Ok(specs)
+}
+
+/// The classify_extent input for a rooted quantity: quantity domains are
+/// integral before the classifier decides whether the root is bounded.
+/// Every other type is returned as it is, so no copy is made.
+pub(crate) fn root_classification_type(value_type: ValueType) -> ValueType {
+    match value_type {
+        ValueType::Quantity(_) | ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_) => {
+            ValueType::Integer
+        }
+        other => other,
+    }
+}
+
+impl TransitionSystem for ModelSystem<'_> {
+    type State = ModelSimState;
+    type TransitionId = ModelTransition;
+    type Key = ModelKey;
+    type Finding = ModelFinding;
+
+    type InitialError = ExpansionFailure;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        left.provenance() == right.provenance()
+    }
+
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        self.generated_initial()
+    }
+
+    #[implements("FR-120-AC-4")]
+    fn key(&self, state: &Self::State) -> Self::Key {
+        let key = encode::model_key(&self.model, state.state(), self.typing());
+        #[cfg(feature = "engine-probe")]
+        let key = encode::ModelKey(key.0, self.input.work_observer.clone());
+        key
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_state(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
+        if let Some(layout) = self.packed_layout_for(false, false, false, ctx)? {
+            let snapshot =
+                match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
+                    Ok(snapshot) => snapshot,
+                    Err(stop @ Stop::Cancelled { .. }) => {
+                        return Err(ExpansionFailure::from_stop(stop));
+                    }
+                    Err(_) => None,
+                };
+            if let Some(snapshot) = snapshot {
+                return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
+            }
+        }
+        // A state with no canonical key keeps its ordinary representation;
+        // a stop of its encoding ends the packing.
+        let key = match self.state_key(state, identity_limits(), ctx) {
+            Ok((key, _)) => key,
+            Err(crate::simulation::StateKeyError::Encoding(_)) => return Ok(None),
+            Err(crate::simulation::StateKeyError::Stopped(stop)) => {
+                return Err(ExpansionFailure::Stopped(stop));
+            }
+            Err(crate::simulation::StateKeyError::NotAStop(stop)) => {
+                return Err(ExpansionFailure::from_stop(stop.0));
+            }
+        };
+        Ok(Some(crate::simulation::PackedPayload::new(
+            CanonicalModelSnapshot::new(key, state.provenance().clone(), state.packed_metadata()),
+        )))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Self::State, ExpansionFailure>> {
+        if let Some(snapshot) = payload.downcast_ref::<PackedModelSnapshot>() {
+            return Some(
+                snapshot
+                    .unpack(ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionFailure::from_stop)
+                    .and_then(|state| state.ok_or_else(|| walk::stop(BROKEN))),
+            );
+        }
+        let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
+        Some(
+            self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits(), ctx)
+                .map(|state| snapshot.restore(state))
+                .map_err(restore_stop),
+        )
+    }
+
+    #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn encoded_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.canonical_state_key_ref_with_identity(state, identity, ctx)
+            .cloned()
+    }
+
+    #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn encoded_transition_key(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        if identity == self.identity_limits() {
+            self.transition_key(transition)
+        } else {
+            crate::simulation::key::canonical_bytes(transition, identity)
+        }
+    }
+
+    fn successors(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
+        walk::expand_state(self, state, None, ctx)
+    }
+
+    /// FR-162: symmetry, partial-order reduction and state constraints.
+    fn offered_reductions(&self) -> OfferedReductions {
+        OfferedReductions {
+            symmetry: true,
+            partial_order: true,
+            constraint: true,
+        }
+    }
+
+    fn canonical(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<(Self::State, Permutation), ExpansionFailure>> {
+        Some(self.canonicalise(state, group, ctx.bounds(), ctx.builder()))
+    }
+
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
+        Some(self.canonicalise_with_identity(state, group, identity, ctx.bounds(), ctx.builder()))
+    }
+
+    fn holds_constraint(
+        &self,
+        state: &Self::State,
+        constraint: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ConstraintValue, ExpansionFailure>> {
+        Some(self.constraint_value(state, constraint, ctx))
+    }
+
+    /// FR-634: the invariant findings of `state` alone, `None` for a package
+    /// declaring no invariant and no member bound.
+    fn state_findings(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<Vec<Self::Finding>, ExpansionFailure>> {
+        (!self.clauses.invariants.is_empty() || !self.member_bounds.is_empty())
+            .then(|| self.invariant_findings_alone(state, ctx))
+    }
+
+    /// FR-634: every invariant of `state` undetermined with `stop`'s cause,
+    /// and its member-bound findings; empty when its objects cannot be
+    /// referenced, so no object can be named.
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionFailure,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure> {
+        contracts::stopped_invariants(self, state, stop.catalog_code(), ctx)
+    }
+
+    /// FR-162: [`ModelSystem::footprint`], which reads the transition alone.
+    fn footprint(
+        &self,
+        transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Footprint, ExpansionFailure>> {
+        Some(
+            ModelSystem::footprint(self, transition, ctx).map_err(|error| match error {
+                FootprintError::Stopped(stop) => ExpansionFailure::Stopped(stop),
+                FootprintError::Allocation { requested_bytes } => {
+                    ExpansionFailure::Allocation { requested_bytes }
+                }
+                FootprintError::Fault(code) => ExpansionFailure::Fault(code),
+                FootprintError::Refused(_)
+                | FootprintError::UnknownTransition
+                | FootprintError::UnknownConstraint => ExpansionFailure::Fault(BROKEN),
+            }),
+        )
+    }
+}
+
+/// A model view used to generate a claim's cases without enforcing the claim
+/// itself as a precondition or postcondition of the transition relation.
+pub(super) struct ModelRunView<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    omitted_clause: Option<NodeKey>,
+    initial_override: Option<ModelSimState>,
+}
+
+impl<'s, 'a> ModelRunView<'s, 'a> {
+    pub(super) fn new(system: &'s ModelSystem<'a>, omitted_clause: Option<NodeKey>) -> Self {
+        Self {
+            system,
+            omitted_clause,
+            initial_override: None,
+        }
+    }
+
+    pub(super) fn transition_key(
+        &self,
+        transition: &ModelTransition,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        self.system.transition_key(transition)
+    }
+}
+
+/// A run view's initial states: its prescribed root, or the system's own.
+enum ViewInitial<'s, 'a> {
+    Override(Option<ModelSimState>),
+    Generated(GeneratedInitial<'s, 'a>),
+}
+
+impl InitialStream<ModelSimState, ExpansionFailure> for ViewInitial<'_, '_> {
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
+        match self {
+            Self::Override(state) => state.take().map(Ok),
+            Self::Generated(generated) => generated.pull(ctx),
+        }
+    }
+}
+
+impl TransitionSystem for ModelRunView<'_, '_> {
+    type State = ModelSimState;
+    type TransitionId = ModelTransition;
+    type Key = ModelKey;
+    type Finding = ModelFinding;
+
+    type InitialError = ExpansionFailure;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
+
+    #[implements("FR-752-AC-12")]
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        match &self.initial_override {
+            Some(state) => ViewInitial::Override(Some(state.clone())),
+            None => ViewInitial::Generated(self.system.generated_initial()),
+        }
+    }
+
+    fn key(&self, state: &Self::State) -> Self::Key {
+        self.system.key(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_state(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
+        self.system.packed_state(state, ctx)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Self::State, ExpansionFailure>> {
+        self.system.restore_packed_state(payload, ctx)
+    }
+
+    #[implements("FR-101-AC-2")]
+    fn encoded_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, crate::simulation::StateKeyError> {
+        self.system.encoded_state_key(state, identity, ctx)
+    }
+
+    #[implements("FR-101-AC-1")]
+    fn encoded_transition_key(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        self.system.encoded_transition_key(transition, identity)
+    }
+
+    #[implements("FR-752-AC-22")]
+    fn successors(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
+        if self.system.initial_domain {
+            return walk::expand_state_for_test(
+                self.system,
+                state,
+                self.omitted_clause.as_ref(),
+                ctx,
+            );
+        }
+        match &self.omitted_clause {
+            Some(clause) => walk::expand_state_omitting_clause(self.system, state, clause, ctx),
+            None => self.system.successors(state, ctx),
+        }
+    }
+
+    #[implements("FR-752-AC-22")]
+    fn state_findings(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<Vec<Self::Finding>, ExpansionFailure>> {
+        if self.system.initial_domain {
+            None
+        } else {
+            self.system.state_findings(state, ctx)
+        }
+    }
+
+    #[implements("FR-752-AC-22")]
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionFailure,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure> {
+        if self.system.initial_domain {
+            Ok(Vec::new())
+        } else {
+            self.system.stopped_findings(state, stop, ctx)
+        }
+    }
+}
+
+/// The identity limits `explore_model` and `sample_model` encode under.
+fn identity_limits() -> IdentityLimits {
+    IdentityLimits::default()
+}
+
+/// FR-101's requires-bound pre-check over `system`'s [`ModelSystem::domains`]
+/// alone, with no state explored (ADR-018 "EN-1 pre-check").
+///
+/// # Errors
+///
+/// [`NotSimulated::RequiresBound`] when a root is unbounded;
+/// [`NotSimulated::Extent`] when classification stops;
+/// [`NotSimulated::Stopped`] when `ctx` stops it.
+pub fn check_model_bounds(
+    system: &ModelSystem<'_>,
+    position_limit: u64,
+    ctx: &EvalContext<'_>,
+) -> Result<(), NotSimulated> {
+    check_model_bounds_with_clock_selectors(system, position_limit, None, ctx)
+}
+
+#[implements("FR-120-AC-38", "FR-752-AC-12")]
+fn check_model_bounds_with_clock_selectors(
+    system: &ModelSystem<'_>,
+    position_limit: u64,
+    selectors: Option<&domain::ClockSelectorMaxima>,
+    ctx: &EvalContext<'_>,
+) -> Result<(), NotSimulated> {
+    use fsl_semantics::family::ClaimExtent;
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let roots = system.rooted_domains(ctx)?;
+    let borrowed: Vec<_> = roots
+        .iter()
+        .map(|(node, path, value_type)| (node.clone(), path.clone(), value_type))
+        .collect();
+    let extent = fsl_semantics::family::classify_extent_at(
+        &borrowed,
+        system.types,
+        position_limit,
+        bounds,
+        storage,
+    )
+    .map_err(|failure| match failure {
+        fsl_semantics::family::ClassifyFailure::Stopped(stop) => {
+            NotSimulated::native_construction(ExpansionFailure::from_stop(stop))
+        }
+        failure => NotSimulated::Extent(failure),
+    })?;
+    let extent = if system.initial_domain {
+        let mut domains: BTreeMap<_, _> = match extent {
+            ClaimExtent::Bounded => BTreeMap::new(),
+            ClaimExtent::Unbounded(domains) => domains
+                .iter()
+                .map(|(key, kind)| (key.clone(), kind))
+                .collect(),
+        };
+        for population in &system.populations {
+            if system.universes.contains_key(&population.key) {
+                continue;
             }
             let ordinal = system
                 .populations
