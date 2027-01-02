@@ -769,7 +769,7 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 14] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 15] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
         Setting::EnvironmentSteps,
@@ -784,6 +784,7 @@ mod tests {
         Setting::MonitorMaxActivations,
         Setting::MonitorPreparationSteps,
         Setting::MonitorPreparationStorage,
+        Setting::ModelCheckNativePrepareCodeBytes,
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a
@@ -967,8 +968,8 @@ mod tests {
             if *setting == Setting::AnalysisPackingWorkspaceBytes {
                 continue;
             }
-            // S0 extraction belongs to the library's CheckLimits. Monitor
-            // and generate own their respective command settings.
+            // Extraction belongs to CheckLimits. Native preparation,
+            // monitor and generate have operation-specific settings.
             if !setting.is_configurable() || OUTSIDE_CALLER_LIMITS.contains(setting) {
                 let operand = format!("{}=123456789", setting.name());
                 let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();

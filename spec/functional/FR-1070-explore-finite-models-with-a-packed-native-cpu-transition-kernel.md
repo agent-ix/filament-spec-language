@@ -49,10 +49,9 @@ does not affect reference-engine requests or protocol subjects.
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
 - The request's `native_prepare_limits` value, with a `code_bytes` bound.
-  `code_bytes` counts bytes emitted for executable code
-  and immutable generated tables, charging before each output chunk is
-  retained. These are distinct from FR-294's entry-translation
-  `PrepareLimits`. The fields are caller limits mapped by FR-255 to
+  `code_bytes` bounds the size of the generated executable and its immutable
+  tables as one artifact. This bound belongs to native Analyze preparation.
+  FR-255 names it
   `model_check.native_prepare_code_bytes`; its published default is
   67108864 bytes.
 - The request cancellation handle for native-kernel preparation.
