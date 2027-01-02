@@ -112,7 +112,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
         > {
             self.0.set(self.0.get() + 1);
             crate::analyze_cli_support::Fr290
-                .negotiate(item, candidates, _bounds, _storage, _cancel)
+                .negotiate(item, candidates, _bounds, _cancel)
         }
     }
 

@@ -1080,7 +1080,7 @@ fn an_interrupt_during_negotiation_keeps_the_settled_records() {
             self.0 += 1;
             if self.0 == 1 {
                 return crate::analyze_cli_support::Fr290
-                    .negotiate(item, candidates, bounds, storage, cancel);
+                    .negotiate(item, candidates, bounds, cancel);
             }
             cancel.cancel(CancelCause::Requested);
             Err(filament_exact::Stop::Cancelled {
