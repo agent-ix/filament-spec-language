@@ -268,10 +268,11 @@ impl CheckedOrder {
         let Some(mut checked) = CheckedFrame::bind(frame, false, capacity, eval)? else {
             return Ok(None);
         };
-        let transition = action_label(relation.system, invocation)
-            .encode(eval)
-            .map_err(|failure| super::super::canonical::expansion_failure(failure.into()))?;
-        let group = self.group(invocation.rank, transition, capacity, eval)?;
+        let group = capacity.with_transient_merge(|capacity| {
+            let transition =
+                action_label(relation.system, invocation).funded_identity(eval, capacity)?;
+            self.group(invocation.rank, transition, capacity, eval)
+        })?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
         let fields = bind_fields(&relation.layout, frame, capacity, eval)?;
         capacity.reserve(&mut group.runs, 1, true, eval)?;
@@ -504,7 +505,10 @@ impl CheckedOrder {
             }
         }
         let group = index(self.groups.len())?;
-        capacity.add(0, transition.len() as u128)?;
+        capacity.add(
+            0,
+            super::super::super::retained::arc_allocation(transition.as_ref()) as u128,
+        )?;
         let _key_lease = eval
             .builder()
             .reserve(transition.len() as u64)

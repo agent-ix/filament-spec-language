@@ -48,6 +48,24 @@ impl StageCapacity<'_> {
         self.restore(next)
     }
 
+    pub(super) fn set_merge(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
+        let mut next = *self.usage;
+        next.merge_workspace_bytes = bytes;
+        self.restore(next)
+    }
+
+    pub(super) fn with_transient_merge<T>(
+        &mut self,
+        visit: impl FnOnce(&mut Self) -> Result<T, ExpansionFailure>,
+    ) -> Result<T, ExpansionFailure> {
+        let before = self.usage.merge_workspace_bytes;
+        let result = visit(self);
+        let released = self.set_merge(before);
+        let value = result?;
+        released?;
+        Ok(value)
+    }
+
     pub(super) fn release_merge(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
         let mut next = *self.usage;
         next.merge_workspace_bytes -= bytes;

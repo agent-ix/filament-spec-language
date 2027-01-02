@@ -218,14 +218,20 @@ impl BorrowedRelation<'_, '_> {
         ctx: &EvalContext<'_>,
         start: usize,
         bytes: &mut [u8],
-    ) -> Result<usize, ExpansionFailure> {
+        fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
+    ) -> Result<usize, ModelKeyError> {
         let mut output = KeyFragment {
             bytes,
             skip: start,
             written: 0,
         };
-        bounded::write_transition_key(transition, self.system.identity_limits(), ctx, &mut output)
-            .map_err(|error| expansion_failure(error.into()))?;
+        bounded::write_funded_transition_key(
+            transition,
+            self.system.identity_limits(),
+            ctx,
+            fund,
+            &mut output,
+        )?;
         Ok(output.written)
     }
 

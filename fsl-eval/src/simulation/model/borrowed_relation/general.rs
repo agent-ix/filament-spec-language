@@ -961,6 +961,10 @@ struct ActionLabel<'a, 'm> {
     arguments: &'a [(String, Value)],
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct LabelCapacityRefusal(ExpansionFailure);
+
 impl ActionLabel<'_, '_> {
     fn transition(&self, ctx: &EvalContext<'_>) -> Result<ModelTransition, ModelKeyExpansionError> {
         let receiver = super::super::encode::bounded::reference_text(
@@ -987,6 +991,158 @@ impl ActionLabel<'_, '_> {
         let key = self.system.shared_transition_key(&transition)?;
         Ok(NativeScalarAction { key, transition })
     }
+
+    fn funded_transition(
+        &self,
+        eval: &EvalContext<'_>,
+        capacity: &mut StageCapacity<'_>,
+    ) -> Result<ModelTransition, ExpansionFailure> {
+        use super::super::encode::bounded;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+
+        let base = capacity.usage.merge_workspace_bytes;
+        let operation = &self.action.application.text;
+        let allocation = operation.len().saturating_add(
+            self.arguments
+                .len()
+                .saturating_mul(std::mem::size_of::<String>()),
+        );
+        capacity.reserve_merge(allocation as u128)?;
+        let operation = operation.clone();
+        let mut arguments: Vec<String> = step_array(self.arguments.len())?;
+        let mut live = operation.capacity().saturating_add(
+            arguments
+                .capacity()
+                .saturating_mul(std::mem::size_of::<String>()),
+        );
+        let receiver = fund_label_projection(capacity, |fund| {
+            bounded::funded_reference_text(
+                &self.action.receiver,
+                self.system.identity_limits(),
+                eval,
+                fund,
+            )
+        })?;
+        live = live.saturating_add(receiver.capacity());
+        capacity.set_merge(base + live as u128)?;
+        for (_, value) in self.arguments {
+            let text = fund_label_projection(capacity, |fund| {
+                bounded::funded_value_text(
+                    value,
+                    self.system.typing(),
+                    IdentityLimits::default().with_input_bytes(frames::text_limit_bytes()),
+                    eval,
+                    fund,
+                )
+            })?;
+            live = live.saturating_add(text.capacity());
+            arguments.push(text);
+            capacity.set_merge(base + live as u128)?;
+        }
+        let transition = ModelTransition::new_with_funding(
+            operation,
+            Some(receiver),
+            arguments,
+            frames::text_limits(),
+            &mut |bytes| {
+                capacity
+                    .reserve_merge(bytes as u128)
+                    .map_err(LabelCapacityRefusal)
+            },
+        )
+        .map_err(|failure| label_funding_error(failure, self.system.identity_limits()))?;
+        capacity.set_merge(base + transition.retained_bytes() as u128)?;
+        Ok(transition)
+    }
+
+    fn funded_key(
+        &self,
+        transition: &ModelTransition,
+        capacity: &mut StageCapacity<'_>,
+    ) -> Result<Arc<[u8]>, ExpansionFailure> {
+        let base = capacity.usage.merge_workspace_bytes;
+        let limits = self.system.identity_limits();
+        let bytes = transition
+            .canonical_bytes_with_funding(
+                filament_canonical::Limits::new(limits.input_bytes),
+                &mut |bytes| {
+                    capacity
+                        .reserve_merge(bytes as u128)
+                        .map_err(LabelCapacityRefusal)
+                },
+            )
+            .map_err(|failure| label_funding_error(failure, limits))?;
+        let retained = super::super::retained::arc_allocation(bytes.as_slice()) as u128;
+        capacity.set_merge(base + bytes.capacity() as u128 + retained)?;
+        let key = Arc::from(bytes);
+        capacity.set_merge(base + retained)?;
+        Ok(key)
+    }
+
+    fn funded_identity(
+        &self,
+        eval: &EvalContext<'_>,
+        capacity: &mut StageCapacity<'_>,
+    ) -> Result<Arc<[u8]>, ExpansionFailure> {
+        let base = capacity.usage.merge_workspace_bytes;
+        let transition = self.funded_transition(eval, capacity)?;
+        let key = self.funded_key(&transition, capacity)?;
+        drop(transition);
+        capacity.set_merge(base + super::super::retained::arc_allocation(key.as_ref()) as u128)?;
+        Ok(key)
+    }
+}
+
+fn fund_label_projection<T>(
+    capacity: &mut StageCapacity<'_>,
+    project: impl FnOnce(&dyn Fn(usize) -> Result<(), ModelKeyError>) -> Result<T, ModelKeyError>,
+) -> Result<T, ExpansionFailure> {
+    let capacity = std::cell::RefCell::new(capacity);
+    let refusal = std::cell::RefCell::new(None);
+    let result = project(&|bytes| {
+        capacity
+            .borrow_mut()
+            .reserve_merge(bytes as u128)
+            .map_err(|failure| {
+                *refusal.borrow_mut() = Some(failure);
+                ModelKeyError::Unsupported("transition text workspace")
+            })
+    });
+    if let Some(failure) = refusal.into_inner() {
+        return Err(failure);
+    }
+    result.map_err(|error| {
+        super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
+    })
+}
+
+fn label_funding_error(
+    failure: filament_semantic_value::model_transition::TransitionFundingRefusal<
+        LabelCapacityRefusal,
+    >,
+    limits: filament_semantic_value::identity_limits::IdentityLimits,
+) -> ExpansionFailure {
+    use filament_semantic_value::{
+        model_transition::TransitionFundingRefusal, semantic_node::IdentityRefusal,
+    };
+    let error = match failure {
+        TransitionFundingRefusal::Caller(failure) => return failure.0,
+        TransitionFundingRefusal::Invalid(error) => ModelKeyError::Transition(error),
+        TransitionFundingRefusal::Identity(IdentityRefusal::InputBytes { required, .. }) => {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    limits.input_bytes,
+                    u128::from(required),
+                ),
+            ))
+        }
+        TransitionFundingRefusal::Identity(IdentityRefusal::Allocation { requested }) => {
+            return ExpansionFailure::allocation(requested);
+        }
+        TransitionFundingRefusal::Identity(error) => ModelKeyError::TransitionIdentity(error),
+    };
+    super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
 }
 
 impl TransitionLabel for ActionLabel<'_, '_> {
@@ -3069,12 +3225,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     sink,
                     ..
                 } => {
-                    if transition.is_none() {
-                        *transition =
-                            Some(action_label(system, invocation).encode(eval).map_err(
-                                |error| super::canonical::expansion_failure(error.into()),
-                            )?);
-                    }
                     if overflowed {
                         self.relation
                             .validate_canonical_key(post, eval)
@@ -3091,25 +3241,36 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         usage: stage_usage,
                         resize: &mut |usage| sink.resize_producer(usage),
                     };
-                    let staged = order.stage(
-                        self.relation,
-                        invocation,
-                        frame,
-                        frame_base,
-                        occurrence,
-                        choice,
-                        self.parent,
-                        post,
-                        transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
-                        results,
-                        rank,
-                        selected_result,
-                        effects,
-                        observations.origins.as_ref(),
-                        &mut capacity,
-                        eval,
-                    );
+                    let staged = capacity.with_transient_merge(|capacity| {
+                        let key = match transition {
+                            Some(key) => key.clone(),
+                            None => {
+                                action_label(system, invocation).funded_identity(eval, capacity)?
+                            }
+                        };
+                        order.stage(
+                            self.relation,
+                            invocation,
+                            frame,
+                            frame_base,
+                            occurrence,
+                            choice,
+                            self.parent,
+                            post,
+                            key.clone(),
+                            results,
+                            rank,
+                            selected_result,
+                            effects,
+                            observations.origins.as_ref(),
+                            capacity,
+                            eval,
+                        )?;
+                        *transition = Some(key);
+                        Ok(())
+                    });
                     if let Err(failure) = staged {
+                        *transition = None;
                         self.distribution.absorb_bulk_pressure(failure)?;
                         self.relation
                             .validate_canonical_key(post, eval)
@@ -3131,7 +3292,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             self.parent,
                             post,
                             &action_label(system, invocation),
-                            transition,
+                            transition.as_ref(),
                             selected_result,
                             effects,
                             observations.origins.as_ref(),

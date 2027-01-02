@@ -2019,6 +2019,85 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
 
 #[test]
 #[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
+fn cold_wide_transition_label_admits_text_and_wire_before_retention() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1,
+    };
+
+    let fixture = integer_frame_fixture(5, "");
+    let system = fixture.system();
+    let initial = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .interpreted_borrowed_relation(&initial, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let action = &relation.general.actions[0];
+        let narrow = [(
+            "argument".to_owned(),
+            Value::string("x", eval.bounds(), eval.builder()).unwrap(),
+        )];
+        let wide = [(
+            "argument".to_owned(),
+            Value::string(&"x".repeat(16 * 1024), eval.bounds(), eval.builder()).unwrap(),
+        )];
+        let measure = |arguments: &[(String, Value)], limit, admitted| {
+            let label = ActionLabel {
+                system: &system,
+                action,
+                arguments,
+            };
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                merge_workspace_bytes: limit,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
+            let mut usage = ResidentUsage::default();
+            let mut peak = 0;
+            let mut resize = |next: ResidentUsage| {
+                peak = peak.max(next.merge_workspace_bytes);
+                lease
+                    .resize(next)
+                    .map_err(|record| ExpansionFailure::Stopped(*record))
+            };
+            let mut capacity = StageCapacity {
+                usage: &mut usage,
+                resize: &mut resize,
+            };
+            let before = eval.builder().live();
+            let result = capacity.with_transient_merge(|capacity| {
+                label.funded_identity(eval, capacity).map(|key| {
+                    // The funded codec must preserve the existing canonical bytes.
+                    assert_eq!(key, label.encode(eval).unwrap());
+                })
+            });
+            if admitted {
+                result.unwrap();
+            } else {
+                let Err(ExpansionFailure::Stopped(record)) = result else {
+                    panic!("expected the native merge workspace limit");
+                };
+                assert_eq!(
+                    NativeExecutionLimit::from_stop(&record),
+                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
+                );
+                assert_eq!(eval.builder().live(), before);
+            }
+            assert_eq!(usage, ResidentUsage::default());
+            assert_eq!(lease.available().merge_workspace_bytes, u128::from(limit));
+            u64::try_from(peak).unwrap()
+        };
+        let narrow_peak = measure(&narrow, 16 * 1024 * 1024, true);
+        measure(&wide, narrow_peak, false);
+        let wide_peak = measure(&wide, 16 * 1024 * 1024, true);
+        assert!(wide_peak > narrow_peak);
+        measure(&wide, wide_peak - 1, false);
+        measure(&wide, wide_peak, true);
+    });
+}
+
+#[test]
+#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
 fn residual_candidate_admits_indirect_payload_before_publication() {
     use fsl_foundation::native_execution_limits::{
         NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
