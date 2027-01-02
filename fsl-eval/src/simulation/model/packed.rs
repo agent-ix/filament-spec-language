@@ -4922,11 +4922,7 @@ impl PackedLayout {
             .checked_add(removes)
             .and_then(|count| count.checked_mul(std::mem::size_of::<u32>()))
             .ok_or_else(invalid)?;
-        let source = parent
-            .component(component.id)
-            .map_err(Self::row_error)?
-            .bytes();
-        admit_payload(size.total(), index_bytes.saturating_add(source.len()))?;
+        admit_payload(size.total(), index_bytes)?;
         let indices_lease = graph_component::reserve_bytes(builder, index_bytes)?;
         let mut created = Vec::new();
         let mut removed = Vec::new();
@@ -4953,13 +4949,13 @@ impl PackedLayout {
             .ok_or_else(invalid)?
             .state
             .update(&created, &removed, bounds, builder, |capacity| {
-                admit_payload(
-                    size.total().saturating_add(capacity),
-                    index_bytes.saturating_add(source.len()),
-                )
+                let mut admit_directory_and_output = |candidate, _| {
+                    admit_payload(candidate, index_bytes)
+                };
+                size.reserve_slot(out, capacity, false, &mut admit_directory_and_output)
             })?;
         drop((created, removed, indices_lease));
-        size.reserve_slot(out, bytes.capacity(), true, admit_payload)?;
+        admit_payload(size.total(), 0)?;
         self.schema
             .payload_issuer
             .push_owned_component(out, component.id, bytes)

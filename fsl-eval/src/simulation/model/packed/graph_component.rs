@@ -501,6 +501,7 @@ mod tests {
         let mut candidate = native.reserve(ResidentUsage::default()).unwrap();
         let mut admitted_bytes = None;
         let denied_update = component.update(&[0], &[], &bounds, &denied, |bytes| {
+            assert_eq!(denied.live(), 0);
             admitted_bytes = Some(bytes);
             candidate
                 .resize(ResidentUsage {

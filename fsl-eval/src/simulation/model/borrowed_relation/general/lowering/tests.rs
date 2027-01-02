@@ -2340,8 +2340,14 @@ fn funded_row_key_preserves_wide_numeric_bytes() {
         }),
     };
     let fixture = World::with_population(&model, &[], |document| {
-        fixture_object(document, &model)["fields"][5]["multiplicity"] =
+        let fields = fixture_object(document, &model)["fields"]
+            .as_array_mut()
+            .expect("fixture fields");
+        fields[5]["multiplicity"] =
             json!({"lower": 0, "upper": 3, "ordered": false, "unique": true});
+        for field in &mut fields[2..=5] {
+            field["decimal"] = json!({"precision": 38, "scale": 3});
+        }
     });
     let system = fixture.system();
     let root = initial(&system);
