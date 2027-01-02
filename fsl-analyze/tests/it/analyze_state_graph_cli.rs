@@ -402,33 +402,168 @@ fn a_state_graph_predicate_refuses_a_population_it_cannot_read() {
     }
 }
 
+fn commit_controls(participants: usize, temporal: Value) -> crate::analyze_cli_support::Run {
+    let ws = Workspace::new("symbolic-possible-controls");
+    let model = fsl_bench::field_fixture::commit_possible(participants);
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &[model.snapshot()],
+        json!({"items": [
+            {"claim": "CommitReachable", "temporal": temporal},
+            {"claim": "CommitReachable", "backend": "en-1",
+                "options": {"method": "symbolic-possible"}, "temporal": temporal}
+        ]}),
+    );
+    analyze(&request)
+}
+
+fn assert_selection(item: &Value, selection: &str) {
+    assert_eq!(
+        item["accounting"]["tool"]["options"]["symbolic_possible_selection"], selection,
+        "{item}"
+    );
+}
+
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[cfg(unix)]
+fn symbolic_possible_preserves_requested_walks() {
+    for (temporal, expected) in [
+        (json!({"max_depth": 9, "witness_samples": 3}), 3),
+        (json!({"max_depth": 9, "witness_samples": 64}), 64),
+        (json!({"max_depth": 9, "seed": 7}), 64),
+        (json!({"max_depth": 9, "limits": {"max_walk_steps": 1}}), 64),
+        (json!({"max_depth": 9, "limits": {"max_walk_steps": 4096}}), 64),
+    ] {
+        let run = commit_controls(3, temporal);
+        assert_packed_control(&run, expected, "requested-sampling");
+    }
+}
+
+fn assert_packed_control(run: &crate::analyze_cli_support::Run, samples: u64, reason: &str) {
+    let automatic = run.item(0);
+    assert_eq!(label(&automatic), "proved", "{automatic}");
+    assert_eq!(
+        automatic["accounting"]["method"], "exploration",
+        "{automatic}"
+    );
+    assert_eq!(
+        automatic["accounting"]["witness_samples"], samples,
+        "{automatic}"
+    );
+    assert_selection(&automatic, reason);
+    let required = run.item(1);
+    assert_symbolic_unavailable(&required);
+    assert_eq!(
+        required["record"]["diagnostic"]["detail"]["reason"], reason,
+        "{required}"
+    );
+}
+
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[cfg(unix)]
+fn symbolic_possible_preserves_packed_sampling_on_solver_failure() {
+    // The adapter reads process-wide configuration. Isolate each case from
+    // concurrent tests that use the configured solver.
+    let Ok(reason) = std::env::var("FSL_TEST_POSSIBLE_DECLINE") else {
+        for (solver, reason) in [
+            (None, "solver-unconfigured"),
+            (Some("/usr/bin/false"), "solver-declined"),
+        ] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "analyze_state_graph_cli::symbolic_possible_preserves_packed_sampling_on_solver_failure",
+                ])
+                .env("FSL_TEST_POSSIBLE_DECLINE", reason)
+                .env_remove("FSL_CVC5");
+            if let Some(path) = solver {
+                child.env("FSL_CVC5", path);
+            }
+            let output = child.output().expect("run the isolated solver control");
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{output:?}"
+            );
+        }
+        return;
+    };
+    for (temporal, expected) in [
+        (json!({"max_depth": 9}), 64),
+        (json!({"max_depth": 9, "witness_samples": 0}), 0),
+    ] {
+        let run = commit_controls(3, temporal);
+        assert_packed_control(&run, expected, &reason);
+    }
+}
+
+fn assert_symbolic_selection(item: &Value, selection: &str) {
+    assert_eq!(label(item), "inconclusive", "{item}");
+    assert_eq!(item["accounting"]["witness_samples"], 0, "{item}");
+    assert_eq!(
+        item["accounting"]["tool"]["options"]["method"], "symbolic-possible",
+        "{item}"
+    );
+    assert_selection(item, selection);
+}
+
 /// Use the ordinary checked-source request and result writer with the
 /// configured real cvc5 executable.
 #[trace("FR-628-AC-6", "TC-1588")]
 #[test]
 #[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
 fn symbolic_possible_reports_a_completed_open_horizon() {
-    let ws = Workspace::new("symbolic-possible-open");
-    let model = fsl_bench::field_fixture::commit_possible(7);
-    let request = crate::analyze_cli_support::request_over(
-        &ws,
-        &model.unit(),
-        &model.document(),
-        &[model.snapshot()],
-        json!({"items": [{
-            "claim": "CommitReachable",
-            "temporal": {"max_depth": 8, "witness_samples": 0}
-        }]}),
-    );
-    let run = analyze(&request);
-    let item = run.item(0);
-    assert_eq!(label(&item), "inconclusive", "{item}");
-    assert_eq!(
-        item["accounting"]["tool"]["options"]["method"], "symbolic-possible",
-        "{item}"
-    );
-    assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
-    assert_eq!(item["record"]["cause"]["depth"], 8, "{item}");
+    for temporal in [
+        json!({"max_depth": 8}),
+        json!({"max_depth": 8, "witness_samples": 0}),
+        json!({"max_depth": 8, "witness_samples": 0, "seed": 7, "limits": {"max_walk_steps": 1}}),
+    ] {
+        let run = commit_controls(7, temporal);
+        for (index, selection) in [(0, "automatic"), (1, "required")] {
+            let item = run.item(index);
+            assert_symbolic_selection(&item, selection);
+            assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
+            assert_eq!(item["record"]["cause"]["depth"], 8, "{item}");
+            assert!(item["record"]["evidence"].is_null(), "{item}");
+        }
+    }
+}
+
+#[trace("FR-628-AC-6", "TC-1588")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_selects_the_same_first_hit_with_omitted_and_zero_walks() {
+    let mut first = None;
+    for temporal in [
+        json!({"max_depth": 9}),
+        json!({"max_depth": 9, "witness_samples": 0}),
+    ] {
+        let run = commit_controls(7, temporal);
+        for (index, selection) in [(0, "automatic"), (1, "required")] {
+            let item = run.item(index);
+            assert_symbolic_selection(&item, selection);
+            let record = &item["record"];
+            assert_eq!(
+                record["cause"]["kind"], "well-definedness-unchecked",
+                "{item}"
+            );
+            assert!(record["certification"].is_null(), "{item}");
+            assert_eq!(record["evidence"]["arm"], "witness", "{item}");
+            let paths = record["evidence"]["paths"]
+                .as_array()
+                .expect("witness paths");
+            assert_eq!(paths.len(), 1, "{item}");
+            let path = &paths[0]["path"];
+            assert_eq!(path["initial"], "0", "{item}");
+            assert_eq!(steps(path), 9, "{item}");
+            assert_eq!(first.get_or_insert_with(|| path.clone()), path, "{item}");
+        }
+    }
 }
 
 /// The packed search and required symbolic search retain the same shortest
@@ -461,10 +596,8 @@ fn symbolic_possible_replays_the_same_first_witness_as_packed_search() {
     let packed = run.item(0);
     let symbolic = run.item(1);
     assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
-    assert_eq!(
-        symbolic["accounting"]["tool"]["options"]["method"], "symbolic-possible",
-        "{symbolic}"
-    );
+    assert_selection(&packed, "below-min-depth");
+    assert_symbolic_selection(&symbolic, "required");
     for item in [&packed, &symbolic] {
         assert_eq!(label(item), "inconclusive", "{item}");
         assert_eq!(
@@ -541,7 +674,13 @@ fn symbolic_possible_falls_back_on_the_same_closed_claim() {
     let packed = run.item(0);
     assert_eq!(label(&packed), "refuted", "{packed}");
     assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
+    assert_selection(&packed, "solver-declined");
     assert_eq!(packed["counterexample"]["arm"], "trap", "{packed}");
     assert!(packed.get("replay").is_none(), "{packed}");
-    assert_symbolic_unavailable(&run.item(1));
+    let required = run.item(1);
+    assert_symbolic_unavailable(&required);
+    assert_eq!(
+        required["record"]["diagnostic"]["detail"]["reason"], "solver-declined",
+        "{required}"
+    );
 }

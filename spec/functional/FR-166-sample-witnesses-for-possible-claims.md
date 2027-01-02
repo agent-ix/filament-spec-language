@@ -24,7 +24,7 @@ relationships:
 
 ## Description
 
-When a request holds a `possible` item, `fsl-analyze`'s `model_check` SHALL
+When FR-628 selects explicit exploration for a `possible` item, `fsl-analyze`'s `model_check` SHALL
 draw seeded random walks for it before exploring the subject (ADR-022 GE-2):
 `witness_samples` walks per initial state, with FR-101's sampler. Each walk
 takes at most `max_walk_steps` steps, a caller-set budget with a published
@@ -100,7 +100,7 @@ pub struct ModelCheckRequest<'a> {
 
 ## Behavior
 
-- The engine SHALL run phase 0 for every `Possible` item instance of the
+- In explicit exploration the engine SHALL run phase 0 for every `Possible` item instance of the
   subject before phase 1 (FR-167), and for no other state-graph form.
 - For initial state `i` (its index in the subject's initial list) and walk
   `r` in `0..witness_samples`, the engine SHALL call FR-101

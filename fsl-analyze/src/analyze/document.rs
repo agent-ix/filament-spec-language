@@ -4022,6 +4022,7 @@ fn temporal_item(
 /// claim's clause resolves.
 #[implements("FR-1048-AC-5")]
 #[implements("FR-636-AC-12")]
+#[implements("FR-628-AC-6")]
 fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
     let mut item = TemporalItem {
         item_kind: selection
@@ -4064,6 +4065,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         item.requested_limits = [
             (limits.max_states, ModelCheckLimit::MaxStates),
             (limits.max_transitions, ModelCheckLimit::MaxTransitions),
+            (limits.max_walk_steps, ModelCheckLimit::MaxWalkSteps),
             (
                 limits.max_automaton_states,
                 ModelCheckLimit::MaxAutomatonStates,
