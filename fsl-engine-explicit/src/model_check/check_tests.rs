@@ -473,6 +473,7 @@ mod worker_determinism_tests {
                     &retained,
                     None,
                     super::NativePreparationLimits::default(),
+                    super::NativeExecutionLimitsV1::default(),
                     #[cfg(feature = "engine-probe")]
                     None,
                     None,

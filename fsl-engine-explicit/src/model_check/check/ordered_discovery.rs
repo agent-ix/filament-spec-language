@@ -27,6 +27,7 @@ use fsl_eval::simulation::{
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_eval_kernel::model_rows::ModelRowError;
 use fsl_foundation::budget::Budget;
@@ -43,6 +44,7 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::item::{CheckItem, Instance};
 use fsl_replay_base::model_check::spill::{Resident, SeenSetBackend};
+use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProofCertificate};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use ix_trace_rs::implements;
 
@@ -81,6 +83,17 @@ struct PendingState {
 struct PendingFinding {
     end: PendingState,
     finding: DiscoveryFinding,
+}
+
+fn pinned_parent_bytes(row: RowRef<'_>) -> Option<u128> {
+    let mut bytes = row.bytes().len() as u128;
+    if row.payload_count() == 0 {
+        return Some(bytes);
+    }
+    for ordinal in 0..row.payload_count() {
+        bytes = bytes.checked_add(row.payload_at(ordinal).ok()?.len() as u128)?;
+    }
+    Some(bytes)
 }
 
 enum DiscoveryFinding {
@@ -763,9 +776,7 @@ impl<
         let expansion = self
             .store
             .with_parent(id, |row, context, publisher| {
-                let row_bytes = row
-                    .retention_bytes()
-                    .map_or(u128::MAX, |bytes| bytes as u128);
+                let row_bytes = pinned_parent_bytes(row).unwrap_or(u128::MAX);
                 let _parent = self
                     .budget
                     .reserve(ResidentUsage {
@@ -1002,9 +1013,18 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
             ModelCheckOutcome::HoldsUnchecked { stats }
                 if request.fingerprint.is_none() && evidence.is_checked() =>
             {
-                ModelCheckOutcome::HoldsReduced {
-                    reductions: Vec::new(),
-                    stats,
+                if system.input().independent_evidence_requested() {
+                    ModelCheckOutcome::Holds {
+                        certificate: ProofCertificate::Closure(ClosureCertificate {
+                            states: Vec::new(),
+                        }),
+                        stats,
+                    }
+                } else {
+                    ModelCheckOutcome::HoldsReduced {
+                        reductions: Vec::new(),
+                        stats,
+                    }
                 }
             }
             outcome => outcome,
