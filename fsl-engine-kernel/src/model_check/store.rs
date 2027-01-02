@@ -1318,43 +1318,16 @@ where
         parent: StoreProductStateId,
         parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
         step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
-        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
         on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
         retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
-        mut before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
+        before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
     ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
     where
         K: ExactKeyFingerprint,
         P: PreparedProductCommit,
     {
         let parent_index = self.checked_parent_index(parent, parent_row, step)?;
-        if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
-            let prepared = on_existing(id)?;
-            before_commit()?;
-            prepared.commit(id);
-            return Ok(TypedDiscovery::Existing(id));
-        }
-        let index = self.backend.typed_len();
-        if index >= self.max_states {
-            return Err(StoreError::new(StoreErrorCode::Bound).into());
-        }
-        let id = StoreProductStateId::new(self.owner, index);
-        self.backend
-            .reserve_typed_insert(fingerprint)
-            .map_err(exact_key_error_to_store)?;
-        self.predecessors
-            .try_reserve(1)
-            .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
-        self.predecessor_details.try_reserve(1).map_err(|_| {
-            StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
-        })?;
-        let queued = self
-            .queue
-            .as_mut()
-            .map(|queue| queue.prepare(index))
-            .transpose()?;
-        let prepared = retain(id)?;
-        before_commit()?;
         let predecessor = Predecessor {
             owner: self.owner,
             record: PredecessorRecord::Step {
@@ -1368,17 +1341,44 @@ where
                 permutation: None,
             }),
         };
-        TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
-            .map_err(exact_key_error_to_store)?;
-        self.predecessors.push(predecessor.record);
-        if let Some(details) = predecessor.details {
-            self.predecessor_details.push((index, details));
+        self.discover_prepared_successor(
+            predecessor, fingerprint, equals_retained, on_existing, retain, before_commit,
+        )
+    }
+
+    /// Publish a materialized successor issued by the retained traversal.
+    /// Complete equality and staged product data stay with the caller.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn discover_materialized_step_prepared_by_fingerprint<T, S, P, E>(
+        &mut self,
+        step: &RetainedSuccessor<'_, T, S>,
+        fingerprint: u64,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        retain: impl FnOnce(StoreProductStateId, &S) -> Result<P, ExactStoreError<E>>,
+        before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
+    ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+        P: PreparedProductCommit,
+    {
+        let parent = self.validate_backend_id(step.parent())?;
+        if self.queued_at(0)? != Some(step.parent()) {
+            return Err(StoreError::new(StoreErrorCode::UnknownId).into());
         }
-        if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queued) {
-            queue.commit(prepared_queue);
-        }
-        let output = prepared.commit(id);
-        Ok(TypedDiscovery::New(id, output))
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::RetainedStep {
+                parent,
+                occurrence: step.occurrence(),
+                choice: step.choice(),
+            },
+            details: None,
+        };
+        self.discover_prepared_successor(
+            predecessor, fingerprint, equals_retained, on_existing,
+            |id| retain(id, step.child()), before_commit,
+        )
     }
 
     /// Discover a typed synthetic successor whose C1 row is already retained
@@ -1387,6 +1387,30 @@ where
     pub fn discover_synthetic_step_prepared_by_fingerprint<P, E>(
         &mut self,
         parent: StoreProductStateId,
+        fingerprint: u64,
+        equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        retain: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
+        before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
+    ) -> Result<TypedDiscovery<P::Output>, ExactStoreError<E>>
+    where
+        K: ExactKeyFingerprint,
+        P: PreparedProductCommit,
+    {
+        let parent_index = self.validate_backend_id(parent)?;
+        let predecessor = Predecessor {
+            owner: self.owner,
+            record: PredecessorRecord::Step { parent: parent_index, action: None },
+            details: None,
+        };
+        self.discover_prepared_successor(
+            predecessor, fingerprint, equals_retained, on_existing, retain, before_commit,
+        )
+    }
+
+    fn discover_prepared_successor<P, E>(
+        &mut self,
+        predecessor: Predecessor,
         fingerprint: u64,
         mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
         on_existing: impl FnOnce(StoreProductStateId) -> Result<P, ExactStoreError<E>>,
@@ -1397,7 +1421,6 @@ where
         K: ExactKeyFingerprint,
         P: PreparedProductCommit,
     {
-        let parent_index = self.validate_backend_id(parent)?;
         if let Some(id) = self.lookup_by(fingerprint, &mut equals_retained)? {
             let prepared = on_existing(id)?;
             before_commit()?;
@@ -1415,6 +1438,11 @@ where
         self.predecessors
             .try_reserve(1)
             .map_err(|_| StoreError::allocation(std::mem::size_of::<PredecessorRecord>()))?;
+        if predecessor.details.is_some() {
+            self.predecessor_details.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(usize, PredecessorDetails)>())
+            })?;
+        }
         let queued = self
             .queue
             .as_mut()
@@ -1424,10 +1452,10 @@ where
         before_commit()?;
         TypedExactKeyBackend::insert_by_fingerprint(&mut self.backend, fingerprint, index)
             .map_err(exact_key_error_to_store)?;
-        self.predecessors.push(PredecessorRecord::Step {
-            parent: parent_index,
-            action: None,
-        });
+        self.predecessors.push(predecessor.record);
+        if let Some(details) = predecessor.details {
+            self.predecessor_details.push((index, details));
+        }
         if let (Some(queue), Some(prepared_queue)) = (&mut self.queue, queued) {
             queue.commit(prepared_queue);
         }

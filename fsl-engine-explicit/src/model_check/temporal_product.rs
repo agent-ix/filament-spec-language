@@ -5,15 +5,12 @@ use filament_exact::{Cancel, Value};
 use super::row_discovery::{
     CompositeRowKey, DiscoveryError, ParentPublisher, ProductDiscoveryStore, ProductRootPublisher,
 };
-use fsl_engine_kernel::model_check::graph::{
-    ProductEdgeReservation, ProductGraph, ProductPositionReservation,
-};
+use fsl_engine_kernel::model_check::graph::{ProductGraph, SharedProductPublication};
 use fsl_engine_kernel::model_check::product::{ProductState, RowProductIdentity};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, ProductEdgeSink, ProductPositionSink, RootOrdinal, StoreError,
+    CheckedStepDiscovery, ProductEdgeSink, ProductPositionSink, StoreError,
     StoreProductStateId,
 };
-use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -164,42 +161,6 @@ where
     })
 }
 
-/// A C5 sidecar staged without borrowing the graph across C2's equality
-/// callback. Capacity is reserved before this guard is returned; C2 invokes
-/// `commit` only after its own typed publication succeeds.
-struct TemporalPreparedCommit<P> {
-    graph: SharedTemporalProductGraph<P>,
-    position: Option<(ProductPositionReservation, TemporalPosition<P>)>,
-    edge: Option<(ProductEdgeReservation, TemporalProductEdge)>,
-    root: Option<(RootOrdinal, TemporalProductEdge)>,
-}
-
-impl<P> PreparedProductCommit for TemporalPreparedCommit<P> {
-    type Output = StoreProductStateId;
-
-    fn commit(mut self, id: StoreProductStateId) -> Self::Output {
-        let mut graph = self.graph.borrow_mut();
-        if let Some((reservation, state)) = self.position.take() {
-            graph.commit_reserved_position(reservation, id, state, ());
-        }
-        if let Some((reservation, edge)) = self.edge.take() {
-            graph.commit_reserved_edge(reservation, id, edge);
-        }
-        if let Some((source, edge)) = self.root.take() {
-            graph.commit_reserved_root_occurrence(source, id, edge);
-        }
-        id
-    }
-}
-
-impl<P> Drop for TemporalPreparedCommit<P> {
-    fn drop(&mut self) {
-        if let Some((reservation, _)) = self.edge.take() {
-            self.graph.borrow_mut().cancel_reserved_edge(reservation);
-        }
-    }
-}
-
 fn temporal_fingerprint<P: Eq + Hash>(state: &P) -> u64 {
     RowProductIdentity {
         model: &[],
@@ -249,31 +210,13 @@ where
         move |id| temporal_equals_retained(&equality_graph, id, &equality_state),
         ctx,
         move |_id, _row, source, existing_edge| {
-            existing_graph.borrow_mut().reserve_root_occurrence()?;
-            Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                graph: existing_graph,
-                position: None,
-                edge: None,
-                root: Some((source, existing_edge)),
-            })
+            SharedProductPublication::root(existing_graph, source, existing_edge, None)
+                .map_err(TemporalProductError::from)
         },
         move |_id, row, source, _root, miss_edge, _ctx| {
-            let mut graph = miss_graph.borrow_mut();
-            let reservation = graph.reserve_position(None)?;
-            graph.reserve_root_occurrence()?;
-            drop(graph);
-            Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                graph: miss_graph,
-                position: Some((
-                    reservation,
-                    ProductState {
-                        model: [row],
-                        property: miss_state,
-                    },
-                )),
-                edge: None,
-                root: Some((source, miss_edge)),
-            })
+            let state = ProductState { model: [row], property: miss_state };
+            SharedProductPublication::root(miss_graph, source, miss_edge, Some((state, ())))
+                .map_err(TemporalProductError::from)
         },
     )
 }
@@ -315,32 +258,13 @@ where
                     move |id| temporal_equals_retained(&equality_graph, id, &equality_state),
                     ctx,
                     move |_id, _row| {
-                        let edge_reservation =
-                            existing_graph.borrow_mut().reserve_outgoing(parent_id)?;
-                        Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                            graph: existing_graph,
-                            position: None,
-                            edge: Some((edge_reservation, existing_edge)),
-                            root: None,
-                        })
+                        SharedProductPublication::step(existing_graph, parent_id, existing_edge, None)
+                            .map_err(TemporalProductError::from)
                     },
                     move |_id, row, _step, _ctx| {
-                        let mut graph = miss_graph.borrow_mut();
-                        let reservation = graph.reserve_position(Some(parent_id))?;
-                        let edge_reservation = graph.reserve_outgoing(parent_id)?;
-                        drop(graph);
-                        Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                            graph: miss_graph,
-                            position: Some((
-                                reservation,
-                                ProductState {
-                                    model: [row],
-                                    property: miss_state,
-                                },
-                            )),
-                            edge: Some((edge_reservation, miss_edge)),
-                            root: None,
-                        })
+                        let state = ProductState { model: [row], property: miss_state };
+                        SharedProductPublication::step(miss_graph, parent_id, miss_edge, Some((state, ())))
+                            .map_err(TemporalProductError::from)
                     },
                 )?;
             }
@@ -385,31 +309,13 @@ where
         move |id, _row| temporal_equals_retained(&equality_graph, id, &equality_state),
         ctx,
         move |_id, _row| {
-            let edge_reservation = existing_graph.borrow_mut().reserve_outgoing(parent_id)?;
-            Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                graph: existing_graph,
-                position: None,
-                edge: Some((edge_reservation, existing_edge)),
-                root: None,
-            })
+            SharedProductPublication::step(existing_graph, parent_id, existing_edge, None)
+                .map_err(TemporalProductError::from)
         },
         move |_id, row, _ctx| {
-            let mut graph = miss_graph.borrow_mut();
-            let reservation = graph.reserve_position(Some(parent_id))?;
-            let edge_reservation = graph.reserve_outgoing(parent_id)?;
-            drop(graph);
-            Ok::<_, TemporalProductError>(TemporalPreparedCommit {
-                graph: miss_graph,
-                position: Some((
-                    reservation,
-                    ProductState {
-                        model: [row],
-                        property: miss_state,
-                    },
-                )),
-                edge: Some((edge_reservation, miss_edge)),
-                root: None,
-            })
+            let state = ProductState { model: [row], property: miss_state };
+            SharedProductPublication::step(miss_graph, parent_id, miss_edge, Some((state, ())))
+                .map_err(TemporalProductError::from)
         },
     )
 }

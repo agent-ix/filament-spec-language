@@ -270,12 +270,6 @@ impl PastAgeCounter {
         Self { bound, age: None }
     }
 
-    /// Seed a closed recurrence from its youngest viable virtual witness.
-    /// An absent or already expired witness has the saturated age.
-    pub fn from_age(bound: u64, age: Option<u64>) -> Self {
-        Self { bound, age: age.filter(|age| *age <= bound) }
-    }
-
     /// Whether the operand held within the last `b` positions, the current
     /// one included.
     pub const fn within_bound(self) -> bool {
