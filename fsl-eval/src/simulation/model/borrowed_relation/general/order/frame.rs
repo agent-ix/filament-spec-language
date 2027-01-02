@@ -48,19 +48,36 @@ enum CheckedDomain {
     },
 }
 
+pub(super) fn replays_inline(domain: &Domain) -> bool {
+    match domain {
+        Domain::Boolean | Domain::Binary64 => true,
+        Domain::Int { lower, len } => lower.to_i128().is_some_and(|lower| {
+            u64::try_from(len.saturating_sub(1))
+                .ok()
+                .is_some_and(|offset| lower.checked_add(i128::from(offset)).is_some())
+        }),
+        Domain::Listed(values) => values
+            .iter()
+            .all(|value| ScalarResult::bind(Some(value)).is_some()),
+        _ => false,
+    }
+}
+
 impl CheckedDomain {
     fn bind(
         domain: &lowering::FrameDomain<'_>,
         capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
+        if !replays_inline(domain) {
+            return Ok(None);
+        }
         if let lowering::FrameDomain::Fixed(FixedDomain::Shared(owner)) = domain {
             return Ok(Some(Self::Shared(owner.clone())));
         }
         let captured = match &**domain {
             Domain::Boolean => Self::Scalar(Domain::Boolean),
             Domain::Binary64 => Self::Scalar(Domain::Binary64),
-            Domain::Text(text) => Self::Scalar(Domain::Text(*text)),
             Domain::Int { lower, len } if lower.to_i128().is_some() => Self::Scalar(Domain::Int {
                 lower: Integer::from(lower.to_i128().ok_or_else(|| stop(BROKEN))?),
                 len: *len,
@@ -406,6 +423,27 @@ impl CheckedFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ix_trace_rs::trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
+    fn wider_values_decline_generated_replay_before_admission() {
+        crate::simulation::test_route::with_ctx(|eval| {
+            let text = Value::string(&"x".repeat(4096), eval.bounds(), eval.builder()).unwrap();
+            assert!(!CheckedResults::replays_without_copy(Some(&text)));
+            let domain = lowering::FrameDomain::Selected(Domain::Listed(vec![text]));
+            let mut usage = ResidentUsage::default();
+            let mut capacity = StageCapacity {
+                usage: &mut usage,
+                resize: &mut |_| panic!("a variable value cannot request a generated replay frame"),
+            };
+            let before = eval.builder().live();
+            assert!(CheckedDomain::bind(&domain, &mut capacity, eval)
+                .unwrap()
+                .is_none());
+            assert_eq!(eval.builder().live(), before);
+            assert_eq!(usage, ResidentUsage::default());
+        });
+    }
 
     #[test]
     #[ix_trace_rs::trace("FR-1070-AC-14", "FR-1097-AC-9")]

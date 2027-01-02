@@ -192,6 +192,11 @@ fn bind_fields(
             .field_id(population, object, declaration)
             .map_err(read_failure)?;
         let handle = layout.field(id).map_err(read_failure)?;
+        capacity.add(
+            0,
+            preflight::declaration_payload(population)
+                .saturating_add(preflight::declaration_payload(declaration)) as u128,
+        )?;
         capacity.push(
             &mut fields,
             Field {
@@ -205,6 +210,26 @@ fn bind_fields(
         )?;
     }
     Ok(fields)
+}
+
+fn replays_inline(
+    action: &ActionBinding<'_>,
+    layout: &PackedLayout,
+    frame: &Frame<'_>,
+) -> Result<bool, ExpansionFailure> {
+    if !action.arguments.iter().all(frame::replays_inline) {
+        return Ok(false);
+    }
+    for dimension in frame.dimensions.iter() {
+        let (population, object) = dimension.member;
+        let id = layout
+            .field_id(population, object, &dimension.field.key)
+            .map_err(read_failure)?;
+        if !layout.field_replays_inline(id) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl CheckedOrder {
@@ -230,6 +255,7 @@ impl CheckedOrder {
             || relation.general.can_report_findings
             || relation.layout.has_reference_fields()
             || invocation.action.application.declaration.result().is_some()
+            || !replays_inline(invocation.action, &relation.layout, frame)?
         {
             return Ok(None);
         }
@@ -318,10 +344,12 @@ impl CheckedOrder {
             && effect.deletes.is_empty()
             && effect.deletes_arguments.is_empty()
             && !effect.deletes_receiver;
+        let replays_inline = replays_inline(invocation.action, layout, frame)?;
         if let Some(choice) = choice
             .checked_sub(base)
             .and_then(|choice| u64::try_from(choice).ok())
             .filter(|_| occurrence.result_rank() == NativeRank::Absent)
+            .filter(|_| replays_inline && CheckedResults::replays_without_copy(result.as_ref()))
         {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.checked_base != Some(base) {
@@ -339,6 +367,7 @@ impl CheckedOrder {
                         .map(|member| (member, false))
                         .chain(effects.created.iter().map(|member| (member, true)))
                     {
+                        capacity.add(0, preflight::declaration_payload(population) as u128)?;
                         capacity.push(
                             &mut membership,
                             MembershipEdit {
@@ -388,6 +417,7 @@ impl CheckedOrder {
         capacity.reserve(&mut self.entries, needed, true, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
             fixed_membership
+                && replays_inline
                 && origins.is_none()
                 && !layout.has_reference_fields()
                 && result.is_none()

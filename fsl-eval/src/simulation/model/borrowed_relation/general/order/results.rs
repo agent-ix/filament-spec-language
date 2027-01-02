@@ -35,6 +35,10 @@ struct SavedValue {
 }
 
 impl CheckedResults {
+    pub(super) fn replays_without_copy(result: Option<&Value>) -> bool {
+        ScalarResult::bind(result).is_some() || matches!(result, Some(Value::Reference(_)))
+    }
+
     pub(super) fn accept(
         &mut self,
         source: &InvocationResults<'_>,
@@ -91,9 +95,12 @@ impl CheckedResults {
                 _ => return Err(stop(BROKEN)),
             },
         };
+        let Value::Reference(reference) = value else {
+            return Err(stop(BROKEN));
+        };
         value
-            .checked_copy(eval.bounds())
-            .map(Some)
-            .map_err(ExpansionFailure::from_stop)
+            .checked_retained_bytes(eval.bounds())
+            .map_err(ExpansionFailure::from_stop)?;
+        Ok(Some(Value::Reference(reference.clone())))
     }
 }

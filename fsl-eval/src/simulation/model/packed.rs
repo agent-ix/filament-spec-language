@@ -6,8 +6,10 @@ mod materialize;
 mod row_projection;
 pub(super) use row_projection::PreparedRowKey;
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -72,7 +74,7 @@ struct PackedSchema {
     object_slots: HashMap<PackedObjectIdentity, PackedObjectSlot>,
     object_descriptors: Vec<PackedObjectDescriptor>,
     field_descriptors: Vec<PackedFieldDescriptor>,
-    field_lookup: HashMap<(PackedObjectIdentity, DeclarationKey), u32>,
+    field_lookup: HashMap<PackedFieldIdentity, u32>,
     composites: CompositeDescriptors,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
@@ -480,7 +482,7 @@ struct PackedObjectDescriptor {
     bit_offset: usize,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct PackedObjectIdentity {
     population: DeclarationKey,
     object: String,
@@ -489,8 +491,17 @@ struct PackedObjectIdentity {
     universe_root: String,
 }
 
-impl PackedObjectIdentity {
-    fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct PackedObjectView<'a> {
+    population: &'a DeclarationKey,
+    object: &'a str,
+    object_type: &'a EffectiveId,
+    universe_package: &'a str,
+    universe_root: &'a str,
+}
+
+impl<'a> PackedObjectView<'a> {
+    fn of(population: &'a DeclarationKey, reference: &'a ObjectReference) -> Option<Self> {
         let universe = reference.universe().root_type().view();
         let mut path = universe.path();
         let [filament_exact::PathSegmentView::Text(model), filament_exact::PathSegmentView::Text(object_type), filament_exact::PathSegmentView::Text(root)] =
@@ -506,12 +517,114 @@ impl PackedObjectIdentity {
             return None;
         }
         Some(Self {
-            population: population.clone(),
-            object: reference.object().as_str().to_owned(),
-            object_type: reference.object_type().clone(),
-            universe_package: universe.package().to_owned(),
-            universe_root: root.to_owned(),
+            population,
+            object: reference.object().as_str(),
+            object_type: reference.object_type(),
+            universe_package: universe.package(),
+            universe_root: root,
         })
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct PackedFieldIdentity(PackedObjectIdentity, DeclarationKey);
+
+struct PackedFieldView<'a>(PackedObjectView<'a>, &'a DeclarationKey);
+
+trait PackedIdentityQuery {
+    fn object(&self) -> PackedObjectView<'_>;
+    fn field(&self) -> Option<&DeclarationKey> {
+        None
+    }
+}
+
+impl Hash for dyn PackedIdentityQuery + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.object().hash(state);
+        self.field().hash(state);
+    }
+}
+
+impl PartialEq for dyn PackedIdentityQuery + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.object() == other.object() && self.field() == other.field()
+    }
+}
+
+impl Eq for dyn PackedIdentityQuery + '_ {}
+
+impl PackedIdentityQuery for PackedObjectView<'_> {
+    fn object(&self) -> PackedObjectView<'_> {
+        *self
+    }
+}
+
+impl PackedIdentityQuery for PackedFieldView<'_> {
+    fn object(&self) -> PackedObjectView<'_> {
+        self.0
+    }
+
+    fn field(&self) -> Option<&DeclarationKey> {
+        Some(self.1)
+    }
+}
+
+impl PackedIdentityQuery for PackedObjectIdentity {
+    fn object(&self) -> PackedObjectView<'_> {
+        PackedObjectView {
+            population: &self.population,
+            object: &self.object,
+            object_type: &self.object_type,
+            universe_package: &self.universe_package,
+            universe_root: &self.universe_root,
+        }
+    }
+}
+
+impl PackedIdentityQuery for PackedFieldIdentity {
+    fn object(&self) -> PackedObjectView<'_> {
+        self.0.object()
+    }
+
+    fn field(&self) -> Option<&DeclarationKey> {
+        Some(&self.1)
+    }
+}
+
+impl<'a> Borrow<dyn PackedIdentityQuery + 'a> for PackedObjectIdentity {
+    fn borrow(&self) -> &(dyn PackedIdentityQuery + 'a) {
+        self
+    }
+}
+
+impl<'a> Borrow<dyn PackedIdentityQuery + 'a> for PackedFieldIdentity {
+    fn borrow(&self) -> &(dyn PackedIdentityQuery + 'a) {
+        self
+    }
+}
+
+impl Hash for PackedObjectIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn PackedIdentityQuery).hash(state)
+    }
+}
+
+impl Hash for PackedFieldIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn PackedIdentityQuery).hash(state)
+    }
+}
+
+impl PackedObjectIdentity {
+    fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
+        let view = PackedObjectView::of(population, reference)?;
+        Some(Self::from_domain(
+            view.population,
+            view.object,
+            view.object_type,
+            view.universe_package,
+            view.universe_root,
+        ))
     }
 
     fn from_domain(
@@ -1848,7 +1961,10 @@ impl PackedLayout {
                             u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
                         let bit_len = field.bit_len().ok_or_else(invalid)?;
                         if field_lookup
-                            .insert((object_identity.clone(), field.key.clone()), ordinal)
+                            .insert(
+                                PackedFieldIdentity(object_identity.clone(), field.key.clone()),
+                                ordinal,
+                            )
                             .is_some()
                         {
                             return Err(invalid());
@@ -3773,8 +3889,11 @@ impl PackedLayout {
         population: &DeclarationKey,
         object: &ObjectReference,
     ) -> Option<PackedObjectSlot> {
-        let identity = PackedObjectIdentity::of(population, object)?;
-        self.schema.object_slots.get(&identity).copied()
+        let identity = PackedObjectView::of(population, object)?;
+        self.schema
+            .object_slots
+            .get(&identity as &dyn PackedIdentityQuery)
+            .copied()
     }
 
     /// Resolve a checked model identity to a layout-issued row object handle.
@@ -3995,18 +4114,34 @@ impl PackedLayout {
         field: &DeclarationKey,
     ) -> Result<FieldId, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let Some(identity) = PackedObjectIdentity::of(population, object) else {
+        let Some(identity) = PackedObjectView::of(population, object) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         };
-        if !self.schema.object_slots.contains_key(&identity) {
+        if !self
+            .schema
+            .object_slots
+            .contains_key(&identity as &dyn PackedIdentityQuery)
+        {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         }
         self.schema
             .field_lookup
-            .get(&(identity, field.clone()))
+            .get(&PackedFieldView(identity, field) as &dyn PackedIdentityQuery)
             .copied()
             .map(|ordinal| self.schema.row.field_id(ordinal))
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))
+    }
+
+    /// Check that the field can be read into an inline exact value during replay.
+    pub(super) fn field_replays_inline(&self, id: FieldId) -> bool {
+        self.field_slot(id)
+            .is_some_and(|(_, field)| match &field.value {
+                PackedValueType::Boolean | PackedValueType::Binary64 => true,
+                PackedValueType::Integer { lower, upper, .. } => {
+                    lower.to_i128().is_some() && upper.to_i128().is_some()
+                }
+                _ => false,
+            })
     }
 
     /// Apply one complete ordered set of updates to a borrowed parent row.
@@ -5398,7 +5533,10 @@ impl PackedLayout {
                                     return Ok(None);
                                 };
                                 if field_lookup
-                                    .insert((object_identity, field.key.clone()), ordinal)
+                                    .insert(
+                                        PackedFieldIdentity(object_identity, field.key.clone()),
+                                        ordinal,
+                                    )
                                     .is_some()
                                 {
                                     return Ok(None);
@@ -10975,8 +11113,11 @@ mod tests {
                 },
             ],
             field_lookup: HashMap::from([
-                ((identity.clone(), declaration("first")), 0),
-                ((identity, declaration("second")), 1),
+                (
+                    PackedFieldIdentity(identity.clone(), declaration("first")),
+                    0,
+                ),
+                (PackedFieldIdentity(identity, declaration("second")), 1),
             ]),
             composites: CompositeDescriptors::Empty,
             composite_node_bytes: Vec::new(),
@@ -11085,7 +11226,8 @@ mod tests {
                 ordinal: 0,
             },
         );
-        let field_lookup = HashMap::from([((identity, declaration("field")), 0)]);
+        let field_lookup =
+            HashMap::from([(PackedFieldIdentity(identity, declaration("field")), 0)]);
         let schema = PackedSchema {
             populations: vec![PackedPopulation {
                 key: declaration("population"),

@@ -1916,7 +1916,7 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
         }
     }
 
-    let run = |value: i64, limit: u64, allowed| {
+    let run = |value: i64, limit: u64, refusal: Option<NativeExecutionLimit>| {
         let package = "test/residual-candidate-payload";
         let world = World::new(&Model {
             package,
@@ -1997,17 +1997,21 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
                 assert_eq!(eval.builder().live(), before);
                 assert!(scratch.successor.as_slice().is_empty());
             }
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+            let mut limits = NativeExecutionLimitsV1 {
                 candidate_tile_bytes: limit,
                 ..NativeExecutionLimitsV1::default()
-            });
+            };
+            if refusal == Some(NativeExecutionLimit::StagedOutputBytes) {
+                limits.staged_output_bytes = 0;
+            }
+            let budget = NativeExecutionBudget::new(limits);
             let mut sink = Sink {
                 lease: budget.reserve(ResidentUsage::default()).unwrap(),
                 observed: Vec::new(),
                 peak_request: 0,
             };
             let result = relation.expand(root, &context, eval, &mut scratch, &mut sink);
-            if allowed {
+            if refusal.is_none() {
                 assert!(result.unwrap().enabled);
                 let [actual] = sink.observed[..] else {
                     panic!("expected one successor");
@@ -2015,14 +2019,13 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
                 assert_eq!(actual, small_payload + value.ilog10() as usize);
             } else {
                 let Err(ExpansionFailure::Stopped(record)) = result else {
-                    panic!("expected a native candidate tile refusal");
+                    panic!("expected a native resident refusal");
                 };
-                assert_eq!(
-                    NativeExecutionLimit::from_stop(&record),
-                    Some(NativeExecutionLimit::CandidateTileBytes)
-                );
+                assert_eq!(NativeExecutionLimit::from_stop(&record), refusal);
                 assert!(sink.observed.is_empty());
-                assert!(sink.peak_request > u128::from(limit));
+                if refusal == Some(NativeExecutionLimit::CandidateTileBytes) {
+                    assert!(sink.peak_request > u128::from(limit));
+                }
                 assert!(scratch
                     .successor
                     .try_row(relation.layout.row_schema())
@@ -2035,10 +2038,16 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
             u64::try_from(sink.peak_request).unwrap()
         })
     };
-    let narrow_peak = run(1, 4096, true);
-    assert_eq!(run(1, narrow_peak, true), narrow_peak);
-    run(9_000_000_000_000_000_000, narrow_peak, false);
-    assert!(run(9_000_000_000_000_000_000, 4096, true) > narrow_peak);
+    let narrow_peak = run(1, 4096, None);
+    assert_eq!(run(1, narrow_peak, None), narrow_peak);
+    let wide = 9_000_000_000_000_000_000;
+    run(
+        wide,
+        narrow_peak,
+        Some(NativeExecutionLimit::CandidateTileBytes),
+    );
+    run(wide, 4096, Some(NativeExecutionLimit::StagedOutputBytes));
+    assert!(run(wide, 4096, None) > narrow_peak);
 }
 
 #[test]
