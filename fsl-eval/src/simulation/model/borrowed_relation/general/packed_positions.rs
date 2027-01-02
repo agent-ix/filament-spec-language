@@ -752,21 +752,8 @@ mod tests {
             fn key_bits(&self) -> u32 {
                 3
             }
-            fn scalar_key(&self, row: u64) -> u64 {
-                row
-            }
             fn action_count(&self) -> u32 {
                 2
-            }
-            fn visit_positions(
-                &self,
-                _: u64,
-                _: &mut dyn FnMut(u32, Option<u64>) -> bool,
-            ) -> Result<u32, NativeKernelProviderFailure> {
-                panic!("the fixed cursor must execute individual positions")
-            }
-            fn holds(&self, _: u64) -> Option<bool> {
-                Some(true)
             }
             fn action(&self, index: u32) -> Option<&NativeScalarAction> {
                 self.actions.get(index as usize).map(|(_, label)| label)
