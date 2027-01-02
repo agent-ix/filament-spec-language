@@ -1950,8 +1950,14 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
 #[test]
 fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
-    let letters = CellV(|value| value == 1);
     let case = lossy_claim("", &clause);
+    let root = TestRoot::new();
+    let mut eval = root.exec();
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("P").model.simulation, &mut eval,
+    ).expect("the protocol model is admitted");
+    let letters = model.clause_letters(&case.checked.checked().temporal_clauses()[0], &eval)
+        .expect("the protocol clause has a C4 reader");
     let exact = case.check("P", &letters);
     let spilled = case.check_with_spill("P", &letters, Some(1024));
     assert_protocol_holds_fields(&spilled, &exact);
@@ -1970,13 +1976,19 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
-    let letters = CellV(|value| value == 1);
     let check = |duplicate, spill_memory_ceiling_bytes| {
         let mut case = lossy_claim("", &clause);
         if duplicate {
             case.initial
                 .push(case.documents.start("duplicate", &[("c", 0)]));
         }
+        let root = TestRoot::new();
+        let mut eval = root.exec();
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("P").model.simulation, &mut eval,
+        ).expect("the protocol model is admitted");
+        let letters = model.clause_letters(&case.checked.checked().temporal_clauses()[0], &eval)
+            .expect("the protocol clause has a C4 reader");
         let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: Some(FingerprintOptions {

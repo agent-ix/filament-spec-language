@@ -97,6 +97,23 @@ fn a_behaviour_that_ends_is_the_lasso_whose_loop_is_the_terminal_stutter_step() 
         .all(|step| applies(step, "inc")));
 }
 
+#[trace("TC-3322")]
+#[test]
+fn en1_liveness_refuses_a_disconnected_c4_reader() {
+    let fixture = counter(document(false), "", "always eventually holds(c.value = 0)");
+    let letters = fixture.letters(|_| panic!("the disconnected atom path must stay unreachable"));
+    let result = fixture.run_with_letters(
+        &letters,
+        None,
+        ModelCheckLimits::default(),
+        UNLIMITED,
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        result,
+        Err(fsl_analyze::model_check::ModelCheckRefusal::Fault(_))
+    ));
+}
 /// FR-126 "Second phase": the first phase's states are the product's: a
 /// terminal state's stutter edge is a product edge, so the single behaviour
 /// `0, 1, 2, 3, 3, ...` is a path of the product. `always eventually

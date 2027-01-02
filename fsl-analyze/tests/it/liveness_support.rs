@@ -20,6 +20,7 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, ValueLimits};
+use filament_semantic_value::fairness::PropertyForm;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
@@ -139,14 +140,29 @@ impl Fixture {
 
     pub(crate) fn run(
         &self,
-        _atom: fn(i64) -> Option<bool>,
+        atom: fn(i64) -> Option<bool>,
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
         value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        let system = self.system();
-        let letters = self.checked_letters(&system);
+        if self.clauses[0].property_form() == Some(PropertyForm::Liveness) {
+            let system = self.system();
+            let letters = self.checked_letters(&system);
+            self.run_with_letters(&letters, max_depth, limits, value, cancel)
+        } else {
+            self.run_with_letters(&self.letters(atom), max_depth, limits, value, cancel)
+        }
+    }
+
+    pub(crate) fn run_with_letters(
+        &self,
+        letters: &dyn ModelLetters,
+        max_depth: Option<usize>,
+        limits: ModelCheckLimits,
+        value: ValueLimits,
+        cancel: &Cancel,
+    ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -161,7 +177,7 @@ impl Fixture {
                 ),
                 item: ModelCheckItem::Clause {
                     clause: &self.clauses[0],
-                    letters: &letters,
+                    letters,
                 },
                 max_depth,
                 limits,

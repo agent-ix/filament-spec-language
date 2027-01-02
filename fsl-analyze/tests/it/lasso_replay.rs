@@ -488,9 +488,12 @@ fn a_lasso_on_which_the_claim_holds_disagrees() {
         "",
         "always eventually holds(c.value >= 0)",
     );
-    // Deliberately wrong producer readings find a lasso for a true clause.
-    // The envelope still names that clause and its steps genuinely execute.
-    let payload = found(&fixture, |_| Some(false));
+    let false_claim = counter(
+        document_with_ranged_parameter(),
+        "",
+        "always eventually holds(c.value = 4)",
+    );
+    let payload = found(&false_claim, |value| Some(value == 4));
     let ModelTraceObservation::Inconclusive(cause) = replay_with(&fixture, payload)
         .expect("replays")
         .into_observations()
