@@ -12,8 +12,8 @@ relationships:
 
 ## Statement
 
-Checked-term evaluation SHALL apply finite caller-supplied value and storage
-limits and obey the live-frame limit. If an operation would exceed one of these
+Checked-term evaluation SHALL apply finite caller-supplied value-size bounds
+and obey the live-frame limit. If an operation would exceed one of these
 bounds, the owning evaluator SHALL stop before performing or retaining that
 operation and return a typed stop naming the setting, bound and required amount.
 Deadline and cancellation causes remain separately typed. No incomplete value
@@ -22,8 +22,8 @@ is returned as a completed result.
 ## Scope
 
 One checked-term call, family evaluation or protocol-slot operation under the
-caller-supplied finite limits. Each value and storage bound is owned by the
-component that limits or retains it. A protocol operation that evaluates
+caller-supplied finite limits. Each value-size bound applies to its owning
+value. A protocol operation that evaluates
 several slots shares the caller's execution context as FR-390 specifies; a
 retry applies its supplied context anew. A stopped evaluation exposes no
 completed or partially materialized value. Checked packages and immutable

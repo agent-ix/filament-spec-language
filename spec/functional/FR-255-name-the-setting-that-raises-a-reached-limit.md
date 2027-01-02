@@ -125,7 +125,6 @@ engine limits and the typed inspection operation's limit have their own table
 | `s1.input_bytes` | S1 | input bytes | `fsl_cst::SyntaxLimits` source bytes | 1048576 bytes |
 | `s1.tokens` | S1 | token count | `fsl_cst::SyntaxLimits` tokens | 100000 tokens |
 | `s1.nodes` | S1 | node count | `fsl_cst::SyntaxLimits` nodes | 50000 nodes |
-| `s1.work_units` | S1 | parser visit count | `fsl_cst::SyntaxLimits` significant-token processing | 288 visits per significant token, plus 288 |
 | `s1.diagnostics` | S1 | diagnostic count | `fsl_cst::SyntaxLimits` reported syntax diagnostics (FR-762; reaching it cuts the report and keeps the refusal) | 100 diagnostics |
 | `s3.nodes` | S3 | node count | `CheckingLimits` nodes | 100000 units |
 | `s3.input_bytes` | S3 | input bytes | `CheckingLimits` declaration preimage bytes | 16777216 bytes |
@@ -195,7 +194,6 @@ engine limits and the typed inspection operation's limit have their own table
 | `explore.transitions` | exploration | edge count | exploration `Limits` max_transitions | 100000000 transitions |
 | `evaluation.live_occurrences` | S6a evaluation | occurrence count | the evaluator's live-occurrence bound (NFR-130): call frames in progress and their bound argument values | 1048576 occurrences |
 | `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | 600000 milliseconds (provisional pending QSL-4938) |
-| `prepare.compile_steps` | execution-backend prepare | discrete compile visits | `PrepareLimits` compile_steps | 16777216 visits |
 | `prepare.code_bytes` | execution-backend prepare | input bytes | `PrepareLimits` code_bytes | 67108864 bytes |
 
 S2 has no limit of its own (FR-257). `replay.input_bytes` bounds the replay
@@ -426,7 +424,7 @@ When an item states an engine limit in its own member (a `simulation` item's `ma
 
 `analyze` SHALL accept these source, package, normalization, admission,
 observation, identity, I2-read, value-size and storage settings:
-`s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`, `s3.nodes`,
+`s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.diagnostics`, `s3.nodes`,
 `s3.input_bytes`, `s3.rational_bits`, `s3.decimal_scale`,
 `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`,
 `environment.ancestor_steps`, `environment.work_units`,
@@ -468,7 +466,7 @@ the corresponding analysis items are selected. Analyze does not consume
 `smt.max_solver_steps` and `smt.max_solver_time` are not accepted by `analyze` or `monitor` and are refused as unavailable settings, because no engine reads a caller's bound for them. Accepting them, as an `analyze` and `monitor` caller limit when SMT items are selected, remains required and is pending an SMT consumer (QSL-2946); they stay accepted by the settings operation (FR-255-AC-14). FR-255-AC-24 enumerates the accepted settings and so excludes them until then.
 
 `monitor` SHALL accept the source, package, admission and evidence settings
-it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`,
+it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.diagnostics`,
 `s3.nodes`, `s3.input_bytes`, `s3.rational_bits`,
 `s3.decimal_scale`, `s3.decimal_literal_scale`,
 `s3.decimal_literal_scale_total`, `environment.ancestor_steps`,
@@ -868,7 +866,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
 | FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.steps` with defaults 16777216, 100000 and 16777216; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.steps` 1 stops `incomplete` naming `export.steps`, bound 1, exit 22. | Test (TC-2993) |
 | FR-255-AC-23 | Native analyze probability items enforce their local `expansion.max_candidates` bound and each engine's other discrete stage counts independently. An analyze verification-plan `model_based_test` step with omitted candidate setting uses `AnalyzeLimits.expansion.max_candidates` 200000. No candidate count shares an allowance with clause or kernel visits. | Test |
-| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. For a request with `target`, monitor requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. A cancelled preparation returns its typed stop before records are read. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
+| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. For a request with `target`, monitor requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. A cancelled preparation returns its typed stop before records are read. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
 | FR-255-AC-25 | An `analyze` request whose item states an engine limit in its own member (for example a `simulation` item with `max_steps` 5 or a probabilistic item with `limits.max_states` 5) and whose caller also passes that setting (`--limit simulation.max_steps=2`) is refused `invalid-request` naming the item and the setting, exit 20, with no item run; with the item silent, the caller's bound takes effect on the source route and the package route alike. | Test (TC-721) |
 | FR-255-AC-26 | For every setting-table row, setting its value to the maximum representable value of the bound's type is accepted and preserved unchanged by every entry point listed for that row; a setting above that type's maximum cannot be represented and is refused at the entry point's input boundary. No setting applies an additional configured ceiling. | Test (TC-720) |
 | FR-255-AC-27 | The settings operation publishes the configured defaults for `s1.tokens`, `emit.output_bytes` and `zone_check.max_symbolic_states`. | Test |
@@ -901,7 +899,6 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry their resolved model-subject bounds, including normalization, observation, per-expansion candidates, `temporal_evidence.evaluation_steps` as the S6a temporal-node visit bound, and emission, through the declared subject limits. `evaluation_steps` counts temporal-node visits, not evaluator tasks. A caller that sets distinct values sees each unchanged in the limits the route uses. | Test |
 | FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
-| FR-255-AC-66 | Each native operation above enforces its measured logical-storage boundary through the shared native `StorageBudget`. Its storage does not debit the item `Budget`, and its cancellation checkpoints remain active. | Test |
 | FR-255-AC-68 | For an output storage denial, the typed failure retains its owner setting, byte bound and needed size. The wire stop contains the shared stop fields and publishes no partial answer. | Test (TC-720) |
 | FR-255-AC-69 | Replay claim binding counts population and member visits against its stage-local search bound and stops before the first visit beyond the bound, without debiting an evaluation or kernel counter. | Test |
 | FR-255-AC-70 | With one universe of at least three keys, population admission counts attempted key visits against its own finite `admission.*` stage bound and stops before copying a key beyond that bound. It does not debit a kernel or shared work counter. | Test |

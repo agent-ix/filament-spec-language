@@ -522,7 +522,7 @@ each job descriptor in its caller-backed slot. Thread stacks and join
 handles are runtime infrastructure. The engine SHALL bound their number
 by the active width, with at most one runtime worker per active optional
 slot. After a slot starts,
-the closed rule scan SHALL use reserved bytes and fixed-size locals
+the closed rule scan SHALL use its concrete scratch buffer and fixed-size locals
 without growing the slot or waiting on another job.
 
 The coordinator SHALL refuse zero workers before examining the subject,

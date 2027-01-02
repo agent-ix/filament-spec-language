@@ -193,7 +193,6 @@ const COMMON: &[Setting] = &[
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
-    Setting::S1WorkUnits,
     Setting::S1Diagnostics,
     Setting::S3Nodes,
     Setting::S3InputBytes,
@@ -706,7 +705,6 @@ mod tests {
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
-        "s1.work_units",
         "s1.diagnostics",
         "s3.nodes",
         "s3.input_bytes",
@@ -1043,7 +1041,7 @@ mod tests {
 
     #[trace("FR-255-AC-52")]
     #[test]
-    fn commands_omit_and_refuse_retired_storage_bounds() {
+    fn commands_omit_and_refuse_retired_metering_settings() {
         for mut limits in [CommandLimits::analyze(), CommandLimits::replay(), monitor()] {
             for setting in [
                 Setting::AnalysisRetainedBytes,
@@ -1053,6 +1051,7 @@ mod tests {
                 Setting::MonitorPreparationStorage,
                 Setting::MonitorPreparationSteps,
                 Setting::CertificateCheckMaxWorkingBytes,
+                Setting::S1WorkUnits,
             ] {
                 assert!(!limits.exposes(setting));
                 assert!(!limits.set_bound(setting, 1));

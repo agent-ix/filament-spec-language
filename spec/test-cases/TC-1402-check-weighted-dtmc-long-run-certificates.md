@@ -51,7 +51,7 @@ bottom components; it does not import a solver's stationary vector.
    graph, and reject a replacement objective descriptor even if dimensions
    or display names match. Retain byte-equal earlier-profile controls.
 4. At observed operation phases, exercise actual caller byte, graph,
-   arithmetic, scalar and cumulative work/storage limits just below each
+   arithmetic, scalar and document-size limits just below each
    measured requirement, with uncancelled/adequate controls. Cancel before
    admission and during key construction, draw/weight/unit evaluation,
    SCC/membership and weighted row sums; use actual phase events rather

@@ -66,7 +66,7 @@ policies, action ordinals and qualitative labels are not authorities.
    full keys, action/draw reconstruction, exact extrema, zero-support and
    rank phases. Cancel the actual token with Requested and Deadline,
    using matched uncancelled controls rather than fixed poll offsets.
-   Exercise cumulative work/storage, byte/state/edge, representation and
+   Exercise document size, state and edge counts, representation and
    exact arithmetic stops. Include undefined state predicates, source
    refusals, unsupported shapes/kinds/fairness/workload/reward/timing/
    pending choices and an initial state with no admitted `over` instance

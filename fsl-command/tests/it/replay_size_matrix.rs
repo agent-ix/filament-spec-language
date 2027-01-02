@@ -242,8 +242,6 @@ fn request_wire(
             Setting::I2Edges,
             Setting::I2Occurrences,
             Setting::I2Diagnostics,
-            Setting::I2NativeJoinStorage,
-            Setting::I2ReadStorageBytes,
             Setting::ModelDeclarationRecords,
             Setting::ModelDerivationFacts,
             Setting::ModelAncestorSteps,

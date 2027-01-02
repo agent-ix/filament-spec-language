@@ -416,6 +416,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
             | Setting::GenerateSteps
+            | Setting::S1WorkUnits
             | Setting::S3Steps
             | Setting::EnvironmentSteps
             | Setting::ModelSteps
@@ -561,11 +562,14 @@ mod tests {
 
     #[trace("FR-255-AC-52")]
     #[test]
-    fn replay_and_compile_stage_settings_reject_retired_storage_bounds() {
+    fn replay_and_compile_stage_settings_refuse_retired_metering_settings() {
         for setting in [
             Setting::I2NativeJoinStorage,
             Setting::I2ReadStorageBytes,
             Setting::EmitUseLocationStorage,
+            Setting::EmitUseLocationSteps,
+            Setting::S1WorkUnits,
+            Setting::PrepareCompileSteps,
             Setting::StorageCheckerBytes,
             Setting::StorageCacheBytes,
             Setting::StorageSessionBytes,

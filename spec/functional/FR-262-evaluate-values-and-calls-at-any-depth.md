@@ -30,7 +30,7 @@ relationships:
 
 The S6a evaluator and simulation SHALL evaluate calls of any depth and
 handle values and value types of any depth under the caller's value, search and
-live-storage bounds (ADR-030 D-4.7). The evaluator's live memory is bounded by
+live-occurrence bounds (ADR-030 D-4.7). The evaluator's live memory is bounded by
 the `evaluation.live_occurrences` limit of NFR-130, which counts the frames in
 progress and the argument values they hold. It is an occurrence count, not a
 depth counter: it falls as calls return.
@@ -47,7 +47,7 @@ implemented.
 1. **Explicit task stack.** Expression evaluation and calls SHALL run on an
    explicit heap task stack, so no evaluation step uses native recursion
    whose depth grows with the input.
-2. **Bounds.** Calls SHALL obey the caller's value and live-storage bounds.
+2. **Bounds.** Calls SHALL obey the caller's value-size and live-occurrence bounds.
    A reached bound SHALL return the owning typed stopped outcome without a
    completed partial value.
 3. **Iterative value types.** `filament_exact::ValueType` SHALL clone, compare,
@@ -293,7 +293,7 @@ is introduced. Native Integer traversal callbacks SHALL NOT add semantic
 work accounting or delay direct cancellation checks.
 
 The policy carries no state between calls or across session steps. Existing
-value, storage, live-frame and search limits, together with direct
+value size, live-frame and search limits, together with direct
 cancellation, continue to enforce
 [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-with-live-occurrences-and-storage.md),
 whose memory ratios are representation obligations, not byte grants. Ordinary

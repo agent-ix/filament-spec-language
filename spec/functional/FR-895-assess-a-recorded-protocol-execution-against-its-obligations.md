@@ -661,4 +661,4 @@ looking like success, which FSpec FR-059-AC-3 requires.
 - [FR-531](FR-531-evaluate-from-a-checked-package-read-from-its-bytes-alone.md):
   original-budget materialization and borrowed ownership boundaries.
 - [Contract IR FR-358](ix://agent-ix/filament-contract-ir/FR-358):
-  the cumulative native logical Work and Storage allowance.
+  the original input bounds and cancellation.

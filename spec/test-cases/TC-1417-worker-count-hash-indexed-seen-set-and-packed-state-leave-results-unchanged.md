@@ -87,10 +87,8 @@ results, except where it says otherwise.
      state use the same capacity and observe typed retention and
      restore for that state. Exercise an out-of-layout state and a
      mixed product branch with no admitted restoration.
-   - Independently set ordinary caller limits in each route. Use a builder
-     or pending denial after a restore and a retained-byte denial where the
-     route requires it. Check each route's own typed refusal without comparing
-     charge sequences or stop positions.
+   - Independently set the requested search and value-size bounds in each
+     route and check each route's typed stop.
    - Trigger cancellation in Auto and Off runs without requiring the same
      poll position. Use an eligible state that Auto converts or restores
      before the cancellation is observed.

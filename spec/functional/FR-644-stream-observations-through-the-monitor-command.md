@@ -297,7 +297,7 @@ FSpec FR-737 recording of the admitted evidence (observations, local orders,
 correlations, the closure record or an `open` closure, and the lifecycle) and
 settles that item over it on the same package run, under the request's
 `recording`, `assessed_root`, `execution_instance`, `subject` and `documents`,
-over the package the request's `clocks` compiled, with the same model input, invocation authority and cumulative native
+over the package the request's `clocks` compiled, with the same model input, invocation authority and caller native
 budget the session read. The stream has no qualification of its own: a
 proof needs the item's native lifecycle qualification, and a missing,
 invalid, mismatched or stopped lifecycle settles exactly as the finite item

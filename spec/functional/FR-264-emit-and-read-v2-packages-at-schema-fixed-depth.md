@@ -26,8 +26,7 @@ FSpec FR-322 defines a v2 node `body` by a stratified grammar in which no
 production names itself or a higher stratum, so the JSON depth of every v2
 package is fixed by the schema, whatever the model's size (ADR-030 D-2).
 The S4 emitter and FSL's I2 read SHALL keep to that grammar: the emitter
-writes every package in it, and the read bounds v2 packages by size and work
-limits only (ADR-030 D-4.9).
+writes every package in it, and the read bounds v2 packages by encoded size and structural counts (ADR-030 D-4.9).
 
 ## Behavior
 

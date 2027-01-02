@@ -333,7 +333,7 @@ does not establish membership. A later state may admit objects absent from the
 initial state; it is the selected observation, not a saved initial population,
 that governs restoration. Failure SHALL retain the offending member's pointer
 and a typed membership cause. This check SHALL use the caller's cumulative
-work/storage budget and original Cancel. Direct-call restoration SHALL retain
+original value-size bounds and cancellation. Direct-call restoration SHALL retain
 FR-098's existing unresolved-reference policy where the genuine call
 environment explicitly selects it. Restoring an `over` binding additionally
 requires the original explicit population selection and that population's

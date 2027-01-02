@@ -143,12 +143,8 @@ enum Family {
 #[implements("FR-255-AC-59", "FR-296-AC-10")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
-        Setting::PrepareCompileSteps | Setting::PrepareCodeBytes => {
-            return Some(Family::Prepare)
-        }
-        Setting::EmitOutputBytes
-        | Setting::EmitUseLocationSteps
-        | Setting::EmitUseLocationStorage => return Some(Family::Emit),
+        Setting::PrepareCodeBytes => return Some(Family::Prepare),
+        Setting::EmitOutputBytes => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         Setting::IdentityInputBytes => return Some(Family::Identity),
         Setting::EvaluationLiveOccurrences => return Some(Family::Evaluation),

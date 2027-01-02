@@ -108,10 +108,8 @@ For adverse controls, remove the actual map key, replace it with another
 retained node, and put the map's original key on the non-map sequence row.
 Require the native owner's typed collection refusal and
 no partial joined or projected result. Keep the untouched original rows and
-unrelated selection control unchanged. Repeat key-copy allocation admission
-and denial at exact, one-short and zero-storage boundaries; denied clones and
-their compact diagnostics allocate nothing and preserve the original
-`AdapterRow(i)` locus and allowance.
+unrelated selection control unchanged. Check that a selected field's typed conversion failure retains its original
+`AdapterRow(i)` locus.
 
 For AC-31, obtain an authentic emission with nonempty source records, members
 and unions. Materialize its identity rows and compare every retained original
@@ -119,16 +117,8 @@ declaration, field, member, union key and ordering to the producer's claims;
 then pass the rows through the actual native identity join and type projection.
 Derive expected row positions independently from the original retained slices.
 Select a later input field without renumbering its retained index and require
-an exact `AdapterRow(i)` refusal. After a paid genuine record prefix, refuse
-the later record member and union payload copies at their original outer row
-positions; verify those indices through the actual output adapter loops, and
-preserve the first denial across a later attempted complete adapter call.
-Measure producer input copies and the single native join separately from the adapter's later declaration,
-field, record/member and union copies, requiring their sum to equal the shared
-budget's cumulative consumption. Repeat with exact allowances, one below each
-resource and zero storage. A refusal returns no partial rows and preserves the
-original configured bound, admitted prefix and first unpaid row locus. Compose
-a second adapter on that same budget and require no restored allowance.
+an exact `AdapterRow(i)` refusal. A failed conversion preserves the original typed cause and row index and
+returns no partial rows.
 
 For AC-32, build two genuine tick-monitor emissions with the same authored
 names but distinct original package/model identities. Through FR-251's public

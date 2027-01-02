@@ -261,7 +261,7 @@ explicitly unsupported rather than be encoded as this profile.
   an otherwise valid partial document to be refused. Every named state
   SHALL be reachable from the initial key through named states. For this
   check, `max_states` SHALL bound the number of named value rows; unnamed
-  successors SHALL instead consume the existing edge and storage budgets.
+  successors SHALL instead consume the existing edge count and document size bounds.
   Exact, upper and counterpart documents retain their whole-product scope.
 - Admission SHALL require one subject initial state, at most one admitted
   claim binding, no clocks, reward or authored fairness. The unbounded
@@ -544,7 +544,7 @@ No policy, component partition, formula AST or additional body field is added.
   canonical-key materialization, parsing and exact sums SHALL obey caller
   byte, state, edge, storage, work, scalar/rational and cancellation controls.
   Graph passes SHALL use O(V+E) graph work/storage, with representation bytes
-  and exact arithmetic charged separately before allocation/operation;
+  and exact arithmetic checked against its operand-size bounds;
   rank overflow stops under the actual named limit. Pre-cancellation and
   cancellation during any pass preserve typed nonacceptance without truth
   values. The raw-model-key owner budget prerequisite remains open; this
@@ -645,7 +645,7 @@ ordinal, action-key transport, qualitative-set field or formula AST is added.
 - Original/stopped expansion, all action/draw reconstruction, internal
   raw/current/candidate/post/full keys, exact action sums, zero support,
   progress passes and retained rows SHALL preserve the real caller's byte,
-  state/edge, representation/arithmetic and cumulative work/storage limits
+  state/edge, representation/arithmetic and allocation failures
   and actual cancellation cause. Undefined P or source evaluation SHALL
   retain typed nonacceptance rather than false, zero or a missing action.
   Existing profiles retain their bytes, admission and verdicts; an
@@ -1123,7 +1123,7 @@ change the bytes or interpretation of either existing probability profile.
   non-target terminal. Targets SHALL be exactly those derived in this scope,
   and `max_states` SHALL count named value rows, independently of whether
   the caller could enumerate the whole product. Unnamed successors consume
-  edge and storage budgets and contribute value 0. A continuation past that
+  edge count and document size bounds and contribute value 0. A continuation past that
   boundary cannot invalidate this lower bound: nonreachability has value
   positive infinity. Exact, upper and counterpart documents retain the
   original whole-graph admission conditions.
@@ -1412,7 +1412,7 @@ they are never encoded as rational values.
 - Original/stopped admission, actual raw/internal/full key construction,
   all-action/draw, B/reward/unit evaluation, exact sums and properness
   work/storage SHALL retain real caller byte/state/edge, representation,
-  arithmetic, cumulative work/storage and cancellation causes. Existing
+  arithmetic, allocation failure and cancellation causes. Existing
   profile bytes/defaults, producer preference for an
   eligible old acyclic or DTMC profile, and sealed acceptance remain
   unchanged. External transition construction/interpreter allocations
@@ -1944,7 +1944,7 @@ When independent checking is selected the checker SHALL bind exact weighted rows
 | FR-201-AC-23 | A DTMC s with probabilities 1/3 each to s, target g and non-target absorbing f has exact eventual probability 1/2; values (s,g,f)=(1/2,1,0), ranks (1,0,0) accept minimum AtLeast and maximum AtMost at 1/2. Target g absorbs despite its original outgoing cycle. An initial target has exact value 1 and accepts minimum AtLeast 1/2; a non-target terminal has exact value 0 under infinite stutter and accepts maximum AtMost 1/2. Thresholds 3/5 AtLeast and 2/5 AtMost reject ThresholdMissed for the mixed case. A target-free two-state closed cycle has exact values/ranks 0 and accepts maximum AtMost 1/2; assigning its states 1/2 despite valid harmonic equalities rejects. | Test |
 | FR-201-AC-24 | In a transient SCC, a goes to b with probability 1, b to a with 1/2, target g with 1/4 and closed failure f with 1/4. Values a=b=1/2, g=1, f=0 and ranks a=2,b=1,g=f=0 accept; both SCC members having condensation rank 1 rejects RankBroken. A fully authored workload at s choosing equally between deterministic return-to-s and a distribution g:1/3,f:2/3 resolves to s:1/2,g:1/6,f:1/3 and accepts exact value 1/3, rank 1 on either workload bound at equality; 2/5 AtLeast and 1/4 AtMost reject. | Test |
 | FR-201-AC-25 | AC-23/24 documents round-trip canonically; wrong values, distances, missing/extra coverage, foreign binding, altered complete model key, model-only key, changed derived targets/optimization or mismatched identity prevent acceptance. Changed source probabilities that falsify equations reject; equivalent source changes may accept. A live state with stay and exit scheduler choices refuses as unsupported even if a producer supplies a policy or equal values, including when that state lies beyond an early target. Unresolved workload, fairness, clocks, rewards, other formulas, multi-post and multiple bindings/initials remain unsupported. Existing profile bytes and verdicts are unchanged. | Test |
-| FR-201-AC-26 | AC-23/24 independently check with no solver dependency. Source/document/key byte, state/edge, graph work/storage and scalar/rational budgets are exercised at exhaustion, including SCC, reverse reachability and distance construction; actual typed limit and consumption are retained. Pre-cancellation and cancellation during each pass or exact sum stop without acceptance or truth values; no fabricated upstream key-budget API or shared FR-413 wire is claimed. | Test |
+| FR-201-AC-26 | AC-23/24 independently check with no solver dependency. Source/document/key byte, state/edge, graph size and scalar/rational bounds are exercised at exhaustion, including SCC, reverse reachability and distance construction; actual typed limit and consumption are retained. Pre-cancellation and cancellation during each pass or exact sum stop without acceptance or truth values; no fabricated upstream key-budget API or shared FR-413 wire is claimed. | Test |
 | FR-201-AC-27 | Under Steady, the original up/down chain with up-to-up 1999/2000 and down-to-up 9/10 accepts a long-run document with one component value and gain 1800/1801, bias 0 at up and -2000/1801 at down (choose the fixture's canonical key order up before down), and both state values 1800/1801. Both workload bound sides accept at equality; AtLeast 1801/1802 and AtMost 999/1000 reject ThresholdMissed. These comparison thresholds lie strictly between 0 and 1 under the existing S3 admission policy. Changing the bias, setting transported gain to 0, or replacing long-run evidence by reachability values prevents acceptance. No P state absorbs its original transitions. | Test |
 | FR-201-AC-28 | A transient self-cycling s goes to s with 1/2, P-terminal g with 1/6 and not-P-terminal f with 1/3. Independent terminal stutter gives BSCCs {g} and {f}, respective component value/gain 1 and 0 and bias 0; values s=1/3,g=1,f=0 accept both workload bounds at 1/3. A two-state deterministic cycle alternates P and not-P and accepts rho=gain=1/2 with normalized biases 0,-1/2 in that key order, despite periodicity. Merging/splitting/omitting a BSCC, adding a transient bias member or changing transient V rejects; harmonic values alone cannot certify a wrong recurrent value. | Test |
 | FR-201-AC-29 | AC-27/28 documents round-trip canonically through a fresh checker process with no analyzer/provider dependency. Noncanonical rational/JSON/key encodings, duplicate or incomplete rows/components, foreign bindings, model-only keys, wrong normalization or missing components prevent acceptance. Identity conflict refuses before enumeration; a changed derived predicate set/optimization refuses objective mismatch. Equivalent source changes that preserve every checked condition may accept. Earlier profile bytes and verdicts remain unchanged. | Test |

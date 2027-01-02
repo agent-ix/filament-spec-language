@@ -317,8 +317,7 @@ profile, clock and slot binding, atom-to-predicate mapping, and typed stops.
 For the finite and infinite discrete batch stage, evidence SHALL compare the
 complete batch product across finite and infinite paths: typed wire edition
 and semantic correspondence, input trace/history or exact lasso, every
-activation verdict, typed stops with original payload and priority, and
-time/storage budget usage. For stream progression, evidence SHALL compare
+activation verdict and typed failures with their original causes. For stream progression, evidence SHALL compare
 incremental prefix/carry state and its complete typed outcomes across the same
 domain. These stage gates SHALL not
 require parity for a later operation before that operation is introduced.
@@ -332,8 +331,8 @@ last, after all earlier stage-specific evidence passes.
 
 `TemporalTrace` remains as the independent native checker/reference path after
 producer removal. Each stage retains the authenticated prepare/feed boundary,
-typed cells and host stops, independent FSL-supplied time and storage budgets,
-batch/incremental/property entry points, and account-before-commit behavior
+typed cells and host stops, caller deadline and cancellation,
+batch/incremental/property entry points, and prepare-before-commit behavior
 specified by FR-757.
 
 ### D-7 Order of pull requests

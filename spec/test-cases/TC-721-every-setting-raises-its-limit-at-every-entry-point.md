@@ -99,13 +99,6 @@ Step 12 verifies FR-255-AC-82.
     `stage_limits`.
     Tag this step `#[trace("TC-721", "FR-255-AC-82")]`.
 
-13. Give `s1.work_units=1` through the caller-limit entry points for
-    `analyze`, `monitor`, `replay` and `compile`, and through a replay request's
-    `stage_limits` member. Use source that exceeds the bound and verify each
-    route applies it to S1 significant-token processing.
-
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`. Step 17 is tagged `#[trace("TC-721", "FR-255-AC-81")]`. Step 19 is tagged `#[trace("TC-721", "FR-255-AC-24")]`.
-
 ## Expected Results
 
 - Step 1: every rerun passes the limit it reached at the default.
@@ -164,7 +157,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   evidence omit the packing setting and value. Replay refuses
   `invalid_runtime_input`/`unknown-member` naming the supplied
   `stage_limits` entry before replay work.
-- Step 13: each source-parsing route reaches the S1 parser limit at the
+
   configured bound and reports `s1.work_units` with that bound. The replay
   request's `stage_limits` override does the same; an omitted caller value
   retains the published parser default.

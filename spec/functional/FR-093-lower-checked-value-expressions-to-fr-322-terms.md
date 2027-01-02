@@ -470,8 +470,7 @@ is the refusal:
    `Decimal[..]` SHALL refuse `ill_typed`/`type-mismatch`.
 2. **Literal scale limit.** A written scale `s` above the S3 setting
    `s3.decimal_literal_scale`, default 65535 digits, SHALL refuse
-   `stage_limit_exceeded`/`work-budget-exceeded` (limit kind work budget) at the
-   literal, naming the bound, the actual `s` and the setting, before evaluation
+   with the typed value-size stop at the literal, naming the bound, the actual `s` and the setting, before evaluation
    and with no node.
 3. **Literal scale total.** The written scales of the `decimal(c, s)`
    literals of one checked package, each occurrence counted and each counted when
@@ -891,12 +890,12 @@ own. A type from which a `Text` type is reachable has at least one text leaf
 in its list, because the shortest walk from the type to a `Text` type
 enters no composite twice.
 
-Each appended leaf, text or recursion, costs one unit of the check stage's
-node limit (`CheckingLimits`), because the list is bounded per path but not
+Each appended leaf, text or recursion, contributes one entry to the check
+stage's node count (`CheckingLimits`), because the list is bounded per path but not
 in width: `n` records that each hold a text field and an optional field of
 every other record give on the order of `(n - 1)!` leaves. The node limit
-is finite by default, and each leaf's key bytes are charged to the work
-budget ([NFR-011](../non-functional/NFR-011-bound-value-checking-work.md)). A walk that would
+is finite by default. Each leaf key is subject to the owning encoded-size
+bound ([NFR-011](../non-functional/NFR-011-bound-value-checking-work.md)). A walk that would
 pass the limit stops with a stage limit of kind node count, reported as
 `stage_limit_exceeded`/`node-count-exceeded` (FR-096), and yields no node. `check` completes the walk, or
 stops on a limit.
