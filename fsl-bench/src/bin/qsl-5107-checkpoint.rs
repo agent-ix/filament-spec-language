@@ -167,6 +167,7 @@ fn observe_checkpoint(
                     );
                 }
             }),
+            None,
         )
     };
     let result = if force_generic {
