@@ -875,7 +875,17 @@ mod tests {
             ];
             monitor.extend(
                 default_engine_names().into_iter().filter(|name| {
-                    !matches!(*name, "smt.max_solver_steps" | "smt.max_solver_time")
+                    !matches!(
+                        *name,
+                        "smt.max_solver_steps"
+                            | "smt.max_solver_time"
+                            | "model_check.native_execution_candidate_tile_rows"
+                            | "model_check.native_execution_candidate_tile_bytes"
+                            | "model_check.native_execution_staged_output_slots"
+                            | "model_check.native_execution_staged_output_bytes"
+                            | "model_check.native_execution_merge_workspace_bytes"
+                            | "model_check.native_execution_parent_task_descriptors"
+                    )
                 }),
             );
             expected(&monitor)

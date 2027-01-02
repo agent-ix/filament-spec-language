@@ -31,7 +31,8 @@ use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_eval_kernel::model_rows::ModelRowError;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::native_execution_limits::{
-    NativeExecutionBudget, NativeExecutionLimitsV1, ResidentLease, ResidentUsage,
+    NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+    ResidentUsage,
 };
 use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
@@ -69,58 +70,6 @@ struct Successors<'a, 'budget, Publish> {
     selected: &'a mut Option<PendingFinding>,
     producer_lease: &'a mut ResidentLease<'budget>,
     preflight_done: bool,
-}
-
-/// Keep one descriptor charged for every discovered parent still in the FIFO.
-struct QueuedParents<'budget> {
-    lease: ResidentLease<'budget>,
-    count: u128,
-}
-
-impl<'budget> QueuedParents<'budget> {
-    fn new(budget: &'budget NativeExecutionBudget) -> Self {
-        let lease = budget
-            .reserve(ResidentUsage::default())
-            .expect("an empty native reservation always fits its limits");
-        Self { lease, count: 0 }
-    }
-
-    /// Reserve the next FIFO descriptor before C2 makes the miss visible.
-    fn reserve_next(&mut self) -> Result<(), DiscoveryFailure> {
-        let next = self
-            .count
-            .checked_add(1)
-            .ok_or_else(|| discovery_fault("ordered-discovery-parent-count-overflow"))?;
-        self.lease
-            .resize(ResidentUsage {
-                parent_task_descriptors: next,
-                ..ResidentUsage::default()
-            })
-            .map_err(|stop| ExpansionFailure::Stopped(*stop))
-            .map_err(DiscoveryFailure::from)
-    }
-
-    /// Keep the reservation after a successful New publication.
-    fn commit_next(&mut self) {
-        self.count = self.count.saturating_add(1);
-    }
-
-    /// Undo the speculative descriptor when publication did not insert.
-    fn rollback_next(&mut self) {
-        let _ = self.lease.resize(ResidentUsage {
-            parent_task_descriptors: self.count,
-            ..ResidentUsage::default()
-        });
-    }
-
-    /// Release the queued descriptor as the FIFO transfers this parent to execution.
-    fn begin_parent(&mut self) {
-        self.count = self.count.saturating_sub(1);
-        let _ = self.lease.resize(ResidentUsage {
-            parent_task_descriptors: self.count,
-            ..ResidentUsage::default()
-        });
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -500,15 +449,13 @@ impl DiscoveryRun {
     }
 }
 
-struct RootPublisher<'borrow, 'budget, 'relation, 's, 'm, B> {
+struct RootPublisher<'borrow, 'relation, 's, 'm, B> {
     store: &'borrow mut ProductDiscoveryStore<'relation, 's, 'm, B>,
-    budget: &'budget NativeExecutionBudget,
-    queued: &'borrow mut QueuedParents<'budget>,
     selected: Option<PendingFinding>,
 }
 
 impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
-    RootPublisher<'_, '_, '_, '_, '_, B>
+    RootPublisher<'_, '_, '_, '_, B>
 {
     #[implements("FR-1097-AC-10")]
     fn observe(
@@ -516,25 +463,10 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
         root: AdmittedRoot<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), DiscoveryFailure> {
-        let row_bytes = u128::try_from(root.row().bytes().len()).unwrap_or(u128::MAX);
-        let _root = self
-            .budget
-            .reserve(ResidentUsage {
-                candidate_tile_rows: 1,
-                candidate_tile_bytes: row_bytes,
-                staged_output_slots: 1,
-                staged_output_bytes: row_bytes,
-                ..ResidentUsage::default()
-            })
-            .map_err(|stop| ExpansionFailure::Stopped(*stop))
-            .map_err(DiscoveryFailure::from)?;
         let max_states = self.store.store().max_states();
-        let mut reserved_descriptor = false;
         let result = self
             .store
             .discover_root(root, ctx, |root, ctx| {
-                self.queued.reserve_next()?;
-                reserved_descriptor = true;
                 if self.selected.is_none() {
                     root.selected_invariant_finding(ctx)
                         .map_err(DiscoveryFailure::from)
@@ -545,9 +477,6 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
             .map_err(|error| adapter_failure(error, max_states));
         match result {
             Ok(CheckedStepDiscovery::New(id, finding)) => {
-                if reserved_descriptor {
-                    self.queued.commit_next();
-                }
                 if let Some(finding) = finding {
                     self.selected = Some(PendingFinding {
                         end: PendingState { id, depth: 0 },
@@ -556,12 +485,7 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                 }
             }
             Ok(CheckedStepDiscovery::Existing(_)) => {}
-            Err(error) => {
-                if reserved_descriptor {
-                    self.queued.rollback_next();
-                }
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         }
         Ok(())
     }
@@ -744,7 +668,6 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     max_depth: Option<usize>,
     budget: &'run NativeExecutionBudget,
     producer_lease: ResidentLease<'run>,
-    queued: QueuedParents<'run>,
     scratch: ExpansionScratch<'run>,
     selected: Option<PendingFinding>,
     stats: RunStats,
@@ -774,8 +697,6 @@ impl<
             .ok_or_else(|| fault("discovery-root-admission-once"))?;
         let mut publisher = RootPublisher {
             store: &mut *self.store,
-            budget: self.budget,
-            queued: &mut self.queued,
             selected: None,
         };
         let admission = roots.publish(self.relation, ctx, |root, ctx| {
@@ -811,7 +732,6 @@ impl<
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Error> {
         let index = id.index();
-        self.queued.begin_parent();
         #[cfg(feature = "test-support")]
         fsl_eval::simulation::model::record_product_boundary(
             fsl_eval::simulation::model::ProductRouteBoundary::OrderedParent(index),
@@ -843,11 +763,12 @@ impl<
         let expansion = self
             .store
             .with_parent(id, |row, context, publisher| {
-                let row_bytes = u128::try_from(row.bytes().len()).unwrap_or(u128::MAX);
+                let row_bytes = row
+                    .retention_bytes()
+                    .map_or(u128::MAX, |bytes| bytes as u128);
                 let _parent = self
                     .budget
                     .reserve(ResidentUsage {
-                        candidate_tile_rows: 1,
                         candidate_tile_bytes: row_bytes,
                         parent_task_descriptors: 1,
                         ..ResidentUsage::default()
@@ -860,28 +781,17 @@ impl<
                     fsl_eval::simulation::model::ProductRouteBoundary::BorrowedParent(index),
                 );
                 let publish = |step: StepRef<'_>, eval: &mut EvalContext<'_>| {
-                    let mut reserved_descriptor = false;
                     let result = publisher.discover_checked_step(step, eval, |step, eval| {
-                        self.queued.reserve_next()?;
-                        reserved_descriptor = true;
                         self.relation
                             .selected_step_invariant_finding(ordinal, step, eval)
                             .map_err(DiscoveryFailure::from)
                     });
                     match result {
                         Ok(CheckedStepDiscovery::New(id, finding)) => {
-                            if reserved_descriptor {
-                                self.queued.commit_next();
-                            }
                             Ok(CheckedStepDiscovery::New(id, finding))
                         }
                         Ok(existing @ CheckedStepDiscovery::Existing(_)) => Ok(existing),
-                        Err(error) => {
-                            if reserved_descriptor {
-                                self.queued.rollback_next();
-                            }
-                            Err(adapter_failure(error, self.limits.max_states))
-                        }
+                        Err(error) => Err(adapter_failure(error, self.limits.max_states)),
                     }
                 };
                 let mut successors = Successors {
@@ -933,7 +843,10 @@ impl<
 
 impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
     fn stop(&mut self, stop: StopRecord) {
-        if self.selected.is_none() || fsl_foundation::stop_record::is_interruption(&stop) {
+        if self.selected.is_none()
+            || fsl_foundation::stop_record::is_interruption(&stop)
+            || NativeExecutionLimit::from_stop(&stop).is_some()
+        {
             self.exit = DiscoveryExit::Stopped(stop);
         }
     }
@@ -988,7 +901,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
         producer_lease: budget
             .reserve(ResidentUsage::default())
             .expect("an empty native reservation always fits its limits"),
-        queued: QueuedParents::new(budget),
         scratch: ExpansionScratch::new(&mut []),
         selected: None,
         stats: RunStats::default(),
@@ -1460,13 +1372,7 @@ fn settle_rows<
     close?;
     #[cfg(feature = "engine-probe")]
     if let Some(mut counts) = observed {
-        counts.completed = !matches!(
-            &outcome.0,
-            ModelCheckOutcome::BoundReached { .. }
-                | ModelCheckOutcome::Stopped { .. }
-                | ModelCheckOutcome::StoppedShared { .. }
-                | ModelCheckOutcome::Incomplete { .. }
-        );
+        counts.completed = matches!(&outcome.0, ModelCheckOutcome::HoldsUnchecked { .. });
         probe::ordered_discovery_completed(counts);
     }
     Ok(outcome)
