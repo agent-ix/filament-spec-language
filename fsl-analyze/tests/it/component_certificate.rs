@@ -1247,6 +1247,24 @@ fn a_reached_remainder_can_discharge_and_reintroduce_the_same_eventuality() {
     }), "the certificate preserves discharge membership beside the carried occurrence");
 }
 
+#[test]
+#[trace("FR-338-AC-7", "FR-339-AC-8")]
+fn a_component_certificate_keeps_concurrent_nested_window_offsets() {
+    let fixture = counter(
+        crate::counter::document(false),
+        "",
+        "eventually always[0,2] eventually[0,2] holds(c.value = 3)",
+    );
+    let (certificate, _) = fixture.certified(is_three);
+    assert!(certificate.closure.states.iter().any(|state| {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("the reached key is canonical");
+        key[2][2][2].as_array().is_some_and(|windows| windows.iter().any(|window| {
+            window[2] == "offsets" && window[3].as_array().is_some_and(|offsets| offsets.len() > 1)
+        }))
+    }), "the independently checked key retains both live offsets of one occurrence");
+}
+
 /// FR-339-AC-5 (TC-1215): the example unit under infinite-trace `on each`
 /// with the condition `c.versionNumber = 1` and a weak `each` constraint on
 /// `attemptUpdate`. For binding `a` the component of the active states at

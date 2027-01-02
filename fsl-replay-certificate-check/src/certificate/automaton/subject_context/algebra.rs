@@ -780,21 +780,8 @@ pub(super) fn normal(
         .map(|branch| {
             let mut windows: Vec<Window> = Vec::new();
             for window in &branch.windows {
-                let held = windows.iter_mut().find(|held| {
-                    std::mem::discriminant(*held) == std::mem::discriminant(window)
-                        && held.checker_occurrence() == window.checker_occurrence()
-                });
-                match (held, window) {
-                    (Some(Window::Deadline(_, kept)), Window::Deadline(_, new)) => {
-                        *kept = (*kept).min(*new);
-                    }
-                    (Some(Window::Extent(_, kept)), Window::Extent(_, new)) => {
-                        *kept = (*kept).max(*new);
-                    }
-                    (Some(Window::Offsets(_, kept)), Window::Offsets(_, new)) => {
-                        kept.extend(new.iter().copied());
-                    }
-                    _ => windows.push(window.clone()),
+                if !windows.iter_mut().any(|held| merge_window(held, window)) {
+                    windows.push(window.clone());
                 }
             }
             Configuration {
@@ -816,6 +803,19 @@ pub(super) fn normal(
         }
     }
     Ok(kept)
+}
+
+pub(super) fn merge_window(held: &mut Window, new: &Window) -> bool {
+    if held.checker_occurrence() != new.checker_occurrence() {
+        return false;
+    }
+    match (held, new) {
+        (Window::Deadline(_, kept), Window::Deadline(_, value)) => *kept = (*kept).min(*value),
+        (Window::Extent(_, kept), Window::Extent(_, value)) => *kept = (*kept).max(*value),
+        (Window::Offsets(_, kept), Window::Offsets(_, values)) => kept.extend(values.iter().copied()),
+        _ => return false,
+    }
+    true
 }
 
 /// The reader of one safety state over one formula shape.

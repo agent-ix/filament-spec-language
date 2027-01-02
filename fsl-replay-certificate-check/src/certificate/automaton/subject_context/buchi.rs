@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned Büchi state keys and checked-formula admission.
 use super::algebra::{
-    history_owner_enc, normal, sorted_set, BuchiAcceptance, ConfigurationOps, FormulaShape,
-    HistoryDebt, ObligationOps, OccurrenceOps, Polarity, Reader, WindowOps,
+    history_owner_enc, merge_window, normal, sorted_set, BuchiAcceptance, ConfigurationOps,
+    FormulaShape, HistoryAssertion, HistoryDebt, ObligationOps, OccurrenceOps, Polarity, Reader,
+    WindowOps,
 };
 use super::context::{
     self, admit_envelope, canonical_state_key, exactly, text, AutomatonStateKey, ContextActivation,
@@ -230,7 +231,24 @@ impl BuchiKeys {
             Some(BuchiPhase::Waiting) => "waiting",
             Some(BuchiPhase::Active) => "active",
         };
-        let assertions = state.assertions.iter().map(|assertion| {
+        let mut facts: Vec<HistoryAssertion> = Vec::new();
+        for assertion in &state.assertions {
+            if let HistoryDebt::Window(new) = &assertion.debt {
+                if facts.iter_mut().any(|held| {
+                    if held.owner != assertion.owner {
+                        return false;
+                    }
+                    match &mut held.debt {
+                        HistoryDebt::Window(window) => merge_window(window, new),
+                        HistoryDebt::Obligation(_) => false,
+                    }
+                }) {
+                    continue;
+                }
+            }
+            facts.push(assertion.clone());
+        }
+        let assertions = facts.iter().map(|assertion| {
             let debt = match &assertion.debt {
                 HistoryDebt::Obligation(obligation) => obligation.checker_enc(),
                 HistoryDebt::Window(window) => window.checker_enc(self.max_bytes)?,
@@ -243,10 +261,13 @@ impl BuchiKeys {
                 Enc::Array(member.occurrence.checker_enc()),
             ])
         }).collect();
+        let branch = normal(std::slice::from_ref(&state.branch), self.max_bytes)?
+            .pop()
+            .ok_or(KeyRefusal::Members)?;
         let body = Enc::Array(vec![
             text("history-buchi/v1"),
             text(phase),
-            state.branch.checker_enc(self.max_bytes)?,
+            branch.checker_enc(self.max_bytes)?,
             sorted_set(assertions, self.max_bytes)?,
             sorted_set(acceptance, self.max_bytes)?,
         ]);

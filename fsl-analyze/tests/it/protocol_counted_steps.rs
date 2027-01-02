@@ -170,6 +170,19 @@ impl Case {
         letters: &dyn ModelLetters,
         spill_memory_ceiling_bytes: Option<u64>,
     ) -> ModelCheckOutcome<ProtocolTransition> {
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = (self.clause().property_form()
+            == Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+            && letters.prepared_clause().is_none())
+            .then(|| fsl_eval::simulation::model::ModelSystem::new(
+                self.subject(protocol).model.simulation, &mut exec,
+            ).expect("the protocol model is admitted"));
+        let checked = model.as_ref().map(|model| {
+            model.clause_letters(&self.checked.checked().temporal_clauses()[0], &exec)
+                .expect("the protocol clause has a C4 reader")
+        });
+        let letters: &dyn ModelLetters = checked.as_ref().map_or(letters, |letters| letters);
         check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
@@ -189,7 +202,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &mut TestRoot::new().exec(),
+            &mut exec,
         )
         .expect("the protocol subject checks")
     }
