@@ -222,6 +222,7 @@ pub struct ModelRowSlot<'arena, 'row> {
 /// A C1 admission query's exact, still-live source and owner-scoped identity.
 /// Consume this inside the miss transaction before releasing the source loan.
 #[must_use]
+#[derive(Clone, Copy)]
 pub struct ModelRowSourceWitness<'row> {
     row: RowRef<'row>,
     id: ModelRowId,

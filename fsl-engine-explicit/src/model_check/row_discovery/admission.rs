@@ -183,21 +183,20 @@ where
         P: PreparedProductCommit,
     {
         let root = self.root;
-        if root.discovery_key() != self.relation
-            || self.producer.discovery_key() != self.relation
-        {
+        if root.discovery_key() != self.relation || self.producer.discovery_key() != self.relation {
             return Err(DiscoveryError::Store(StoreError::new(
                 StoreErrorCode::UnknownId,
             )));
         }
         let row = root.row();
-        let physical = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let physical = self.rows.lookup_source(row).map_err(DiscoveryError::Row)?;
         let mut retention_limit = None;
         let mut charge = 0;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
         let metadata = RefCell::new(Some(root_transition_metadata));
-        let result = if let Some(row_id) = physical {
+        let result = if let Some(source) = physical {
+            let row_id = source.id();
             if self.store.backend_len() != self.row_ids.len()
                 || self.row_ids.len() != self.origins.len()
             {
@@ -241,9 +240,8 @@ where
                         &mut origins.borrow_mut(),
                     )
                     .map_err(ExactStoreError::Store)?;
-                    let staged_origins =
-                        prepare_origins(origin_publisher, row_id, root.retain_origins())
-                            .map_err(ExactStoreError::Store)?;
+                    let staged_origins = prepare_root_origins(origin_publisher, root, source)
+                        .map_err(ExactStoreError::Store)?;
                     let product = on_miss(
                         id,
                         row_id,
@@ -330,7 +328,7 @@ where
                         )
                         .map_err(ExactStoreError::Store)?;
                         let staged_origins =
-                            prepare_origins(origin_publisher, row_id, root.retain_origins())
+                            prepare_root_origins(origin_publisher, root, slot.source_witness())
                                 .map_err(ExactStoreError::Store)?;
                         let prepared = on_miss(
                             id,
@@ -504,11 +502,7 @@ where
         mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
         ctx: &mut EvalContext<'_>,
         on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
-        on_miss: impl FnOnce(
-            StoreProductStateId,
-            ModelRowId,
-            &mut EvalContext<'_>,
-        ) -> Result<P, E>,
+        on_miss: impl FnOnce(StoreProductStateId, ModelRowId, &mut EvalContext<'_>) -> Result<P, E>,
     ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
     where
         P: PreparedProductCommit,
@@ -566,13 +560,14 @@ where
                         &mut origins.borrow_mut(),
                     )
                     .map_err(ExactStoreError::Store)?;
-                    let origins = origins.borrow().get(ordinal).cloned().ok_or_else(|| {
+                    let bound = origins.borrow();
+                    let origins = bound.get(ordinal).ok_or_else(|| {
                         ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
                     })?;
-                    let origins = prepare_origins(origin_publisher, row_id, origins)
-                        .map_err(ExactStoreError::Store)?;
-                    let product = on_miss(id, row_id, ctx)
-                        .map_err(ExactStoreError::Projection)?;
+                    let origins =
+                        prepare_alias_origins(origin_publisher, &self.parent_context, origins)
+                            .map_err(ExactStoreError::Store)?;
+                    let product = on_miss(id, row_id, ctx).map_err(ExactStoreError::Projection)?;
                     Ok(PreparedC1ProductCommit::new(product, row_id, origins))
                 },
                 || match bounds.poll() {
@@ -645,10 +640,11 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
     ) -> Result<CheckedStepDiscovery<T>, DiscoveryError<E>> {
         self.check_root(&root).map_err(DiscoveryError::Store)?;
         let row = root.row();
-        let physical = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let physical = self.rows.lookup_source(row).map_err(DiscoveryError::Row)?;
         let mut custody = None;
         let mut failure = None;
-        let result = if let Some(row_id) = physical {
+        let result = if let Some(source) = physical {
+            let row_id = source.id();
             let query = CompositeRowKey::new(row_id, remainder);
             self.store
                 .discover_root_bytes(&query, || {
@@ -660,12 +656,9 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                             &mut self.row_ids,
                             &mut self.origins,
                         )?;
-                        let origins = prepare_origins(
-                            &mut self.origin_publisher,
-                            row_id,
-                            root.retain_origins(),
-                        )
-                        .map_err(DiscoveryError::Store)?;
+                        let origins =
+                            prepare_root_origins(&mut self.origin_publisher, &root, source)
+                                .map_err(DiscoveryError::Store)?;
                         let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
                         verify_remainder(&key, remainder)?;
                         custody = Some((row_id, origins, charge, payload));
@@ -692,10 +685,10 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         .store
                         .discover_root_bytes(&query, || {
                             let prepare = || {
-                                let origins = prepare_origins(
+                                let origins = prepare_root_origins(
                                     &mut self.origin_publisher,
-                                    row_id,
-                                    root.retain_origins(),
+                                    &root,
+                                    slot.source_witness(),
                                 )
                                 .map_err(DiscoveryError::Store)?;
                                 let (key, payload) =
@@ -767,15 +760,15 @@ impl<
                         self.row_ids,
                         self.origins,
                     )?;
-                    let origins = self
-                        .origins
-                        .get(ordinal)
-                        .cloned()
-                        .ok_or_else(key_mismatch)?;
+                    let origins = self.origins.get(ordinal).ok_or_else(key_mismatch)?;
                     let (key, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
                     verify_remainder(&key, remainder)?;
-                    let origins = prepare_origins(&mut self.origin_publisher, row, origins)
-                        .map_err(DiscoveryError::Store)?;
+                    let origins = prepare_alias_origins(
+                        &mut self.origin_publisher,
+                        &self.parent_context,
+                        origins,
+                    )
+                    .map_err(DiscoveryError::Store)?;
                     Ok((CompositeRowKey::new(row, key), (origins, payload)))
                 };
                 prepare().map_err(|error| capture(&mut failure, error))
@@ -814,7 +807,7 @@ impl<
         }
         let physical = self
             .rows
-            .lookup(step.post_state())
+            .lookup_source(step.post_state())
             .map_err(DiscoveryError::Row)?;
         visit(
             CheckedProductPublisher {
@@ -873,7 +866,7 @@ where
 pub struct CheckedProductPublisher<'a, 'step, 'p, 'r, 's, 'm, B, R> {
     parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, CompositeRowKey<R>>,
     step: StepRef<'step>,
-    physical: Option<ModelRowId>,
+    physical: Option<ModelRowSourceWitness<'step>>,
 }
 
 /// Reusable C2 publisher for every typed product target emitted by one
@@ -881,7 +874,7 @@ pub struct CheckedProductPublisher<'a, 'step, 'p, 'r, 's, 'm, B, R> {
 pub struct PreparedStepPublisher<'a, 'step, 'p, 'r, 's, 'm, B, K> {
     pub(super) parent: &'a mut ParentPublisher<'p, 'r, 's, 'm, B, K>,
     pub(super) step: StepRef<'step>,
-    pub(super) physical: Option<ModelRowId>,
+    pub(super) physical: Option<ModelRowSourceWitness<'step>>,
 }
 
 /// Scoped publisher for every product branch emitted by one source root.
@@ -914,10 +907,10 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         remainder: &Q,
     ) -> Result<Option<StoreProductStateId>, StoreError> {
         self.physical
-            .map(|row| {
+            .map(|source| {
                 self.parent
                     .store
-                    .lookup_bytes(&CompositeRowKey::new(row, remainder))
+                    .lookup_bytes(&CompositeRowKey::new(source.id(), remainder))
             })
             .transpose()
             .map(Option::flatten)
@@ -938,20 +931,28 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let parent_row = self.parent.parent_row;
         let mut charge = 0;
         let mut failure = None;
-        let retain_position = |row_id| {
+        let retain_position = |source: ModelRowSourceWitness<'_>| {
+            let row_id = source.id();
             let (retained, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
             verify_remainder(&retained, remainder)?;
-            let origins = step
-                .retain_origins()
-                .map_err(|error| DiscoveryError::Projection(error.into()))?;
-            let origins = prepare_origins(&mut self.parent.origin_publisher, row_id, origins)
-                .map_err(DiscoveryError::Store)?;
+            let mut failure = None;
+            let origins = prepare_step_origins(
+                &mut self.parent.origin_publisher,
+                step,
+                source,
+                &mut failure,
+            )
+            .map_err(|error| {
+                failure.map_or(DiscoveryError::Store(error), DiscoveryError::Projection)
+            })?;
             Ok((
                 CompositeRowKey::new(row_id, retained),
                 (row_id, origins, payload),
             ))
         };
-        let result = if let Some(row_id) = self.physical {
+        let mut admitted_source = self.physical;
+        let result = if let Some(source) = self.physical {
+            let row_id = source.id();
             let query = CompositeRowKey::new(row_id, remainder);
             self.parent
                 .store
@@ -964,7 +965,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                             self.parent.row_ids,
                             self.parent.origins,
                         )?;
-                        retain_position(row_id)
+                        retain_position(source)
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
                 })
@@ -990,7 +991,9 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                         .store
                         .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
                             let prepare = || {
-                                let (key, payload) = retain_position(row_id)?;
+                                let source = slot.source_witness();
+                                let (key, payload) = retain_position(source)?;
+                                admitted_source = Some(source);
                                 let reservation = slot.stage().map_err(DiscoveryError::Row)?;
                                 Ok((key, (reservation, payload)))
                             };
@@ -1019,7 +1022,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                     self.parent.row_ids,
                     self.parent.origins,
                 );
-                self.physical = Some(row_id);
+                self.physical = admitted_source;
                 charge_retention(&mut self.parent.allowance, charge);
                 Ok(CheckedStepDiscovery::New(id, (row_id, payload)))
             }
@@ -1108,7 +1111,8 @@ where
         let mut charge = 0;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
-        let discovered = if let Some(row_id) = physical {
+        let discovered = if let Some(source) = physical {
+            let row_id = source.id();
             if parent.store.backend_len() != parent.row_ids.len()
                 || parent.row_ids.len() != parent.origins.len()
             {
@@ -1148,12 +1152,13 @@ where
                         &mut origins.borrow_mut(),
                     )
                     .map_err(ExactStoreError::Store)?;
-                    let origins = step.retain_origins().map_err(|error| {
-                        projection_failure = Some(RowKeyExpansionError::from(error));
-                        ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
-                    })?;
-                    let origins = prepare_origins(origin_publisher, row_id, origins)
-                        .map_err(ExactStoreError::Store)?;
+                    let origins = prepare_step_origins(
+                        origin_publisher,
+                        step,
+                        source,
+                        &mut projection_failure,
+                    )
+                    .map_err(ExactStoreError::Store)?;
                     let product =
                         on_miss(id, row_id, step, ctx).map_err(ExactStoreError::Projection)?;
                     Ok(PreparedC1ProductCommit::new(product, row_id, origins))
@@ -1184,6 +1189,7 @@ where
             let parent_row = parent.parent_row;
             let mut row_failure = None;
             let mut callback_failure = None;
+            let mut admitted_source = None;
             let result = rows.reserve_admitted(candidate_row, |slot| {
                 let mut row_reservation = None;
                 if c2_len != row_ids.borrow().len()
@@ -1221,12 +1227,15 @@ where
                             &mut origins.borrow_mut(),
                         )
                         .map_err(ExactStoreError::Store)?;
-                        let origins = step.retain_origins().map_err(|error| {
-                            projection_failure = Some(RowKeyExpansionError::from(error));
-                            ExactStoreError::Store(StoreError::new(StoreErrorCode::UnknownId))
-                        })?;
-                        let origins = prepare_origins(origin_publisher, row_id, origins)
-                            .map_err(ExactStoreError::Store)?;
+                        let source = slot.source_witness();
+                        let origins = prepare_step_origins(
+                            origin_publisher,
+                            step,
+                            source,
+                            &mut projection_failure,
+                        )
+                        .map_err(ExactStoreError::Store)?;
+                        admitted_source = Some(source);
                         let prepared =
                             on_miss(id, row_id, step, ctx).map_err(ExactStoreError::Projection)?;
                         row_reservation = Some(slot.stage().map_err(|error| {
@@ -1306,7 +1315,7 @@ where
             if let Some(allowance) = parent.allowance {
                 allowance.used = allowance.used.saturating_add(charge);
             }
-            self.physical = Some(row_id);
+            self.physical = admitted_source;
             return Ok(CheckedStepDiscovery::New(id, output));
         };
         if let Some(error) = projection_failure {
@@ -2139,14 +2148,11 @@ mod typed_step_tests {
                     publisher.discover_prepared_alias(
                         |_| 29,
                         |id, row| {
-                            Ok::<_, ()>(
-                                root_product
-                                    .state
-                                    .get()
-                                    .is_some_and(|(retained_id, retained_row, remainder)| {
-                                        retained_id == id && retained_row == row && remainder == 3
-                                    }),
-                            )
+                            Ok::<_, ()>(root_product.state.get().is_some_and(
+                                |(retained_id, retained_row, remainder)| {
+                                    retained_id == id && retained_row == row && remainder == 3
+                                },
+                            ))
                         },
                         ctx,
                         |_, _| {

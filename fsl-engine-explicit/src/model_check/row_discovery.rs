@@ -20,7 +20,7 @@ use fsl_eval::simulation::runtime_contract::{
 use fsl_eval_kernel::model_check::ordered_frontier::DiscoveryFrontier;
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, ModelRowReservation, ModelRowSlot,
-    SchemaRows,
+    ModelRowSourceWitness, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
 use ix_trace_rs::implements;
@@ -77,17 +77,56 @@ impl PreparedOrigins<'_> {
     }
 }
 
-pub(super) fn prepare_origins<'a>(
+fn prepare_root_origins<'a>(
     publisher: &'a mut Option<RetainedOriginPublisher>,
-    row_id: ModelRowId,
-    origins: RetainedRowOrigins,
+    root: &AdmittedRoot<'_>,
+    source: ModelRowSourceWitness<'_>,
 ) -> Result<PreparedOrigins<'a>, StoreError> {
     match publisher {
         Some(publisher) => publisher
-            .prepare_new(row_id, origins)
+            .prepare_root(root, source)
             .map(PreparedOrigins::Bound)
             .map_err(|_| StoreError::new(StoreErrorCode::UnknownId)),
-        None => Ok(PreparedOrigins::Unbound(origins)),
+        None => Ok(PreparedOrigins::Unbound(root.retain_origins())),
+    }
+}
+
+fn prepare_step_origins<'a>(
+    publisher: &'a mut Option<RetainedOriginPublisher>,
+    step: StepRef<'_>,
+    source: ModelRowSourceWitness<'_>,
+    failure: &mut Option<RowKeyExpansionError>,
+) -> Result<PreparedOrigins<'a>, StoreError> {
+    let broken = || StoreError::new(StoreErrorCode::UnknownId);
+    match publisher {
+        Some(publisher) => publisher
+            .prepare_step(step, source)
+            .map(PreparedOrigins::Bound)
+            .map_err(|error| {
+                *failure = Some(error.into());
+                broken()
+            }),
+        None => step
+            .retain_origins()
+            .map(PreparedOrigins::Unbound)
+            .map_err(|error| {
+                *failure = Some(error.into());
+                broken()
+            }),
+    }
+}
+
+fn prepare_alias_origins<'a>(
+    publisher: &'a mut Option<RetainedOriginPublisher>,
+    parent: &ObservationContext<'_>,
+    retained: &RetainedRowOrigins,
+) -> Result<PreparedOrigins<'a>, StoreError> {
+    match publisher {
+        Some(publisher) => publisher
+            .prepare_alias(parent)
+            .map(PreparedOrigins::Bound)
+            .map_err(|_| StoreError::new(StoreErrorCode::UnknownId)),
+        None => Ok(PreparedOrigins::Unbound(retained.clone())),
     }
 }
 
@@ -193,6 +232,13 @@ impl ProductRows {
     /// Probe exact C1 equality with the existing arena indexes.
     #[implements("FR-1097-AC-7")]
     fn lookup(&self, row: RowRef<'_>) -> Result<Option<ModelRowId>, ModelRowError> {
+        Ok(self.lookup_source(row)?.map(|source| source.id()))
+    }
+
+    fn lookup_source<'row>(
+        &self,
+        row: RowRef<'row>,
+    ) -> Result<Option<ModelRowSourceWitness<'row>>, ModelRowError> {
         if row.schema() != self.layout.row_schema() {
             return Err(ModelRowError::WrongSchema);
         }
@@ -200,8 +246,8 @@ impl ProductRows {
         let arenas = self.arenas.lock().map_err(|_| ModelRowError::UnknownRow)?;
         for arena in arenas.iter() {
             let owner = arena.read().map_err(|_| ModelRowError::UnknownRow)?;
-            if let Some(id) = owner.find(row)? {
-                return Ok(Some(id));
+            if let Some(source) = owner.find_source(row)? {
+                return Ok(Some(source));
             }
         }
         Ok(None)
@@ -552,11 +598,8 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
                     |id, _ordinal| {
                         reserve_c1_sidecars(c2_len, id, row_ids, origins)?;
                         charge = check_row_retention(allowance, row, &mut retained_limit)?;
-                        let root_origins = prepare_origins(
-                            origin_publisher,
-                            provisional_row_id,
-                            root.retain_origins(),
-                        )?;
+                        let root_origins =
+                            prepare_root_origins(origin_publisher, &root, slot.source_witness())?;
                         let payload = match retain(root, ctx) {
                             Ok(payload) => payload,
                             Err(error) => {
@@ -793,7 +836,7 @@ where
         if row.schema() != self.rows.layout.row_schema() {
             return Err(DiscoveryError::Row(ModelRowError::WrongSchema));
         }
-        let physical = self.rows.lookup(row).map_err(DiscoveryError::Row)?;
+        let physical = self.rows.lookup_source(row).map_err(DiscoveryError::Row)?;
         let mut publisher = PreparedStepPublisher {
             parent: self,
             step,
@@ -878,12 +921,12 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                         reserve_c1_sidecars(c2_len, id, row_ids, retained_origins)?;
                         charge =
                             check_row_retention(allowance, candidate_row, &mut retention_limit)?;
-                        let origins = origin_step.retain_origins().map_err(|error| {
-                            origin_error = Some(RowKeyExpansionError::from(error));
-                            StoreError::new(StoreErrorCode::UnknownId)
-                        })?;
-                        let origins =
-                            prepare_origins(origin_publisher, provisional_row_id, origins)?;
+                        let origins = prepare_step_origins(
+                            origin_publisher,
+                            origin_step,
+                            slot.source_witness(),
+                            &mut origin_error,
+                        )?;
                         let payload = match on_miss(callback_step, ctx) {
                             Ok(payload) => payload,
                             Err(error) => {
