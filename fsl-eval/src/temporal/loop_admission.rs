@@ -88,7 +88,10 @@ pub enum ProtocolWalkError {
     },
     /// The checked path could not allocate space for another row.
     #[error("protocol path could not allocate {requested_bytes} bytes")]
-    Allocation { requested_bytes: usize },
+    Allocation {
+        /// Size of the additional row or edge that could not be allocated.
+        requested_bytes: usize,
+    },
     /// The caller interrupted the path.
     #[error("protocol path interrupted: {0:?}")]
     Stopped(Box<StopRecord>),

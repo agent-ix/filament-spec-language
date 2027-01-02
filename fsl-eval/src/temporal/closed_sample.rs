@@ -401,10 +401,7 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
         &state,
         0,
         DistanceMode::Position,
-        DiscreteEvaluationLimits {
-            max_work: MAX_WORK,
-            max_completions: 1,
-        },
+        DiscreteEvaluationLimits { max_completions: 1 },
         &mut host,
     )
     .map_err(|error| match error {

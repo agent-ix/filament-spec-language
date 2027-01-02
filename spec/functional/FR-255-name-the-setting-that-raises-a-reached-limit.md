@@ -1009,7 +1009,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-39 | A `clause` run over a selected package and a run from source, each given `observation.input_bytes` one byte below the length of its observation file, independently stop at that route's bound and name `observation.input_bytes`. Their stop positions or diagnostics need not match. | Test |
 | FR-255-AC-40 | A deadlock-freedom analyze item over a model subject, decided by EN-1, run with `analysis.retained_bytes=1`, stops before it stores its first state, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`. The same item with no setting settles as it does at the published default. | Test |
 | FR-255-AC-41 | A synthesis goal whose typed expression has five nodes, checked under a caller's `s3.nodes` 4, is refused at the typing stage naming the node limit, bound 4 and count 5; under `s3.nodes` 5 it checks. | Test |
-| FR-255-AC-42 | An EN-1 liveness item over a model or protocol subject charges `analysis.retained_bytes` for each product state before storing it: run with `analysis.retained_bytes=1`, it stops with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`; a model liveness item whose product has four states stops likewise at 1024, and with no setting settles as it does at the published default. | Test |
+| FR-255-AC-42 | An EN-1 liveness search allocates product states directly. Distinct temporal remainders count toward `model_check.max_automaton_states`; exceeding that bound stops with the setting that raises it. | Test |
 | FR-255-AC-43 | An EN-1 hyper item over a lockstep clause, run with `analysis.retained_bytes=1`, stops before it stores its first product state with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; two runs give equal outcomes, and with no setting the item settles as it does at the published default. | Test |
 | FR-255-AC-44 | An EN-1 state-graph item over a model subject with an enabled step, run with `analysis.retained_bytes=1`, stops before it stores the first successor its expansion returns, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`, and its graph holds only the initial states; with no setting it settles as it does at the published default. | Test |
 | FR-255-AC-45 | At the published defaults, each of these crash-size inputs ends typed, never in a crash, an unbounded run or an untyped failure, and the limit one short of it refuses naming the setting, the bound and the count: a package of 1,000 declared types admits under `model.declaration_records`, and with `model.declaration_records` one record short of its records the model intake refuses naming `model.declaration_records` and the record that passes the bound; a 1,000-link `redefines` chain links under `model.family_steps`, and with `model.family_steps` 999 the dispatch walk stops `Incomplete` naming `model.family_steps`; a snapshot sequence of 100,000 elements is refused `stage_limit_exceeded` naming `observation.input_bytes`, with that raised naming `observation.values` with bound 100000 and count 100001, and with both raised refused `cardinality_out_of_bound` by the declared collection maximum. Nesting 1,000 deep (FR-106-AC-16, FR-256-AC-1) and flat chains of 10,000 are bounded by their own criteria. | Test |
@@ -1063,13 +1063,13 @@ specified here with finite published defaults selected from measured
 field-diversity workload extents (FR-1070). Settings and caller-limit
 integration remain unimplemented in the current source.
 Of the retained entries, the states of EN-1's safety and reduced searches
-(FR-255-AC-40), the product states of its liveness searches (FR-255-AC-42),
+(FR-255-AC-40),
 the product states of its hyper searches (FR-255-AC-43), the successors of
 its state-graph expansion (FR-255-AC-44), the closure paths of a protocol
 refinement (FR-255-AC-29) and EN-6 symbolic vertices charge
-`analysis.retained_bytes`. The model states a liveness search keeps where its
-automaton has no move, and the product states of a refinement search, do not
-yet charge it. No analyze item builds a protocol-abstract refinement yet, so
+`analysis.retained_bytes`. Liveness searches allocate their product and model
+states directly (FR-255-AC-42). The product states of a refinement search do
+not yet charge this setting. No analyze item builds a protocol-abstract refinement yet, so
 FR-255-AC-29 is reached through `check_refinement` with a protocol binding.
 FR-255-AC-30 is implemented in `replay_refinement_trace`, whose native `RefinementReplayRequest` retains the original
 `model_check` limits: the protocol closures of one replay share the

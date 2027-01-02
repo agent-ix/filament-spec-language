@@ -1608,7 +1608,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// states.
     expansions: SharedExpansions<S>,
     /// Exact successor keys reused within this product pass.
-    successor_keys: RefCell<BTreeMap<StateKey, Vec<StateKey>>>,
+    successor_keys: RefCell<HashMap<StateKey, Vec<StateKey>>>,
     /// Where the clause fixes its captures (FR-337).
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
@@ -1900,7 +1900,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// Retain exact successor keys.
     fn retain_successor_keys(&self, key: &StateKey, successor_keys: Vec<StateKey>) {
-        self.successor_keys.borrow_mut().insert(key.clone(), successor_keys);
+        let mut cache = self.successor_keys.borrow_mut();
+        if cache.try_reserve(1).is_ok() {
+            cache.insert(key.clone(), successor_keys);
+        }
     }
 
     /// Expand a raw model state outside the product cache. The dead-root
@@ -3855,7 +3858,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 filament_checked::model::temporal::Activation::Each { .. }
             ),
             expansions: Rc::clone(&self.expansions),
-            successor_keys: RefCell::new(BTreeMap::new()),
+            successor_keys: RefCell::new(HashMap::new()),
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),
