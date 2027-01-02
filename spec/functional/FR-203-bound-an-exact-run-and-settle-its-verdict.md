@@ -145,11 +145,10 @@ weighted run's step weights and the subsystem witness base.
   each state and edge visit against its phase-owned bound. Cancellation SHALL
   be polled during the traversal. EN-5's decision-side refinement and policy
   bottom-component passes use their own outgoing-edge bounds.
-- **Storage.** Before retaining a document row or canonical key, the owner
-  SHALL reserve its measured bytes against a finite storage limit and release
-  them when the retained value is dropped. A failed reservation is a storage
-  stop, distinct from a semantic limit or rejection. Temporary working
-  collections also have an explicit bound derived from admitted graph size.
+- Document and key sizes are checked by their owners before publication.
+  Temporary working collections use fallible allocation and bounds derived
+  from the admitted graph shape. Physical allocation failure preserves its
+  typed cause.
 
 ### Initial states and instances
 
@@ -407,7 +406,7 @@ work.
 | FR-203-AC-25 | For an unconditional long-run-fraction claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-26 | For an unconditional subsystem claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-27 | For an unconditional elapsed-time claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
-| FR-203-AC-28 | The exact solver refuses before it builds a dense linear system and stops when cancelled while it solves one. Policy evaluation, reward evaluation, stationary distribution and bias each bound actual allocated workspace by `certificate_check.max_working_bytes` (`ExactProbLimits.document.storage_bytes`) before allocation; heap-held cell digits are excluded from the documented inline-size measure. A system over the bound settles `incomplete` with the typed limit, setting and bound; a request for 2^40 rows is refused without allocating, and a system within the bound is solved as before. Cancellation yields the typed `Cancelled{source}` outcome when observed. No poll cadence or stop position is part of the contract. | Test (TC-638) |
+| FR-203-AC-28 | The exact solver checks a dense system's required matrix extent before building it. An oversized matrix or a cancelled solve preserves its typed cause and yields no semantic verdict. | Test |
 | FR-203-AC-29 | Certificate production obeys its configured search and document-size limits. A reached bound emits no partial certificate and settles without a truth value; phase-local work and stop positions need not match another route or phase. | Test |
 | FR-203-AC-30 | Independent certificate checking obeys its configured search and document-size limits. A reached bound does not accept the certificate and settles with the typed incomplete outcome; phase-local work and stop positions need not match another route or phase. | Test |
 | FR-203-AC-31 | Witness production obeys its configured search and storage limits. A reached bound emits no partial witness and settles without a truth value; no shared item-wide visit count or cross-phase charge order is required. | Test |
@@ -418,7 +417,7 @@ work.
 | FR-203-AC-36 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, an exact claim over `Animal` is a request refusal `invalid_runtime_input/conflicting-identity` with no terminal record; with the universe of a third overlapping population removed it is `RequiresBound`. | Test (TC-3241) |
 | FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
 | FR-203-AC-38 | Certificate-production, checking and replay phases do not share an item-wide visit counter or require matching charge order. Each phase applies its own actual finite search and storage limits and returns its typed incomplete outcome when a limit prevents completion. | Test |
-| FR-203-AC-39 | Each such pass reserves measured bytes against `certificate_check.max_working_bytes` for each key copy and document row it retains and releases them when dropped. Over a hand-written graph whose retained byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `cause: storage-limit`, that setting, bound `S - 1` and needed size `S` under `S - 1`. | Test |
+| FR-203-AC-39 | The exact solver preserves the configured document size and graph bounds. A failed allocation or cancellation exposes its original cause and yields no accepted certificate. | Test |
 | FR-203-AC-40 | The origin-activated bounded path-set cases preserve completed proof and refutation results. Production and replay may reach their own configured limits independently; an unfinished phase returns its typed incomplete outcome without a required shared counter, stop position or route-equivalent prefix. | Test |
 | FR-203-AC-41 | Component analysis obeys its actual finite state and edge search limits and returns an incomplete result with no truth value when a limit prevents completion. Cancellation returns its typed cause when observed; no exact polling cadence or position is required. | Test |
 | FR-203-AC-42 | With the opt-in phase observer enabled on an admitted finite-horizon exact probability item, the run reports product construction, sparse transition-row weighted sums, and rational solve excluding those sums. Ordinary candidate construction and mandatory checks are reported under exact validation. Checked requests report evidence production and independent checking as separate elapsed-time observations. Observing phases preserves the settled result and command exit code. Only requests that supply the observer invoke its callback. | Test (TC-638) |

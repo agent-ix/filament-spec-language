@@ -60,8 +60,8 @@ The frontend shall retain ordered operation parameters and explicit effect frame
 The frontend shall return no draft on a decode/lowering failure and no model on
 an admission failure.
 The frontend shall report exhausted source/lowering/admission limits as incomplete.
-The frontend shall charge each entry group after bounded JSON framing and before
-decoding its values, including each operation's parameters and frame groups.
+The frontend SHALL check the framed entry-group count before decoding values,
+including each operation's parameters and frame groups.
 
 The existing syntax admits Boolean, scalar, record, enum, optional and bounded
 sequence types; integer/text scalars; State/Input values; object/reference roles;

@@ -93,7 +93,7 @@ denominator.
   dimensions, the DBM implementation SHALL return `DbmError` and leave the
   DBM unchanged, never panic.
 - The engine SHALL fix no bound on the number of clocks, on a constant or on
-  a DBM entry; memory held by stored DBMs is charged to FR-239's budget.
+  a DBM entry. Each matrix applies FR-239's zone-size bound.
 
 ## Acceptance Criteria
 

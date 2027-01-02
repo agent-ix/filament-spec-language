@@ -50,11 +50,8 @@ rows or bytes to the consumer. Row 62 runs instead as a crate-internal
 | 17 | 18 | rows with a `carried_quantity` fact value type over each carrier, a `bounded_quantity` with and without bounds, a `map` with and without a bound, and the example of "Value encodings"; a bound in another unit; an unknown carrier tag; two maps differing only by key; a map whose key is an `option` | write then read returns equal rows, byte-identical rewrite, the example value-type subtree as JSON, members in order; the two key-differing maps write different subtrees; `Malformed` for the other-unit bound, the unknown carrier tag and the `option` key |
 | 18 | 19 | a genuine final source-record emission, including renamed members and nested opaque types | required `/2` rows round-trip unchanged; native IR record join and `source_record_view` equal the producer row |
 | 19 | 20 | old format; missing required arrays; repeated/unknown members; malformed or over-depth opaque key, including an isolated deep-key writer/reader control; stale/foreign/missing/conflicting record rows | typed parser/native row refusal; an empty supplied record set refuses at the actual native request and maps to public `MissingTypeRepresentation`, with no structural-key success fallback |
-| 20 | 21 | a fixture's `with_supply` at storage S and S - 1; repeat with caller cancellation | the package at S; at S - 1 the original storage stop and locus, naming `i2.native_join_storage`; original cancellation cause; no package after either stop |
-| 21 | 22 | foreign rows, unknown rows and no supply through an admitting budget; unknown rows through a budget one unit short | the three witness refusals at the slot call; the budget denial from `with_supply` |
-| 22 | 23 | two `with_supply` calls on one storage budget; selection and projection on the first package | cumulative storage; second join refused at first crossing charge; retained identities are borrowed |
-| 23 | 24 | for `with_supply`, `from_read` and `from_emission`, reuse one budget for two joins at 2S and 2S - 1; independently measure the storage S of evaluation view, `from_read`, `from_emission` and handoff writer; run each at S and S - 1 | exact bounds succeed; one-short stops retain the setting, typed refusal, configured bound and locus; a refused writer leaves no directory |
-| 24 | 25 | inspect the six entries' signatures and storage ownership | caller bounds and storage by reference; no unbounded replacement allowance below an entry; no `Copy` or `Clone` on `BarePackage` |
+| 20 | 21 | `with_supply` with original caller cancellation | typed cancellation and no package |
+| 21 | 22 | foreign rows, unknown rows and absent supply | the three witness refusals at the slot call |
 | 25 | 45, 46 | the admitted model union `Mode` with cases authored `Idle`, `Circle(Integer)`, `Armed(Clock)`; a final monitor-plan emission whose typed input reaches it; `Emission::selected_model_union_rows` | one row; the selected document, the cases in UTF-8 order `Armed`, `Circle`, `Idle` with ranks 0, 1, 2 and authored positions 2, 1, 0, and `Clock`, `Data`, `None` payloads; those rows as `SelectedMonitorClosureRows::model_unions` are admitted by the native closure and the union node projects; the same closure with no rows refuses `Exact(UnavailableIdentityWitness)` |
 | 26 | 47 | the payload classifier over normalized records: `Clock`, an alias of `Clock`, a sequence over `Clock`, a map over `Clock`, no payload, one data position, a data position with no payload type, two data positions | `Clock`, `Clock`, no form, no form, `None`, `Data`, no form, no form; public intake refuses alias, sequence and map payloads, so this step claims no end-to-end admission |
 | 27 | 48 | two documents of one variant type with the cases authored in opposite order | positions follow authored order; keys, exports and canonical order are equal |
@@ -78,90 +75,32 @@ call-time profile-selection test.
 
 For AC-26, write and read an authentic source-union emission with nullary and positional payload members, comparing complete original rows and native joined rows and byte-identical rewrites. For AC-27, reject format `/2`, absent `source_unions`, empty member identities, stale member names, foreign source owners and conflicting repeated rows with typed refusals and no partial read. Verify absent union witnesses through the bare union refusal tests.
 
-For AC-29, compare the complete equality application, fact and source-unit rows
-of an authentic final emission at ample and exact measured native allowances.
-Exercise its source-admission and handoff-writing paths. Repeat on one budget,
-then lower each resource by one and try zero storage, asserting the typed first
-unpaid kind, amount and locus, cumulative admitted prefix and absence of an
-authoritative partial witness. Observe the adapter's allocations so a denied
-materialization step and compact refusal cannot allocate their payloads.
+For AC-29, compare the complete equality application, fact and source-unit
+rows of an authentic final emission through source admission and handoff
+writing. Both paths preserve row order and identities.
 
-For AC-30, use source ordered and unordered enums, a model enum shape and
-sequence, set and bounded-collection rows from one final emission. Compare
-complete native rows and original Exact identities after conversion, including
-canonical variant order. Compose equality, enum and collection adapters on one
-budget and exercise exact, one-short and zero-storage boundaries. Preserve an
-earlier first-denial locus across a later attempted conversion. Every external
-row-copy denial names `AdapterRow(i)` with its actual retained input index and
-channel form, including a real second-row denial followed by another attempted
-charge. The adapter does not replace it with a native `ReachedRow` locus.
-Re-reading borrowed retained rows adds no owned-storage charge.
+For AC-30, compare original Exact identities and canonical case order after
+converting ordered and unordered source enums and model enum shapes. Use a
+genuine emission containing both a sequence and a map. Convert the sequence
+without inspecting the unrelated map. Convert the map with its original key
+and value nodes and complete Exact type. The sequence has no key node. Verify
+that missing, wrong or misplaced keys return the native collection refusal
+without a partial joined result. Keep the retained input index and channel
+form of an adapter failure.
 
-Use one genuine emission retaining both a sequence and a map with a scalar key
-and a record value. Convert the selected sequence, join its authentic rows and
-project its original native type and nodes while the unrelated map remains in
-the emission. Convert the selected map with its original `Some(key_node)`,
-value node and complete Exact `ValueType::Map`; pass those converted rows and
-that emission's original record/member witnesses through actual native joining
-and projection on the same budget. Compare original key-then-value order,
-record value identity, bound and complete map type without rebuilding them
-from the wire. The sequence's converted key remains `None`.
+For AC-31, compare every retained source record, field, member and union
+key against an authentic emission's original claims. Join the rows and
+project their types. Select a later input field without renumbering its
+retained index. A typed adapter failure retains its `AdapterRow(i)` locus.
 
-For adverse controls, remove the actual map key, replace it with another
-retained node, and put the map's original key on the non-map sequence row.
-Require the native owner's typed collection refusal and
-no partial joined or projected result. Keep the untouched original rows and
-unrelated selection control unchanged. Repeat key-copy allocation admission
-and denial at exact, one-short and zero-storage boundaries; denied clones and
-their compact diagnostics allocate nothing and preserve the original
-`AdapterRow(i)` locus and allowance.
+For AC-32, use two tick-monitor emissions with equal authored names and
+different original package/model identities. Join the first emission's
+selected rows and project their nodes, declaration and member identities
+and Exact types. Exercise missing authority and the second emission's
+association. Each refusal returns no executable context. Dropping temporary
+producer inputs preserves the retained authority.
 
-For AC-31, obtain an authentic emission with nonempty source records, members
-and unions. Materialize its identity rows and compare every retained original
-declaration, field, member, union key and ordering to the producer's claims;
-then pass the rows through the actual native identity join and type projection.
-Derive expected row positions independently from the original retained slices.
-Select a later input field without renumbering its retained index and require
-an exact `AdapterRow(i)` refusal. After a paid genuine record prefix, refuse
-the later record member and union payload copies at their original outer row
-positions; verify those indices through the actual output adapter loops, and
-preserve the first denial across a later attempted complete adapter call.
-Measure producer input copies and the single native join separately from the adapter's later declaration,
-field, record/member and union copies, requiring their sum to equal the shared
-budget's cumulative consumption. Repeat with exact allowances, one below each
-resource and zero storage. A refusal returns no partial rows and preserves the
-original configured bound, admitted prefix and first unpaid row locus. Compose
-a second adapter on that same budget and require no restored allowance.
-
-For AC-32, build two genuine tick-monitor emissions with the same authored
-names but distinct original package/model identities. Through FR-251's public
-plan context, obtain the first emission's plan, obligations, admitted order and
-progress association. Join its converted selected rows through Contract IR and
-perform the actual selected type-closure projection. Compare complete native
-values, original node/declaration/member identities and Exact types. Present
-the second emission's association or omit each required authority in turn;
-require the typed refusal and no executable context, without fabricating a
-plan, graph or owner receipt. Dropping producer preparation objects does not
-change the retained context. Borrowed context reads add no owned-storage charge.
-
-For AC-33, use a real allocation observer, warmed independently from its payload
-fixtures. Prepare fresh owner-produced lazy numeric values, including `2^127`,
-`-(2^127 + 1)` and larger heap-backed values, without displaying or inspecting
-them before the measured call. Observe only materialization or conversion;
-retain its result and perform assertions after observation ends. Require
-observed allocations on a successful owned copy. Denial before the first
-allocation observes none; a later denial may retain allocations admitted before
-its first stop but allocates no denied payload or owned diagnostic. Exercise
-second-row storage denials, asserting the actual row locus and original
-bound remain unchanged after an attempted different charge or adapter call.
-Native budget construction and a fresh observer are not replacements for those
-shared-budget controls.
-
-Bind each new test with a two-id attribute such as
-`#[trace("TC-1331", "FR-531-AC-29")]` or
-`#[trace("TC-1331", "FR-531-AC-30")]`. Bind AC-31, AC-32 and AC-33 with their own
-two-id attributes; a source-enum locus test names AC-30 rather than the equality
-materialization criterion.
+Trace each control to TC-1331 and its acceptance criterion.
 
 **Clock member entries (FR-531-AC-34).** Write and read back the `identities/8`
 file of the AC-34 unit; compare each data and clock entry, the `source_tuples`

@@ -951,15 +951,14 @@ types to that design, and #188 and #189 consume them.
 | --- | --- | --- |
 | Authored bound values | FSL `model`: `Extent{Closed, Open}`, `ValueType::Population(u64)`, bounded-domain nodes; kernel `BoundedInteger`, `CardinalityBound`, `BoundViolation` | v2 `bounded_domain`, `model_population` (the finite domain travels once) |
 | Proof-bound forms | IR `requires-bound` forms; CG declared per-argument domain | FR-331 `domains` |
-| Evaluation limits | Caller-owned value, search, live-frame and storage bounds with a finite operation deadline | Typed request value/search limits and owner-specific storage settings |
-| Native identity joins | Exact `StorageBudget`, with the caller's cancellation checkpoints | `i2.native_join_storage` (FR-531) |
+| Evaluation limits | Caller-owned value-size, search and live-frame bounds with a finite operation deadline | Typed request limits |
+| Native identity joins | Checked identity and row shape, original cancellation, fallible allocation | FR-531 |
 | Backend tool budget | IR `ResourceBounds` (unwind, solver) | IR `ResourceBounds` |
 
-Each evaluator and compiler stage owns its value, search, storage, deadline or
-discrete-visit limits. Model normalization and population admission use their
-own record, fact, candidate, edge, member and phase-visit counts. These limits
-are not converted into one another. The native identity join's separate
-logical-storage allowance and cancellation checkpoints remain in force.
+Each evaluator and compiler stage applies its own value-size, search and
+deadline bounds. Model normalization and population admission use their
+record, fact, candidate, edge and member counts. The native identity join
+observes the original cancellation and preserves physical allocation failure.
 
 Conversions: authored bound → v2 `bounded_domain`/`model_population` (FSL
 emitter, total); v2 → IR bound forms (IR, total `From`); authored bound →

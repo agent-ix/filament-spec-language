@@ -83,10 +83,8 @@ set `R` of quotient states removed for the refinement.
   refinement does.
 - **`whole` constraints and acceptance** SHALL be read on the quotient
   unchanged (FR-126).
-- **Limits.** Building trees, words, generators and closures SHALL charge the
-  run's meter and count toward its time budget; reaching either SHALL stop
-  the run (V-7). No count of generators, identities or refinement rounds is
-  capped.
+- Tree, generator and closure construction observe the caller's deadline and
+  cancellation. Either interrupt preserves its typed cause (V-7).
 - **Determinism.** The cycle group's generators, the witness sets and the
   verdict SHALL be functions of the retained product and the fairness set.
 

@@ -357,7 +357,7 @@ pub struct LimitAboveReader {
 #[implements("FR-255-AC-24", "FR-255-AC-60", "FR-263-AC-3", "FR-399-AC-5")]
 #[doc(hidden)]
 pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
-    !matches!(
+    setting.is_configurable() && !matches!(
         setting,
         Setting::ExtractionSourceBytes
             | Setting::ExtractionLines
@@ -374,7 +374,6 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::InspectMaxViewEntries
-            | Setting::PrepareCompileSteps
             | Setting::PrepareCodeBytes
             | Setting::ProgressCoveredPositions
             | Setting::SimulationMaxSteps
@@ -404,13 +403,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorRetainedPositions
             | Setting::MonitorRetainedIdentities
             | Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationSteps
-            | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
-            | Setting::GenerateSteps
-            // No limits type applies these two work-budget counters.
-            | Setting::S3Steps
-            | Setting::EnvironmentSteps
     ) && !setting.is_item_engine_setting()
 }
 
@@ -473,16 +466,9 @@ impl StageLimits {
 }
 
 /// Settings the compile requests take but a replay request's `stage_limits`
-/// refuses as unknown members (FSpec FR-323-AC-8): the owner storage settings
-/// and the projected-node admission. [`StageLimits::with_named`] stays open to
-/// them for compile requests.
-pub const REPLAY_REQUEST_REFUSED: [Setting; 5] = [
-    Setting::OutputProjectedNodes,
-    Setting::StorageCheckerBytes,
-    Setting::StorageCacheBytes,
-    Setting::StorageSessionBytes,
-    Setting::StorageBuilderBytes,
-];
+/// refuses as unknown members (FSpec FR-323-AC-8). Projected nodes apply
+/// to compile output.
+pub const REPLAY_REQUEST_REFUSED: [Setting; 1] = [Setting::OutputProjectedNodes];
 
 /// Internal operations on [`StageLimits`] used by higher replay layers.
 #[doc(hidden)]
@@ -542,10 +528,15 @@ pub struct StageLimitNameRefusal {
     pub name: String,
 }
 
+/// Collect an operation's resolved settings. Retired diagnostic names have
+/// no limits entry. Use [`Self::with_named`] to validate a caller operand.
 impl FromIterator<(Setting, u64)> for StageLimits {
     fn from_iter<T: IntoIterator<Item = (Setting, u64)>>(entries: T) -> Self {
         Self {
-            stages: entries.into_iter().collect(),
+            stages: entries
+                .into_iter()
+                .filter(|(setting, _)| setting.is_configurable())
+                .collect(),
         }
     }
 }
@@ -557,39 +548,28 @@ mod tests {
 
     use super::SpineLimits;
 
-    /// FR-255-AC-15/16 (TC-721): the outer import limits own the published
-    /// native-join storage default and accept the named setting independently.
-    #[trace("FR-255-AC-15", "FR-255-AC-16", "TC-721")]
+    #[trace("FR-255-AC-52")]
     #[test]
-    fn native_join_storage_uses_its_named_setting_and_default() {
-        let mut limits = SpineLimits::default();
-        assert_eq!(limits.imports.storage, 16_777_216);
-        assert!(limits
-            .bounds()
-            .contains(&(Setting::I2NativeJoinStorage, 16_777_216)));
-        assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
-        assert_eq!(limits.imports.storage, 4096);
-        assert_eq!(
-            limits.imports.read_storage_bytes,
-            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
-        );
-    }
-
-    /// FR-255-AC-51: strict-read heap bytes have an independent setting.
-    #[trace("FR-255-AC-51", "TC-721")]
-    #[test]
-    fn strict_read_storage_uses_its_named_setting_and_default() {
-        let mut limits = SpineLimits::default();
-        assert_eq!(
-            limits.imports.read_storage_bytes,
-            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
-        );
-        assert!(limits.bounds().contains(&(
+    fn replay_and_compile_stage_settings_refuse_retired_metering_settings() {
+        for setting in [
+            Setting::I2NativeJoinStorage,
             Setting::I2ReadStorageBytes,
-            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
-        )));
-        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
-        assert_eq!(limits.imports.read_storage_bytes, 0);
-        assert_eq!(limits.imports.storage, 16_777_216);
+            Setting::EmitUseLocationStorage,
+            Setting::EmitUseLocationSteps,
+            Setting::S1WorkUnits,
+            Setting::PrepareCompileSteps,
+            Setting::StorageCheckerBytes,
+            Setting::StorageCacheBytes,
+            Setting::StorageSessionBytes,
+            Setting::StorageBuilderBytes,
+        ] {
+            let mut limits = SpineLimits::default();
+            assert!(!limits.set_bound(setting, 0));
+            assert!(super::StageLimits::default()
+                .with_named(setting.name(), 0)
+                .is_err());
+            let typed: super::StageLimits = [(setting, 0)].into_iter().collect();
+            assert!(typed.iter().next().is_none());
+        }
     }
 }

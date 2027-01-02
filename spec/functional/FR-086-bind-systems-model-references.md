@@ -122,12 +122,11 @@ check, independently: that the resolved ports' declared directions are
 compatible with the relationship's declared direction; that the flow-source
 port's interface type conforms to the flow-target port's interface type
 (equal types for a bidirectional relationship); and that each end's declared
-multiplicity conforms to its port's declared multiplicity. It SHALL charge
-one unit before each of these three conditions and SHALL report every
+multiplicity conforms to its port's declared multiplicity. It SHALL report every
 failing condition in this order rather than stopping at the first. A
 Connection whose relationship is not itself classified `Connection`, or
 whose declared end does not resolve to a declared endpoint, SHALL be refused
-outright before any condition charge.
+before evaluating these conditions.
 
 ### An Allocation admits only when its target is a Part
 

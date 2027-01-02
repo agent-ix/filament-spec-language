@@ -81,8 +81,8 @@ FR-189's `StatisticalOutcome`, whose verdict basis records
   successor is undecided, more than `max_cycle_steps` states are reachable, a
   free delay races, a continuous delay law applies to a model with clocks or
   in a bounded window, or more than four steps tie in one race.
-- The states the recurrence walk holds SHALL be charged to the run's storage
-  budget.
+- The recurrence walk observes the configured state bound and cancellation.
+  Allocation failure preserves its typed cause.
 - A cycle whose total weight is 0 SHALL be kept; a run whose closed cycles
   all have weight 0 has no estimate yet and continues.
 - A request naming the regenerative method for a claim that is not a

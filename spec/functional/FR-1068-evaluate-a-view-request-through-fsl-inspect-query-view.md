@@ -50,7 +50,7 @@ the identities of the entries the bound left out.
 - `query_view` SHALL apply `bound` while the view is built: an entry past the
   bound is recorded as a frontier identity and is not materialized. The bound
   counts each kind's collection entries as FR-297 lists them, and an outcome
-  view counts one per locus. Frontier entries are charged against
+  view counts one per locus. Frontier size is checked against
   `inspect.max_view_entries`.
 - A document with an unknown view kind, an unknown subject or a bound that is
   not a positive integer refuses `invalid_view_request` with cause

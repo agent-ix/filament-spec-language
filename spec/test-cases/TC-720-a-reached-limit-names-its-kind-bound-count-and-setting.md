@@ -34,11 +34,11 @@ FR-255-AC-68 and FR-255-AC-72.
 4. For every setting-table row, set the limit through each listed entry point to the maximum value of its bound type and verify that it is accepted and preserved. Do not apply a smaller implementation ceiling.
 5. Give the settings operation `explore.workers=4`, `model_check.workers=2`, `statistical.workers=8`, `explore.workers=0` and `explore.threads=4`, and `explore.workers=2` alone (FR-255-AC-21).
 6. Run the `Release` verification plan over the config-version spine model
-   with backend `en-1`, `emit` and `execute` true, and a zero storage limit
-   for run-end retention.
+   with backend `en-1`, `emit` and `execute` true, and a one-state
+   `model_check.max_states` bound.
    Give the initial `config_history` population two objects with version
    numbers 1 and 2 and absent parents. Step `safe` checks
-   `always holds(c.versionNumber >= 0)` by `model_check` with bound 2.
+   `always holds(c.versionNumber >= 0)` by `model_check`.
    Read the first diagnostic in `verification_plan.dispositions.safe.result`.
 7. For replay refusals carrying a discrete stage-count or output-byte denial, compare the
    typed failure's limit, bound and actual or needed amount with the
@@ -74,9 +74,8 @@ Tag the tests `#[trace("TC-720", "FR-255-AC-1")]`, `#[trace("TC-720", "FR-255-AC
   that union; each builder call changes only its own field.
 - Step 4 preserves each maximum value at every listed entry point.
 - In step 5 the first three return caller limits with that worker count set and the others 1; `explore.workers=0` returns the usage refusal with cause `invalid_runtime_input`/`invalid-value`; `explore.threads=4` returns the unknown-setting refusal; `explore.workers=2` leaves `explore.states` at 10000000; no worker name is in the engine limit table.
-- Step 6 leaves `safe` `incomplete` and exits 22. The run-end storage owner
-  refuses its first byte reservation with a typed storage-limit stop naming
-  its setting, bound 0 and positive needed amount.
+- Step 6 leaves `safe` `incomplete` and exits 22. The stop names
+  `model_check.max_states`, bound 1 and needed count 2.
 - Step 7 preserves the original bound and actual or needed amount on the typed
   failure. Each wire `details` object contains exactly `kind`, `bound`,
   `actual` and `setting`; `bound` gives the configured limit and `actual` gives

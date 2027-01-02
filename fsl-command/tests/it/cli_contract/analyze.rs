@@ -1604,35 +1604,6 @@ fn typed_products_preserve_checked_routes_across_packing_capacities() {
             native_tight.expect("analyze", "incomplete", 22),
         );
     }
-    typed_product_retained_byte_stop(&temporal);
-}
-
-#[cfg(feature = "test-support")]
-fn typed_product_retained_byte_stop(path: &std::path::Path) {
-    use fsl_foundation::Setting::{AnalysisPackingWorkspaceBytes, AnalysisRetainedBytes};
-    let bound = 1;
-    let run = |capacity| {
-        analyze_with_limits(
-            path,
-            &[
-                (AnalysisPackingWorkspaceBytes, capacity),
-                (AnalysisRetainedBytes, bound),
-            ],
-        )
-    };
-    let off = run(0);
-    let auto = run(4096);
-    let auto = auto.expect("analyze", "incomplete", 22);
-    assert_eq!(auto, off.expect("analyze", "incomplete", 22));
-    assert_eq!(
-        item_named(auto, "WithinCapacity")["record"]["cause"],
-        json!({
-            "kind": "limit-reached",
-            "limit": "retained_bytes",
-            "setting": "analysis.retained_bytes",
-            "value": bound,
-        }),
-    );
 }
 
 #[cfg(feature = "test-support")]

@@ -191,7 +191,7 @@ fn a_link_refuses_a_dependency_whose_emission_exceeds_the_ceiling() {
 
 /// FR-255-AC-20: the setting names exactly the output-byte field, accepts
 /// zero and `u64::MAX`, and no other setting changes it.
-#[trace("TC-721", "FR-255-AC-20", "FR-255-AC-50")]
+#[trace("TC-721", "FR-255-AC-20")]
 #[test]
 fn emit_output_bytes_sets_only_the_output_byte_bound() {
     let mut limits = EmitLimits::new(7);
@@ -201,10 +201,7 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
         Setting::OutputProjectedNodes,
         fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     )));
-    assert!(bounds.contains(&(
-        Setting::EmitUseLocationStorage,
-        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
-    )));
+    assert!(!bounds.iter().any(|(setting, _)| *setting == Setting::EmitUseLocationStorage));
     for bound in [0, u64::MAX] {
         assert!(limits.set_bound(Setting::EmitOutputBytes, bound));
         assert_eq!(limits.output_bytes, bound);
@@ -215,8 +212,7 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
     assert_eq!(Setting::EmitOutputBytes.kind(), LimitKind::InputBytes);
     assert_eq!(EmitLimits::new(1).with_output_bytes(9).output_bytes, 9);
     let before = limits;
-    assert!(limits.set_bound(Setting::EmitUseLocationStorage, 0));
-    assert_eq!(limits.use_location_storage, 0);
+    assert!(!limits.set_bound(Setting::EmitUseLocationStorage, 0));
     assert_eq!(limits.output_bytes, before.output_bytes);
     assert_eq!(limits.projected_nodes, before.projected_nodes);
 }

@@ -50,8 +50,6 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Edges, self.edges),
             (Setting::I2Occurrences, self.occurrences),
             (Setting::I2Diagnostics, self.diagnostics),
-            (Setting::I2NativeJoinStorage, self.storage),
-            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
     }
 
@@ -64,8 +62,6 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Edges => self.edges = bound,
             Setting::I2Occurrences => self.occurrences = bound,
             Setting::I2Diagnostics => self.diagnostics = bound,
-            Setting::I2NativeJoinStorage => self.storage = bound,
-            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
         }
         true

@@ -99,7 +99,7 @@ pub struct BarePackage<'p> { /* private; neither Copy nor Clone */ }
 
 impl<'p> BarePackage<'p> {
     pub fn new(package: &'p CheckedPackageV2) -> Self;
-    pub fn with_supply(self, supply: BareSupply<'p>, bounds: &Bounds, storage: &StorageBudget)
+    pub fn with_supply(self, supply: BareSupply<'p>, bounds: &Bounds)
         -> Result<Self, NativeJoinFailure>;
     pub fn package(&self) -> &'p CheckedPackageV2;
 }
@@ -158,7 +158,7 @@ impl ReadEqualityRows {
   observation admission, as for the in-process route; they are bytes the caller
   holds, not source.
 
-`StorageBudget` and `Bounds` are Exact's. Native identity and type projection retain Contract IR's `ExactTypeProjectionError` (FR-358).
+`Bounds` carries the caller's cancellation. Native identity and type projection retain Contract IR's `ExactTypeProjectionError` (FR-358).
 `fsl_eval::bare` re-exports `BarePackage`, implements `CheckedPackageEvaluation`
 for it and gives `EvidencePackage` the constructor
 `EvidencePackage::from_package(&'p BarePackage<'p>) -> Result<Self,
@@ -325,8 +325,8 @@ occurrence is
 location SHALL be FSpec FR-322's relative form `{origin, up, down}`: the
 checker's path of the term written against the path of the term the walk
 visits just before it, with the least `up`. The rows of a body therefore
-hold a number of entries linear in the body, and S4 SHALL charge
-`emit.output_bytes` for the canonical bytes it writes. For AC-41's two
+hold a number of entries linear in the body. The canonical artifact SHALL
+fit `emit.output_bytes` before publication. For AC-41's two
 deep-body families, the complete canonical artifact size and the strict-read
 and location-reconstruction operations SHALL have linear upper
 bounds derived from the checked input's node and edge counts, source and
@@ -334,7 +334,7 @@ identifier byte lengths, and the fixed schema and body-walk structure. The
 relative entry count is one `up` entry per row plus the number of `down`
 entries; it SHALL not exceed the BL-D1 and BL-D2 bounds of FSpec
 FR-322-AC-510. The caller SHALL
-state finite byte, structural and read-storage ceilings from those bounds before
+state finite encoded byte and structural ceilings from those bounds before
 emission. The bound coefficients SHALL be independent of body depth and of
 the term or binding count; neither the ceilings nor their coefficients are
 derived from the completed artifact or its measured consumption. Qualification SHALL record
@@ -345,7 +345,7 @@ is not evidence of a linear bound.
 Those explicit ceilings do not change the published default. With the same
 checked input and the other stage ceilings unchanged, an artifact that
 exceeds the default `emit.output_bytes` SHALL refuse `OutputLimit`, naming
-that setting, its configured bound and the first unpaid byte, with no
+that setting, its configured bound and the needed size, with no
 partial package. The source occurrence attached to that refusal does not
 identify the wire member or source offset of the denied byte. Default-limit
 refusal alone does not qualify AC-41's explicit-limit positive case. Every
@@ -389,51 +389,15 @@ routes then read the bytes column too, so that one value exists per fact.
 
 ### Captured consuming-use locations
 
-The public emission operation SHALL own one finite use-location producer
-allowance, with independent caller settings `emit.use_location_work_units`
-and `emit.use_location_storage` (FR-255). Each defaults to 16777216 at the
-public limits/configuration boundary. Omitted producer settings in the
-compatibility `EmitLimits::new(output_bytes)` API resolve to these same
-published defaults; explicit zero remains zero. No helper SHALL choose a
-default, derive an allowance from output bytes, reuse an I2 read allowance,
-or reuse an earlier S3 stage count as the new emission's allowance.
+Emission SHALL use the caller's cancellation handle through captured-row
+selection, source-map joins and encoding. Checked size overflow and physical
+allocation failure SHALL preserve their typed causes and producer loci.
+The complete canonical artifact SHALL fit `emit.output_bytes` before
+publication. Cancellation or failure yields no partial emission. A cached
+complete artifact remains subject to the caller's output size bound.
 
-The operation SHALL pass that single caller ledger and its original Cancel
-through root discovery, selected-edge traversal, occurrence inspection,
-source-map joins, native identity/text copies, row and scratch storage,
-sorting, path interning/deltas, and FR-621 graph-only declaration-identity
-indexes. Each operation SHALL admit its work and
-requested storage before inspection, allocation or mutation; successful
-spend SHALL remain cumulative across roots and helpers without reset or
-refund. Native identity and text-copy costs SHALL use the existing native-row
-accounting owner. A callback denial SHALL retain its original cause; physical
-allocation failure and checked-size overflow SHALL remain distinct typed
-resource failures with their producer locus. Allocation failures SHALL preserve
-the requested bytes or additional entry count where the owning API exposes it,
-and otherwise the original opaque reservation error; no inferred allocator
-layout SHALL be reported as an actual byte request. Denial or
-cancellation SHALL return no partial emission. The existing output-byte
-ceiling and later I2 reader allowances retain their separate scopes.
-
-The nominated IR/model cohort does not expose the paid prefix of a failed
-consuming-use cursor setup. FSL SHALL NOT enter that unavailable bounded
-reconstruction operation: its narrow boundary is typed
-setup-accounting-unavailable with tracking reference QSL-3930, before any
-provider setup work occurs. There is no provider failure to manufacture at
-that boundary. FSL SHALL NOT infer a prefix, reproduce a private tariff,
-reset an allowance, or leave uncertain work reusable by a later item.
-Static attribution remains supported by selecting the exact typed rows of
-the immutable, already admitted checked-term sidecar under the original
-native allowance; it does not repeat semantic admission or rebuild a root
-walk. A whole exact-root row range SHALL be borrowed once for a multi-visit
-projection. The provider upgrade belongs to the later dependency cohort;
-no current pin move or package-wide gate is implied by this boundary.
-
-A cached complete emission may reuse its already retained metadata without
-inventing another traversal or allocation charge. Each returned artifact still
-undergoes its ordinary output-byte admission. Exact producer-boundary controls
-SHALL use fresh source owners so a cache hit cannot conceal the work or storage
-operation under test.
+Exact root attribution SHALL select the corresponding range of already
+admitted typed rows. A multi-visit projection borrows that range once.
 
 FSL SHALL emit FSpec FR-322's `checked_term_data.use_locations` from the
 original checking/lowering traversal. Each association retains the assigned
@@ -568,7 +532,7 @@ from the bare package, or is listed here with the reason it needs source:
 | `call_requirements` (the items of a called function, FR-395) | available as `BarePackage::call_requirements(function)`: the `value-validity` rows whose record's `owner` is the function node `declaration.qualified_name` resolves (FR-945), each with its row index as request index, in package order; the empty list for a function that owns none; never rebuilt from the graph |
 | `evaluate`, `evaluate_with_session_limits`, `evaluate_execute_expression_with_session_limits` (a `CheckedExpression`) | unmet parity: their argument is a source-checked value a bytes-only consumer cannot hold; the slot call is its package form |
 | `evaluate_package_capture` | available; evaluates the selected temporal clause's capture initializer at its index with the supplied `over` value and earlier captures |
-| `evaluate_holds_for_use`, `evaluate_package_capture_for_use`, `evaluate_model_holds_for_use`, `evaluate_holds_traced_for_use`, `evaluate_guard_for_use`, `evaluate_model_guard_for_use` | package entries consume the actual claim's holds, capture or activation-guard slot and the caller's original native ledger; model variants retain reference bindings, and the traced entry retains its observation and receiver trail. Exact attribution uses the admitted consuming-use rows; unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable before provider entry (AC-69), without a replacement allowance |
+| `evaluate_holds_for_use`, `evaluate_package_capture_for_use`, `evaluate_model_holds_for_use`, `evaluate_holds_traced_for_use`, `evaluate_guard_for_use`, `evaluate_model_guard_for_use` | package entries consume the actual claim's holds, capture or activation-guard slot and the caller's original native ledger; model variants retain reference bindings, and the traced entry retains its observation and receiver trail. Exact attribution uses the admitted consuming-use rows; unavailable bounded cursor reconstruction returns typed unavailable consuming-use provider before provider entry (AC-69), without a replacement allowance |
 | `evaluate_aggregate_component` | available; evaluates one exact aggregate consuming component in the original frame, using the supplied `over` value, captures, object environment and original native allowance; an absent optional filter is `None` |
 | `evaluate_holds`, `evaluate_model_holds`, `evaluate_holds_traced`, `evaluate_guard`, `evaluate_model_guard`, `evaluate_hyper_holds`, `evaluate_step_predicate`, `evaluate_model_relation_transitions`, `evaluate_clause`, `evaluate_clause_observed`, `evaluate_clause_with_observation`, `evaluate_clause_set`, `evaluate_value_invariants`, `check_separation`, `evaluate_frame`, `evaluate_collection_write`, `evaluate_state_predicate`, `evaluate_state_predicate_at_absent_key` | required in a package form for analysis of a selected package (FR-940 "Package forms of the source-checked evaluators"): each source form takes a source-checked clause, node or state clause, whose package facts feed the shared analysis front end under FR-940; the source entry is an adapter to that input; the two model variants additionally take the reference bindings for FR-107 model-read accounting; the evidence route takes the `holds` valuations as request facts (FR-516) |
 | `evaluate_current_value_invariants`, `evaluate_value_invariant_selection` (FR-652: the type invariants over one admitted current snapshot, or over a no-clause request's snapshot and optional invocation values) | unmet parity: the type invariants are read from the source declarations, which the bytes do not carry; the bare package refuses at the `Package` locus with `unknown_required_feature`/`unsupported-feature`, reason `needs-source-declaration`, and charges nothing; their package form is a required producer/reader prerequisite for FR-940's shared analysis front end, not a permanent exclusion |
@@ -620,8 +584,8 @@ before exposing a partial tuple view. A Clock position remains a clock place;
 the row does not construct a `Value::Clock`.
 
 `ReadIdentityRows::selected` SHALL join these complete rows with Contract IR's
-existing `SelectedExactIdentities::with_source_enum_rows`, using the same
-cumulative native budget as materialization and the other identity joins.
+existing `SelectedExactIdentities::with_source_enum_rows`, observing the
+original cancellation.
 The join SHALL check the selected source, declaration owner and qualified name,
 enum form, ordered flag, complete canonical case population, member node and
 variant uniqueness, member type and literal, and admitted occurrence source
@@ -639,12 +603,10 @@ Clock payload is not payload-free. The writer retains the checked shape and
 variant identities, never derives them from case keys, and orders cases by the
 shape's canonical rank, independently of authored source positions or model
 aliases. Contract IR's `SelectedExactIdentities::with_admitted_model_enum_rows`
-joins all three channels against this package's selected model documents under
-the invocation's cumulative native storage budget.
-conflicting or noncanonical witnesses refuse before a partial enum view is
+joins all three channels against this package's selected model documents.
+Conflicting or noncanonical witnesses refuse before a partial enum view is
 exposed. Full runtime projection and bare evaluation consume those same joined
-shapes; an enum is never represented as a record or a union. Every producer-owned
-copy and runtime enum-member materialization is charged before copying.
+shapes; an enum is never represented as a record or a union. Runtime enum-member materialization uses fallible allocation.
 
 The `model_tuples` channel carries the selected model tuple declarations and all ordered member types, including Clock positions. Contract IR joins it against the package's selected model declarations; a package selecting no model tuple carries an empty channel and skips the join. The `model_unions` channel carries the selected payload-bearing variant types, including Clock payloads. Contract IR's `with_model_union_rows` joins it against the package; a package selecting no union carries an empty channel and skips the join. The reader and bare evaluation read tuple projections, union values and `case` arms through the joined rows, preserving each declaration's member order and each union member's canonical rank. A package that selects both model tuples and payload unions is admitted only when both channels join completely; omission or a foreign, conflicting or noncanonical row refuses before a partial package view is exposed.
 
@@ -1176,8 +1138,7 @@ replayed with.
   `DependencyJoinRefusal`, whose arms are `Name` and
   `Native(NativeJoinFailure)`. `Name` is the refusal of this section: it carries
   the package name that is the root's or is repeated, its `code()` is
-  `invalid_package` and it has no cause. `Native` carries a native join refusal,
-  a denied charge included, unchanged ("The native join budget"). A caller SHALL
+  `invalid_package` and it has no cause. `Native` carries the original typed native join refusal. A caller SHALL
   keep `Name` out of the stage-limit path: it is not a resource denial, carries
   no `LimitExceeded` and names no setting, and no caller reports it as
   `stage_limit_exceeded`.
@@ -1209,127 +1170,31 @@ supply's definition catalog (FR-110-AC-16), and returns that reader's refusal
 with its code, cause and pointer, even when the supply holds an artifact named
 as the root. Each of these answers is a refusal.
 
-### The native join budget
+### Native identity joins
 
-Native identity joins use the caller's logical `StorageBudget` and
-cancellation checkpoints carried by `Bounds`.
-
-- **One allowance per pass.** A read, source evaluation view, supply join,
-  temporal evidence constructor or handoff writer shares its entry's storage
-  allowance across native joins and owned projections in the pass.
-  `V2ReadLimits.storage` is required and binds `i2.native_join_storage`.
-  `V2ReadLimits::bounded(storage)` takes that logical-storage ceiling and the
-  remaining bounded-reader defaults. The outer configuration can supply the
-  published default 16777216 (FR-255). A compile handoff and library fixtures
-  supply their finite storage explicitly. Native logical storage and strict
-  reader heap bytes are distinct resources.
-- **One join, then borrowing.** `with_supply` joins the supply once. Later
-  selections and projections borrow the admitted identities. `BarePackage`
-  is neither `Copy` nor `Clone`. Exact projections retained by supply
-  admission and the source view are available to later world, slot and
-  capture reads. Operations that build an owning world can still reserve
-  storage for that world (FR-1044).
-- **Witness defects keep their stage.** A missing, foreign or structurally
-  unknown identity witness is held for the call that reads the identities,
-  in the order FR-390 states (FR-531-AC-5). A native stop refuses admission.
-- **Denial is typed.** `NativeJoinFailure` retains the original owner error
-  and stop, and `BarePackage::with_dependency_artifacts` returns it as
-  `DependencyJoinRefusal::Native`. A native-storage refusal at the stage
-  boundary names `i2.native_join_storage` and reports the original configured
-  bound and attempted amount. Projection, equality and row materialization
-  retain their typed reason and locus. Cancellation returns its original
-  cause. A refused join produces no partial admissible package or witness.
+`with_supply` joins the supplied identities once. Later selections and
+projections borrow the admitted rows. `BarePackage` retains their ownership
+and is neither `Copy` nor `Clone`. Missing, foreign and unknown witnesses
+preserve the disposition order of FR-390. Cancellation and physical allocation
+failure preserve the original typed error and locus. A refused join returns
+no partial package or witness.
 
 ### Selected-monitor row materialization
 
-When materializing selected-monitor rows from an `Emission`,
-`identity_rows`, `equality_witness` and `selected_source_enum_rows` SHALL take the pass's
-caller-owned storage and bounds by reference. Their shared row-building
-helpers SHALL use that same allowance on source-view admission and handoff
-writing paths.
+`identity_rows`, `equality_witness` and `selected_source_enum_rows` SHALL share
+row-building logic between source-view admission and handoff writing.
+Materialized rows SHALL retain final-emission membership, complete original
+node, declaration and member identities, canonical variant order and Exact
+types. Collection conversion SHALL inspect only the selected row. A map
+passes its original key and value type nodes in that order and preserves its
+Exact map type and bound. Other collections have no key node.
 
-Each adapter SHALL reserve every owned allocation through
-the owner's storage API before the corresponding
-allocation. The charged material
-storage, copied node and occurrence identities, paths, source-map entries,
-owner/type/unit payloads, enum declarations, canonical case rows and source-unit
-rows. A borrowed row accessor incurs no owned-storage charge.
-
-The `identity_rows` adapter SHALL charge its FSL-owned materialization in
-addition to the native identity join. It SHALL charge owned producer input
-rows before presenting them to the native join, including copies an input
-iterator would otherwise create while the join first peeks at a row. The
-producer selection SHALL retain final-emission membership after carrying or
-rekeying rows; checking that membership SHALL NOT allocate uncharged scratch. This material includes converted source
-record and member rows, copies of joined declarations and fields, and copied
-source union rows. A successful native join SHALL NOT count as payment for
-those later FSL allocations. A denied materialization SHALL return no partial
-`ReadIdentityRows` and SHALL retain the native charges already admitted.
-
-Footprint inspection SHALL use borrowed owner data without allocating. When
-inspection itself requires an allocation, that allocation SHALL be charged
-before inspection proceeds. A fresh or lazily represented numeric payload
-SHALL NOT be materialized merely to calculate an uncharged footprint. Charges
-SHALL cover every owned numeric representation that is actually copied,
-including heap-backed values at the signed 128-bit boundary.
-
-These FSL materialization charges count one logical container and one unit per
-initialized entry, plus each copied text or numeric payload byte and its owned
-buffer. A shared Exact handle contributes its containing entry rather than a
-deep copy of the shared payload. The charge does not depend on host pointer
-width, allocator capacity or artifact JSON byte length.
-
-FSL's conversion of its model-enum shapes and collection rows to Contract IR's
-selected-monitor row types SHALL use the same budget for all copied containers
-and payloads. An admitted conversion SHALL preserve complete original node,
-declaration and member identities, canonical variant order and Exact value
-types. The native collection row SHALL retain the original optional
-`key_node`: `Some` of the emitted map key type node for a map, and `None` for
-other collections. A map conversion SHALL charge that node's owned copy before
-copying it and SHALL preserve the complete original Exact `ValueType::Map`,
-including its value type and bound. It SHALL NOT drop the key, substitute the
-value node for it, change the collection kind or replace a representable map
-with an unsupported result.
-
-Collection conversion SHALL inspect only the retained row the caller selected.
-Converting and natively joining or projecting a selected sequence SHALL NOT
-inspect or refuse another retained map. A selected map SHALL pass its original
-key and value type nodes to native joining and projection in the admitted
-key-then-value order. Missing, wrong or misplaced key claims SHALL reach the
-owner's typed collection refusal; FSL SHALL NOT reinterpret that refusal or
-return a partial native result.
-
-A denied adapter charge SHALL return a fixed-size typed refusal without
-allocating the denied material or an owned diagnostic. The refusal SHALL retain
-the owner's first unpaid resource, amount, original configured bound and locus,
-together with the admitted budget prefix. Each external input-row conversion
-SHALL identify its actual retained input position with
-`NativeJoinLocusSource::AdapterRow(i)` and name its row channel in the locus
-`form`. These FSL adapter charges SHALL NOT use the native read's `ReachedRow`
-namespace. A standalone collection conversion SHALL take the caller's
-non-owning `AdapterRow(i)` locus and preserve that input position and form;
-no graph node or row index is invented. A package-wide container allocation
-MAY use the package locus. No partial witness or converted row population is
-authoritative after a refusal.
-
-Identity-input declaration and field copies SHALL use the original retained
-index before selection filtering. Joined declaration and field output copies
-SHALL use their joined channel's unchanged iterator position. Source record
-and union output copies SHALL use their original retained slice position;
-nested member or payload charges SHALL retain that outer row index and name
-their own copy phase in `form`.
-
-The adapters SHALL continue the pass through the owner's accounted-charge and
-resume surface without reconstructing, resetting or enlarging the allowance.
-Materialization charges are separate from the subsequent native validation and
-join charges: both operations spend the same budget once for the work and owned
-storage each actually performs.
-
-An explicit caller resume MAY start a new phase without restoring spent
-allowance. An adapter SHALL NOT implicitly resume over an existing first
-denial. After a denied charge, another attempted charge or adapter call in that
-phase SHALL retain that first resource, amount and locus and SHALL perform no
-further inspection or allocation.
+Input-row failures SHALL keep the original retained input index using
+`NativeJoinLocusSource::AdapterRow(i)` and the channel in `form`. Joined
+declaration and field copies retain their joined channel position. Nested
+payloads retain the outer row index and identify the failing phase. Missing
+or misplaced key claims reach the original typed collection refusal. No
+failed conversion returns an authoritative partial row population.
 
 ### Same-emission tick-monitor context
 
@@ -1393,19 +1258,15 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-18 | For a row whose fact value type is each of a `carried_quantity` over a decimal carrier, over an integer carrier and over a rational carrier, a `bounded_quantity` with both bounds and with `min` and `max` null, and a `map` with a bound and without one (including the example of "Value encodings"), `ReadEqualityRows::to_bytes` followed by `ReadEqualityRows::read` returns equal rows, a second write is byte-identical, and the value-type subtree the writer emits for the example, parsed as JSON, equals the example's JSON value with its members in the stated order (members compared in order, not as a set); a `bounded_quantity` whose bound is in another unit than `unit`, and a `carried_quantity` carrier tagged other than `decimal`, `integer` or `rational`, return `Malformed`. Two `map` types that differ only by `key` (a `string` key against an `integer` key) write different value-type subtrees, and a `map` whose `key` is an `option`, `collection` or `map` returns `Malformed`. | Test (TC-1331) |
 | FR-531-AC-19 | An authentic final emission with a source record round-trips its original opaque record key, source owner, final structural/type IDs, ordered original member identities, final admitted names, presence and exact value types, including nested opaque identities. The bytes-only read joins it through native IR and `source_record_view` equals the original row; no healthy source record succeeds by structural-key substitution. | Test (TC-1331) |
 | FR-531-AC-20 | A file with `/1`, absent `source_records`, an unknown/repeated member, malformed or over-depth opaque key/type, foreign structural/type node, stale admitted name or conflicting record row refuses with the named typed format/shape/native-join condition and no partial identity read. With a supplied empty record-row list, an actual request for that record preserves native `UnavailableIdentityWitness`, never succeeding by structural-key substitution. Whole-witness completeness is not asserted by this carrier read. | Test (TC-1331) |
-| FR-531-AC-21 | A `BarePackage::with_supply` over a fixed fixture succeeds at its measured storage S. At S - 1 it returns a typed storage denial naming `i2.native_join_storage`, with the original locus and attempted amount and no package. A requested cancellation preserves its cause. The stop differs in kind from `UnknownIdentityWitness`, `InternalFault` and an empty identity set. | Test (TC-1331) |
-| FR-531-AC-22 | Over a supply with rows of another package, with rows IR does not join, and with no supply, `with_supply` over a budget that admits the join returns a package whose slot call refuses `ForeignIdentityWitness`, `UnknownIdentityWitness` and `MissingIdentityWitness`, as FR-531-AC-5 states, and the same rows over a budget one unit short of the unknown rows' join return the budget denial and not `UnknownIdentityWitness`. | Test (TC-1331) |
-| FR-531-AC-23 | Two joins on one budget are charged cumulatively: after a successful `with_supply` the budget's consumed storage equals the join's measured storage, a second `with_supply` on the same budget is refused at the first charge that crosses the remaining allowance, and a selection, a world and a projection call made on the first package borrow the retained identities without charging a new identity join. | Test (TC-1331) |
-| FR-531-AC-24 | `V2ReadLimits` has a required `storage` member and no `Default`; a read's evaluation view over limits whose `storage` is exactly the measured join storage succeeds and over one unit less returns `ViewFailure::Exhausted` with `ExhaustedStorage`, whose refusal names `i2.native_join_storage`; `EvidencePackage::from_read` and `from_emission` over a budget one unit short of the source join return `PackageMismatch::Exhausted`; the handoff writer over `native_join` one unit short returns `Error::NativeJoinExhausted` and writes no directory. | Test (TC-1331) |
-| FR-531-AC-25 | An inspection of the public signatures of `selected_exact_identities_from_rows`, `SelectedModels::exact_identities`, `CheckedGraph::selected_exact_identities`, `ReadIdentityRows::selected`, `BarePackage::with_supply` and the evidence constructors finds each uses the caller's `Bounds` and `StorageBudget` by reference, finds no replacement unbounded storage allowance below a pass entry, and finds that `BarePackage` implements neither `Copy` nor `Clone`. | Inspection (TC-1331) |
+| FR-531-AC-21 | A cancelled `BarePackage::with_supply` returns the original cancellation cause and no package. | Test (TC-1331) |
+| FR-531-AC-22 | Foreign, unknown and absent supplied witnesses retain the distinct slot-call refusals in FR-531-AC-5. | Test (TC-1331) |
 | FR-531-AC-26 | An authentic final emission's source-union rows round-trip original type handles, settled keys, sealed member identities, final structural and payload node IDs and ordered Exact payload types; the read rows equal the emitter rows, native `source_union_rows` retains them and rewriting is byte-identical. | Test (TC-1331) |
 | FR-531-AC-27 | `/2`, absent `source_unions`, malformed member identity, stale member name, foreign source owner and conflicting union rows return typed format, malformed or native-join refusals without a partial read. An empty union list never fabricates a producer witness from the graph. | Test (TC-1331) |
-| FR-531-AC-28 | Producer and bytes-only equality admission pass the caller's same `StorageBudget` through IR's admitted equality reader after identity/type projection. Decisions and non-resource witness refusals are retained for later unmetered selection and projection. Successful reads consume native storage cumulatively; the measured storage bound admits, and one unit less refuses with the original typed IR equality denial and recorded first unpaid charge, never an unknown witness or internal fault. Reusing an admitted slot consumes no additional native allowance. | Test (TC-1331) |
-| FR-531-AC-29 | Materializing an authentic emission's equality witness with a shared native budget preserves every application, fact and source-unit row, including original identities and order. The source admission and handoff paths use the same budgeted row builder. The measured storage allowance return the complete witness; one unit less refuses without allocating the denied material or a diagnostic, retains the first unpaid resource, amount and original locus, and returns no partial witness. Two individually affordable materializations that exceed one shared allowance refuse at the second call's first unpaid step without resetting prior consumption. | Test |
-| FR-531-AC-30 | Source-enum materialization and FSL-to-IR model-enum-shape and selected-collection conversion preserve original structural/declaration/member identities, canonical case order and complete Exact types on one shared native budget. The measured storage bound admits; storage one short and zero storage return allocation-free compact denials at the first unpaid locus with prior consumption intact. A later conversion cannot reset a preceding adapter's charges or replace its first denial. A selected source map preserves its original optional key node and complete Exact map value type through actual native joining and projection; absent or wrong map keys and a map key misplaced on a non-map row return the native typed collection refusal. An unrelated retained map leaves conversion and native projection of a selected sequence unchanged. External row denials name AdapterRow(i) at the actual retained input index and keep that locus across a later attempted charge; native read loci remain in their own namespace. Borrowing already retained rows incurs no owned-storage charge. | Test |
-| FR-531-AC-31 | An authentic emission with source records, record members and unions produces complete identity rows equal to the original producer claims after native joining and FSL materialization. The measured storage includes the FSL producer input copies, the single native join and each later FSL declaration, field, record/member and union copy. The measured storage allowance admits; one unit below that allowance refuses at its first unpaid step with no partial identity rows, the original configured bound and the admitted prefix intact. Denied external row copies retain AdapterRow(i) at their original per-channel retained input or joined-output position; sparse selection does not renumber inputs, and nested members retain the outer record or union index. Two materializations on one budget compose without reconstructing or resetting it. | Test |
+| FR-531-AC-28 | Source and bytes-only equality admission preserve the native reader's decision and witness refusal for later selection. | Test (TC-1331) |
+| FR-531-AC-29 | Materializing the equality witness retains each application, fact and source-unit row in original order. Source admission and handoff share the builder. | Test (TC-1331) |
+| FR-531-AC-30 | Source-enum and selected-collection conversion preserve original structural, declaration and member identities, canonical case order and Exact types. | Test (TC-1331) |
+| FR-531-AC-31 | Authentic source records, members and unions retain the complete producer claims after joining and materialization. | Test (TC-1331) |
 | FR-531-AC-32 | A real tick-monitor plan's retained context supplies the same emission's plan, obligations, admitted order and progress association to the actual native row join and selected type-closure projection. The resulting native nodes, original declaration/member identities and Exact types equal those of that emission. Substituting another genuine emission's context, even with identical authored names, or omitting required order/progress authority returns a typed refusal and no executable context. Borrowing retained context leaves native storage consumption unchanged. | Test |
-| FR-531-AC-33 | Allocation observation encloses only the adapter/conversion call, with fixture preparation and assertions outside it. A successful owned materialization performs observed allocations; a denial before its first allocation performs none, and a later denial allocates neither the denied material nor an owned diagnostic. The controls include fresh owner-produced lazy numeric payloads, values `2^127` and `-(2^127 + 1)`, and larger heap-backed values without prior warming or formatting. These values remain exact on successful copies; insufficient storage retains the first real row locus and original bound. | Test |
 | FR-531-AC-34 | Over the unit `record W { c: Clock; n: Integer; }`, `tuple P (Clock, Integer);`, `union U { armed(Clock), idle }`, `object O { w: W; d: Clock; q: Sequence<Clock>[0, 3]; p: P; u: U; operation arm(x: Clock, k: Integer) modifies self.d; }` and `time O dense unit ms;`, `identities.json` has `format` `/7`; `O`'s `source_objects` row has the data entries `w`, `p`, `u` and the clock entries `d` (`member_type` `ix://filament/native/Clock`, `collections` `[]`) and `q` (`Sequence<ix://filament/native/Clock>`, `[{"kind": "sequence", "minimum": "0", "maximum": "3"}]`) in field order, and the operation `{"identity": "O::arm", "query": false, "clock_parameters": ["x"]}`; `W`'s `source_records` row has the clock entry `c` and the data entry `n`; `P`'s `source_tuples` row has the clock position `0` and the data position `1`; `U`'s `armed` member has empty `payload_nodes` and one `clock_payload` entry; the file reads back equal. A `/6` document, an absent `source_tuples`, an entry with both `type_node` and `member_type`, one with neither, a clock entry named `w`, and an operation entry without `clock_parameters` each refuse `Malformed` with no partial read. | Test (TC-1331) |
 | FR-531-AC-35 | The unit of FR-062's RR-12 (`g` and `f`) and RR-16 (`g`, `h` and `f`, renamed `g2`, `h2` and `f2`), with RR-5's `sq` added, is emitted with one `requirement_items` row per record of `CheckedGraph::requirements()` in its iteration order (eight rows: three for `f`, two for `f2`, three for `sq`), each row's `claim`, `kind` and `extent` equal to its record's key, capability and extent and each `value-validity` row's record node equal to its record's owner, bound, conversion, guards, roots and objects; the package read with `read_checked_package` gives a `BarePackage` whose `call_requirements("f")`, `("f2")` and `("sq")` equal, member for member and request index for request index, FR-395's `call_requirements_for` over the compiled unit, and `call_requirements("g")` is empty. The same package with `f2`'s second row removed is refused by the strict reader (FSpec FR-825 rule 14), so no `BarePackage` gives a shorter member list. | Test (TC-1331) |
 | FR-531-AC-36 | Over `function f using v(p: Float64[nearest-even], q: Float64[nearest-even], r: Float64[nearest-even]): Boolean pure { sqrt(p) <= sqrt(q) }` and `function g using v(p: Float64[nearest-even], q: Float64[nearest-even], r: Float64[nearest-even]): Boolean pure { f(p, q, r) }`, each called with `p`, `q` and `r` at `2.0` on the source route and on the `BarePackage` of the same unit's written bytes under the same caller bounds: for each of `f` and `g` both routes return `Completed(true)` and equal semantic outcomes, and both return exactly two losses, each `IeeeFlags` with the inexact flag, located at `Body { function: "f", index: 0 }` paths `[0]` and `[1]` in that order (for `g` too, since the loss is in `f`'s body, never at `g`'s call site); the package's `body_locations` rows of `f` give those two paths for the two `sqrt` terms. A bare route that locates `f`'s body from the child-index paths of the lowered body places the second loss at `[1, 0]` and fails the equality; one that has no location faults `value-loss-site-is-located` and fails; the same bytes with the second `sqrt`'s row removed are refused by the strict reader (FSpec FR-322-AC-490) and evaluate nothing. | Test (TC-3133) |
@@ -1416,7 +1277,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-41 | For two separate units, one holding `function d(x: Integer): Integer pure { x + x + ... + x }` with 100,000 `+` applications (100,001 terms), the other holding 100,000 nested `let`s whose first binding is `x + 1`, each subsequent binding is the previous binder plus 1 and the result is the last binder, S4 writes complete packages and their `body_locations` on a 512 KiB stack under finite explicit caller ceilings chosen before emission from the checked input and the declared linear bounds above. The actual complete canonical byte lengths, relative entry counts and observed strict-read and lending-cursor visits are recorded separately for the two units and do not exceed those bounds. The rows use FSpec FR-322's relative form (FSpec FR-322-AC-510's BL-D1 and BL-D2 rows exactly); the strict reader admits each package, and each typed path lent in body-walk order equals the checker's path without retaining all expanded paths. With the same checked units and other stage ceilings unchanged, setting only `emit.output_bytes` explicitly to 16,777,216 instead refuses `OutputLimit` with setting `emit.output_bytes`, configured bound 16,777,216 and first unpaid byte 16,777,217, and no partial package. A row written with a whole `path` is refused `malformed_wire` at its `location`. | Test |
 | FR-531-AC-42 | A selected model with `Tier` cases `Gold`, `Standard` and an unused payload-free variant with non-identifier cases in noncanonical authored order writes all three required model-enum channels in identities/8. Reading the file preserves every original declaration, member and shape; full runtime projection retains both enums, and the bare world resolves every case to its authenticated canonical rank and member identity. Calling enum-valued functions, including a nested typed parameter round trip, and equality and inequality callers from source and the bytes gives equal values, variants and ranks; renaming the model alias changes no enum value identity. | Test |
 | FR-531-AC-43 | Omitting or repeating any required enum channel, including `source_enums`, an unknown channel, or identities/6 or older refuses without a partial read. Foreign selected-document claims, missing or repeated members, reversed shape variants, and reordered canonical case rows each fail the native witness join. For source enum rows, an unknown or repeated nested field, malformed original key or non-enum shape returns `Malformed`; changing the source owner, qualified declaration, declaration node, ordered flag, member literal, variant owner or case likewise fails the native witness join. A present empty `source_enums` array supplies no row for a demanded enum: projection refuses `UnavailableIdentityWitness`, without a source fallback. | Test |
-| FR-531-AC-44 | For original model-enum rows and, separately, original source-enum rows, one cumulative native budget covers producer materialization, native identity join and full runtime projection. The exact measured storage ceiling succeeds with the same consumed total; zero and one-less storage ceilings refuse with the original first-unpaid resource, attempted amount, configured bound, locus and admitted prefix, and no partial enum view. | Test |
+| FR-531-AC-44 | Original model-enum and source-enum rows retain the complete declaration and member identities. Foreign or conflicting rows refuse without a partial enum view. | Test (TC-1331) |
 | FR-531-AC-45 | For an admitted selected model that declares a payload-bearing variant type reached by the checked package, `Emission::selected_model_union_rows` returns one `SelectedModelUnionRow` per emitted union. Each row carries the emitted structural node, the selected document's identity, the original composite type handle, the settled declaration key, and its cases in ascending UTF-8 byte order of case name. Each case carries its canonical rank, authored position in the selected document, original case identity, sealed member and exactly one payload: `Data` with the lowered payload node and original value type, `Clock`, or `None`. | Test (TC-1331) |
 | FR-531-AC-46 | When the rows of `Emission::selected_model_union_rows` are passed as `model_unions` of `SelectedMonitorClosureRows` for a monitor whose typed input reaches a union with `Idle`, `Circle(Integer)` and `Armed(Clock)` cases authored out of canonical order, the native closure admits and projects the union node, and the rows retain each case's rank, authored position and payload kind. The same closure given no union rows refuses with `Exact(UnavailableIdentityWitness)`. | Test (TC-1331) |
 | FR-531-AC-47 | A union case's payload is classified `Clock` when its alias-resolved payload type is `Clock`, including through an alias. A payload that resolves to a sequence or map over `Clock`, a payload with a data position but no authored payload type, and a payload with more than one checked data position are each not classified `Clock` and have no payload form. | Test (TC-1331) |
@@ -1439,11 +1300,10 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-64 | For a checked source unit declaring `object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }`, `body sizeA using P on ConfigVersion::size() { 1 }`, `pre rootCall using P on ConfigVersion::probe { self.size() > 0 }` and `pre versioned using P on ConfigVersion::size { self.versionNumber > 0 }`, source-route evaluation of `versioned` and evaluation of the `BarePackage` read from the unit's emitted checked bytes, given the same `ConfigVersion` object with `versionNumber = 1` and the same caller bounds, both return `Completed(true)` with equal semantic outcomes. The strict reader admits the package; the bytes route does not refuse `missing-type-representation` while reading `versionNumber`. | Test (TC-1331) |
 | FR-531-AC-65 | A native checked-unit corpus exercising every FSpec FR-322 consuming slot emits complete, strict-reader-admitted use-location channels. Repeated equal expressions, a repeated occurrence reached through two parents, equal declarations with distinct claim occurrences, both hyper match domains and aggregate thresholds preserve their original captured associations. Rows follow structural declaration/claim/slot/visit order before held-ID conversion; final node indices and structural identities are unchanged. | Test (TC-1331) |
 | FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
-| FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
-| FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
-| FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
-| FR-531-AC-70 | A supported public sampled-package call made through the legacy no-native-ledger entry and through the explicit original-ledger companion retains the same completed result, support labels and selected Formula regions. The legacy call does not mutate an unrelated caller ledger or invent an allowance. The companion charges the supplied cumulative owner; an exhausted supplied owner retains its original typed stop and never falls back to legacy evaluation. | Test (TC-1331) |
-| FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location and selected region, and retain their original node-carried occurrence where one is available; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. The same original caller ledger pays any runtime-position traversal/storage, with its typed first-unpaid denial and no replacement allowance. | Test (TC-840), Inspection |
+| FR-531-AC-67 | Deep and shared-use fixtures emit and read under the linear size and visit bounds without retaining expanded full paths. Strict missing-row and repeated-region controls preserve their dispositions. | Test (TC-1331) |
+| FR-531-AC-68 | A fresh owner with multiple roots and nested or shared edges emits the captured associations in order. Cancellation returns no partial emission. Physical allocation failure and size overflow retain distinct causes. | Test (TC-1331) |
+| FR-531-AC-69 | Exact root and visit attribution borrows one admitted range for multiple visits. Missing and foreign rows retain their typed refusal. | Test (TC-1331) |
+| FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location and selected region, and retain their original node-carried occurrence where one is available; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. | Test (TC-840), Inspection |
 | FR-531-AC-72 | The Counter clause `eventually[1,3] holds(c.value = 3)` settles proved with the same verdict on both routes. Both public clause-form readers and both run-form readers retain its closed endpoints 1 and 3; neither public clause-form reader returns `Pending(interval)`. | Test |
 | FR-531-AC-73 | Link's exact `on each (m: M::Msg) when (not m.delivered)` eventual-delivery claim under `Even` settles from its source and its source-free handoff with the same full item, conditional certificate or reproduced witness, exit and semantic outcome. Threshold 9/10 proves and threshold 99/100 refutes at the hand value 391/400. The unguarded counterpart retains its trigger binder and the same source result; package projection never substitutes origin activation or returns `Pending(probabilistic-exact-eventual-form)` for these source-decided cases. | Test |
 | FR-531-AC-74 | A Link package carrying an unrelated infinite-trace temporal clause and the event-position `eventually[0,2] holds(m.delivered)` probability claim retains the latter's uniquely compatible event-position profile. Source and source-free package requests return the same complete item, exact certificate and exit, without `Pending(probabilistic-bounded-profile)`. | Test |
@@ -1468,7 +1328,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
   and `SelectedExactIdentities`; QSL-1377 (selected-model identity-row production).
 - **Selected monitor composition:** [FR-251](./FR-251-derive-a-tick-based-monitor-plan-for-an-embedded-target.md) owns the admitted tick-monitor plan,
   order and progress authority. Contract IR FR-357 and FR-358 own native closure
-  validation and the public accounted-charge/resume budget contract.
+  validation and the original typed failures.
   Contract IR FR-357-AC-16 owns optional map-key row representation and native
   map validation; FR-358-AC-10 owns the external `AdapterRow` locus. This
   requirement owns FSL's intervening row materialization and conversion; it does

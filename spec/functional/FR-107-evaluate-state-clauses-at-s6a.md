@@ -65,7 +65,7 @@ object environment.
 
 `evaluate_clause_observed` SHALL evaluate through the same native machine as
 `evaluate_clause`, with an explicit caller-owned `ConsequentObservationLimits`
-(`retained_bytes`), an output-size limit and not a work counter. The limit is required; zero is a real
+(`retained_bytes`), checked against the size of the returned output. The limit is required; zero is a real
 limit and there is no numeric default. The ordinary entry SHALL retain its
 existing claim-level trail without enabling this additional observation.
 Value-only and other unobserved evaluation paths SHALL allocate no consequent

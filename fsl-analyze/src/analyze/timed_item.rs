@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(certificate_limits(&bounds).max_check_work, 7);
     }
 
-    /// An analyze caller's four distinct `zone_check.*` values reach the EN-6
+    /// An analyze caller's three distinct `zone_check.*` values reach the EN-6
     /// limits the item builds, and its `model_check.*` values change none.
     #[trace("FR-255-AC-64", "FR-255-AC-65")]
     #[test]
@@ -760,7 +760,6 @@ mod tests {
             (Setting::ZoneCheckMaxSymbolicStates, 13),
             (Setting::ZoneCheckMaxSymbolicTransitions, 29),
             (Setting::ZoneCheckMaxAutomatonStates, 31),
-            (Setting::ZoneCheckMaxZoneBytes, 43),
         ] {
             assert!(limits.engines.set(setting, bound));
         }
@@ -768,7 +767,7 @@ mod tests {
             max_symbolic_states: 13,
             max_symbolic_transitions: 29,
             max_automaton_states: 31,
-            max_zone_bytes: 43,
+            max_zone_bytes: ZoneCheckLimits::default().max_zone_bytes,
             max_check_work: None,
         };
         assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
@@ -793,7 +792,6 @@ mod tests {
         let mut caller = EngineBounds::default();
         assert!(caller.set(Setting::CertificateCheckMaxCertificateEdges, 11));
         assert!(caller.set(Setting::CertificateCheckMaxCertificateBytes, 12));
-        assert!(caller.set(Setting::CertificateCheckMaxWorkingBytes, 13));
         let checker = certificate_limits(&caller);
         assert_eq!(checker.max_certificate_edges, 11);
         assert_eq!(checker.max_certificate_bytes, 12);
@@ -802,7 +800,6 @@ mod tests {
             panic!("the evidence kind is unchanged");
         };
         assert_eq!(exact.document.bytes, 12);
-        assert_eq!(exact.document.storage_bytes, 13);
     }
 
     /// A clock owner with no universe is a defect of the request's binding,

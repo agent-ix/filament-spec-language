@@ -32,7 +32,6 @@ in one source unless a row says two.
 | 4 | `compile` over row 1's unit | results [W `Emitted`, X `Refused`, Z `Emitted`]; W's and Z's nodes byte-identical to compiling each alone; category `refusal`, exit 20; no package |
 | 5 | X with an S2 form refusal (a recovery node in its own subtree only); then X with an S3 refusal; each in a two-source unit where X is in the second source | X `Refused` with the second source's index and X's span; W `Emitted`; failure code is X's |
 | 6 | `check` over a unit with X refused at S3 | results [W `Cleared{S3}`, X `Refused`]; category and exit equal X's cause alone |
-| 7 | `check` under an `s3.work_units` budget of exactly W's work, units W, Z, V (equal work) | `StageFailure::Limit`, results [W `Cleared{S3}`, Z `Incomplete`, V `Incomplete`], exit 22 |
 | 8 | a refused state clause in a unit holding W, through `compile` and through `check` | W `Emitted`; W `Cleared{S3}`; never `Refused` |
 | 9 | check with per-protocol results over X refused at S3 declared ahead of clean protocols; read each clean protocol's access records and step position | records equal those of the unit without X; step position names the declaration index |
 

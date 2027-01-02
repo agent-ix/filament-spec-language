@@ -72,7 +72,6 @@ behind the Cargo feature `checked-handoff` and adding no dependency:
   also selects a `compensate` template by its template name and an `await`
   by the selector defined in "Await clock selections");
 - `corpus`: `None` or `Standard` (FR-518).
-- `native_join`: the logical-storage ceiling of the identity file's native joins (FR-531), supplied as `i2.native_join_storage`. The writer requires it and shares it across the handoff pass.
 
 The `package_inputs` command line carries `temporal_selections` as
 `--clock-selections <json-file>`: a JSON object from the exact authored name of

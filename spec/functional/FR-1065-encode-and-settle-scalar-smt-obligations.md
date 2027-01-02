@@ -239,40 +239,16 @@ applies to all proof settlements. Z3 cannot upgrade certification or override
 certificate rejection or native replay mismatch; the full FSpec
 [FR-349](ix://agent-ix/filament-specification/FR-349) table remains authoritative.
 
-The originating analysis request's same mutable `OutputAdmission` SHALL pass
-from `analyze_items_with_context` through `settle_items` into an explicit
-mutable-owner argument of `ExternalProvider::settle`, and onward through scalar
-encoding, model decoding and result preparation. The provider handoff SHALL be
-fallible: `ExternalProvider::settle` returns
-`Result<Vec<ProviderAnswer>, OutputAdmissionFailure>`, and `settle_items`
-propagates failure to the existing `AnalyzeRefusal` boundary. Every existing
-provider implementation SHALL migrate to that fallible owning seam; a default
-method, compatibility fallback, cloned/reset counters or fresh provider-local
-owner SHALL NOT replace the original request's remaining funding. This is an
-in-process interface requirement, not a provider wire extension.
+Scalar encoding, solver-model decoding and result preparation SHALL preserve
+the originating request's deadline and cancellation. FSL SHALL check the model response's encoded size before parsing. A bounded
+scan checks numeric digit lengths and structural node counts before the
+owning decode. The decoder observes original cancellation, uses fallible
+allocation and preserves
+the original refusal, allocation failure or checked-size overflow and locus.
+A failed decode supplies no partial assignment or semantic verdict. The
+canonical outcome is subject to the caller's output size limit.
 
-Before model parsing or retention, FSL SHALL check the caller's finite model
-byte, integer-digit, node and nesting-depth bounds. A bounded scan SHALL admit
-its work before traversing the corresponding bytes/nodes and SHALL refuse
-before descending beyond its depth ceiling. FSL SHALL precharge the original
-owner for parsing work and each allocation/reservation, integer-limb or payload
-initialization, assignment storage and retained model/result bytes before the
-corresponding operation. Native materialization SHALL use the existing
-`admit_output_materialization`/value-funding path, and canonical output bytes
-SHALL use the same owner's output-byte admission. Parsing an unbounded model
-into an allocated tree or arbitrary-precision integer and charging afterward
-is forbidden. A size/work arithmetic overflow SHALL retain the existing
-typed funding failure, without a narrowed integer, partial assignment or
-fallback budget.
-
-On funding failure, the handoff SHALL preserve the original
-`OutputAdmissionFailure` variant and its `limit`, `consumed` and `requested`
-fields through `AnalyzeRefusal`; it SHALL NOT convert that failure into an
-unanswered item, `Unknown`, solver failure or semantic unsupported. Existing
-model-bound refusals retain their original typed cause and locus. Encoding and
-model decoding SHALL honor cancellation before the corresponding charged
-operation and before exposing a complete result.
-Native replay retains its own meter and case/scalar limits. CG enforces
+Native replay applies its own case and scalar search bounds. CG enforces
 solver input and capture budgets, the enforceable decimal 16 GB ceiling on
 production launches, and the shared FR-315 solver run limits. Both tools
 observe `smt.max_solver_time` per query; cvc5 also observes

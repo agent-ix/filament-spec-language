@@ -1,126 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native identity joins for synthesis and selected model types.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
-use fsl_command::command::{self, RequestOverrides, RunRequest};
-use fsl_foundation::{Setting, SourceIdentity};
+use fsl_foundation::SourceIdentity;
 use fsl_package::{BarePackage, BareSupply, Emission, NativeJoinFailure, V2ReadLimits};
 use fsl_replay_base::test_support::FixtureContext;
-use ix_trace_rs::trace;
 use serde_json::{json, Value};
-
-const NAME: &str = "test:route-limits";
-const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
-    profile v = \"filament.value.complete/v1\";\n\
-    type Digit = Int[0, 9];\n\
-    synthesis Pick using v grammar Digit domain Digit satisfies { Pick * Pick = 49 };\n";
 
 #[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
 mod variant_model_fixture;
 
-fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<command::RunError>> {
-    let limits = BTreeMap::from([(Setting::I2NativeJoinStorage, bound)]);
-    command::run(&mut RunRequest {
-        overrides: RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
-        ..RunRequest::new(request, &mut crate::negotiation::Fr290)
-    })
-}
-
-/// Fund the strict read and source witness construction separately so a
-/// storage stop comes from the final supply join.
-fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), NativeJoinFailure> {
-    let context = FixtureContext::new();
-    let evidence = fsl_package::checked_package_evidence(&Default::default(), &BTreeMap::new())
-        .expect("no dependencies");
-    let bytes = emission.package().bytes();
-    let admitted = fsl_package::admit_checked_package_with_catalog(
-        bytes,
-        &evidence,
-        &Default::default(),
-        limits,
-        context.bounds(),
-        context.storage(),
-    )
-    .expect("the checked package admits");
-    let identities =
-        fsl_package::identity_rows(emission, &admitted, context.bounds(), context.storage())
-            .expect("identity rows");
-    let equality =
-        fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
-            .expect("equality rows");
-    let storage = StorageBudget::new(StorageClass::Workspace, bound);
-    BarePackage::new(&admitted)
-        .with_canonical_bytes(bytes)
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            context.bounds(),
-            &storage,
-        )
-        .map(|_| ())
-}
-
-#[trace("FR-255-AC-66")]
 #[test]
-fn synthesis_runs_when_its_native_supply_fits_live_storage() {
-    let directory = tempfile::tempdir().unwrap();
-    let unit = directory.path().join("unit.native");
-    std::fs::write(&unit, PICK).unwrap();
-    let request = directory.path().join("run.json");
-    let source = json!({"file": "unit.native", "authority": "agent-ix", "identity": NAME,
-        "document": "RouteLimits", "formal_revision": 1});
-    let body = json!({"format": "native-run/1", "request": {
-        "models": [], "program": {"source": source}, "synthesis": {"declaration": "Pick"}
-    }});
-    std::fs::write(&request, body.to_string()).unwrap();
-
-    let context = FixtureContext::new();
-    let compiled = fsl_replay::compile_package(
-        fsl_replay::CompileRequest::new(
-            fsl_replay::CompileUnit {
-                source: SourceIdentity::new("agent-ix", NAME),
-                package_name: NAME.to_owned(),
-                path: unit.to_str().unwrap(),
-                bytes: PICK.as_bytes(),
-            },
-            &Default::default(),
-            &Default::default(),
-            Default::default(),
-            Default::default(),
-        ),
-        &context.exec(),
-    )
-    .expect("Pick compiles");
-    let limits = fsl_replay::spine::SpineLimits::default().imports;
-    let emission = compiled.emission();
-    supply(emission, limits, limits.storage).expect("the bounded supply joins");
-    let short = supply(emission, limits, 0).expect_err("storage is required to join the supply");
-    assert!(
-        matches!(
-            short.stop(),
-            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                bound: 0,
-                ..
-            }))
-        ),
-        "{short:?}"
-    );
-
-    let result = run_under(&request, limits.storage).expect("the bounded synthesis runs");
-    assert_eq!(result.exit_code, 0);
-    assert_eq!(result.value.as_value()["synthesis"]["status"], "candidate");
-}
-
-#[test]
-fn tuple_and_union_member_types_project_under_bounded_storage() {
+fn tuple_and_union_member_types_project_from_admitted_rows() {
     use fsl_semantics::model::intake::meaning;
 
     fn model_document() -> Vec<u8> {
@@ -265,28 +155,6 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             filament_contract_model::SelectedModelUnionPayload::Data { original_type, .. }
                 if original_type.as_ref() == &filament_exact::ValueType::Integer
         ));
-        let empty = StorageBudget::new(StorageClass::Workspace, 0);
-        let refusal = admitted
-            .project_selected_type_declarations_bounded(
-                &selected,
-                identities.model_tuples(),
-                &[],
-                context.bounds(),
-                &empty,
-            )
-            .expect_err("selected member projection cannot allocate with no storage");
-        assert!(
-            matches!(
-                refusal,
-                filament_contract_model::SelectedTypeDeclarationsBoundedError::Stopped(
-                    Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    bound: 0,
-                    ..
-                    })
-                )
-            ),
-            "{refusal:?}"
-        );
         Ok(())
     }
 
@@ -317,5 +185,5 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
     .expect("source selecting the model tuple and union compiles");
     let emission = compiled.emission();
     let limits = fsl_replay::spine::SpineLimits::default().imports;
-    joined(emission, &model, limits).expect("member types project under the retained storage");
+    joined(emission, &model, limits).expect("the admitted member types project");
 }

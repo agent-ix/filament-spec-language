@@ -38,7 +38,7 @@ Tag the tests `#[trace("TC-609", "FR-184-AC-n")]`.
 - Step 3: `Stopped(ResourceExhausted, MaxRelationTuples)`, value 63, count 64; `Holds`.
 - Step 4: both checks under 64 accept, each starting its own finite tuple
   allowance; under 63 the check stops at tuple 64 with the typed limit cause
-  and first unpaid tuple locus, with no counterexample.
+  and first omitted tuple locus, with no counterexample.
 - Step 5: each configured state, transition, automaton-state and spill-storage
   bound returns its named typed stop,
   with no counterexample or witness count; deadline expiry preserves

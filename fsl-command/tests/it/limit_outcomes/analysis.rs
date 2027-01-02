@@ -132,7 +132,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
         phase.apply(&mut limits);
         let routed_limit = match phase {
             Phase::Limit(key, bound)
-                if ENGINE_SETTINGS.contains(&key) || key.is_emission_limit() =>
+                if ENGINE_SETTINGS.contains(&key) || key == Setting::EmitOutputBytes =>
             {
                 Some((key, bound))
             }
@@ -155,27 +155,14 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         };
-        let result = if let Phase::Limit(
-            key @ (Setting::MonitorMaxActivations | Setting::MonitorPreparationStorage),
-            bound,
-        ) = phase
-        {
-            // The target requires an activation capacity even when probing a preparation limit.
-            let mut expected = defaults;
-            let capacity = if key == Setting::MonitorMaxActivations {
-                bound
-            } else {
-                limits.set(Setting::MonitorMaxActivations, 8).unwrap();
-                expected.storage = bound;
-                8
-            };
+        let result = if let Phase::Limit(Setting::MonitorMaxActivations, capacity) = phase {
             let mut prepared = false;
             let mut prepare = |_: &fsl_package::CheckedPackage,
                                target: &fsl_replay::MonitorTarget,
                                caller: &CommandLimits| {
                 assert_eq!(target.counter, "tick");
                 assert_eq!(target.max_activations, capacity);
-                assert_eq!(caller.preparation(), expected);
+                assert_eq!(caller.preparation(), defaults);
                 prepared = true;
                 Ok(())
             };
@@ -188,7 +175,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                 command::MonitorPreparation::new(&limits, &mut prepare),
                 &cancel,
             );
-            assert!(prepared, "{key:?} did not reach the target preparer");
+            assert!(prepared, "activation capacity did not reach the target preparer");
             result
         } else {
             command::monitor(
@@ -222,16 +209,6 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                             .is_some_and(|items| !items.is_empty()),
                         "{phase:?}: {value}"
                     );
-                }
-                // FR-255-AC-50: the routed item's emission is what the E4
-                // storage allowance bounds, so its record carries the denial.
-                if let Some((name @ Setting::EmitUseLocationStorage, bound)) = routed_limit {
-                    let cause = &value["items"][0]["record"]["cause"];
-                    assert_eq!(cause["kind"], "limit-reached", "{value}");
-                    assert_eq!(cause["setting"], name.name(), "{value}");
-                    assert_eq!(cause["bound"], bound.to_string(), "{value}");
-                    let attempted = cause["counter"].as_str().unwrap().parse::<u128>().unwrap();
-                    assert!(attempted > u128::from(bound), "{value}");
                 }
                 if phase == Phase::Control {
                     assert_eq!(value["records"], 3, "{value}");

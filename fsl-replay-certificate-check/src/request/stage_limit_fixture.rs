@@ -9,6 +9,17 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "extraction.lines",
     "replay.input_bytes",
     "format.output_bytes",
+    "i2.native_join_storage",
+    "i2.read_storage_bytes",
+    "emit.use_location_steps",
+    "emit.use_location_storage",
+    "s1.work_units",
+    "model.steps",
+    "admission.steps",
+    "storage.checker_bytes",
+    "storage.cache_bytes",
+    "storage.session_bytes",
+    "storage.builder_bytes",
     "render.output_bytes",
     "export.output_bytes",
     "export.nodes",
@@ -106,8 +117,4 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
 #[cfg(test)]
 pub(crate) const REPLAY_WIRE_REFUSED_STAGE_LIMIT_NAMES: &[&str] = &[
     "output.projected_nodes",
-    "storage.checker_bytes",
-    "storage.cache_bytes",
-    "storage.session_bytes",
-    "storage.builder_bytes",
 ];

@@ -56,7 +56,7 @@ rank progress; producer values and qualitative classifications are untrusted.
    post/full-key, draw/B/reward/unit, rank and exact-row phases. Cancel
    through the actual caller token with Requested and Deadline causes,
    using matched uncancelled controls rather than fixed poll offsets.
-   Exercise cumulative work/storage, representation and arithmetic limits
+   Exercise document size, representation and arithmetic limits
    and byte/state/edge bounds at observed requirements. Preserve earlier
    FR-187 model refusal precedence and deferred typed nonacceptance;
    never replace an invalid reward by zero. Include unsupported shapes,

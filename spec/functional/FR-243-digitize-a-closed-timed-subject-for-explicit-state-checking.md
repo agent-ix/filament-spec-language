@@ -119,7 +119,7 @@ decided on the digital-clock route with an exact value.
   time-divergent continuation (FR-241), and otherwise lies on no admitted
   behaviour and is dropped. The run-level bounds are `max_states`,
   `max_transitions`, `max_automaton_states`,
-  `model_check.spill_memory_ceiling_bytes`, `analysis.retained_bytes`,
+  `model_check.spill_memory_ceiling_bytes`,
   `model_check.max_clocks`, and the finite caller deadline and cancellation.
   Search, storage and value stops retain their typed incomplete outcomes; a
   deadline stop retains `Cancelled{source: Deadline}`. Any instance-local

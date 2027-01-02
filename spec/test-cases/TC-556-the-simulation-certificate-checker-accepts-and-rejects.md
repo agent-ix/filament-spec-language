@@ -24,7 +24,7 @@ Scope: FR-149-AC-1 to FR-149-AC-11, FR-144-AC-7.
 Fixtures: ADR-020 §8's `CasRefinesCounter` with and without its `ensure`
 row, and its lost-update model; `RingIsQueue` with a mapping value that
 exceeds `value.integer_bits`; `HeavyEnq` (FR-141-AC-9); a nonempty certificate
-checked under `storage.checker_bytes=0`; and a hidden-field
+with caller cancellation; and a hidden-field
 candidate search that reaches `max_candidates`;
 `CasRefinesCounter` without its `ensure` row with `peek` and `begin` of the
 second thread never enabled, for a terminal chain; a concrete model with the

@@ -166,8 +166,8 @@ Thus `visible(a and b)` admits guards `a and b` / `not (a and b)`, but not guard
 `a` / `not a`: disclosing a formula's result does not disclose its operands.
 An unproved information-determinacy obligation returns
 `Unsupported::FamilyProof`, independently of whether guards form a partition.
-The compiler SHALL charge retained disclosure signatures to the existing Entries
-budget and their evaluation/comparison work to References before that work.
+Disclosure signatures count toward the Entries structural bound. The check
+observes the caller's cancellation.
 The selected guard fragment admits Boolean literals/fields, grouping, `not`,
 `and`, `or`, `implies`, Boolean `=`/`!=`, Boolean conditionals and immutable `let`
 aliases. Arbitrary inputs, numeric comparisons, queries and callee-body expansion

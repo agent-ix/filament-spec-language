@@ -171,7 +171,7 @@ FR-286's `check` outcome document, in the format `--format` selects
   `; the source selects: <list>`.
 - If a selected model is not supplied, then the `missing_import` diagnostic
   SHALL name the identity, `--model` and the request's `models` member.
-- `check_outcome` SHALL charge only the dependent documents (each model,
+- `check_outcome` SHALL include only the dependent documents (each model,
   library and extension definition file) to `dependent_bytes`; the checked
   source SHALL be read under FR-869's `s1.input_bytes` and SHALL NOT be
   charged to `dependent_bytes`.

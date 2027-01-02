@@ -73,7 +73,7 @@ search.
   byte provision and the alias's universes; the request's
   `ModelCheckLimits`.
 - The effective caller `IdentityLimits`, owner-specific finite state/edge
-  visit bounds and retained-byte limits for model/product keys and
+  search bounds for model/product keys and
   reconstruction, and the invocation's original `Cancel`.
 - The certificate, serialized with RFC 8785 JCS:
 
@@ -154,7 +154,7 @@ pub enum ProductClosureCheck {
 }
 
 pub struct HyperTupleStop {
-    pub count: u64,                         // first unpaid ordinal, one-based
+    pub count: u64,                         // first omitted ordinal, one-based
     pub first_unpaid: HyperTransitionTuple, // existing complete typed edge tuple
 }
 ```
@@ -291,7 +291,7 @@ spellings").
   check, independently of the engine's counter (FR-184). A tuple that
   would pass that budget SHALL stop the check before its body is evaluated,
   with `MaxRelationTuples`, the configured value and the one-past-budget
-  count, identifying the first unpaid tuple by its complete ordered
+  count, identifying the first omitted tuple by its complete ordered
   `HyperTransitionTuple`. This is a checker-stop locus, not a
   `CertificateRejected` verdict. FR-182 settles the stop with the existing
   limit cause and setting `model_check.max_relation_tuples`; it does not
@@ -312,7 +312,7 @@ spellings").
 ### Key and reconstruction resource scope
 
 The independent check SHALL enforce the caller's finite state/edge visit
-counts and identity-specific retained-byte limits throughout component,
+counts throughout component,
 product and witness key construction and retained-state restoration. It SHALL
 count each owner-defined visit once, reserve measured bytes before retaining a
 key or restored state, and release those bytes when the value is dropped.
@@ -353,7 +353,7 @@ their native typed causes and settle no certificate verdict or proof.
 | FR-163-AC-10 | The HP-1 `Det` certificate of FR-179-AC-1 produced twice has byte-equal RFC 8785 serialization and one subject closure for its repeated alias, with ascending state keys and no automaton key; the independent checker accepts it after evaluating 64 tuples. Removing its initial key rejects `InitialMissing` at that missing key; removing a noninitial reachable key rejects `SuccessorMissing` at that missing key. Adding an unreachable, foreign or noncanonical key rejects `Malformed` at that key. Initial membership failures precede other set differences; subsequent simultaneous missing and extra keys select the least symmetric-difference key in alias declaration order then state-key octet order. Reversing two keys or duplicating one rejects `Malformed` at the first offending state key before recomputation. Each state rejection serializes without an automaton key. | Test |
 | FR-163-AC-11 | Over two secure-vault model aliases declared `V` then `N` and execution bindings `(y: N::Vault::step, x: V::Vault::step, z: V::Vault::step)`, a relation with body `true` has exactly the subject-closure alias sequence `[V, N]`, with execution entries `[x, z]` and `[y]` respectively, retaining both alias entries even for equal state keys. Each execution contains its complete typed applicable edges and the certificate is accepted. Omitting `N`, duplicating `V`, adding a third alias, reversing the alias entries or removing or altering a supplied execution edge refuses the certificate request with no certificate verdict or proof. | Test |
 | FR-163-AC-12 | FR-163-AC-6's false and undefined tuple rejections serialize the complete labelled edges in execution-binding order. Edges with equal pre-state and arguments but unequal post-states remain distinguishable; edges with equal pre-state, transition and post-state but unequal typed results remain distinguishable. A no-result edge serializes `result: null`, while an edge returning a typed null retains that typed value. Neither tuple acquires an automaton key. | Test |
-| FR-163-AC-13 | Checking FR-179-AC-1's certificate independently with `max_relation_tuples` 63 stops before evaluating tuple 64, naming `MaxRelationTuples`, value 63, count 64 and the complete labelled tuple 64 as its first unpaid tuple; settlement is incomplete with setting `model_check.max_relation_tuples`, no counterexample and the unchanged limit-cause shape, never `CertificateUnchecked` or proved. With 64 it accepts, including when the engine already evaluated its 64 tuples under the same request setting. A second independent check with 64 also accepts. | Test |
+| FR-163-AC-13 | Checking FR-179-AC-1's certificate independently with `max_relation_tuples` 63 stops before evaluating tuple 64, naming `MaxRelationTuples`, value 63, count 64 and the complete labelled tuple 64 as its first omitted tuple; settlement is incomplete with setting `model_check.max_relation_tuples`, no counterexample and the unchanged limit-cause shape, never `CertificateUnchecked` or proved. With 64 it accepts, including when the engine already evaluated its 64 tuples under the same request setting. A second independent check with 64 also accepts. | Test |
 | FR-163-AC-14 | An honest product certificate accepts within its finite caller state/edge visit and identity-byte bounds. A certificate that exceeds either bound stops with the common typed search/storage cause, setting, bound, needed amount and current certificate position, with no proof; no count or byte allowance is reset across components, witness keys or canonical restoration. A nondefault identity byte bound is unchanged on both cold-key and canonical-restore paths. An already-cancelled caller and cancellation during either path retain the original cause and mint no accepted certificate. | Test |
 
 ## Dependencies

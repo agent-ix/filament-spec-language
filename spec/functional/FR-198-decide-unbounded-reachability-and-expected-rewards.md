@@ -160,11 +160,9 @@ numeric verdict. This replaces no obligation for other forms, mixed or given
 delays, or any other fairness behavior. The independent checker SHALL
 establish the premises with its own code
 ([FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md)).
-Both sides SHALL charge the source reconstruction, the retained vectors and the
-scan to the request's work and storage limits (each pass has its own allowance of
-them) and poll the original cancellation: a real exhausted limit, a source
-refusal (an undefined read included) or a cancellation keeps its actual typed
-cause, never `Fairness` and never `Unsupported`.
+Both sides SHALL validate reconstruction and vector sizes against the admitted
+source and graph, and poll the original cancellation. Size violations, source
+refusals and cancellation retain their typed causes.
 
 ### Reachability
 

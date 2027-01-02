@@ -49,10 +49,9 @@ does not affect reference-engine requests or protocol subjects.
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
 - The request's `native_prepare_limits` value, with a `code_bytes` bound.
-  `code_bytes` counts bytes emitted for executable code
-  and immutable generated tables, charging before each output chunk is
-  retained. These are distinct from FR-294's entry-translation
-  `PrepareLimits`. The fields are caller limits mapped by FR-255 to
+  `code_bytes` bounds the size of the generated executable and its immutable
+  tables as one artifact. This bound belongs to native Analyze preparation.
+  FR-255 names it
   `model_check.native_prepare_code_bytes`; its published default is
   67108864 bytes.
 - The request cancellation handle for native-kernel preparation.
@@ -159,8 +158,8 @@ and a plan's own fields cannot act as the trust root for that binding.
   ADR-018's verdict-strength rules.
 - Independent checking and evidence writing SHALL be opt-in and disabled by
   default. An enabled checker MAY validate semantic results.
-  Checks SHALL NOT require matching route-local charges, dispatch counts,
-  poll positions, or time, cancellation, memory, or capacity stop points.
+  Checks compare completed semantic results and validate each reported
+  search bound against that execution's input.
 - If the native engine cannot preserve an exact FR-101 result, then the engine SHALL return a typed refusal or failure.
 - The native explorer SHALL verify exact state equality before using a
   fingerprint match to suppress a state.
@@ -183,9 +182,8 @@ and storage, and engines own their respective search and product policies.
 Qualification SHALL compare the ordered semantic outputs of native, mixed
 and exact evaluated fixtures against independent exact fixtures. Observe the
 route that actually executes, including runs that stop after execution begins.
-Preparation alone proves no executed route. Physical work and allocation
-diagnostics may be measured in explicit controls. Ordinary production
-execution requires no operation meter or operational stop parity.
+The route receipt identifies the engine that executed the request, including
+requests that stop after entering the shared loop.
 
 The evaluator and injected compiler SHALL share the checked stepping
 interface defined by [FR-1097](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).

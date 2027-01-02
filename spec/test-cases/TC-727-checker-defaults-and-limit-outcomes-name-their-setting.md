@@ -28,19 +28,14 @@ Run every step on a thread spawned with a 512 KiB stack unless the step says oth
    Check it again with `s3.nodes` at 5,000 through the builder, through a
    replay request's `stage_limits` entry and through
    FR-255's settings operation given `s3.nodes=5000`.
-3. Measure the same function's declaration work `w`; check it with
-   `s3.work_units` at `w - 1`, then at `w` through each entry point.
 
 Tag the tests `#[trace("TC-727", "FR-258-AC-3")]`, `#[trace("TC-727", "FR-258-AC-4")]`.
 
 ## Expected Results
 
 - Step 1: the chain checks with no outcome naming a depth; the defaults are
-  100000 nodes, 16777216 preimage bytes and 16777216 work units; every
+  100000 nodes and 16777216 preimage bytes; every
   construction succeeds.
 - Step 2: `stage_limit_exceeded`/`node-count-exceeded`, bound 1,500, count
   1,501, setting `s3.nodes`, at the node whose entry failed; each raised
   run checks.
-- Step 3: `stage_limit_exceeded`/`work-budget-exceeded`, bound `w - 1`,
-  count `w`, setting `s3.work_units`, at the declaration's span; at `w` the
-  declaration's own charge is admitted and a later lowering charge stops it.

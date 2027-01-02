@@ -49,16 +49,16 @@ Tag the tests `#[trace("TC-738", "FR-264-AC-6")]`, `#[trace("TC-738", "FR-264-AC
 - Step 2: every body is in FR-322's stratified grammar.
 - Step 3: bound `N` emits bytes equal to the larger-bound emission; bounds `N - 1`
   and `0` each refuse with `OutputLimit` naming `emit.output_bytes`, the bound and
-  actual first unpaid byte `N` and `1` respectively, and return no partial package.
+  minimum needed byte count `N` and `1` respectively, and return no partial package.
 - Step 4: the remembered emission is refused at each `B < N` with configured
-  bound `B` and actual first unpaid byte `B + 1` (including actual 1 at bound 0),
+  bound `B` and minimum needed byte count `B + 1` (including actual 1 at bound 0),
   and returned unchanged at `N`; the
   lifecycle returns `CompileRefusal::Limit` at `N - 1` and emits at `N`.
 - Step 5: the sum emits a complete package under its predeclared explicit
   ceilings, with at most 200,000 relative location entries and recorded bytes
   and native work within the declared bounds. With `emit.output_bytes`
   explicitly set to 16777216, it refuses `OutputLimit` naming the setting,
-  configured bound 16777216 and actual first unpaid byte 16777217, with no
+  configured bound 16777216 and minimum needed byte count 16777217, with no
   partial package.
 - Step 6: the emit at `N / 10` allocates under two thirds of the emit at
   `N - 1` and returns the same `OutputLimit` refusal.

@@ -84,7 +84,6 @@ pub struct ZoneCheckLimits {
     pub max_symbolic_states: u64,   // default 1_048_576 (2^20)
         pub max_symbolic_transitions: u64, // retained symbolic edges; default 16_777_216 (2^24)
     pub max_automaton_states: u64,  // default 1_048_576 (2^20)
-    pub max_zone_bytes: u64,        // default 1_073_741_824 (2^30)
 }
 
 pub fn check_timed_model(
@@ -102,7 +101,7 @@ the caller owns.
 `Violated(TemporalCounterexample)`,
 `Undecided(InconclusiveCause)` or `Stopped(IncompleteCause,
 ZoneCheckLimit)`, each with the run's statistics: symbolic states, retained
-edges, automaton states and stored zone bytes.
+edges and automaton states.
 
 ## Behavior
 
@@ -181,15 +180,13 @@ edges, automaton states and stored zone bytes.
 - EN-6 SHALL decide every item it receives by this search; it SHALL never
   digitize (ADR-026 EZ-10).
 - **Budgets.** When a count would exceed `max_symbolic_states`,
-  `max_symbolic_transitions`, `max_automaton_states` or `max_zone_bytes`, the engine
+  `max_symbolic_transitions`, `max_automaton_states`, the engine
   SHALL stop and return `Stopped(LimitReached, limit)` naming the limit, its
   value and its setting. When the `Cancel` handle is cancelled, it SHALL
   return `Stopped(Cancelled, …)`.
-- **Covered states and budgets.** A covered symbolic state is not stored, so
-  it SHALL count against neither `max_symbolic_states` nor `max_zone_bytes`.
-  A search whose stored states fill either bound exactly SHALL accept each
-  further covered state, and SHALL stop only at a state it would have to
-  store. The coverage test therefore precedes counting or reserving the state.
+- **Covered states.** A covered state consumes no distinct state slot. A
+  search at its exact `max_symbolic_states` bound SHALL continue through
+  covered successors and stop before storing a new uncovered state.
 - **Budget sources.** EN-6's bounds SHALL take the caller's `zone_check.*`
   values, otherwise the FR-255 defaults of those settings, and SHALL never
   take the value or the default of a `model_check.*` setting. A timed item's
@@ -214,9 +211,8 @@ edges, automaton states and stored zone bytes.
   bound the product uses the published symbolic budgets and cancellation,
   and the checker keeps its published visit bound.
 - **Task-product symbolic pass.** The symbolic pass over a task product SHALL
-  count each symbolic state and transition against its search bound, reserve
-  each stored zone byte and retained byte (`analysis.retained_bytes`) before
-  storing it, count each distinct discrete task location against
+  bound its symbolic state and transition counts. It SHALL check the size of
+  each zone before storing it and count each distinct discrete location against
   `zone_check.max_automaton_states`, and count each search visit against
   `zone_check.max_check_work`. A reached bound returns a typed stop naming the
   setting, bound and needed amount before the denied state, transition or
@@ -272,8 +268,8 @@ edges, automaton states and stored zone bytes.
   not proved gives the outcome, and the item holds reduced only when every
   orbit is proved.
 - The run-level ends SHALL be `max_symbolic_states`,
-  `max_symbolic_transitions`, `max_zone_bytes`, `max_clocks` and cancellation.
-  `max_symbolic_states`, `max_symbolic_transitions` and `max_zone_bytes` SHALL
+  `max_symbolic_transitions`, `max_clocks` and cancellation.
+  `max_symbolic_states` and `max_symbolic_transitions` SHALL
   each be one cumulative count for the item's whole run, including every
   orbit's search and its divergence checks. `max_clocks` is a property of
   the subject, the same for every orbit. `max_automaton_states` SHALL count
@@ -309,7 +305,7 @@ edges, automaton states and stored zone bytes.
 | FR-239-AC-4 | `Settles` over `Rpc` with `max_symbolic_states` 2 returns `Stopped(LimitReached, MaxSymbolicStates)` naming the value 2; with a cancelled `Cancel` handle, `Stopped(Cancelled, …)`; a subject with an unbounded population root refuses `RequiresBound` with no state explored. Two runs of each request give equal outcomes and byte-equal certificates and counterexamples. | Test (TC-694) |
 | FR-239-AC-5 | Over a `Ticker` model (`time dense`; object `t` with `n: Int[0, 2]` and clock `x`; operation `step` with precondition `self.n < 2`, guard `x >= 1`, reset `x` and postcondition `self.n = pre(self.n) + 1`; time invariant `when self.n < 2 { x <= 1 }`; initial `n = 0`) and `always holds(mod_defined(t.n))`, with the function `mod_defined using v(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` whose body is checked under `Kernel` (FR-495-AC-3; S3 refuses a possibly-zero `mod` written in a declared clause, FR-337-AC-7), under `model-time`, the state with `n = 2` is quiescent and diverges by its idle tail, and the search returns `Violated` with the timed prefix `step` after delay 1, `step` after delay 1, and `kind: UndefinedEvaluation{where, cause: division-by-zero}`, `where` naming position 2, time stamp 2, the state with `n = 2`, `x = 0` and the locus of the atom `mod_defined(t.n)`. With the unconditional invariant `x <= 1`, the `n = 2` state is a local time-lock: the search returns `Undecided(NoAdmittedBehaviour)` for the claim, since no behaviour diverges, and the time-lock-freedom item is refuted. | Test (TC-710) |
 | FR-239-AC-6 | EN-6 passes a task product within its exact visit-count bound to the FSpec FR-418 reader and returns `Holds` only on its accepted complete certificate. For a product outside that exact gate, a limit stop returns `Stopped` with the FSpec FR-331 task-search record; FR-235 settles it incomplete. A candidate miss without the FSpec FR-364 checked continuation does not settle `Violated`. | Test (TC-704) |
-| FR-239-AC-7 | A timed item with no stated limit and no caller setting runs EN-6 with `max_symbolic_states` 1048576, `max_symbolic_transitions` 16777216, `max_automaton_states` 1048576 and `max_zone_bytes` 1073741824, and with `max_check_work` 10000000 discrete search visits for a task product; changing a `model_check.*` setting changes none of them. | Test |
+| FR-239-AC-7 | A timed item with no stated limit and no caller setting runs EN-6 with `max_symbolic_states` 1048576, `max_symbolic_transitions` 16777216, `max_automaton_states` 1048576, and with `max_check_work` 10000000 discrete search visits for a task product; changing a `model_check.*` setting changes none of them. | Test |
 | FR-239-AC-8 | Over a task set of one task with period 2, worst-case execution time 1 and deadline 2, the task-product symbolic pass with `max_symbolic_states` 1 stops with `LimitReached{limit: max_symbolic_states, value: 1, setting: zone_check.max_symbolic_states}` having stored at most one symbolic state. | Test |
 | FR-239-AC-9 | An `analyze` request over a timed item accepts `--limit zone_check.max_symbolic_states=2` and `--limit zone_check.max_check_work=2`, and each bounds that item; either setting given twice is refused before any item runs. | Test |
 | FR-239-AC-10 | On the closed timed subject with one `Call` initially at `phase = 0`, operations `block` (`phase = 0` to `phase = 2`) and `go` (`phase = 0` to `phase = 1`), clock `x`, and invariant `Locked when phase = 2 { x <= 0 ms }`, the claim `always holds(c.phase = 1)` with `options.method` absent routes to EN-6 and returns `refuted` at `trace_position: 0`. Its finite bad-prefix counterexample has empty `prefix` and `loop`, and its replay is reproduced; it carries no terminal-stutter marker. | Test |
@@ -318,7 +314,7 @@ edges, automaton states and stored zone bytes.
 | FR-239-AC-13 | A refuted orbit is reported past an earlier undecided orbit. Over the timed subject of `Call` objects `t1`, `t2`, `t3` (population `symmetric`, class `[[t1, t2]]`; only `t3` initially `inflight`; every `phase` 0; no time invariant) with operation `aprobe` (guard `self.inflight` and a pure function; post `phase = 1`), whose successor's expansion refuses the contract conjunction `Probe` (FR-120's `ContractUndetermined` with a refused evaluation and no undefined value, as a scripted expansion gives it), which precedes `lag` in FR-101's canonical transition order, and `lag` (guard `self.inflight`, post `not self.inflight and self.late`), the claim `always holds(not t.late)` over `t` returns `Violated` bound to `t3` with the one-step prefix `lag`: the orbit of `t1` expands the initial state to the `aprobe` successor, whose expansion is refused and so undecided, and ends `Undecided(UndecidedSuccessor)`; the orbit of `t3` reaches the quiescent `lag` successor, where `t3.late` holds. With `t1` the inflight object and the class `[[t2, t3]]` it returns `Violated` bound to `t1`; with `t2` and `t3` both inflight and the class declared `[t3, t2]` it returns `Violated` bound to `t2`, the orbit's first member in instance order. | Test (TC-694) |
 | FR-239-AC-14 | The symbolic-state budget is one budget for the run. On AC-13's subject with `max_symbolic_states` 7 the budget of 7 is not exhausted by the orbit of `t1` alone, whose search stores 3 symbolic states (`R`, the `aprobe` successor and the `lag` successor) and whose admitted-behaviour check stores at most 4 more, and the orbit of `t1` ends `Undecided(UndecidedSuccessor)`; the orbit of `t3` is then denied its second state by the budget, the run ends, and the item returns the first not-proved orbit's `Undecided(UndecidedSuccessor)`, not the `Violated` that `t3` would give under a budget of its own. | Test (TC-694) |
 | FR-239-AC-15 | An undecided node does not end the search while a violation can follow. Over AC-13's subject with every instance in one search (no symmetry) and `lag` giving `not self.inflight and self.phase = 2` followed by `finish` (guard `self.phase = 2`, post `self.phase = 3 and self.late`), `always holds(not t.late)` returns `Violated` with the prefix `lag`, `finish` bound to `t3`, though the search meets the undecided expansion of the `aprobe` successor first in breadth-first order. With the claim `always holds(not t.retried)`, which no state falsifies, it returns `Undecided(UndecidedSuccessor)` after storing the four symbolic states `R`, `aprobe`-successor, `lag`-successor and `finish`-successor; with a second operation `peek` whose guard is refused at the `lag` successor it names the guard `Probe` of `aprobe`, the first cause in breadth-first order. | Test (TC-694) |
-| FR-239-AC-16 | Over an item whose search's last stored state has only covered successors, `max_symbolic_states` and `max_zone_bytes` equal to what its search and divergence checks store give the outcome of the default budgets, and one fewer of either returns `Stopped(LimitReached, …)` naming it. With either budget equal to what the search alone stores, the search retains every edge, covered ones included, before the divergence check is denied. | Test (TC-694) |
+| FR-239-AC-16 | A state bound that fits the search and divergence check admits the default outcome. One fewer state preserves the typed state-bound stop. When the state bound fits the search only, the search retains its covered edges before the divergence check reaches the bound. | Test (TC-694) |
 | FR-239-AC-17 | On the source and package routes, FR-124-AC-10's terminal-state readings under dense time with unbounded delay retain their classes: a false object yields a deadlock counterexample, an otherwise undefined predicate yields an undefined-evaluation counterexample at the terminal declaration, and all true yields a proof. FR-124-AC-11's unknown declaration with no true sibling yields `Undecided(UndecidedSuccessor)` retaining its terminal site; a true sibling still intends the state. A terminal-predicate evaluation stopped by a value, storage or discrete visit bound yields `Undecided(UndecidedSuccessor)` retaining the original typed stop with its setting, bound and needed amount, never `Holds`. | Test |
 | FR-239-AC-18 | With one clock `x` bounded by the real time invariant `x <= 2 ms`, an already retained nonempty zone `x = 1` is covered by a candidate `x = 0`, while that candidate is not covered by the retained zone. Inserting the candidate for the same discrete state and automaton position stores it as a new node rather than subsuming it based only on the reverse coverage relation. | Test |
 

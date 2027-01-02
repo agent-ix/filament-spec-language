@@ -46,7 +46,6 @@ fn check_ordered<R>(
         Default::default(),
         None,
         Default::default(),
-        None,
         inspect,
     )
 }
@@ -58,7 +57,6 @@ fn check_ordered_with_options<R>(
     limits: ModelCheckLimits,
     spill: Option<u64>,
     reductions: fsl_route::reductions::Reductions,
-    retained_limit: Option<u64>,
     inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
 ) -> R {
     let document = counter::document(false);
@@ -82,14 +80,7 @@ fn check_ordered_with_options<R>(
     let cancel = filament_exact::Cancel::new();
     let route = TestRoot::with_cancel(&cancel);
     let mut ctx = route.exec();
-    let caller = match retained_limit {
-        Some(limit) => {
-            CallerLimits::from_operands([format!("analysis.retained_bytes={limit}").as_str()])
-                .expect("valid retained byte limit")
-        }
-        None => CallerLimits::default(),
-    };
-    let retained = Budget::from_settings(&caller, &cancel);
+    let retained = Budget::from_settings(&CallerLimits::default(), &cancel);
     let mut accounting = fsl_replay_base::outcome::accounting::ItemAccounting::new(
         fsl_foundation::RequestIndex::new(0),
         fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
@@ -253,7 +244,6 @@ fn explorer_handoff_keeps_the_typed_search_limits() {
             },
             None,
             Default::default(),
-            None,
             |result, _| {
                 let (_, _, _, outcome) = result.into_parts();
                 let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) =
@@ -272,30 +262,6 @@ fn explorer_handoff_keeps_the_typed_search_limits() {
     }
 }
 
-#[trace("FR-255-AC-8", "FR-126-AC-26")]
-#[test]
-fn explorer_handoff_reserves_retained_bytes_before_the_first_root() {
-    check_ordered_with_options(
-        &[("root", 0)],
-        2,
-        None,
-        Default::default(),
-        None,
-        Default::default(),
-        Some(1),
-        |bound, _| {
-            let (_, _, _, outcome) = bound.into_parts();
-            let RuntimeOutcome::Exploration(ModelCheckOutcome::Stopped { stop, stats }) = outcome
-            else {
-                panic!("a one-byte retained bound must stop before the first root: {outcome:?}");
-            };
-            assert_eq!(stop.cause, StopCause::StorageLimit);
-            assert_eq!(stop.setting, Some("analysis.retained_bytes"));
-            assert_eq!(stop.bound, Some(1));
-            assert_eq!(stats.product_states, 0);
-        },
-    );
-}
 
 #[trace("FR-126-AC-34", "FR-127-AC-22")]
 #[test]
@@ -340,7 +306,6 @@ fn explorer_handoff_preserves_the_spilled_counterexample() {
                 Default::default(),
                 Some(64 * 1024),
                 Default::default(),
-                None,
                 assert_materialized_witness,
             )
         },
@@ -367,7 +332,6 @@ fn explorer_handoff_preserves_the_partial_order_counterexample() {
         Default::default(),
         None,
         reduced.clone(),
-        None,
         assert_materialized_witness,
     );
     check_ordered_with_options(
@@ -377,7 +341,6 @@ fn explorer_handoff_preserves_the_partial_order_counterexample() {
         Default::default(),
         None,
         reduced,
-        None,
         |bound, _| {
             let (_, _, _, outcome) = bound.into_parts();
             let (witness, stats) = match outcome {

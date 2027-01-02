@@ -47,7 +47,7 @@ identity document to read: it is identified by its `LibraryName` alone
    by its members and values, through the checks its own requirement
    defines.
 4. **Observation counts.** The observation document reader SHALL bound a
-   document by `observation.objects` and `observation.values`, each charged
+   document by `observation.objects` and `observation.values`, each counted
    as the reader's tree is walked over an explicit heap stack. Each is a
    stage limit under FR-255 Behavior 1: a count past its bound refuses
    `stage_limit_exceeded`/`node-count-exceeded` naming the setting.

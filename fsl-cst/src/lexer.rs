@@ -94,7 +94,7 @@ impl SyntaxLimits {
     }
 }
 
-/// FR-255: S1's five limits and the settings that raise them.
+/// FR-255: S1's published document and structural limits.
 impl fsl_foundation::SettingLimits for SyntaxLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         use fsl_foundation::Setting;
@@ -103,7 +103,6 @@ impl fsl_foundation::SettingLimits for SyntaxLimits {
             (Setting::S1InputBytes, widen(self.source_bytes)),
             (Setting::S1Tokens, widen(self.tokens)),
             (Setting::S1Nodes, widen(self.nodes)),
-            (Setting::S1WorkUnits, widen(self.steps)),
             (Setting::S1Diagnostics, widen(self.diagnostics)),
         ]
     }
@@ -115,7 +114,6 @@ impl fsl_foundation::SettingLimits for SyntaxLimits {
             Setting::S1InputBytes => self.source_bytes = bound,
             Setting::S1Tokens => self.tokens = bound,
             Setting::S1Nodes => self.nodes = bound,
-            Setting::S1WorkUnits => self.steps = bound,
             Setting::S1Diagnostics => self.diagnostics = bound,
             _ => return false,
         }

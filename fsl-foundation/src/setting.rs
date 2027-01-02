@@ -401,6 +401,37 @@ impl Setting {
         )
     }
 
+    /// Whether this name identifies a configurable limit.
+    ///
+    /// Diagnostic decoding can identify the original stop through
+    /// [`Self::from_name`] after a setting is retired.
+    #[must_use]
+    pub const fn is_configurable(self) -> bool {
+        !matches!(
+            self,
+            Self::S1WorkUnits
+                | Self::S3Steps
+                | Self::EnvironmentSteps
+                | Self::ModelSteps
+                | Self::AdmissionSteps
+                | Self::PrepareCompileSteps
+                | Self::I2NativeJoinStorage
+                | Self::I2ReadStorageBytes
+                | Self::EmitUseLocationSteps
+                | Self::EmitUseLocationStorage
+                | Self::GenerateSteps
+                | Self::MonitorPreparationSteps
+                | Self::MonitorPreparationStorage
+                | Self::AnalysisRetainedBytes
+                | Self::StorageCheckerBytes
+                | Self::StorageCacheBytes
+                | Self::StorageSessionBytes
+                | Self::StorageBuilderBytes
+                | Self::CertificateCheckMaxWorkingBytes
+                | Self::ZoneCheckMaxZoneBytes
+        )
+    }
+
     /// The setting named `name`, or `None` when no setting has that name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
@@ -487,8 +518,7 @@ pub enum UsageCause {
     NotAnAssignment,
     /// The name is not a setting of FR-255's table.
     UnknownSetting,
-    /// The setting is in FR-255's table but the limits type asked to hold it
-    /// has no field for it.
+    /// The setting is retired or the requested operation cannot apply it.
     UnavailableSetting,
     /// The value is not a non-negative decimal integer that fits a bound.
     NotAnInteger,
@@ -517,7 +547,7 @@ impl core::fmt::Display for UsageRefusal {
         )?;
         if self.cause == UsageCause::UnknownSetting {
             formatter.write_str("; accepted settings:")?;
-            for setting in Setting::ALL {
+            for setting in Setting::ALL.iter().filter(|setting| setting.is_configurable()) {
                 write!(formatter, " {}", setting.name())?;
             }
         }
@@ -533,7 +563,7 @@ impl core::error::Error for UsageRefusal {}
 /// # Errors
 ///
 /// [`UsageRefusal`] naming the first operand that is not `<name>=<value>`,
-/// names no setting, holds a value that is not a non-negative decimal integer
+/// names no configurable setting, holds a value that is not a non-negative decimal integer
 /// of at most `u64::MAX`, or names a setting an earlier operand named.
 #[implements("FR-255-AC-27", "FR-255-AC-80")]
 pub fn parse_operands<'a>(
@@ -549,6 +579,9 @@ pub fn parse_operands<'a>(
             .split_once('=')
             .ok_or_else(|| refuse(UsageCause::NotAnAssignment))?;
         let setting = Setting::from_name(name).ok_or_else(|| refuse(UsageCause::UnknownSetting))?;
+        if !setting.is_configurable() {
+            return Err(refuse(UsageCause::UnavailableSetting));
+        }
         let bound = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
             value
                 .parse::<u64>()

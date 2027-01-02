@@ -199,8 +199,7 @@ the association value. The retained owner view SHALL supply its already bounded
 canonical association bytes by borrow, without a second encoder or owned copy.
 Owner admission ceilings SHALL retain the owner's typed resource refusal before
 such a view exists; the handoff SHALL NOT introduce a second getter ceiling.
-The shared native budget SHALL charge any FSL-owned materialization before its
-allocation, and SHALL NOT charge a copy when the handoff only borrows owner bytes.
+FSL-owned materialization uses fallible allocation.
 
 The canonical model-step order value SHALL be RFC 8785 JSON with exactly
 `kind: "model-step"`, `model`, `unit`, `dimension` and `source`. The model,
@@ -278,49 +277,20 @@ unit. The source's `TimeSourceKind` is FSL's actual type: its tick period is
 For IR authority-row adaptation, the authority SHALL also expose a borrowed
 `Option<&filament_contract_model::CheckedRational>`: `None` for dense time and the
 exact checked tick period for tick time. Construction SHALL obtain the selected
-same-package admitted clock through the public budgeted IR clock read, compare
+same-package admitted clock through the public admitted IR clock read, compare
 its kind and already-validated canonical period components with the original
-checked time source's verified association, and precharge the one owned IR
-`CheckedRational` value and its component copies before storing them. The
+checked time source's verified association, and retain the matching IR
+`CheckedRational` value with its components. The
 accessors SHALL not scan, clone, format or allocate; they SHALL not relabel
 FSL's numeric type as an IR type or introduce a local time-source carrier.
 
-### Shared preparation budget
+### Preparation ownership
 
-Authority selection and canonical value materialization SHALL require the
-caller's same mutable `NativeJoinBudget` under
-[FR-358](ix://agent-ix/filament-contract-ir/FR-358). The budget SHALL be shared with
-the following row adaptation and native selected-closure preparation. FSL SHALL
-NOT create a fresh allowance, clone a budget, restore spent work or storage,
-or continue a preparation phase after its first unpaid charge. Starting a new
-phase through the owner's public resume operation may clear phase metadata;
-it SHALL preserve cumulative consumption and the caller's original limits.
-
-Before each corresponding inspection, comparison, traversal, conversion or
-allocation, FSL SHALL admit its work and logical ownership charges through the
-original budget's public accounted-charge interface. The inventory SHALL
-include original source and full claim identity comparison; checked clause,
-model-time-source and association-row scans; structural identity components
-and examined text/value bytes; final-emission binding lookup and comparison;
-exact period formatting; canonical order and observation association value
-materialization, temporary owned copies and final retained values; and owned
-refusal envelopes when such envelopes are affordable. Borrowing an existing
-owner value charges no storage; retaining or copying a handle, container,
-element, row or payload follows FR-358's logical-storage rule. Merely deriving
-a second encoded representation for measurement SHALL NOT move an allocation
-before its charge or duplicate the owner's encoding judgment.
-
-A denied charge SHALL return the original native denied kind and full attempted
-amount, original configured bound and non-owning first-unpaid locus, preserve
-all earlier admitted consumption, and expose no partially authoritative
-context. Counter or footprint arithmetic exhaustion SHALL deny rather than
-wrap. A compact zero-storage refusal SHALL allocate no owned diagnostic.
-The authority entry SHALL accept the caller's original `NativeJoinLocus` and
-preserve its non-owning first-unpaid location without inventing a row source.
-Owner structural read/canonical caps, grouped as validation caps where needed,
-SHALL be passed through unchanged. They SHALL NOT become another resource
-allowance, substitute for the shared preparation budget, replenish its counters,
-or be derived from that budget's remaining allowance.
+Authority selection, row adaptation and native closure preparation SHALL
+use the original caller cancellation and checked authority. The owning API
+checks input and canonical value sizes. Checked size overflow, allocation
+failure and invalid authority retain distinct typed causes and the original
+locus, with no partial context returned.
 
 The handoff SHALL retain the owner capabilities required to use both values
 after temporary compilation inputs are dropped. A clone or writer rename
@@ -771,8 +741,8 @@ may repair such a disagreement by inventing another evaluation rule.
 | FR-251-AC-46 | Independently omit the checked order premise and progress association; substitute a foreign admitted emission; change the structural clause node, claim role, claim ordinal or original source; change the selected subject, observation source, clock identity/revision, model, structural model/unit/dimension/digital-operation node, unit, source kind, digital operation or exact period; and substitute order or progress values. Each candidate returns its typed missing-premise, owner refusal or mismatched-selection condition and no partial admitted context. Owner admission at its exact supported document/value limits succeeds and a supported one-short owner admission limit returns the original owner resource refusal before a view exists. The handoff borrows the admitted canonical association slice without a getter limit or copy; native exact/one-short bounds concern only actual FSL-owned materialization. A name, digest, clock configuration, equal numeric index, full authority document or a second emission cannot turn refusal into admission. | Test |
 | FR-251-AC-47 | After original source, model and request inputs are dropped, a public consumer reads the actual combined checked unit retained by the plan root: its exact source includes the authored unit and generated entries, its selected clause equals the plan subject, and its checked time source retains the selected model node, source kind and unit. These are explicitly original checker facts, not final renamed identities or admitted order/progress. | Test |
 | FR-251-AC-48 | A genuine dense model-time monitor root yields the complete specified canonical model-step value, with the actual checked model/unit/dimension identities. A digital source retains its exact period and checked tick-operation anchor. Changed source kind, unit or period changes the value. Exact-byte-ceiling encoding succeeds and one byte less returns Encoding with the original native canonical limit and no partial order value. | Test |
-| FR-251-AC-49 | The authority handoff and order materialization receive the caller's one mutable NativeJoinBudget, precharge every specified selection/materialization work and logical-storage step, and preserve previous consumption when used before row adaptation and native closure preparation. Measure genuine dense and tick handoffs at ample allowance: exact combined work and storage succeed; one short independently preserves the first unpaid native kind, full amount, original bound and non-owning locus without a context. Precharge part of the same budget before entry, then demonstrate that two individually affordable handoffs can exhaust their combined allowance without resetting counters. Package clones yield equal values and charges; zero storage denies before owned allocation, later charges preserve the first refusal within a phase, and overflow cannot wrap. Owner read/canonical ceilings do not act as a second preparation allowance. | Test, Inspection |
-| FR-251-AC-50 | A genuine dense authority returns its original checked ModelTimeSource by borrow and no IR tick period; a genuine tick authority returns its original checked source and an actual borrowed IR CheckedRational with the exact same checked numerator/denominator. The source borrow names the same element of the immutable retained checked-unit source slice. The IR period comes from the selected same-package clock's validated canonical period components, compared against the checked association and copied once under the original shared budget; exact storage for the actual IR container and two component payloads succeeds and one short refuses before copying. Repeated getters return those original values without lookup, cloning, formatting or allocation. FSL TimeSourceKind::Tick retains filament_exact::Rational and is never claimed to be an IR type alias. | Test, Inspection |
+| FR-251-AC-49 | Genuine dense and tick authority handoffs preserve their owner and selected value. Cancellation preserves its cause and returns no context. | Test |
+| FR-251-AC-50 | A genuine dense authority returns its original checked ModelTimeSource by borrow and no IR tick period; a genuine tick authority returns its original checked source and an actual borrowed IR CheckedRational with the exact same checked numerator/denominator. The source borrow names the same element of the immutable retained checked-unit source slice. The IR period comes from the selected same-package clock's validated canonical period components, compared against the checked association and retains both canonical period components. Repeated getters return those original values without lookup, cloning, formatting or allocation. FSL TimeSourceKind::Tick retains filament_exact::Rational and is never claimed to be an IR type alias. | Test, Inspection |
 | FR-251-AC-51 | The plan root of a tick-monitor unit with atom `holds(g(c.versionNumber))`, for a helper `g` whose parameter is the unbounded `Integer` (a type that contains the field's bounded type), is written and admitted by the strict reader, exactly as for a helper `f` whose parameter is the field's own type: the checker makes the argument widening an explicit exact integer conversion (FR-065-AC-9), so the argument's type node is the parameter's (Contract IR FR-347). A base package the strict reader refuses is still reported as the typed base-package refusal carrying the reader's catalog code, never as a producer invariant failure (QSL-1822, QSL-1824). | Test (TC-1081) |
 | FR-251-AC-52 | Over the ConfigVersion model subject (`over (c: M::ConfigVersion)`) under the event-position profile with `clock "model-steps"`, the clause `on each (q: M::ConfigVersion) { holds(c.versionNumber = 2) implies eventually[0, 3] holds(c.versionNumber = 3) }` is planned with a `MonitorTarget` of unit `step`, uncertainty 0 and rate 1, never refused `NotTimedClause`: its one interval is `[0, 3]` with no unit conversion and its buffer capacity is 5 (`ceil(1 x (3 + 1)) + 1`). The same body written with an outer `always` and no `on each` activation is refused at S3 `unsupported_construct`/`expression-form` at `always`'s span (FR-326-AC-1), so no plan is asked for. | Test (TC-2385) |
 | FR-251-AC-53 | The clause of AC-52 under the fixed-sample profile with `clock "model-steps"` is planned with the same interval and capacity. Under the infinite-trace profile, `on each (q: M::ConfigVersion) { holds(c.versionNumber = 2) implies eventually holds(c.versionNumber = 3) }` is planned with one unbounded `eventually` instance per activation counted against the activation capacity, and `on origin { always (holds(c.versionNumber = 2) implies eventually holds(c.versionNumber = 3)) }` is planned as FR-251-AC-35 plans an unbounded operator, keeping no history buffer; each is never refused `NotTimedClause`. | Test (TC-2386) |

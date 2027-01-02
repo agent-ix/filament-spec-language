@@ -30,7 +30,7 @@ relationships:
 
 The S6a evaluator and simulation SHALL evaluate calls of any depth and
 handle values and value types of any depth under the caller's value, search and
-live-storage bounds (ADR-030 D-4.7). The evaluator's live memory is bounded by
+live-occurrence bounds (ADR-030 D-4.7). The evaluator's live memory is bounded by
 the `evaluation.live_occurrences` limit of NFR-130, which counts the frames in
 progress and the argument values they hold. It is an occurrence count, not a
 depth counter: it falls as calls return.
@@ -47,7 +47,7 @@ implemented.
 1. **Explicit task stack.** Expression evaluation and calls SHALL run on an
    explicit heap task stack, so no evaluation step uses native recursion
    whose depth grows with the input.
-2. **Bounds.** Calls SHALL obey the caller's value and live-storage bounds.
+2. **Bounds.** Calls SHALL obey the caller's value-size and live-occurrence bounds.
    A reached bound SHALL return the owning typed stopped outcome without a
    completed partial value.
 3. **Iterative value types.** `filament_exact::ValueType` SHALL clone, compare,
@@ -293,7 +293,7 @@ is introduced. Native Integer traversal callbacks SHALL NOT add semantic
 work accounting or delay direct cancellation checks.
 
 The policy carries no state between calls or across session steps. Existing
-value, storage, live-frame and search limits, together with direct
+value size, live-frame and search limits, together with direct
 cancellation, continue to enforce
 [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-with-live-occurrences-and-storage.md),
 whose memory ratios are representation obligations, not byte grants. Ordinary
@@ -307,7 +307,7 @@ verdict exploration keep their existing separate owners and limits.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-262-AC-1 | On a thread with a 512 KiB stack, the recursive function `function tally using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else tally(n - 1) + 1 }` (`count` is a reserved word, so the program is spelled `tally`), called with `100000` under sufficient bounds, completes with `100000`. | Test |
-| FR-262-AC-2 | On a thread with a 512 KiB stack, a recursive list value 100,000 long (`record List { head: Int[0, 9]; tail: List?; }`), built by a recursive function, evaluates under `storage.session_bytes`. Let `S` be the peak bytes reserved by the session storage owner for this run: the call completes with the bound at `S`; at `S - 1` it returns the common stop record naming `storage.session_bytes`, bound `S - 1` and the owner's needed-byte amount, with no partial value. It keys as simulation state, and its state-key bytes equal the RFC 8785 text of its canonical JSON form; it compares equal to its clone, and it and its clone drop. A `ValueType` of 100,000 nested `Option`s around `Boolean` clones, compares equal to its clone, hashes equal to its clone, formats for debug and drops on the same thread. | Test |
+| FR-262-AC-2 | On a thread with a 512 KiB stack, a recursive list value 100,000 long (`record List { head: Int[0, 9]; tail: List?; }`), built by a recursive function, evaluates within the caller's value-size and live-occurrence limits. It keys as simulation state, and its state-key bytes equal the RFC 8785 text of its canonical JSON form; it compares equal to its clone, and it and its clone drop. A `ValueType` of 100,000 nested `Option`s around `Boolean` clones, compares equal to its clone, hashes equal to its clone, formats for debug and drops on the same thread. | Test |
 | FR-262-AC-3 | The core has no checker/package dependency or RT/CG access to its internals, and registration cannot create checked authority or substitute another closure. In an open registry, registering valid factory A for admitted identity F returns `Accepted`; registering valid factory B for the same identity/signature, or A again, returns `DuplicateBinding` without changing A's binding. A failed Begin leaves registration open; successful Begin seals it. Registering B for F after that Begin returns `RegistrySealed` (before duplicate), as does registering a different admitted identity. That session and later sessions keep A for F, and session termination does not reopen registration. Registration invokes neither factory nor evaluator. | Test |
 | FR-262-AC-4 | A generated body calls a second generated body that calls an interpreted function. Stepping between every handoff and return produces the reference result and typed outcome, resumes each caller once, preserves locals and call-site locations, and never recursively invokes the evaluator. | Test |
 | FR-262-AC-5 | A source call with two argument applications evaluates them left to right before binding and body execution. A standalone literal does not create a call; rejected root inputs invoke no body. | Test |
@@ -319,7 +319,7 @@ verdict exploration keep their existing separate owners and limits.
 | FR-262-AC-11 | A registered body requests, in five runs: a `NodeKey` that no function of the closure has; the admitted `f(x: Int[0, 9]): Boolean` with two arguments; `f` with the argument `10`; a function `h(p: Population<T>[3]): Boolean` with an unresolved `PopulationId`; and `h` with a population whose declared maximum is `4`. Each run terminates with `CallFailure::Fault` whose `InternalFault` has stage `filament-eval` and invariant `child-request-not-admitted`, category `internal failure`, without invoking a callee body or resuming the requesting body. In a sixth run, `h` requested with a population whose declared maximum is `3` is applied. Begin of `f` with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, and Begin of `f` with `10` returns `CallFailure::Input` from argument admission. | Test |
 | FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those two parameter values, each return `CallFailure::Cancelled` with no session when the explicit cancellation handle is observed at a supplied-value admission poll point. With no handle cancelled, both Begins return a session. This criterion binds `filament-eval`'s Begin with contract admission only; the pre-admitted Begin, which `fsl-eval`'s `call`, `evaluate` and `call_supplied` use, is FR-401-AC-9's. | Test (TC-1191) |
 | FR-262-AC-13 | Begin of an own callable and of an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. An admitted callable whose closure cannot return that location makes Begin return `CallFailure::Fault` with stage `filament-eval`, invariant `root-call-site-absent`, no session and an open registry. Begin has no caller-supplied location parameter; nested child requests continue to use their own `site`. | Test |
-| FR-262-AC-14 | An ordinary checked expression whose native Integer operation needs heap storage evaluates to the same numeric value under a builder budget that holds its peak. Under a budget one byte below that peak it returns a typed physical stop (`WorkspaceLimit`) naming the builder owner, its bound and the needed size, located inside the expression that read the heap Integer, with no fabricated value limit or semantic refusal; an identical retry under the held budget returns the same value. The storage owner adds no byte counter, caller-bound change or cancellation poll of its own. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
+| FR-262-AC-14 | A checked expression whose native integer operation allocates heap storage returns the same numeric value as direct exact evaluation. A reached value-size limit or cancellation preserves its original cause. | Test |
 | FR-262-AC-15 | With a `Cancel` handle cancelled immediately before a tail-call frame-reuse poll, the session returns cancellation before reusing the frame; with a handle cancelled before a cache-hit return poll, the session returns cancellation without exposing the cached value. With neither cancellation, both paths preserve their reference semantic outcomes. | Test |
 
 ## Dependencies

@@ -261,14 +261,12 @@ impl Default for PrepareLimits {
 impl SettingLimits for PrepareLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
-            (Setting::PrepareCompileSteps, self.compile_steps),
             (Setting::PrepareCodeBytes, self.code_bytes),
         ]
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         match setting {
-            Setting::PrepareCompileSteps => self.compile_steps = bound,
             Setting::PrepareCodeBytes => self.code_bytes = bound,
             _ => return false,
         }

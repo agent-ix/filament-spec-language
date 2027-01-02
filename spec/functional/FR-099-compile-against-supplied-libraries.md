@@ -135,7 +135,7 @@ cross-package references (ADR-015 D-1, D-2, D-3, D-5; FSpec FR-307, FR-322).
   S4 against the same dependency input, package input and stage limits, once
   per library within one compile, each charged the full stage limits as
   its own unit.
-- The resolution SHALL charge the import graph it resolves against
+- The resolution SHALL check the import graph's structural sizes against
   `DependencyLimits`, whose members are caller-configurable resource limits
   with published defaults: `libraries`, a node count of the library compiles
   in the closure (default 4096, setting `dependency.libraries`);

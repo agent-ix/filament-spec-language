@@ -26,8 +26,7 @@ FSpec FR-322 defines a v2 node `body` by a stratified grammar in which no
 production names itself or a higher stratum, so the JSON depth of every v2
 package is fixed by the schema, whatever the model's size (ADR-030 D-2).
 The S4 emitter and FSL's I2 read SHALL keep to that grammar: the emitter
-writes every package in it, and the read bounds v2 packages by size and work
-limits only (ADR-030 D-4.9).
+writes every package in it, and the read bounds v2 packages by encoded size and structural counts (ADR-030 D-4.9).
 
 ## Behavior
 
@@ -37,9 +36,7 @@ limits only (ADR-030 D-4.9).
 2. **Read limits.** FSL's I2 read SHALL pass `i2.input_bytes`, `i2.nodes`,
    `i2.edges`, `i2.occurrences` and `i2.diagnostics` to IR's checked-package
    reader. Their respective published defaults are 16777216 bytes, 10000 nodes,
-   100000 edges, 100000 occurrences and 10000 diagnostics. I2 also applies
-   separate strict-reader heap and native-join logical-storage allowances
-   (FR-255). The read SHALL preserve its caller's cancellation checkpoints and
+   100000 edges, 100000 occurrences and 10000 diagnostics. The read SHALL preserve its caller's cancellation checkpoints and
    the schema's fixed depth. When the reader reports a reached limit, FSL SHALL
    return `StageFailure::Limit` with its kind, bound, count reached, setting
    (FR-255) and FR-096 locus.
@@ -59,18 +56,17 @@ limits only (ADR-030 D-4.9).
    supplied by the call. When the package would exceed the bound the emitter SHALL return
    `EmitRefusal::OutputLimit`, whose catalog code is `stage_limit_exceeded`
    with cause `input-bytes-exceeded`, carrying kind `input bytes`, the
-   configured bound, the first unpaid byte count (`bound + 1`), and
+   configured bound, the minimum needed byte count (`bound + 1`), and
    setting `emit.output_bytes`; the compile lifecycle returns it as its
    `Limit` refusal. The published default is 67108864 bytes, supplied by the
    outer configuration (FR-255). The `body_locations` rows of a function body
    carry each term's path relative to the previous term of the body walk
    (FSpec FR-322 `{origin, up, down}`), so a body's rows grow linearly with
-   its size, not with the square of its depth: the emitter charges each row
-   the bytes it is written in, its `up` and `down` as they serialize and the
-   row's other members, against this bound before it builds the row, and a
-   body whose rows would exceed it is refused with the same `OutputLimit`,
+   its size. The canonical encoder checks the size of the artifact including
+   each `up` and `down` and every other row member. An oversized artifact
+   returns `OutputLimit`,
    whose actual count is `bound + 1`, even when a complete row or encoder
-   fragment would cross the bound by several bytes. The same first-unpaid
+   fragment would cross the bound by several bytes. The same minimum needed
    count applies to a refused remembered emission; its complete remembered
    length is not the refusal's actual count. No refusal returns a partial package.
 

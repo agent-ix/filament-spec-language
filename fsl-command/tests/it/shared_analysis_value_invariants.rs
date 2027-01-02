@@ -287,22 +287,6 @@ fn run_package_items(
     ))
 }
 
-/// The smallest bound in `1..=ceiling` for which `succeeds` holds, which the
-/// bound's monotone effect on one allowance makes a bisection.
-fn smallest_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
-    assert!(succeeds(ceiling), "the ceiling suffices");
-    let (mut low, mut high) = (0_u64, ceiling);
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if succeeds(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-    high
-}
-
 fn compiled_package_without_source(amount: i64) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     write_inputs(directory.path(), amount);
@@ -604,103 +588,6 @@ fn a_refused_program_read_back_stops_the_item_with_the_readers_refusal() {
         "no item ran: {refusal}"
     );
     assert_eq!(refusal["code"], "resource_exhausted", "{refusal}");
-}
-
-/// Run the `value_invariants` item on the package route (`package`) or the
-/// source route with the caller's native storage bound, returning the exit
-/// code and the items document, or the refusal envelope.
-fn run_with_native_limit(
-    directory: &Path,
-    package: bool,
-    bound: u64,
-) -> Result<(i32, Value), Value> {
-    let mut request = json!({"models":models(), "items":items()});
-    if package {
-        request["package"] = json!({"directory":"handoff"});
-    } else {
-        request["program"] = json!({"source":source("unit.native", "Unit")});
-    }
-    let request_path = directory.join("native-limit-request.json");
-    std::fs::write(
-        &request_path,
-        serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
-    )
-    .unwrap();
-    let limits =
-        std::collections::BTreeMap::from([(fsl_foundation::Setting::I2NativeJoinStorage, bound)]);
-    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
-        overrides: fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
-        ..fsl_command::command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290)
-    })
-    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
-    Ok((
-        i32::from(result.exit_code),
-        serde_json::from_str(&result.value.to_string()).unwrap(),
-    ))
-}
-
-/// Earlier intake denials do not demonstrate the funded table-read boundary.
-fn check_table_limit(directory: &Path, on_package: bool) {
-    let setting = fsl_foundation::Setting::I2NativeJoinStorage;
-    let run = |bound| run_with_native_limit(directory, on_package, bound);
-    let passes = |bound| {
-        run(bound).is_ok_and(|(exit, document)| {
-            exit == 0 && document["format"] == "native-run-items/1"
-                && document["category"] == "success"
-                && matches!(invariant_outcomes(&document).as_slice(), [a,b]
-                    if a["disposition"]["category"] == "success" && b["disposition"]["category"] == "success")
-        })
-    };
-    let need = smallest_sufficient(1 << 40, passes);
-    assert!(
-        need > 0 && passes(need),
-        "{} bounds the route",
-        setting.name()
-    );
-    let (exit, short) = run(need - 1).expect("the item owns an exhausted table read");
-    assert_eq!(exit, 22, "{short}");
-    assert_eq!(short["format"], "native-run-items/1");
-    assert_eq!(short["category"], "incomplete");
-    assert!(short.get("code").is_none());
-    assert_eq!(short["selections"], json!([{"index":0,"expanded":1}]));
-    let [item] = short["items"].as_array().unwrap().as_slice() else {
-        panic!("expected one exhausted item: {short}");
-    };
-    assert_eq!(item["selection"], 0);
-    let result = &item["result"];
-    assert_eq!(result["format"], "native-run-result/2");
-    assert_eq!(result["stage"], "request");
-    assert_eq!(result["code"], "stage_limit_exceeded");
-    let kind = "logical-storage-exceeded";
-    assert_eq!(result["cause"], kind);
-    let details = &result["details"];
-    assert_eq!(details["kind"], kind, "{short}");
-    assert_eq!(details["setting"], setting.name(), "{short}");
-    assert_eq!(details["bound"], (need - 1).to_string(), "{short}");
-    let actual: u128 = details["actual"].as_str().unwrap().parse().unwrap();
-    assert!(actual >= u128::from(need), "{short}");
-    assert!(
-        result["message"].as_str().unwrap().starts_with(&format!(
-            "stage_limit_exceeded: {setting}: type invariant table read:"
-        )),
-        "package={on_package}, need={need}, {short}"
-    );
-}
-
-/// The invariant table read reports a native storage denial as an item result
-/// on both routes (FR-651).
-#[trace("FR-255-AC-66")]
-#[test]
-fn the_callers_i2_storage_bounds_the_native_join_on_both_routes() {
-    let package = compiled_package_without_source(7);
-    let source = tempfile::tempdir().unwrap();
-    write_inputs(source.path(), 7);
-
-    check_table_limit(package.path(), true);
-    check_table_limit(source.path(), false);
 }
 
 /// FR-650: the package route reads `observations` and `observation_limits`

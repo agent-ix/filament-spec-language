@@ -61,12 +61,12 @@ by its kernel plan.
 [ADR-047](../decisions/ADR-047-accelerate-packed-finite-workloads-on-the-gpu.md)
 owns the host and device boundary.
 [FR-255](./FR-255-name-the-setting-that-raises-a-reached-limit.md) owns logical
-request limit names and accounting.
+request limit names and outcomes.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-1084-AC-1 | A generated word transform on a qualified device returns exactly the CPU fixture's output for 259 items, including the padded final launch group. A host with no CUDA driver can run the CPU transform through the same selection behavior. | Test |
-| FR-1084-AC-2 | An invalid item count or byte overflow is rejected before launch, and a combined input/output reservation one byte over the caller ceiling returns the typed device memory limit without launching. A later smaller ceiling cannot reuse an over-ceiling reservation. | Test |
+| FR-1084-AC-2 | An invalid item count or byte overflow is rejected before launch, and the required input and output buffer size one byte above the caller ceiling returns the typed device size limit without launching. Buffer reuse applies the current request's size check. | Test |
 | FR-1084-AC-3 | Pre-cancelled dispatch returns cancellation without launching. A driver failure does not expose partial words. Unsupported hardware and a missing driver remain distinct from an operational failure after admission. | Test |

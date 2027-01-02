@@ -103,7 +103,7 @@ UTF-8 byte length against `output_bytes` and polls `&Cancel` (FR-276). The
 budget counts every byte `render` would return, newlines included. A JSON
 rendering is one unit. In an FR-865 text rendering of an outcome with
 `native_fences`, each fence summary line and each fence diagnostic, cause,
-label or hint line is a separate text unit and is charged separately before
+label or hint line is a separate text unit whose size is checked before
 it is written.
 
 ### The unsupported-form refusal
@@ -153,7 +153,7 @@ returns no bytes and no partial bytes.
 - The `render` operation shall render a trace view as DOT with one node per
   position, one edge from each position to the next, and, for a lasso, one
   edge from the last position to the loop start.
-- When `render` has an output unit to write, `render` shall charge the
+- When `render` has an output unit to write, `render` SHALL check the
   unit's UTF-8 byte length against `RenderLimits.output_bytes` and poll
   `&Cancel` before the unit is written.
 - When an FR-865 text outcome has `native_fences`, `render` shall treat each

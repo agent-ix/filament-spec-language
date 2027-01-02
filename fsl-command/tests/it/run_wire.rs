@@ -2603,60 +2603,6 @@ fn command_monitor_provider_item_emission_limit_is_preserved() {
         summary.outcome().last_stage(),
         Some(fsl_replay::OutcomeStage::S6a)
     );
-
-    let projected = fsl_command::command::RunError::new(
-        fsl_replay::Operation::Monitor,
-        fsl_command::command::RunCause::MonitorEmissionLimit {
-            limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                Setting::EmitUseLocationStorage,
-                0,
-                64,
-            )),
-            locus: Some(fsl_semantics::check::SourceUseLocus::Root(0)),
-        },
-        fsl_command::Sources::default(),
-    );
-    let envelope = projected.value().expect("emission limit envelope");
-    assert_eq!(envelope["stage"], "emit");
-    assert_eq!(envelope["cause"], "logical-storage-exceeded");
-    assert_eq!(envelope["details"]["setting"], "emit.use_location_storage");
-    assert_eq!(envelope["details"]["bound"], "0");
-    assert_eq!(envelope["details"]["actual"], "64");
-    let expected_locus = json!({"kind": "root", "index": 0});
-    assert_eq!(envelope["details"]["locus"], expected_locus);
-    let projected_outcome = projected.outcome_document();
-    assert_eq!(
-        projected_outcome.last_stage(),
-        Some(fsl_replay::OutcomeStage::S4)
-    );
-    let projected_details: Value = serde_json::to_value(
-        projected_outcome.diagnostics()[0]
-            .details()
-            .expect("projected use-location details"),
-    )
-    .expect("details serialize");
-    assert_eq!(projected_details["locus"], envelope["details"]["locus"]);
-
-    let (summary, recorded) = routed_monitor_item_limit(Setting::EmitUseLocationStorage, 0);
-    assert_eq!(
-        recorded.calls(),
-        0,
-        "the incomplete item never reaches its provider"
-    );
-    let item = &summary.as_value()["items"][0];
-    let cause = &item["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{item}");
-    assert_eq!(cause["field"], "use_location_storage", "{item}");
-    assert_eq!(
-        cause["setting"], "emit.use_location_storage",
-        "{item}"
-    );
-    assert_eq!(cause["bound"], "0", "{item}");
-    assert_eq!(cause["counter"], "64", "{item}");
-    assert_eq!(
-        summary.outcome().last_stage(),
-        Some(fsl_replay::OutcomeStage::S6a)
-    );
 }
 
 /// Emitter stops use the emit stage; cancellation leaves the outcome stage

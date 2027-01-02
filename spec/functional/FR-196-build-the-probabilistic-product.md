@@ -1286,10 +1286,9 @@ The producer SHALL expose each grouped event as borrowed source and target row
 views with its original ordered edge occurrences and authenticated position
 identity. The product consumer SHALL admit the complete target position before
 constructing or retaining its target representation. Only after admission may
-the consumer retain the corresponding post row. A novel position SHALL reserve
-its row, index, product payload, predecessor, queue entry and requested edge
-custody as one all-or-nothing admission; a failed admission exposes none of
-them. A hit reuses the first admitted position and predecessor, and retains
+the consumer retain the corresponding post row. A novel position SHALL prepare its row, index, product payload, predecessor,
+queue entry and requested edge custody using fallible allocation before one
+atomic commit. A preparation failure publishes none of them. A hit reuses the first admitted position and predecessor, and retains
 every requested edge occurrence even when the novel-position capacity is full.
 No deferred custody handle may own a post row for an unadmitted position.
 

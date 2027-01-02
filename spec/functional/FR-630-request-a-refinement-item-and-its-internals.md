@@ -148,8 +148,8 @@ this item finds it.
   other fields hold values of their declared types, and that satisfies the
   abstract model's invariants and unit bounds (for a protocol abstract side,
   the protocol subject's), and SHALL decide refinement from each of them.
-- **Initial enumeration budget.** The item SHALL charge each completion it
-  builds toward one `max_candidates` total for the item; when the total or
+- **Initial enumeration bound.** The item SHALL bound the count of completed
+  initial candidates by `max_candidates`; when the total or
   another budget is reached it SHALL settle `incomplete`,
   `resource-incomplete`, `limit-reached{limit, value, setting}`.
 - **No admissible completion.** When a concrete initial state has no

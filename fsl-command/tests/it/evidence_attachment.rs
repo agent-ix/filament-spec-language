@@ -21,7 +21,6 @@ use fsl_command::{
 };
 use fsl_foundation::{
     canonical_json::encode, diagnostic::Locus, source::provenance::RawSourceRef, RequestIndex,
-    Setting, SettingLimits,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
@@ -30,7 +29,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const ITEM: usize = 0;
-const NATIVE_BOUND: u64 = 1_000_000_000;
 
 struct NativeOnly;
 
@@ -99,10 +97,7 @@ fn recording<R>(
             fs::write(output, bytes).unwrap();
         }
     }
-    let mut caller = CommandLimits::analyze();
-    for setting in [Setting::I2NativeJoinStorage, Setting::I2ReadStorageBytes] {
-        assert!(caller.set_bound(setting, NATIVE_BOUND));
-    }
+    let caller = CommandLimits::analyze();
     with_analyze_execution(
         &directory.path().join("analyze.json"),
         RunLimits::default(),
