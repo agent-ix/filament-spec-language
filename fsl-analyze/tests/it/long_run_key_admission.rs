@@ -20,7 +20,7 @@ use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError, TerminalRecord,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureNumberExt};
 use ix_trace_rs::trace;
 
 fn growth_model() -> Model {
@@ -52,6 +52,130 @@ fn reward_model(mut model: Model) -> Model {
     );
     model.body.push_str("\nreward cost on Server::grow = 3;\n");
     model
+}
+
+/// Both equiprobable draws delete the coin. Ties retain the first canonical
+/// draw with its own mass, even when the post-state bytes coincide.
+#[trace("TC-641", "FR-196-AC-5", "FR-196-AC-13")]
+#[test]
+fn admitted_undefined_tie_keeps_the_first_draw_and_its_mass() {
+    const CLAIM: &str = "probabilistic Tied using ev on M over (c: M::Coin) under Even on origin \
+         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    let mut model = crate::prob_world::coin(CLAIM);
+    model.body = model.body.replace("= b }", "= 0 * b }");
+    let world = World::new(&model);
+    let cancel = Cancel::new();
+    let request = world.request("Tied", fsl_replay::ModelCheckLimits::default());
+    let bounds = ItemBounds::new(&request.limits, &cancel);
+    let item = bounds.exec();
+    let result = build_product_with_key_budget(
+        request,
+        IdentityLimits::default(),
+        &item,
+        &cancel,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("the first drop reaches the undefined read");
+    let ProbBuild::Undefined(path) = result else {
+        panic!("absent coin has no field value");
+    };
+    let [step] = path.steps.as_slice() else {
+        panic!("the first draw alone is the prefix");
+    };
+    let draw = step.draw.as_ref().expect("retained first draw");
+    assert_eq!(draw.len(), 1);
+    let filament_exact::Value::Integer(first) = &draw[0] else {
+        panic!("the retained draw is the integer bit");
+    };
+    assert_eq!(first.fixture_to_string(), "0");
+    assert_eq!(
+        path.probability.as_ref(),
+        &fsl_replay_base::test_support::prelude::fixture_rational(1, 2)
+    );
+    assert_eq!(step.probability, path.probability);
+    assert_eq!(path.position, 1);
+}
+
+/// Identity refusal and cancellation precede the undefined read. Neither
+/// condition can fall back to the unqualified builder to manufacture a path.
+#[trace("FR-196-AC-5", "FR-203-AC-13", "FR-201-AC-30")]
+#[test]
+fn admitted_undefined_respects_the_first_identity_denial_and_cancellation() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::exact_probabilistic::{ProductRefusal, ProductStop};
+
+    let world = undecided_candidate();
+    let build = |cancel: &Cancel| {
+        let request = world.request("Growth", fsl_replay::ModelCheckLimits::default());
+        let bounds = ItemBounds::new(&request.limits, cancel);
+        let item = bounds.exec();
+        build_product_with_key_budget(
+            request,
+            IdentityLimits { input_bytes: 0 },
+            &item,
+            cancel,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+    };
+    let Err(BudgetedProductError::Key(denied)) = build(&Cancel::new()) else {
+        panic!("the initial key must be denied before successor evaluation");
+    };
+    assert!(matches!(*denied, ModelKeyError::Encoding(
+        fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded)
+    ) if exceeded.setting() == Setting::IdentityInputBytes && exceeded.configured_bound() == 0));
+
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    assert!(matches!(
+        build(&cancel),
+        Err(BudgetedProductError::Product(ProductRefusal::Stopped(
+            ProductStop::Cancelled(CancelCause::Deadline)
+        )))
+    ));
+}
+
+/// FR-196-AC-5: a contract fault past the deciding position keeps the
+/// original control. The earlier prefix must not consume a second search.
+#[trace("FR-196-AC-5", "FR-196-AC-21", "FR-203-AC-13")]
+#[test]
+fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
+    let mut model = growth_model();
+    model.body = "pre Live using v on M::Server::grow { self.level < 65 }\n\
+        function remainder using vc(x: Integer): Integer pure { 1 mod x }\n\
+        post Grown using vc on M::Server::grow { self.level = pre(self.level) + 1 \
+            and remainder(65 - self.level) >= 0 }\n\
+        workload Steady on M { weight Server::grow = 1; }\n\
+        probabilistic Late using ev on M over (s: M::Server) under Steady on origin \
+            { probability >= 0.5 [ eventually[0,65] holds(s.level = 1) ] }"
+        .to_owned();
+    let world = World::new_with_mode(&model, filament_semantic_value::checking::CheckMode::Kernel);
+    let cancel = Cancel::new();
+    let request = world.request("Late", fsl_replay::ModelCheckLimits::default());
+    let bounds = ItemBounds::new(&request.limits, &cancel);
+    let item = bounds.exec();
+    let built = build_product_with_key_budget(
+        request,
+        IdentityLimits::default(),
+        &item,
+        &cancel,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("a late contract failure retains its original path");
+    let ProbBuild::Undefined(path) = built else {
+        panic!("expected a contract failure beyond the decided root");
+    };
+    assert_eq!(path.position, 64);
+    assert_eq!(path.steps.len(), 64);
+    assert_eq!(path.steps.last().unwrap().target, path.key);
+    assert_eq!(
+        path.state_key,
+        fsl_eval::simulation::StateKey::from_canonical_bytes(path.key.model.clone())
+    );
+    assert_eq!(path.initial, 0);
+    assert!(path.steps.iter().all(|step| step
+        .action
+        .as_ref()
+        .is_some_and(|op| op.operation.contains("Server/grow"))));
 }
 
 #[trace("TC-636", "FR-201-AC-22", "FR-282-AC-17")]

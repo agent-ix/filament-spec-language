@@ -885,22 +885,19 @@ pub(super) fn arithmetic_error(
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
 pub(super) fn build_product<'i>(
     cx: &ProductCx<'_>,
-    mut request: ProductRequest<'_>,
+    request: ProductRequest<'_>,
     candidate_budget: Option<&mut candidate::CandidateBudget<'_, '_>>,
     exec: &'i ItemExec<'i>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
     let claim = cx.claim;
-    let limits = cx.limits;
     let cancel = cx.cancel;
-    let simulation = &cx.simulation;
     let subject = cx.subject();
     let built = if let Some(budget) = candidate_budget {
         use crate::exact_probabilistic::{
             build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
         let identity = budget.identity;
-        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
             accounting::product(accounting, request),
             identity,
@@ -919,30 +916,6 @@ pub(super) fn build_product<'i>(
                     claim,
                     exec,
                 ));
-            }
-            Err(BudgetedProductError::Undefined(_)) => {
-                // The proof-only budgeted builder does not retain a failing path.
-                // Re-explore only that case under the same finite state, edge,
-                // expansion and evaluation limits; keys are bounded by the
-                // model identity owner, then admitted again by native replay.
-                let undefined_request = ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: simulation.clone(),
-                        proof_bounds,
-                    },
-                    claim,
-                    limits,
-                };
-                let result = build_retaining_monitor_in_scope(
-                    accounting::product(accounting, undefined_request),
-                    exec,
-                    cancel,
-                    candidate::NativeProbabilityOperations,
-                );
-                match result {
-                    Ok(built) => built,
-                    Err(error) => return stop(build_refusal(error, subject, exec)),
-                }
             }
         }
     } else {

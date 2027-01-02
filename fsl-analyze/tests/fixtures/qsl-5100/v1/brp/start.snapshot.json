@@ -1,0 +1,35 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {
+    "authority": "test",
+    "identity": "qsl-5100/brp/start"
+  },
+  "model": {
+    "identity": "test/qsl-5100-brp"
+  },
+  "observation": "current",
+  "anchor": {
+    "kind": "initialization",
+    "name": "start"
+  },
+  "populations": [
+    {
+      "population": "ix://test/qsl-5100-brp/nodes",
+      "complete": true,
+      "objects": [
+        {
+          "key": "n",
+          "type": "ix://test/qsl-5100-brp/Node",
+          "fields": {
+            "at": {
+              "integer": "0"
+            },
+            "retry": {
+              "integer": "0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

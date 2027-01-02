@@ -1,0 +1,33 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model M = "test/qsl-5100-consensus";
+
+pre LeftReady using v on M::Node::drawLeft { self.left = 0 }
+post LeftCoin using v on M::Node::drawLeft { self.left = 1 + bit }
+pre RightReady using v on M::Node::drawRight { self.right = 0 }
+post RightCoin using v on M::Node::drawRight { self.right = 1 + bit }
+random Node::drawLeft(bit) ~ { 0: 1, 1: 1 };
+random Node::drawRight(bit) ~ { 0: 1, 1: 1 };
+
+pre LeftPending using v on M::Node::addLeft { (self.left = 1 or self.left = 2) and self.at > 0 and self.at < 12 }
+post LeftUpdate using v on M::Node::addLeft {
+  self.at = pre(self.at) + (if pre(self.left) = 1 then -1 else 1) and self.left = 3
+}
+pre RightPending using v on M::Node::addRight { (self.right = 1 or self.right = 2) and self.at > 0 and self.at < 12 }
+post RightUpdate using v on M::Node::addRight {
+  self.at = pre(self.at) + (if pre(self.right) = 1 then -1 else 1) and self.right = 3
+}
+
+pre LeftWritten using v on M::Node::lookLeft { self.left = 3 }
+post LeftDecision using v on M::Node::lookLeft {
+  self.left = (if self.at <= 2 then 4 else if self.at >= 10 then 5 else 0)
+}
+pre RightWritten using v on M::Node::lookRight { self.right = 3 }
+post RightDecision using v on M::Node::lookRight {
+  self.right = (if self.at <= 2 then 4 else if self.at >= 10 then 5 else 0)
+}
+
+probabilistic BothOne using inf on M over (n: M::Node) under every scheduler on origin {
+  probability >= rational(49,128) [ eventually holds(n.left = 5 and n.right = 5) ]
+}
