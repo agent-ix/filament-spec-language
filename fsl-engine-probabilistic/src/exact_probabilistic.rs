@@ -159,6 +159,12 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProductConstructionCounts {
+    /// Top-level product construction attempts.
+    pub graph_builds: usize,
+    /// SCC partition passes used to prepare exact probability evidence.
+    pub partitions: usize,
+    /// Top-level exact product solves.
+    pub solves: usize,
     /// Successor relation construction calls.
     pub relations: usize,
     /// Full targets materialized after state admission (including roots).
@@ -185,6 +191,33 @@ pub fn reset_product_construction_counts() {
 #[cfg(feature = "test-support")]
 pub fn product_construction_counts() -> ProductConstructionCounts {
     PRODUCT_CONSTRUCTION.get()
+}
+
+#[cfg(feature = "test-support")]
+pub fn observe_graph_build() {
+    PRODUCT_CONSTRUCTION.with(|counts| {
+        let mut next = counts.get();
+        next.graph_builds += 1;
+        counts.set(next);
+    });
+}
+
+#[cfg(feature = "test-support")]
+pub fn observe_partition() {
+    PRODUCT_CONSTRUCTION.with(|counts| {
+        let mut next = counts.get();
+        next.partitions += 1;
+        counts.set(next);
+    });
+}
+
+#[cfg(feature = "test-support")]
+pub fn observe_solve() {
+    PRODUCT_CONSTRUCTION.with(|counts| {
+        let mut next = counts.get();
+        next.solves += 1;
+        counts.set(next);
+    });
 }
 
 pub(crate) fn observe_relation_construction() {

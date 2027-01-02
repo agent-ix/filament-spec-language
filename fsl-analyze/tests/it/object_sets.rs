@@ -2133,7 +2133,13 @@ fn exact_names_no_initial_state() {
 #[trace("TC-3241", "FR-203-AC-36")]
 #[test]
 fn exact_refuses_before_instancing() {
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     check_probabilistic(Probabilistic::Exact, &[NO_UNIVERSE, CONFLICT]);
+    let work = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 conflict work: {work:?}");
+    assert_eq!(work.graph_builds, 0);
+    assert_eq!(work.partitions, 0);
+    assert_eq!(work.solves, 0);
 }
 
 #[trace("TC-3241", "FR-203-AC-36")]

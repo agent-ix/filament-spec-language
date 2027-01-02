@@ -81,7 +81,7 @@ mod exec_fixture;
 pub mod execute;
 pub mod hybrid;
 pub mod hybrid_replay;
-/// Test-only counters for owner-retained bytes during one checker call.
+/// Test-only counters for checker retention and probability graph work.
 #[cfg(feature = "test-support")]
 #[path = "test_support.rs"]
 pub mod measurement_support;

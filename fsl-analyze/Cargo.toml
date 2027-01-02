@@ -126,7 +126,9 @@ fsl-analyze = { path = ".", features = ["test-support"] }
 # zone replay tests until S4 writes timed members (QSL-580).
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 # Independent clock preflight controls call the owning checker directly.
-fsl-replay-certificate-check = { path = "../fsl-replay-certificate-check" }
+fsl-replay-certificate-check = { path = "../fsl-replay-certificate-check", features = [
+    "test-support",
+] }
 # The model-check tests compile a modelled unit through S1 to S4 and check
 # its temporal clauses with `fsl-semantics`' test-only `check_clauses`.
 fsl-cst = { path = "../fsl-cst" }
