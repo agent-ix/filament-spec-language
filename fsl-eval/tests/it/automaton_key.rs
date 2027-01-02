@@ -1761,11 +1761,18 @@ fn a_guarded_tp4_key_carries_its_phase() {
 fn buchi_keys_refuse_the_wrong_form_phase_and_waiting_facts() {
     let plain = buchi(LIVE, "on origin");
     let guarded = buchi(LIVE, GUARD);
+    let history = buchi("eventually once always holds(c.level = 1)", GUARD);
+    assert!(history.uses_history_form());
     let branch = r#"[[[[],"negative"]],[],[],[]]"#;
     let activation = r#"[[[[],"negative"]],[],[],[["activation"]]]"#;
     let empty = "[[],[],[],[]]";
     let in_context = |activation: &str, body: String| buchi_key(activation, &body);
     let cases = [
+        (
+            &history,
+            in_context("each-when", format!(r#"["guarded-buchi","waiting",{empty}]"#)),
+            KeyRefusal::WrongForm("guarded-buchi".into()),
+        ),
         // a supplied `["activation"]` member, which is derived from the phase
         (
             &plain,
