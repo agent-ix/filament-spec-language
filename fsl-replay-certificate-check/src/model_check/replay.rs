@@ -2667,7 +2667,7 @@ fn walk_refusal(error: ProtocolWalkError, ctx: &EvalContext<'_>) -> ReplayRefusa
     use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 
     match error {
-        ProtocolWalkError::Initial(error) => refused(ModelTraceRefusal::Protocol(error.into())),
+        ProtocolWalkError::Initial(error) => refused(ModelTraceRefusal::Protocol(error)),
         ProtocolWalkError::InitialOrdinal { index, count } => {
             refused(ModelTraceRefusal::InitialState { index, count })
         }

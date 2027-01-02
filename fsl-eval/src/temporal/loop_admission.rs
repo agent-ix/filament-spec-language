@@ -7,10 +7,10 @@ use crate::model_subject::{C4MaterializedPosition, C4MaterializedRead, ModelInst
 use crate::simulation::model::{
     BorrowedPredicateError, ModelKeyExpansionError, PreparedClauseLetters,
 };
-use crate::simulation::protocol::{MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition};
-use crate::simulation::{
-    ExpansionFailure, InitialStateRefusal, StateKey, StateKeyError, SubjectSystem, TransitionSystem,
+use crate::simulation::protocol::{
+    MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
+use crate::simulation::{ExpansionFailure, StateKey, StateKeyError, SubjectSystem};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Stop;
 use fsl_foundation::{eval_storage::LeasedVec, stop_record::StopRecord};
@@ -35,7 +35,7 @@ pub enum ProtocolWalkError {
     Profile,
     /// Initial admission stopped or refused.
     #[error("protocol initial admission: {0}")]
-    Initial(#[from] InitialStateRefusal),
+    Initial(#[from] ProtocolRefusal),
     /// No root has the selected ordinal.
     #[error("protocol initial ordinal {index} is out of {count}")]
     InitialOrdinal {

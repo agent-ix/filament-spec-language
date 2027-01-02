@@ -385,7 +385,7 @@ fn position(index: usize) -> Result<u64, ModelCheckRefusal> {
 fn path_failure(letters: &dyn ModelLetters, error: ProtocolWalkError) -> ModelCheckRefusal {
     match error {
         ProtocolWalkError::Binding(error) => carried_atom_refusal(letters.c4_stop(error)),
-        ProtocolWalkError::Initial(error) => ModelCheckRefusal::Protocol(error.into()),
+        ProtocolWalkError::Initial(error) => ModelCheckRefusal::Protocol(error),
         ProtocolWalkError::Key(error) => carried_atom_refusal(error.into()),
         ProtocolWalkError::Storage(stop) => stopped_refusal(stop),
         ProtocolWalkError::Stopped(stop) => carried_atom_refusal(AtomStop::Stopped(*stop)),
