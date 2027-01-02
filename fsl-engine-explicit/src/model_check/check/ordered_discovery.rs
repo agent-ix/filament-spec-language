@@ -613,8 +613,9 @@ where
             )
             .into());
         }
+        let discovery = (self.publish)(step, eval)?;
         self.stats.product_edges += 1;
-        let CheckedStepDiscovery::New(id, finding) = (self.publish)(step, eval)? else {
+        let CheckedStepDiscovery::New(id, finding) = discovery else {
             return Ok(());
         };
         self.stats.product_states = widen(id.index().saturating_add(1));
@@ -817,9 +818,7 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
             };
         }
         #[cfg(feature = "engine-probe")]
-        let positions = self
-            .positions
-            .filter(|_| matches!(exit, DiscoveryExit::Exhausted));
+        let positions = self.positions;
         Ok(DiscoveryRun {
             exit,
             stats: self.stats,
@@ -836,6 +835,7 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
     roots: SearchRoots<'_>,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
+    #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DiscoveryRun, ModelCheckRefusal> {
     let mut producer = BorrowedProducer {
@@ -855,8 +855,54 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
         #[cfg(feature = "engine-probe")]
         positions: probe::ordered_discovery_requested().then_some(0),
     };
-    ordered_frontier::explore(&mut producer, ctx)?;
+    let explored = ordered_frontier::explore(&mut producer, ctx);
+    #[cfg(feature = "engine-probe")]
+    if probe::ordered_discovery_requested() && producer.positions.is_some() {
+        probe::ordered_discovery_started(discovery_prefix(
+            relation,
+            storage,
+            producer.store.store().backend_len(),
+            producer.positions,
+            producer.stats.product_edges,
+        ));
+    }
+    explored?;
     producer.into_run(ctx)
+}
+
+#[cfg(feature = "engine-probe")]
+fn discovery_prefix(
+    relation: &BorrowedRelation<'_, '_>,
+    storage: OrderedDiscoveryStorage,
+    states: usize,
+    positions: Option<u64>,
+    transitions: u64,
+) -> OrderedDiscoveryCounts {
+    let delivery = relation.completed_delivery();
+    let (packed_staged, packed_direct) = relation.packed_action_execution();
+    let layout = relation.packed_layout();
+    OrderedDiscoveryCounts {
+        completed: false,
+        scalar_specialized: packed_staged || packed_direct,
+        direct: Some(
+            packed_direct || delivery.as_ref().is_some_and(|value| value.direct),
+        ),
+        staged: Some(
+            packed_staged || delivery.as_ref().is_some_and(|value| value.staged),
+        ),
+        row_stride_bytes: delivery
+            .as_ref()
+            .map_or_else(|| layout.packed_row_bytes(), |value| value.row_stride_bytes),
+        row_bits: delivery
+            .as_ref()
+            .map_or_else(|| layout.row_schema().bit_len(), |value| value.row_bits),
+        product: OrderedDiscoveryProduct::ModelRow,
+        storage,
+        workers: 1,
+        states: u64::try_from(states).ok(),
+        positions,
+        transitions: Some(transitions),
+    }
 }
 
 /// Select the checked safety producer before allocating its discovery owner.
@@ -1218,27 +1264,6 @@ fn settle_rows<
     #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
-    #[cfg(feature = "engine-probe")]
-    {
-        let layout = relation.packed_layout();
-        let (packed_staged, packed_direct) = relation.packed_action_execution();
-        probe::ordered_discovery_started(OrderedDiscoveryCounts {
-            completed: false,
-            scalar_specialized: packed_staged || packed_direct,
-            direct: None,
-            staged: None,
-            packed_direct,
-            packed_staged,
-            row_stride_bytes: layout.packed_row_bytes(),
-            row_bits: layout.row_schema().bit_len(),
-            product: OrderedDiscoveryProduct::ModelRow,
-            storage,
-            workers: 1,
-            states: 0,
-            positions: 0,
-            transitions: 0,
-        });
-    }
     let search = search(
         system,
         relation,
@@ -1246,6 +1271,8 @@ fn settle_rows<
         roots,
         limits,
         max_depth,
+        #[cfg(feature = "engine-probe")]
+        storage,
         ctx,
     );
     if let Some(executed) = relation.action_execution() {
@@ -1261,31 +1288,15 @@ fn settle_rows<
     #[cfg(feature = "engine-probe")]
     let observed = search.as_ref().ok().and_then(|run| {
         let positions = run.positions?;
-        let completed = relation.completed_delivery();
-        let (row_stride_bytes, row_bits) = completed.as_ref().map_or_else(
-            || {
-                let layout = relation.packed_layout();
-                (layout.packed_row_bytes(), layout.row_schema().bit_len())
-            },
-            |summary| (summary.row_stride_bytes, summary.row_bits),
-        );
-        let (packed_staged, packed_direct) = relation.packed_action_execution();
-        Some(OrderedDiscoveryCounts {
-            completed: true,
-            scalar_specialized: packed_staged || packed_direct,
-            direct: completed.as_ref().map(|summary| summary.direct),
-            staged: completed.as_ref().map(|summary| summary.staged),
-            packed_direct,
-            packed_staged,
-            row_stride_bytes,
-            row_bits,
-            product: OrderedDiscoveryProduct::ModelRow,
+        let receipt = discovery_prefix(
+            relation,
             storage,
-            workers: 1,
-            states: run.stats.product_states,
-            positions,
-            transitions: run.stats.product_edges,
-        })
+            adapter.store().backend_len(),
+            Some(positions),
+            run.stats.product_edges,
+        );
+        probe::ordered_discovery_started(receipt);
+        Some(receipt)
     });
     let outcome = search.and_then(|run| {
         run.bind(claim, system, ctx, relation, &adapter)
@@ -1295,7 +1306,8 @@ fn settle_rows<
     let outcome = outcome?;
     close?;
     #[cfg(feature = "engine-probe")]
-    if let Some(counts) = observed {
+    if let Some(mut counts) = observed {
+        counts.completed = matches!(&outcome.0, ModelCheckOutcome::HoldsUnchecked { .. });
         probe::ordered_discovery_completed(counts);
     }
     Ok(outcome)

@@ -15,21 +15,13 @@ const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct OrderedDiscoveryCounts {
     /// Whether search, result binding, and store close all completed.
-    /// `false` receipts carry route/layout evidence only; their work totals
-    /// may be partial.
     pub completed: bool,
     /// The chosen action producer used the prepared scalar specialization.
     pub scalar_specialized: bool,
-    /// Whether a completed C3 parent visit lent steps directly in final order.
+    /// Whether any attempted or completed C3 parent visit used direct delivery.
     pub direct: Option<bool>,
-    /// Whether a completed C3 parent visit staged steps for ordered delivery.
+    /// Whether any attempted or completed C3 parent visit used staged delivery.
     pub staged: Option<bool>,
-    /// Whether the producer selected direct packed delivery, including when
-    /// the first attempted parent did not complete.
-    pub packed_direct: bool,
-    /// Whether the producer selected staged packed delivery, including when
-    /// the first attempted parent did not complete.
-    pub packed_staged: bool,
     /// Fixed packed row stride in bytes, as reported by C3.
     pub row_stride_bytes: usize,
     /// Logical bits in each packed row, excluding stride padding.
@@ -40,12 +32,12 @@ pub struct OrderedDiscoveryCounts {
     pub storage: OrderedDiscoveryStorage,
     /// Workers that executed the ordered discovery loop.
     pub workers: usize,
-    /// Distinct positions in the shared C2 store.
-    pub states: u64,
-    /// Candidate positions consumed by completed producer visits.
-    pub positions: u64,
-    /// Successful transitions, including duplicate targets.
-    pub transitions: u64,
+    /// Distinct positions in the shared C2 store at this prefix.
+    pub states: Option<u64>,
+    /// Candidate positions from completed C3 expansion summaries at this prefix.
+    pub positions: Option<u64>,
+    /// Successfully published transitions, including duplicate targets.
+    pub transitions: Option<u64>,
 }
 
 /// Complete C2 identity retained for an ordinary invariant position.
@@ -93,13 +85,21 @@ pub(super) fn ordered_discovery_requested() -> bool {
 }
 
 pub(super) fn ordered_discovery_completed(counts: OrderedDiscoveryCounts) {
-    ORDERED_DISCOVERY.set(Some(Some(counts)));
+    ORDERED_DISCOVERY.with(|scope| {
+        if scope.get().is_some() {
+            scope.set(Some(Some(counts)));
+        }
+    });
 }
 
-/// Publish producer-known route and layout evidence as soon as the shared
-/// search starts. A later completed receipt replaces this partial snapshot.
+/// Publish producer-known route and layout evidence once shared search returns.
+/// A later successful binding and close replace this route-only snapshot.
 pub(super) fn ordered_discovery_started(counts: OrderedDiscoveryCounts) {
-    ORDERED_DISCOVERY.set(Some(Some(counts)));
+    ORDERED_DISCOVERY.with(|scope| {
+        if scope.get().is_some() {
+            scope.set(Some(Some(counts)));
+        }
+    });
 }
 
 /// Run a qualification item without preparing the register specialization.

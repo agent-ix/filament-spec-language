@@ -81,6 +81,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let (class, counts) =
             observation.ok_or("ordered discovery did not complete through Analyze")?;
+        if !counts.completed {
+            return Err("the ordered discovery receipt is incomplete".into());
+        }
         if force_generic
             && (counts.scalar_specialized
                 || (counts.direct, counts.staged) != (Some(false), Some(true)))
@@ -97,7 +100,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "ordered_discovery": counts,
             })
         );
-        if (counts.states, counts.positions, counts.transitions) != (539_634, 21_585_360, 4_844_412)
+        if (counts.states, counts.positions, counts.transitions)
+            != (Some(539_634), Some(21_585_360), Some(4_844_412))
         {
             return Err("the completed run did not match the Commit n=12 counts".into());
         }
@@ -202,6 +206,7 @@ mod tests {
                 observe_checkpoint(&request, &CommandLimits::analyze(), force_generic).unwrap();
             assert_eq!(result.exit_code, 0, "{:?}", result.value);
             let (class, counts) = observation.expect("ordered discovery completed");
+            assert!(counts.completed);
             assert_eq!(class, "compiled");
             assert_eq!(counts.scalar_specialized, !force_generic);
             assert_eq!(counts.product, OrderedDiscoveryProduct::ModelRow);
@@ -218,7 +223,7 @@ mod tests {
             }
             assert_eq!(
                 (counts.states, counts.positions, counts.transitions),
-                (18, 180, 44)
+                (Some(18), Some(180), Some(44))
             );
         }
     }
