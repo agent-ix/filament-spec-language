@@ -118,7 +118,6 @@ impl Negotiate for Supported {
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<
         (
@@ -449,7 +448,6 @@ mod tests {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-            _storage: &filament_exact::StorageBudget,
             _cancel: &filament_exact::Cancel,
         ) -> Result<
             (
@@ -470,7 +468,7 @@ mod tests {
                 ));
             }
             let mut supported = Supported;
-            supported.negotiate(item, candidates, _bounds, _storage, _cancel)
+            supported.negotiate(item, candidates, _bounds, _cancel)
         }
     }
 

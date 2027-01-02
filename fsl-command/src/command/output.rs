@@ -2373,12 +2373,11 @@ mod tests {
         let spelling =
             fsl_foundation::diagnostic::Spelling::new(fixture.bounds(), fixture.storage());
         let root = |name: &str| {
-            filament_exact::NodeKey::construct(
+            filament_exact::NodeKey::construct_unmetered(
                 "pkg".to_owned(),
                 vec![filament_exact::PathSegment::Text(name.to_owned())],
                 0,
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("a bounded fixture root type key is well formed")
         };
@@ -2389,16 +2388,14 @@ mod tests {
         let supplied_text = spelling
             .key(&supplied_key)
             .expect("the root key is bounded");
-        let required = filament_exact::UniverseId::construct(
+        let required = filament_exact::UniverseId::construct_unmetered(
             required_key,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the required universe is bounded");
-        let supplied = filament_exact::UniverseId::construct(
+        let supplied = filament_exact::UniverseId::construct_unmetered(
             supplied_key,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the supplied universe is bounded");
         let record = fsl_foundation::diagnostic::kernel_refusal_record(

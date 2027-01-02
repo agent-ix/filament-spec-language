@@ -4,9 +4,9 @@
 use filament_canonical::{Encode, Error, Node, NodeRef, Sink, Writer};
 use ix_trace_rs::implements;
 
-use super::provision::{ProvisionKind, Provision};
+use super::provision::Provision;
 use super::{
-    ArtifactMember, AttachmentBindingCause as Binding, AttachmentBudget,
+    ArtifactMember, AttachmentBindingCause as Binding, AttachmentLimits,
     AttachmentShapeCause as Shape, ClaimAttachment, ClaimIdentity, DecisionIdentity,
     EvidenceAttachmentCause as Cause, EvidenceAttachmentError as Fault, EvidenceAttachmentRefusal,
     EvidenceAttachmentResult, EvidenceIdentity, Locus, RawSourceRef, RecordingAttachment,
@@ -172,7 +172,7 @@ impl<'a> Path<'a> {
         let mut digits = [0; usize::BITS as usize];
         let mut tokens = [None; 4];
         if let Some((group, index)) = self.indexed {
-            owner.admit(ProvisionKind::Traversal, u128::from(usize::BITS))?;
+            owner.poll()?;
             let mut cursor = std::io::Cursor::new(&mut digits[..]);
             std::io::Write::write_fmt(&mut cursor, format_args!("{index}"))
                 .map_err(|_| owner.allocation())?;
@@ -214,7 +214,7 @@ fn fields<'a, const N: usize>(
     };
     let mut found = [None; N];
     for (name, value) in members {
-        owner.admit(ProvisionKind::Traversal, name.len() as u128 + N as u128)?;
+        owner.poll()?;
         let Some(index) = names.iter().position(|key| *key == name) else {
             return Err(shape(owner, Shape::UnknownMember, at().key(name)));
         };
@@ -274,7 +274,7 @@ fn read_graph<'a>(
     let mut known = Vec::new();
     owner.reserve(&mut known, nodes.len())?;
     for (index, node) in nodes.enumerate() {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         known.push(read_identity(owner, node, || {
             Path::member("nodes", index, "")
         })?);
@@ -282,7 +282,7 @@ fn read_graph<'a>(
     let mut drafts = Vec::new();
     owner.reserve(&mut drafts, edges.len())?;
     for (index, edge) in edges.enumerate() {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         let at = |field| Path::member("edges", index, field);
         let [from, provenance, relation, scope, to] = fields(
             owner,
@@ -311,7 +311,7 @@ fn position(
     let mut low = 0;
     let mut high = ordered.len();
     while low < high {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         let middle = low + (high - low) / 2;
         let node = nodes[ordered[middle]];
         let order = match node.kind.cmp(&identity.kind) {
@@ -342,7 +342,7 @@ fn check_graph(
                 duplicate.get_or_insert(index);
             }
             Err(at) => {
-                owner.admit(ProvisionKind::Traversal, (ordered.len() - at) as u128 + 1)?;
+                owner.poll()?;
                 ordered.insert(at, index);
             }
         }
@@ -428,7 +428,7 @@ fn check_custody(
     let mut bound = Vec::new();
     owner.reserve(&mut bound, nodes.len())?;
     for node in nodes.iter().copied() {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         let protected = matches!(
             node.kind,
             Kind::Source
@@ -448,7 +448,7 @@ fn check_custody(
         bound.push(admitted);
     }
     for (index, edge) in edges.iter().enumerate() {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         let from = nodes[edge.from];
         let to = nodes[edge.to];
         if !bound[edge.from] || !bound[edge.to] || !edge.relation.binds_original(from.kind, to.kind)
@@ -494,7 +494,7 @@ fn insert_named(
 ) -> Result<(), Fault> {
     if let Err(at) = position(owner, nodes, list, nodes[id])? {
         owner.reserve(list, 1)?;
-        owner.admit(ProvisionKind::Traversal, (list.len() - at) as u128 + 1)?;
+        owner.poll()?;
         list.insert(at, id);
     }
     Ok(())
@@ -510,14 +510,14 @@ fn discharge(
     let mut claims = Vec::new();
     owner.reserve(&mut links, nodes.len())?;
     for (index, node) in nodes.iter().enumerate() {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         links.push(Links::default());
         if node.kind == Kind::Claim {
             insert_named(owner, nodes, &mut claims, index)?;
         }
     }
     for edge in edges {
-        owner.admit(ProvisionKind::Traversal, 1)?;
+        owner.poll()?;
         let target: &mut Links = &mut links[edge.to];
         match edge.relation {
             Relation::Derived => owner.push(&mut target.derived_from, edge.from)?,
@@ -544,18 +544,18 @@ fn discharge(
     owner.output_reserve(&mut results, claims.len())?;
     let mut visited = Vec::new();
     owner.reserve(&mut visited, nodes.len())?;
-    owner.admit(ProvisionKind::Traversal, nodes.len() as u128)?;
+    owner.poll()?;
     visited.resize(nodes.len(), false);
     let mut pending = Vec::new();
     for claim in claims {
-        owner.admit(ProvisionKind::Traversal, nodes.len() as u128)?;
+        owner.poll()?;
         visited.fill(false);
         visited[claim] = true;
         owner.push(&mut pending, claim)?;
         while let Some(node) = pending.pop() {
-            owner.admit(ProvisionKind::Traversal, 1)?;
+            owner.poll()?;
             for &child in &links[node].derived_from {
-                owner.admit(ProvisionKind::Traversal, 1)?;
+                owner.poll()?;
                 if !visited[child] {
                     visited[child] = true;
                     owner.push(&mut pending, child)?;
@@ -567,7 +567,7 @@ fn discharge(
         let mut evidence = Vec::new();
         let linked = &links[claim];
         for &id in &linked.supporting {
-            owner.admit(ProvisionKind::Traversal, 1)?;
+            owner.poll()?;
             if links[id].generated && !visited[id] {
                 has_support = true;
                 if linked.decision.is_some() {
@@ -603,7 +603,6 @@ fn identity<S: Sink + ?Sized>(
     kind: &str,
     name: &str,
 ) -> Result<(), Error> {
-    writer.admit_work(filament_canonical::WorkKind::WriterVisit, name.len())?;
     writer.begin_object()?;
     writer.name("kind")?;
     writer.string(kind)?;
@@ -662,10 +661,10 @@ pub(super) fn attach(
     bytes: &[u8],
     document: RawSourceRef,
     originals: &[RecordingAttachment<'_>],
-    budget: AttachmentBudget<'_>,
+    limits: AttachmentLimits<'_>,
 ) -> Result<EvidenceAttachmentResult, Fault> {
-    let input_limit = budget.max_input_bytes;
-    let owner = Provision::new(document, budget);
+    let input_limit = limits.max_input_bytes;
+    let owner = Provision::new(document, limits);
     owner.poll()?;
     check_originals(&owner, originals)?;
     if bytes.len() as u128 > u128::from(input_limit) {

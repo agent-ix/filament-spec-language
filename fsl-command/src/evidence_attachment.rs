@@ -24,7 +24,6 @@ use crate::command::{AnalyzeReadError, RunResult};
 pub struct RecordingAttachment<'result> {
     _result: &'result RunResult,
     names: RecordingNames,
-    _storage: filament_exact::StorageLease,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -39,15 +38,10 @@ pub(crate) struct RecordingNames {
 }
 
 impl<'result> RecordingAttachment<'result> {
-    pub(crate) fn from_projection(
-        result: &'result RunResult,
-        names: RecordingNames,
-        storage: filament_exact::StorageLease,
-    ) -> Self {
+    pub(crate) fn from_projection(result: &'result RunResult, names: RecordingNames) -> Self {
         Self {
             _result: result,
             names,
-            _storage: storage,
         }
     }
 
@@ -95,14 +89,12 @@ pub enum RecordingAttachmentError {
     Admission(#[from] AnalyzeReadError),
 }
 
-/// Caller-owned funding for one attachment check.
-pub struct AttachmentBudget<'a> {
+/// Size and cancellation limits for one attachment check.
+pub struct AttachmentLimits<'a> {
     /// Maximum encoded graph bytes.
     pub max_input_bytes: u64,
     /// Bounded cancellation and value semantics for the graph walk.
     pub bounds: &'a filament_exact::Bounds,
-    /// Live storage owned by the graph walk.
-    pub storage: &'a filament_exact::StorageBudget,
 }
 
 /// Attach the graph to the supplied original recording items.
@@ -119,9 +111,9 @@ pub fn attach_evidence(
     bytes: &[u8],
     document: RawSourceRef,
     originals: &[RecordingAttachment<'_>],
-    budget: AttachmentBudget<'_>,
+    limits: AttachmentLimits<'_>,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
-    graph::attach(bytes, document, originals, budget)
+    graph::attach(bytes, document, originals, limits)
 }
 
 /// Owned FR-310 claims and their exact JCS result bytes.
@@ -270,7 +262,7 @@ pub enum EvidenceAttachmentError {
         /// Attachment document locus.
         locus: Locus,
     },
-    /// A graph value or live-storage bound stopped the attachment.
+    /// A graph value bound stopped the attachment.
     #[error("graph bounded execution at {locus}: {stop:?}")]
     GraphStop {
         /// The bound that stopped the walk.

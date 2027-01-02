@@ -27,7 +27,7 @@ fn exact_integer_text(value: &filament_exact::Integer) -> String {
         &cancel,
     );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    crate::bounded::integer_text(value, exec.bounds(), exec.storage().budget())
+    crate::bounded::integer_text(value, exec.bounds())
         .expect("fixture integer fits the route defaults")
         .as_str()
         .to_owned()
@@ -166,12 +166,11 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
 
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let key = filament_exact::NodeKey::construct(
+    let key = filament_exact::NodeKey::construct_unmetered(
         "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("shape".into())],
         0,
         fixture.bounds(),
-        fixture.storage(),
     )
     .expect("a bounded fixture node key");
     let id = fsl_package_base::wire_id::structural_id(&key);

@@ -619,7 +619,7 @@ fn stage_compiled(
             detail: refusal.to_string(),
         })?;
     poll_cancel(cancel)?;
-    let mut files = tree::Files::new(exec.bounds(), exec.storage().budget());
+    let mut files = tree::Files::new(exec.bounds());
     files.copy("checked-package.json", bytes)?;
     let plans = fsl_package::emit_verification_plans(
         compiled.checked.package(),

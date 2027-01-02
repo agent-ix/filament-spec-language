@@ -4,9 +4,7 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{
-    Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
-};
+use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_analyze::analyze::{document::Negotiate, ClaimItem, DispositionDiagnostic};
 use fsl_command::{
     command::{
@@ -14,7 +12,7 @@ use fsl_command::{
         RunResult,
     },
     evidence_attachment::{
-        attach_evidence, AttachmentBindingCause, AttachmentBudget, AttachmentShapeCause,
+        attach_evidence, AttachmentBindingCause, AttachmentLimits, AttachmentShapeCause,
         ClaimAttachment, EvidenceAttachmentCause, EvidenceAttachmentError,
         EvidenceAttachmentResult, RecordingAttachment, RecordingAttachmentError, UnresolvedReason,
     },
@@ -30,7 +28,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const ITEM: usize = 0;
-const NATIVE_BOUND: u64 = 1_000_000_000;
 
 struct NativeOnly;
 
@@ -40,7 +37,6 @@ impl Negotiate for NativeOnly {
         _: &ClaimItem,
         candidates: &CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         let CandidateOutcome::Candidates(set) = candidates else {
@@ -100,9 +96,6 @@ fn recording<R>(
         }
     }
     let mut caller = CommandLimits::analyze();
-    for setting in [Setting::I2NativeJoinStorage, Setting::I2ReadStorageBytes] {
-        assert!(caller.set_bound(setting, NATIVE_BOUND));
-    }
     with_analyze_execution(
         &directory.path().join("analyze.json"),
         RunLimits::default(),
@@ -197,27 +190,24 @@ fn check(
     bytes: &[u8],
     originals: &[RecordingAttachment<'_>],
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
-    check_with(bytes, originals, 1 << 24, &Cancel::new())
+    check_with(bytes, originals, &Cancel::new())
 }
 
 fn check_with(
     bytes: &[u8],
     originals: &[RecordingAttachment<'_>],
-    storage_bytes: u64,
     cancel: &Cancel,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
     let bounds = Bounds::new(
         fsl_replay_base::test_support::scalar_limits(),
         cancel.clone(),
     );
-    let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
     attach_evidence(
         bytes,
         document(),
         originals,
-        AttachmentBudget {
+        AttachmentLimits {
             bounds: &bounds,
-            storage: &storage,
             max_input_bytes: 1 << 20,
         },
     )
@@ -484,67 +474,28 @@ fn refuses_kind_unknown_duplicate_and_unbound_identity() {
 
 #[test]
 #[trace("FSpec-FR-310-AC-4", "FR-621-AC-46")]
-fn graph_denial_moves_caller_sized_document_identity() {
-    let document = RawSourceRef::new("a".repeat(1 << 18), "b".repeat(1 << 18)).unwrap();
-    let authority = document.authority().as_ptr();
-    let name = document.identity().as_ptr();
-    let cancel = Cancel::new();
-    let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel);
-    let storage = StorageBudget::new(StorageClass::Builder, 0);
-    let result = attach_evidence(
-        br#"{"edges":[],"format":"evidence-attachment/1","nodes":[]}"#,
-        document,
-        &[],
-        AttachmentBudget {
-            bounds: &bounds,
-            storage: &storage,
-            max_input_bytes: 1024,
-        },
-    );
-    let Err(EvidenceAttachmentError::GraphStop {
-        stop,
-        locus: Locus::Artifact { identity, pointer },
-    }) = result
-    else {
-        panic!("expected the first graph denial: {result:?}");
-    };
-    assert!(matches!(&stop, filament_exact::Stop::Physical(_)));
-    assert_eq!(pointer.as_str(), "");
-    assert_eq!(identity.authority().as_ptr(), authority);
-    assert_eq!(identity.identity().as_ptr(), name);
-    println!("attachment graph stop: {stop:?}, member {pointer:?}");
-}
-
-#[test]
-#[trace("FSpec-FR-310-AC-4", "FR-621-AC-46")]
-fn graph_funds_dynamic_refusal_pointer_before_materialization() {
+fn graph_reports_dynamic_refusal_pointer_before_materialization() {
     let key = "/~".repeat(1024);
     let pointer_text = format!("/{}", "~1~0".repeat(1024));
     let mut graph = json!({"edges": [], "format": "evidence-attachment/1", "nodes": []});
     graph[&key] = json!(0);
     let bytes = encode(&graph).unwrap();
-    let run = |graph_storage| {
+    let run = || {
         let cancel = Cancel::new();
         let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel);
-        let storage = StorageBudget::new(StorageClass::Builder, graph_storage);
         attach_evidence(
             &bytes,
             document(),
             &[],
-            AttachmentBudget {
+            AttachmentLimits {
                 bounds: &bounds,
-                storage: &storage,
                 max_input_bytes: 1 << 16,
             },
         )
     };
-    assert!(matches!(run(1 << 24), Err(EvidenceAttachmentError::Shape {
+    assert!(matches!(run(), Err(EvidenceAttachmentError::Shape {
         cause: AttachmentShapeCause::UnknownMember, locus: Locus::Artifact { pointer, .. }
     }) if pointer.as_str() == pointer_text));
-    assert!(matches!(run(1), Err(EvidenceAttachmentError::GraphStop {
-        stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
-        locus: Locus::Artifact { pointer, .. }
-    }) if pointer.as_str().is_empty()));
 }
 
 #[test]
@@ -595,7 +546,7 @@ fn cycle_leaves_unaffected_claim_and_no_decision_visible() {
 
 #[test]
 #[trace("FSpec-FR-310-AC-4")]
-fn strict_document_admission_and_effective_graph_budgets() {
+fn strict_document_admission_and_graph_bounds() {
     let payload = br#"{"edges":[],"format":"evidence-attachment/1","nodes":[]}"#;
     let duplicate = br#"{"edges":[],"format":"evidence-attachment/1","format":"evidence-attachment/1","nodes":[]}"#;
     assert!(matches!(
@@ -617,22 +568,15 @@ fn strict_document_admission_and_effective_graph_budgets() {
         assert!(matches!(check(bytes, &[]), Err(EvidenceAttachmentError::Shape { cause, .. }) if cause == expected));
     }
     let cancel = Cancel::new();
-    let result = check_with(payload, &[], 1 << 20, &cancel)
-        .expect("the shared storage admits the graph and its result");
+    let result = check_with(payload, &[], &cancel)
+        .expect("the bounded graph and its result are valid");
     assert_eq!(
         result.canonical_bytes(),
         br#"{"claims":[],"format":"evidence-attachment-result/1"}"#,
     );
-    assert!(matches!(
-        check_with(payload, &[], 0, &cancel),
-        Err(EvidenceAttachmentError::GraphStop {
-            stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }),
-            ..
-        })
-    ));
     cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        check_with(payload, &[], 1 << 20, &cancel),
+        check_with(payload, &[], &cancel),
         Err(EvidenceAttachmentError::Cancelled(CancelCause::Requested))
     ));
 }

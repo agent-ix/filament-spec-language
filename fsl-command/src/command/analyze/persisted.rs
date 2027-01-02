@@ -1991,7 +1991,7 @@ fn assignment_value(
                 ctx.bounds(),
             )?),
             WitnessValue::ExactInteger(value) => {
-                Ok(value.checked_copy(ctx.bounds())?)
+                Ok(value.checked_copy_unmetered(ctx.bounds())?)
             }
             _ => Err(invalid()),
         }
