@@ -951,6 +951,7 @@ impl BorrowedRelation<'_, '_> {
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
             if plan.plan.fixed_root().is_some() {
+                record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
                 stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
                 let paged = stage.page_capacity < order.len();
@@ -974,6 +975,7 @@ impl BorrowedRelation<'_, '_> {
                 }
                 return result;
             } else {
+                record_action_flags(&self.action_execution, ENTERED_DIRECT);
                 let retained = scratch.fixed_stage.retained_usage();
                 let mut usage = retained;
                 usage.candidate_tile_rows += 1;
@@ -999,6 +1001,7 @@ impl BorrowedRelation<'_, '_> {
                 return Ok(summary);
             }
         }
+        record_action_flags(&self.action_execution, ENTERED_STAGED);
         scratch.frame_arms.prepare(self, eval)?;
         let mut order = order::CheckedOrder::default();
         let finding_bearing = self.general.can_report_findings;
@@ -1820,6 +1823,8 @@ const PACKED_STAGED: u8 = 4;
 const PACKED_DIRECT: u8 = 8;
 const COMPLETED_STAGED: u8 = 16;
 const COMPLETED_DIRECT: u8 = 32;
+const ENTERED_STAGED: u8 = 64;
+const ENTERED_DIRECT: u8 = 128;
 
 /// Delivery modes that finished an exhaustive parent expansion on this relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1857,11 +1862,22 @@ impl BorrowedRelation<'_, '_> {
     /// A failed or interrupted parent contributes no completed delivery mode.
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     pub fn completed_delivery(&self) -> Option<CompletedDelivery> {
+        self.delivery_modes(COMPLETED_DIRECT, COMPLETED_STAGED)
+    }
+
+    /// Modes entered by exhaustive expansion, including an interrupted first
+    /// parent. Scalar execution has its own observation at the provider call.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn entered_delivery(&self) -> Option<CompletedDelivery> {
+        self.delivery_modes(ENTERED_DIRECT, ENTERED_STAGED)
+    }
+
+    fn delivery_modes(&self, direct_flag: u8, staged_flag: u8) -> Option<CompletedDelivery> {
         let observed = self
             .action_execution
             .load(std::sync::atomic::Ordering::Relaxed);
-        let direct = observed & COMPLETED_DIRECT != 0;
-        let staged = observed & COMPLETED_STAGED != 0;
+        let direct = observed & direct_flag != 0;
+        let staged = observed & staged_flag != 0;
         let schema = self.layout.row_schema();
         (direct || staged).then_some(CompletedDelivery {
             direct,

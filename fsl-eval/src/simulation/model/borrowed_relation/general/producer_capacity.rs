@@ -36,8 +36,13 @@ impl FixedStageWorkspace {
             Some(previous) => previous.merge(owner).err(),
             None => Some(owner),
         };
-        if new_owner.is_none() && self.stride == stride && self.page_capacity >= positions {
-            sink.resize_producer(self.retained_usage())?;
+        let target = positions.min(order::WINDOW_EDGES);
+        if new_owner.is_none() && self.stride == stride && self.page_capacity >= target {
+            let mut current = self.retained_usage();
+            if self.page_capacity < positions {
+                current.merge_workspace_bytes = std::mem::size_of::<Option<usize>>() as u128;
+            }
+            sink.resize_producer(current)?;
             self.occurrences.clear();
             return Ok(());
         }
@@ -47,7 +52,22 @@ impl FixedStageWorkspace {
             .checked_add(std::mem::size_of::<Occurrence>())
             .ok_or_else(allocation::<u8>)?;
         let allowance = usize::try_from(available / 4).unwrap_or(usize::MAX);
-        let mut capacity = positions.min(allowance.saturating_sub(stride) / per_position);
+        let mut capacity = target.min(allowance.saturating_sub(stride) / per_position);
+        if let Some(room) = sink.producer_room() {
+            let slots = room
+                .staged_output_slots
+                .min(room.staged_output_bytes / per_position as u128);
+            // Keep the minimum slot request explicit so an empty ledger
+            // returns its original slot/byte refusal before the continuation.
+            capacity = capacity.min(usize::try_from(slots).unwrap_or(usize::MAX).max(1));
+            if new_owner.is_none() && self.stride == stride && self.page_capacity >= capacity {
+                let mut current = retained;
+                current.merge_workspace_bytes = std::mem::size_of::<Option<usize>>() as u128;
+                sink.resize_producer(current)?;
+                self.occurrences.clear();
+                return Ok(());
+            }
+        }
         loop {
             let bytes = capacity
                 .checked_add(1)
@@ -121,6 +141,10 @@ mod tests {
                 .map_err(|record| ExpansionFailure::Stopped(*record))
         }
 
+        fn producer_room(&self) -> Option<ResidentUsage> {
+            Some(self.0.available())
+        }
+
         fn observe(
             &mut self,
             _: ExpansionEvent<'_>,
@@ -132,9 +156,50 @@ mod tests {
 
     #[test]
     #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn fixed_stage_pages_under_shared_slot_and_byte_pressure() {
+        with_ctx(|eval| {
+            let stride = 16;
+            let per_step = stride + std::mem::size_of::<Occurrence>();
+            let continuation = std::mem::size_of::<Option<usize>>() as u64;
+            for slots in [1, 3] {
+                let limits = NativeExecutionLimitsV1 {
+                    candidate_tile_rows: 1,
+                    candidate_tile_bytes: stride as u64,
+                    staged_output_slots: slots + 1,
+                    staged_output_bytes: slots * per_step as u64,
+                    merge_workspace_bytes: continuation,
+                    parent_task_descriptors: 0,
+                };
+                let budget = NativeExecutionBudget::new(limits);
+                let _other = budget
+                    .reserve(ResidentUsage {
+                        staged_output_slots: 1,
+                        ..ResidentUsage::default()
+                    })
+                    .unwrap();
+                let mut owner = Owner(budget.reserve(ResidentUsage::default()).unwrap());
+                let mut stage = FixedStageWorkspace::default();
+                stage.prepare(stride, 17, eval, &mut owner).unwrap();
+                assert_eq!(stage.page_capacity as u64, slots);
+                assert_eq!(owner.0.available(), ResidentUsage::default());
+                let storage = stage.rows.as_ptr();
+                owner.resize_producer(stage.retained_usage()).unwrap();
+                assert_eq!(
+                    owner.0.available().merge_workspace_bytes,
+                    continuation as u128
+                );
+                stage.prepare(stride, 17, eval, &mut owner).unwrap();
+                assert_eq!(stage.rows.as_ptr(), storage);
+                assert_eq!(owner.0.available(), ResidentUsage::default());
+            }
+        });
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
     fn fixed_stage_admits_actual_stride_and_slots_before_growth() {
         let stride = 16;
-        let count = 17;
+        let count = 1;
         let charged = (stride + std::mem::size_of::<Occurrence>()) * count;
         let exact = NativeExecutionLimitsV1 {
             candidate_tile_rows: 1,
@@ -206,7 +271,7 @@ mod tests {
             let retained = eval.builder().live();
             let original = stage.rows.as_ptr();
             let Err(ExpansionFailure::Stopped(record)) =
-                stage.prepare(stride, count + 1, eval, &mut owner)
+                stage.prepare(stride + 1, count, eval, &mut owner)
             else {
                 panic!("both live candidate rows require admission");
             };

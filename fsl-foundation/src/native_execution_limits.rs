@@ -223,6 +223,24 @@ pub struct ResidentLease<'a> {
 }
 
 impl ResidentLease<'_> {
+    /// Additional capacity available beside all live reservations, including
+    /// this owner's current storage. A producer uses this to size a bounded
+    /// page. Only a successful resize grants custody.
+    #[must_use]
+    #[implements("FR-1070-AC-14")]
+    pub fn available(&self) -> ResidentUsage {
+        let live = self.budget.live.get();
+        let limits = self.budget.limits;
+        ResidentUsage {
+            candidate_tile_rows: u128::from(limits.candidate_tile_rows) - live[0],
+            candidate_tile_bytes: u128::from(limits.candidate_tile_bytes) - live[1],
+            staged_output_slots: u128::from(limits.staged_output_slots) - live[2],
+            staged_output_bytes: u128::from(limits.staged_output_bytes) - live[3],
+            merge_workspace_bytes: u128::from(limits.merge_workspace_bytes) - live[4],
+            parent_task_descriptors: u128::from(limits.parent_task_descriptors) - live[5],
+        }
+    }
+
     /// Replace this owner's reservation. Reserve growth before allocating and
     /// release capacity after discarding or transferring the corresponding data.
     ///
@@ -308,6 +326,7 @@ mod tests {
 
         let budget = NativeExecutionBudget::new(limits);
         let mut lease = budget.reserve(demanded).unwrap();
+        assert_eq!(lease.available(), ResidentUsage::default());
         let partial = ResidentUsage {
             staged_output_slots: 1,
             ..ResidentUsage::default()
@@ -320,12 +339,14 @@ mod tests {
             })
             .unwrap();
         let stop = pinned.resize(demanded).unwrap_err();
+        assert_eq!(pinned.available().staged_output_slots, 0);
         assert_eq!(
             stop.setting,
             Some(NativeExecutionLimit::StagedOutputSlots.setting().name())
         );
         assert_eq!(budget.live.get(), [0, 1, 1, 0, 0, 0]);
         drop(lease);
+        assert_eq!(pinned.available().staged_output_slots, 1);
         pinned.resize(demanded).unwrap();
         drop(pinned);
         let _retired = budget.reserve(demanded).unwrap();

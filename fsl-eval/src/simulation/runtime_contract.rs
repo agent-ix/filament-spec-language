@@ -1306,6 +1306,13 @@ pub trait SuccessorSink {
         Ok(())
     }
 
+    /// Free capacity on the coordinator's ledger for sizing a bounded page.
+    /// Growth still requires admission through `resize_producer`.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn producer_room(&self) -> Option<fsl_foundation::native_execution_limits::ResidentUsage> {
+        None
+    }
+
     /// Whether the consumer uses individual ordinary disabled positions.
     /// A false answer permits a proved range of disabled positions to be
     /// charged together. Typed findings and failures are still delivered.
