@@ -19,9 +19,15 @@ use crate::simulation::{
     ExpansionFailure, StateKey, StateKeyError, SubjectSystem, TransitionSystem,
 };
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
-use filament_exact::{Stop, Value};
-use fsl_foundation::{eval_storage::LeasedVec, stop_record::StopRecord};
+use filament_exact::Value;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
+
+fn allocate_walk_row<T>(rows: &mut Vec<T>) -> Result<(), ProtocolWalkError> {
+    rows.try_reserve(1).map_err(|_| ProtocolWalkError::Allocation {
+        requested_bytes: std::mem::size_of::<T>(),
+    })
+}
 
 /// The exact row and key produced at one replayed position.
 pub struct ReplayedPosition<State> {
@@ -80,9 +86,9 @@ pub enum ProtocolWalkError {
         /// Number of actual path edges.
         steps: usize,
     },
-    /// Path storage could not be reserved.
-    #[error("protocol path storage stopped: {0:?}")]
-    Storage(Stop),
+    /// The checked path could not allocate space for another row.
+    #[error("protocol path could not allocate {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
     /// The caller interrupted the path.
     #[error("protocol path interrupted: {0:?}")]
     Stopped(Box<StopRecord>),
@@ -97,8 +103,8 @@ pub struct CheckedProtocolWalk<'r, 'm, M: MemoryModel, Request> {
     binding: &'r ModelInstance,
     clause: &'r CheckedTemporalClause,
     prepared: &'r PreparedClauseLetters<'r, 'r>,
-    positions: LeasedVec<ReplayedPosition<ProtocolState<M>>>,
-    edges: LeasedVec<ProtocolTransition>,
+    positions: Vec<ReplayedPosition<ProtocolState<M>>>,
+    edges: Vec<ProtocolTransition>,
 }
 
 impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
@@ -138,11 +144,9 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         let state_key = system
             .canonical_state_key(&state, ctx)
             .map_err(ProtocolWalkError::Key)?;
-        let mut positions =
-            LeasedVec::on_budget(ctx.builder()).map_err(ProtocolWalkError::Storage)?;
-        positions
-            .push(ReplayedPosition { state, state_key })
-            .map_err(ProtocolWalkError::Storage)?;
+        let mut positions = Vec::new();
+        allocate_walk_row(&mut positions)?;
+        positions.push(ReplayedPosition { state, state_key });
         Ok(Self {
             request,
             system,
@@ -151,7 +155,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
             clause: prepared.clause(),
             prepared,
             positions,
-            edges: LeasedVec::on_budget(ctx.builder()).map_err(ProtocolWalkError::Storage)?,
+            edges: Vec::new(),
         })
     }
 
@@ -201,8 +205,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolTransition, ProtocolWalkError> {
         ctx.poll().map_err(ProtocolWalkError::Stopped)?;
-        let mut reached =
-            LeasedVec::on_budget(ctx.builder()).map_err(ProtocolWalkError::Storage)?;
+        let mut reached = Vec::new();
         for (edge, state) in self.successors(ctx)? {
             ctx.poll().map_err(ProtocolWalkError::Stopped)?;
             if !edge.matches_recorded_step(recorded) {
@@ -213,9 +216,8 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
                 .canonical_state_key(&state, ctx)
                 .map_err(ProtocolWalkError::Key)?;
             if &state_key != post_state {
-                reached
-                    .push(state_key)
-                    .map_err(ProtocolWalkError::Storage)?;
+                allocate_walk_row(&mut reached)?;
+                reached.push(state_key);
                 continue;
             }
             let reported = self
@@ -228,9 +230,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         if reached.is_empty() {
             Err(ProtocolWalkError::NotEnabled)
         } else {
-            Err(ProtocolWalkError::PostState {
-                reached: reached.into_vec(),
-            })
+            Err(ProtocolWalkError::PostState { reached })
         }
     }
 
@@ -294,13 +294,10 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         state: ProtocolState<M>,
         state_key: StateKey,
     ) -> Result<(), ProtocolWalkError> {
-        self.positions
-            .push(ReplayedPosition { state, state_key })
-            .map_err(ProtocolWalkError::Storage)?;
-        if let Err(stop) = self.edges.push(edge) {
-            self.positions.pop();
-            return Err(ProtocolWalkError::Storage(stop));
-        }
+        allocate_walk_row(&mut self.positions)?;
+        allocate_walk_row(&mut self.edges)?;
+        self.positions.push(ReplayedPosition { state, state_key });
+        self.edges.push(edge);
         Ok(())
     }
 

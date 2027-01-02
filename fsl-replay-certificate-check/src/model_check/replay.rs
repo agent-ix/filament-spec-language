@@ -2683,7 +2683,9 @@ fn walk_refusal(error: ProtocolWalkError, ctx: &EvalContext<'_>) -> ReplayRefusa
             refused(ModelTraceRefusal::InitialState { index, count })
         }
         ProtocolWalkError::Key(error) => state_key_refusal(ctx, error),
-        ProtocolWalkError::Storage(stop) => stop_refusal(ctx, stop),
+        ProtocolWalkError::Allocation { requested_bytes } => {
+            native_construction(ExpansionFailure::Allocation { requested_bytes })
+        }
         ProtocolWalkError::Stopped(stop) => native_construction(ExpansionFailure::Stopped(*stop)),
         ProtocolWalkError::Expansion(ModelKeyExpansionError::Expansion(error)) => {
             native_construction(error)

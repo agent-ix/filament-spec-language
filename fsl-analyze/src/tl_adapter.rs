@@ -1737,8 +1737,6 @@ mod tests {
                     max_atom_slots: 1,
                     max_work: 32,
                 },
-                max_work: 32,
-                max_plan_bytes: 4096,
             },
             &mut CrossEvaluationHost::new(&values, &mut prepare_context),
         )
@@ -1804,8 +1802,6 @@ struct CrossEvaluationHost<'values, 'context, 'bounds> {
     #[cfg(feature = "test-support")]
     phase: usize,
     #[cfg(feature = "test-support")]
-    work_by_phase: [u64; 3],
-    #[cfg(feature = "test-support")]
     polls_by_phase: [u64; 3],
 }
 
@@ -1819,33 +1815,7 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         }
         self.context.bounds().poll().map_err(|stop| {
             self.stop = Some(stop);
-            tl_mltl::discrete::HostStop::Storage(())
-        })
-    }
-
-    fn charge_work(
-        &mut self,
-        _units: u64,
-    ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
-        #[cfg(feature = "test-support")]
-        {
-            self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
-        }
-        Ok(())
-    }
-
-    fn reserve_storage(
-        &mut self,
-        bytes: u64,
-    ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
-    {
-        fsl_engine_explicit::model_check::temporal_product::reserve_temporal_storage(
-            self.context,
-            bytes,
-        )
-        .map_err(|stop| {
-            self.stop = Some(stop);
-            tl_mltl::discrete::HostStop::Storage(())
+            tl_mltl::discrete::HostStop::Cancelled(())
         })
     }
 
@@ -1889,8 +1859,6 @@ impl<'values, 'context, 'bounds> CrossEvaluationHost<'values, 'context, 'bounds>
             #[cfg(feature = "test-support")]
             phase: 0,
             #[cfg(feature = "test-support")]
-            work_by_phase: [0; 3],
-            #[cfg(feature = "test-support")]
             polls_by_phase: [0; 3],
         }
     }
@@ -1910,30 +1878,19 @@ impl<'values, 'context, 'bounds> CrossEvaluationHost<'values, 'context, 'bounds>
         max_carried_positions: u64,
     ) -> Result<tl_mltl::discrete::ExecutionState<'plan, 'graph>, TlLoweringError> {
         use tl_mltl::discrete::{
-            ExecutionBindingIdentity, ExecutionError, ExecutionLimits, ExecutionState,
+            ExecutionBindingIdentity, ExecutionLimits, ExecutionState,
         };
 
-        let max_storage_bytes = self.context.builder().bound();
         ExecutionState::new(
             property,
             ExecutionBindingIdentity::new(1),
             stream,
             ExecutionLimits {
                 max_carried_positions,
-                max_storage_bytes,
             },
             self,
         )
-        .map_err(|error| match error {
-            ExecutionError::StorageLimitTooSmall { bytes, limit } => {
-                TlLoweringError::StageLimit(fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::StorageBuilderBytes,
-                    limit,
-                    u128::from(bytes),
-                ))
-            }
-            error => self.failure("discrete state", error),
-        })
+        .map_err(|error| self.failure("discrete state", error))
     }
 }
 
@@ -2118,8 +2075,6 @@ fn comparison_plan<'cache, 'graph>(
                 max_atom_slots: u64::try_from(graph.slots.len()).unwrap_or(u64::MAX),
                 max_work,
             },
-            max_work,
-            max_plan_bytes: u64::MAX,
         },
         host,
     )
@@ -2302,10 +2257,7 @@ fn shared_verdicts<'graph>(
         anchors,
         tl_mltl::discrete::DistanceMode::Position,
         DiscreteEvaluationLimits {
-            max_diagnostic_polls: max_work,
-            max_work,
             max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
-            max_scratch_bytes: u64::MAX,
         },
         &mut host,
     )
@@ -2315,14 +2267,11 @@ fn shared_verdicts<'graph>(
     #[cfg(feature = "test-support")]
     if std::env::var_os("FSL_TL_PROFILE").is_some() {
         eprintln!(
-            "tl-profile prepare_us={} state_us={} evaluation_us={} reused_plan={} bindings_constructed=1 prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            "tl-profile prepare_us={} state_us={} evaluation_us={} reused_plan={} bindings_constructed=1 prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
             prepare_elapsed_us,
             state_elapsed_us,
             evaluation_elapsed_us,
             reused_plan,
-            host.work_by_phase[0],
-            host.work_by_phase[1],
-            host.work_by_phase[2],
             host.polls_by_phase[0],
             host.polls_by_phase[1],
             host.polls_by_phase[2],
@@ -2332,10 +2281,8 @@ fn shared_verdicts<'graph>(
         reused_evaluation_us
             .try_reserve_exact(5)
             .map_err(|_| TlLoweringError::TraceTooLong)?;
-        let mut reused_work_units = 0_u64;
         let mut reused_cancel_polls = 0_u64;
         for _ in 0..5 {
-            host.work_by_phase[2] = 0;
             host.polls_by_phase[2] = 0;
             let started = std::time::Instant::now();
             let reused = tl_mltl::discrete::evaluate_all(
@@ -2344,10 +2291,7 @@ fn shared_verdicts<'graph>(
                 anchors,
                 tl_mltl::discrete::DistanceMode::Position,
                 DiscreteEvaluationLimits {
-                    max_diagnostic_polls: max_work,
-                    max_work,
                     max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
-                    max_scratch_bytes: u64::MAX,
                 },
                 &mut host,
             )
@@ -2366,29 +2310,18 @@ fn shared_verdicts<'graph>(
                 ));
             }
             reused_evaluation_us.push(reused_elapsed_us);
-            reused_work_units = host.work_by_phase[2];
             reused_cancel_polls = host.polls_by_phase[2];
         }
         reused_evaluation_us.sort_unstable();
         eprintln!(
-            "tl-profile reused_evaluation_median_us={} reused_work_units={} reused_cancel_polls={} repeats=5",
+            "tl-profile reused_evaluation_median_us={} reused_cancel_polls={} repeats=5",
             reused_evaluation_us[reused_evaluation_us.len() / 2],
-            reused_work_units,
             reused_cancel_polls,
         );
     }
     if let Some((_, _, stop)) = batch.stopped_at {
         use tl_mltl::discrete::{DiscreteEvaluationStop, DiscreteEvaluationStopLimit};
         let (setting, bound) = match stop {
-            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::Work) => {
-                (fsl_foundation::Setting::S1WorkUnits, max_work)
-            }
-            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::ScratchBytes) => {
-                return Err(TlLoweringError::TraceTooLong);
-            }
-            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::DiagnosticPolls) => {
-                (fsl_foundation::Setting::S1WorkUnits, max_work)
-            }
             DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::Completions) => {
                 (fsl_foundation::Setting::S1Nodes, max_nodes)
             }

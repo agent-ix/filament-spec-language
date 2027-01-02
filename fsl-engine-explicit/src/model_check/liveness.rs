@@ -30,7 +30,7 @@
 //! state constraint or on a per-binding limit (`max_candidates`,
 //! `max_automaton_states`) is not proved and the next binding is decided; a
 //! run-level end (`max_states`, `max_transitions`, the value limits,
-//! `analysis.retained_bytes`, cancellation: `instance_end`) ends the loop and
+//! cancellation: `instance_end`) ends the loop and
 //! reports the first not-proved binding, or itself when none or when it is a
 //! cancellation (FR-126 "TP-4 items", FSpec FR-361). A proof needs every
 //! binding proved. Findings and lassos from different bindings are never
@@ -144,8 +144,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };
@@ -171,7 +170,7 @@ use super::ample::{Atoms, Por};
 use super::check::{
     atom_refusal, claim_bindings, empty_cause, expansion_stopped, key_refusal, not_simulated,
     precheck, refuse_capture_read, settle_stop, stopped_refusal, Admitted, ModelCheckRequest,
-    BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+    BOUND_POSITIONS,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::LoopEdge;
@@ -215,7 +214,6 @@ pub(super) fn check<'a>(
     request: &ModelCheckRequest<'a>,
     stutter_closure: bool,
     evidence: EvidenceMode,
-    retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<
@@ -338,7 +336,6 @@ pub(super) fn check<'a>(
                 message_bound: None,
                 instance_bound: None,
                 constraint: request.reductions.constraint.as_deref(),
-                retained,
                 root_cancelled,
                 empty,
                 certify: Certify {
@@ -410,8 +407,6 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) constraint: Option<&'c str>,
     /// Whether this liveness product is reduced by protocol ample sets.
     pub(super) partial_order: bool,
-    /// The item's `analysis.retained_bytes` allowance.
-    pub(super) retained: &'c Budget,
 }
 
 #[allow(
@@ -557,7 +552,6 @@ where
             }),
             instance_bound: options.instance_bound,
             constraint: options.constraint,
-            retained: options.retained,
             root_cancelled,
             empty,
             certify: Certify {
@@ -618,8 +612,6 @@ struct Bound<'r, S: LiveSubject> {
     /// The cancellation that stopped the clause identity's resolution.
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
-    /// The item's `analysis.retained_bytes` allowance, one for all bindings.
-    retained: &'r Budget,
     root_cancelled: Option<CancelCause>,
     /// Why the clause has no instance (FR-125-AC-13), settled before any
     /// binding is explored.
@@ -701,7 +693,6 @@ fn decide_bindings<S: LiveSubject>(
         instance_bound: bound.instance_bound,
         request,
         constraint: bound.constraint,
-        retained: bound.retained,
         expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(StateKeySet::default()),
         transitions_left: Cell::new(max_transitions),
@@ -715,71 +706,6 @@ fn decide_bindings<S: LiveSubject>(
             Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General);
     }
     run.decide(totals, accounting, ctx)
-}
-
-/// The heap storage a model state retains; each field value is measured
-/// under the route's bounds.
-///
-/// # Errors
-///
-/// The kernel stop of measuring a value.
-#[implements("FR-255-AC-42")]
-fn model_state_retained_bytes(
-    state: &fsl_semantics::model::state::ModelState,
-    ctx: &EvalContext<'_>,
-) -> Result<usize, Stop> {
-    // A retained expansion accounts for the complete semantic state, even
-    // when another expansion shares the population or object allocation.
-    let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
-    for (population, objects) in &state.populations {
-        bytes = bytes
-            .saturating_add(std::mem::size_of::<(
-                filament_checked::key::DeclarationKey,
-                fsl_semantics::model::state::StateObjects,
-            )>())
-            .saturating_add(population.package.capacity())
-            .saturating_add(population.node.capacity())
-            .saturating_add(objects.len().saturating_mul(std::mem::size_of::<(
-                String,
-                fsl_semantics::model::state::StateObject,
-            )>()));
-        for (object_key, object) in objects.iter() {
-            bytes = bytes
-                .saturating_add(object_key.len())
-                .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
-                .saturating_add(object.type_identity.package.capacity())
-                .saturating_add(object.type_identity.node.capacity())
-                .saturating_add(object.fields.len().saturating_mul(std::mem::size_of::<(
-                    filament_checked::key::DeclarationKey,
-                    filament_exact::Value,
-                )>()));
-            for (field, value) in &object.fields {
-                bytes = bytes
-                    .saturating_add(field.package.capacity())
-                    .saturating_add(field.node.capacity())
-                    .saturating_add(value.checked_retained_bytes(ctx.bounds())?);
-            }
-        }
-    }
-    bytes = bytes.saturating_add(state.extents.capacity().saturating_mul(std::mem::size_of::<
-        filament_semantic_value::relationship_extent::RelationshipExtent<
-            filament_checked::key::DeclarationKey,
-        >,
-    >()));
-    for extent in &state.extents {
-        bytes = bytes
-            .saturating_add(extent.relationship.package.capacity())
-            .saturating_add(extent.relationship.node.capacity())
-            .saturating_add(
-                extent
-                    .instances
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<
-                        filament_semantic_value::relationship_extent::RelationshipInstance,
-                    >()),
-            );
-    }
-    Ok(bytes)
 }
 
 /// What the liveness engine reads of a subject beside [`SubjectSystem`]: a
@@ -801,15 +727,6 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         transition: Option<&Tr<Self>>,
         visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
     ) -> Result<R, BorrowedPredicateError>;
-
-    /// Heap storage owned by a successor state beyond its canonical key.
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
-        &self,
-        state: &Self::State,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError>;
 
     fn reconstruction(
         &self,
@@ -837,17 +754,6 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         identity: IdentityLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<Tr<Self>, Self::State>, ModelKeyExpansionError>;
-
-    /// The heap storage an expansion would retain in the product's exact
-    /// model-state cache, including provider-owned payload measurements.
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        expansion: &Bounded<Tr<Self>, Self::State>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError>;
 
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
@@ -925,7 +831,7 @@ fn retained<'l, S: LiveSubject>(
     let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _>::new(
         move || cancel.poll() && cancel.cause().is_some(),
         |state: &LState<S::State>| product.encoded_key(state, identity),
-        |state: &LState<S::State>, key_len: usize| product.admit(run.retained, state, key_len),
+        |state: &LState<S::State>, _: usize| product.admit_remainder(state),
     );
     retain_materialized_product(
         product,
@@ -962,19 +868,6 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
     ) -> Result<R, BorrowedPredicateError> {
         Ok(visit(self.c4_observation(state)?))
-    }
-
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
-        &self,
-        state: &Self::State,
-        _identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        Ok(std::mem::size_of::<ModelSimState>().saturating_add(
-            model_state_retained_bytes(state.state(), ctx).map_err(state_key_failure)?,
-        ))
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
@@ -1041,46 +934,6 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         #[cfg(test)]
         let expanded = super::scripted::apply_for_test(state, expanded);
         expanded.map_err(Into::into)
-    }
-
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
-            .saturating_add(
-                expansion
-                    .successors
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(ModelTransition, ModelSimState)>()),
-            )
-            .saturating_add(
-                expansion
-                    .findings
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
-            )
-            .saturating_add(model_findings_retained_bytes(&expansion.findings))
-            .saturating_add(
-                cut.steps
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
-            );
-        for (transition, state) in &expansion.successors {
-            bytes = bytes
-                .saturating_add(transition.retained_bytes())
-                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
-                .saturating_add(
-                    self.encoded_state_key(state, identity, ctx)?
-                        .as_bytes()
-                        .len(),
-                );
-        }
-        Ok(bytes)
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
@@ -1244,35 +1097,6 @@ where
         SubjectSystem::counts_step(self, transition)
     }
 
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn successor_state_retained_bytes(
-        &self,
-        state: &Self::State,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let model_state =
-            model_state_retained_bytes(state.model().state(), ctx).map_err(state_key_failure)?;
-        let protocol_key = self
-            .encoded_state_key(state, identity, ctx)?
-            .as_bytes()
-            .len();
-        Ok(state
-            .retained_bytes(self.memory(), ctx.bounds(), ctx.builder())
-            .map_err(state_key_failure)?
-            .saturating_add(
-                state
-                    .over()
-                    .checked_retained_bytes(ctx.bounds())
-                    .map_err(state_key_failure)?,
-            )
-            .saturating_add(model_state)
-            // The canonical protocol key bounds the dynamic component,
-            // instance records, and their owned nested values.
-            .saturating_add(protocol_key))
-    }
-
     #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
@@ -1316,60 +1140,6 @@ where
         ctx: &mut EvalContext<'_>,
     ) -> Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError> {
         self.c4_successors(state, identity, ctx)
-    }
-
-    #[implements("FR-255-AC-42")]
-    #[implements("FR-259-AC-7")]
-    fn expansion_retained_bytes(
-        &self,
-        (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<usize, StateKeyError> {
-        let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
-            .saturating_add(
-                expansion
-                    .successors
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(ProtocolTransition, Self::State)>()),
-            )
-            .saturating_add(
-                expansion
-                    .findings
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
-            )
-            .saturating_add(model_findings_retained_bytes(&expansion.findings))
-            .saturating_add(
-                cut.steps
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
-            );
-        for (transition, state) in &expansion.successors {
-            bytes = bytes
-                .saturating_add(
-                    transition
-                        .application()
-                        .map_or(0, ModelTransition::retained_bytes),
-                )
-                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?)
-                .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
-                .saturating_add(
-                    self.encoded_state_key(state, identity, ctx)?
-                        .as_bytes()
-                        .len(),
-                );
-        }
-        for transition in &cut.steps {
-            bytes = bytes
-                .saturating_add(
-                    transition
-                        .application()
-                        .map_or(0, ModelTransition::retained_bytes),
-                )
-                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?);
-        }
-        Ok(bytes)
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
@@ -1449,23 +1219,6 @@ where
     }
 }
 
-/// The heap storage of a protocol step's binder record, measured under the
-/// route's bounds.
-///
-/// # Errors
-///
-/// The kernel stop of measuring the record.
-#[implements("FR-255-AC-42")]
-fn binder_record_bytes(
-    transition: &ProtocolTransition,
-    ctx: &EvalContext<'_>,
-) -> Result<usize, Stop> {
-    match transition.binder_record() {
-        Some(value) => value.checked_retained_bytes(ctx.bounds()),
-        None => Ok(0),
-    }
-}
-
 fn fault(invariant: &'static str) -> ModelCheckRefusal {
     ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }
@@ -1480,29 +1233,6 @@ struct Binding {
 
 fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
-}
-
-#[implements("FR-255-AC-42")]
-fn model_findings_retained_bytes(findings: &[ModelFinding]) -> usize {
-    findings.iter().fold(0_usize, |bytes, finding| {
-        bytes.saturating_add(match finding {
-            ModelFinding::ContractUndetermined {
-                transition,
-                candidate,
-                clause,
-                ..
-            } => transition
-                .retained_bytes()
-                .saturating_add(candidate.as_ref().map_or(0, |key| key.as_bytes().len()))
-                .saturating_add(clause.capacity()),
-            ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.capacity(),
-            ModelFinding::InvariantViolated { clause, .. }
-            | ModelFinding::InvariantUndetermined { clause, .. } => clause.capacity(),
-            ModelFinding::WeakAccessShape(_)
-            | ModelFinding::WeakAccessDeferred { .. }
-            | ModelFinding::WeakAccessShared { .. } => 0,
-        })
-    })
 }
 
 fn stopped<T: SubjectTransition>(stop: StopRecord, stats: RunStats) -> ModelCheckOutcome<T> {
@@ -1717,10 +1447,6 @@ type PT<T> = ProductTransition<T>;
 type SharedExpansions<S> =
     Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>>>>;
 
-/// A retained expansion, or the reason it could not be retained.
-type RetainedExpansion<S> =
-    Result<Arc<Bounded<Tr<S>, <S as TransitionSystem>::State>>, ExpansionFailure>;
-
 /// The retained fair graph over the subject `S`.
 type LiveFairGraph<'g, S> = RetainedFairGraph<
     'g,
@@ -1787,9 +1513,6 @@ enum Halt {
     Automaton(u64),
     /// Another distinct initial product state would exceed the remaining budget.
     InitialStates,
-    /// Storing another product state would exceed `analysis.retained_bytes`
-    /// (FR-255), at this configured bound.
-    RetainedBytes(u64),
     /// An identity has no canonical encoding, or an invariant broke.
     Refusal(ModelCheckRefusal),
 }
@@ -1808,16 +1531,6 @@ impl Halt {
             StateKeyError::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
             StateKeyError::NotAStop(stop) => Self::Expansion(non_stop_expansion(stop)),
         }
-    }
-}
-
-fn state_key_failure(stop: Stop) -> StateKeyError {
-    match StopRecord::from_kernel(
-        stop,
-        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
-    ) {
-        Ok(record) => StateKeyError::Stopped(record),
-        Err(not_stop) => StateKeyError::NotAStop(not_stop),
     }
 }
 
@@ -1866,221 +1579,6 @@ struct DeadRoot<State, T> {
     depth: usize,
 }
 
-const LASSO_CACHE_BYTES_PER_MAP: usize = 24 * 1024 * 1024;
-const CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
-
-struct Cached<V> {
-    value: V,
-    bytes: usize,
-    sequence: u64,
-}
-
-/// FIFO cache whose retained allocation estimate never exceeds its byte cap.
-struct ByteCache<K, V> {
-    entries: BTreeMap<K, Cached<V>>,
-    order: BTreeMap<u64, K>,
-    bytes: usize,
-    limit: usize,
-    next_sequence: u64,
-}
-
-impl<K: Clone + Ord, V> ByteCache<K, V> {
-    fn new(limit: usize) -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            order: BTreeMap::new(),
-            bytes: 0,
-            limit,
-            next_sequence: 0,
-        }
-    }
-
-    fn get(&self, key: &K) -> Option<&V> {
-        self.entries.get(key).map(|entry| &entry.value)
-    }
-
-    #[cfg(test)]
-    fn used_bytes(&self) -> usize {
-        self.bytes
-    }
-
-    fn remove(&mut self, key: &K) -> Option<V> {
-        let removed = self.entries.remove(key)?;
-        self.bytes = self.bytes.saturating_sub(removed.bytes);
-        self.order.remove(&removed.sequence);
-        Some(removed.value)
-    }
-
-    fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
-        if bytes > self.limit {
-            return false;
-        }
-        self.remove(&key);
-        while self.bytes.saturating_add(bytes) > self.limit {
-            let Some((sequence, oldest)) = self.order.pop_first() else {
-                return false;
-            };
-            let Some(removed) = self.entries.remove(&oldest) else {
-                continue;
-            };
-            debug_assert_eq!(removed.sequence, sequence);
-            self.bytes = self.bytes.saturating_sub(removed.bytes);
-        }
-        let mut sequence = self.next_sequence;
-        while self.order.contains_key(&sequence) {
-            sequence = sequence.wrapping_add(1);
-        }
-        self.next_sequence = sequence.wrapping_add(1);
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.order.insert(sequence, key.clone());
-        self.entries.insert(
-            key,
-            Cached {
-                value,
-                bytes,
-                sequence,
-            },
-        );
-        true
-    }
-}
-
-fn successor_keys_cache_bytes(
-    key: &StateKey,
-    successors: &[StateKey],
-    successor_capacity: usize,
-) -> usize {
-    successors.iter().fold(
-        CACHE_ENTRY_OVERHEAD_BYTES
-            .saturating_add(std::mem::size_of::<(StateKey, Vec<StateKey>)>())
-            .saturating_add(std::mem::size_of::<StateKey>())
-            .saturating_add(key.as_bytes().len().saturating_mul(4))
-            .saturating_add(successor_capacity.saturating_mul(std::mem::size_of::<StateKey>())),
-        |bytes, successor| bytes.saturating_add(successor.as_bytes().len().saturating_mul(2)),
-    )
-}
-
-fn cache_successor_keys(
-    cache: &mut ByteCache<StateKey, Vec<StateKey>>,
-    key: StateKey,
-    successors: Vec<StateKey>,
-) {
-    let charge = successor_keys_cache_bytes(&key, &successors, successors.capacity());
-    cache.insert(key, successors, charge);
-}
-
-#[cfg(test)]
-mod cache_budget_tests {
-    use super::{cache_successor_keys, ByteCache, StateKey};
-
-    #[test]
-    fn byte_cache_evicts_and_releases_charged_bytes() {
-        let mut cache = ByteCache::new(10);
-        assert!(cache.insert("first", 1, 6));
-        assert!(cache.insert("second", 2, 6));
-        assert_eq!(cache.used_bytes(), 6);
-        assert_eq!(cache.get(&"first"), None);
-        assert_eq!(cache.get(&"second"), Some(&2));
-
-        assert_eq!(cache.remove(&"second"), Some(2));
-        assert_eq!(cache.used_bytes(), 0);
-        assert!(!cache.insert("oversized", 3, 11));
-        assert_eq!(cache.used_bytes(), 0);
-    }
-
-    #[test]
-    fn successor_keys_evict_at_their_production_byte_estimate() {
-        let root = StateKey::from_canonical_bytes(b"root".to_vec());
-        let successors = vec![
-            StateKey::from_canonical_bytes(b"successor-1".to_vec()),
-            StateKey::from_canonical_bytes(b"successor-2".to_vec()),
-        ];
-        let mut successor_cache = ByteCache::new(10_000);
-        cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
-        let charged = successor_cache.used_bytes();
-        assert!(charged > successors.iter().map(|key| key.as_bytes().len()).sum());
-
-        let mut capped_successor_cache = ByteCache::new(charged - 1);
-        cache_successor_keys(
-            &mut capped_successor_cache,
-            root.clone(),
-            successors.clone(),
-        );
-        assert_eq!(capped_successor_cache.used_bytes(), 0);
-
-        let replacement = StateKey::from_canonical_bytes(b"rrot".to_vec());
-        let mut successor_cache = ByteCache::new(charged);
-        cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
-        cache_successor_keys(
-            &mut successor_cache,
-            replacement.clone(),
-            successors.clone(),
-        );
-        assert!(successor_cache.get(&root).is_none());
-        assert_eq!(successor_cache.get(&replacement), Some(&successors));
-        assert!(successor_cache.used_bytes() <= charged);
-    }
-}
-
-#[cfg(test)]
-mod successor_retained_bytes_tests {
-    use super::model_state_retained_bytes;
-    use filament_checked::key::DeclarationKey;
-    use filament_exact::Value;
-    use fsl_semantics::model::state::{ModelState, StateObject};
-    use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
-
-    fn declaration(suffix: &str) -> DeclarationKey {
-        DeclarationKey {
-            package: "test/retained-state".to_owned(),
-            node: format!("ix://test/retained-state/{suffix}"),
-        }
-    }
-
-    fn state(text: &str, ctx: &fsl_eval::context::EvalContext<'_>) -> (ModelState, Value) {
-        let stored = filament_exact::StorageBox::admitted(
-            Value::string(text, ctx.bounds(), ctx.builder()).expect("state value admits"),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("state field admits");
-        let value =
-            Value::string(text, ctx.bounds(), ctx.builder()).expect("comparison value admits");
-        let state = ModelState {
-            populations: BTreeMap::from([(
-                declaration("population"),
-                std::sync::Arc::new(BTreeMap::from([(
-                    std::sync::Arc::<str>::from("object"),
-                    std::sync::Arc::new(StateObject {
-                        type_identity: declaration("Object"),
-                        fields: BTreeMap::from([(declaration("Object/value"), stored)]),
-                    }),
-                )])),
-            )]),
-            extents: Vec::new(),
-        };
-        (state, value)
-    }
-
-    #[test]
-    #[trace("FR-255-AC-42")]
-    fn deep_model_successor_fields_contribute_to_retained_bytes() {
-        fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let (small_state, _) = state("", ctx);
-            let (deep_state, _) = state(&"owned-state-payload".repeat(512), ctx);
-            let small_bytes =
-                model_state_retained_bytes(&small_state, ctx).expect("small state measures");
-            let deep_bytes =
-                model_state_retained_bytes(&deep_state, ctx).expect("deep state measures");
-            let value_growth = "owned-state-payload".repeat(512).len();
-
-            assert!(deep_bytes > small_bytes);
-            assert!(deep_bytes - small_bytes >= value_growth);
-        });
-    }
-}
-
 /// An expansion returned to a caller, with successor keys reused separately.
 struct ExpansionReuse<T, State> {
     expansion: Arc<Bounded<T, State>>,
@@ -2107,11 +1605,10 @@ struct LassoSystem<'r, S: LiveSubject> {
     guarded: bool,
     each: bool,
     /// Exact raw expansions by model key, shared by all bindings and monitor
-    /// states, and charged to the run's one retained-byte budget.
+    /// states.
     expansions: SharedExpansions<S>,
-    retained: &'r Budget,
     /// Exact successor keys reused within this product pass.
-    successor_keys: RefCell<ByteCache<StateKey, Vec<StateKey>>>,
+    successor_keys: RefCell<BTreeMap<StateKey, Vec<StateKey>>>,
     /// Where the clause fixes its captures (FR-337).
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
@@ -2284,74 +1781,25 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         copy_product_key(state.model_key.as_bytes())
     }
 
-    /// Reserve the reached TL state and model key under the retained-byte bound.
-    #[implements("FR-255-AC-42")]
-    fn admit(
-        &self,
-        retained: &Budget,
-        state: &LState<S::State>,
-        _key_len: usize,
-    ) -> Result<(), CatalogCode> {
-        use std::mem::{size_of, size_of_val};
-        use tl_mltl::discrete::{HistoryBand, LivePastMemory};
-
+    /// Check the distinct-remainder limit before publishing a reached state.
+    fn admit_remainder(&self, state: &LState<S::State>) -> Result<(), CatalogCode> {
         let mut remainders = self.remainders.borrow_mut();
-        let new_remainder = match &state.property {
-            Property::After(temporal) if !remainders.contains(temporal) => {
+        if let Property::After(temporal) = &state.property {
+            if !remainders.contains(temporal) {
                 if widen(remainders.len()) >= self.max_automaton_states {
-                    return Err(self
-                        .record(Halt::Automaton(self.max_automaton_states))
-                        .catalog_code());
+                    return Err(self.record(Halt::Automaton(self.max_automaton_states)).catalog_code());
                 }
-                remainders
-                    .try_reserve(1)
+                remainders.try_reserve(1)
                     .map_err(|_| self.record(Halt::ResourceExhausted).catalog_code())?;
-                Some(temporal)
+                remainders.insert(Arc::clone(temporal));
             }
-            _ => None,
-        };
-        let property_bytes = match &state.property {
-            Property::After(temporal) => {
-                let view = temporal.proof_view();
-                let mut bytes = size_of::<TemporalLiveState>()
-                    .saturating_add(size_of_val(view.assertions))
-                    .saturating_add(size_of_val(view.history))
-                    .saturating_add(size_of_val(view.accepting))
-                    .saturating_add(size_of_val(view.correlations));
-                for (_, memory) in view.history {
-                    if let LivePastMemory::Window { bands, .. } = memory {
-                        bytes = bytes.saturating_add(
-                            bands.capacity().saturating_mul(size_of::<HistoryBand>()),
-                        );
-                    }
-                }
-                bytes
-            }
-            Property::Undefined { .. } => 0,
-        };
-        let bytes = widen(property_bytes)
-            .saturating_add(widen(state.model_key.as_bytes().len()))
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        let halt = match retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => {
-                if let Some(temporal) = new_remainder {
-                    remainders.insert(Arc::clone(temporal));
-                }
-                #[cfg(feature = "engine-probe")]
-                if let Some(probe) = self.probe {
-                    probe.product_state();
-                    probe.model_key(state.model_key.as_bytes());
-                }
-                return Ok(());
-            }
-            Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
-            Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
-            Err(BudgetStop::Kernel(stop)) => Halt::kernel(stop),
-            Err(BudgetStop::NotHeld(_)) => {
-                Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
-            }
-        };
-        Err(self.record(halt).catalog_code())
+        }
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_state();
+            probe.model_key(state.model_key.as_bytes());
+        }
+        Ok(())
     }
 
     fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> ExpansionFailure {
@@ -2405,7 +1853,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 let expansion = self
                     .expand_raw(&state.model, ctx)
                     .map_err(|error| self.key_expansion_stop(error))?;
-                self.retain_expansion(model_key, expansion, ctx)?
+                self.retain_expansion(model_key, expansion)
             }
         };
         let successor_keys = self.successor_keys.borrow().get(&state.model_key).cloned();
@@ -2432,57 +1880,27 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .expand_raw(state, ctx)
             .map_err(|error| self.key_expansion_stop(error))?;
         Ok(self
-            .retain_expansion(model_key, expansion, ctx)?
+            .retain_expansion(model_key, expansion)
             .as_ref()
             .clone())
     }
 
-    #[implements("FR-126-AC-3", "FR-255-AC-42")]
+    #[implements("FR-126-AC-3")]
     fn retain_expansion(
         &self,
         key: StateKey,
         expansion: Bounded<Tr<S>, S::State>,
-        ctx: &EvalContext<'_>,
-    ) -> RetainedExpansion<S> {
-        if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
-            return Ok(expansion);
-        }
-        let bytes = widen(
-            CACHE_ENTRY_OVERHEAD_BYTES
-                .saturating_add(std::mem::size_of::<(StateKey, Arc<Bounded<Tr<S>, S::State>>)>())
-                .saturating_add(key.as_bytes().len())
-                .saturating_add(
-                    self.system
-                        .expansion_retained_bytes(&expansion, self.identity, ctx)
-                        .map_err(|error| self.record(Halt::key(error)))?,
-                ),
-        );
-        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => {
-                let expansion = Arc::new(expansion);
-                self.expansions
-                    .borrow_mut()
-                    .insert(key, Arc::clone(&expansion));
-                Ok(expansion)
-            }
-            Err(BudgetStop::Limit(limit)) => {
-                Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
-            }
-            Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
-            Err(BudgetStop::Kernel(stop)) => Err(self.record(Halt::kernel(stop))),
-            Err(BudgetStop::NotHeld(_)) => {
-                Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
-            }
-        }
+    ) -> Arc<Bounded<Tr<S>, S::State>> {
+        self.expansions
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| Arc::new(expansion))
+            .clone()
     }
 
     /// Retain exact successor keys.
     fn retain_successor_keys(&self, key: &StateKey, successor_keys: Vec<StateKey>) {
-        cache_successor_keys(
-            &mut self.successor_keys.borrow_mut(),
-            key.clone(),
-            successor_keys,
-        );
+        self.successor_keys.borrow_mut().insert(key.clone(), successor_keys);
     }
 
     /// Expand a raw model state outside the product cache. The dead-root
@@ -3614,8 +3032,6 @@ struct Run<'r, S: LiveSubject> {
     message_bound: Option<MemoryBound>,
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
-    /// The item's `analysis.retained_bytes` allowance, one for all bindings.
-    retained: &'r Budget,
     /// Raw model expansions shared by every binding in this liveness run.
     expansions: SharedExpansions<S>,
     /// The model states the constraint cut in the model-only passes.
@@ -3716,8 +3132,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     max_atom_slots: u64::MAX,
                     max_work: u64::MAX,
                 },
-                max_work: u64::MAX,
-                max_plan_bytes: u64::MAX,
             },
             binding,
             ctx,
@@ -4441,8 +3855,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 filament_checked::model::temporal::Activation::Each { .. }
             ),
             expansions: Rc::clone(&self.expansions),
-            retained: self.retained,
-            successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
+            successor_keys: RefCell::new(BTreeMap::new()),
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),
@@ -4583,7 +3996,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             Halt::ResourceExhausted => Ending::Incomplete(IncompleteCause::ResourceExhausted),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
-            Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
                 ModelCheckLimit::MaxStates,
                 widen(self.request.limits.limits.max_states),

@@ -504,9 +504,9 @@ fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
 
 #[test]
 #[trace("FR-338-AC-7", "FR-126-AC-5")]
-fn checker_bounds_and_cancels_the_virtual_history_frontier() {
+fn checker_polls_cancellation_during_virtual_history() {
     use super::super::translate::translate_live;
-    use filament_exact::{Cancel, StorageBudget, StorageClass};
+    use filament_exact::Cancel;
     use fsl_eval::automaton::AutomatonError;
 
     let small = fixture(
@@ -516,10 +516,7 @@ fn checker_bounds_and_cancels_the_virtual_history_frontier() {
     );
     let mut one_reached = translate_live(declaration(&small).clause(), 1, SubjectKind::Ordinary)
         .expect("the formula lowers");
-    one_reached.bind_resources(
-        Cancel::new(),
-        StorageBudget::new(StorageClass::Builder, 1 << 20),
-    );
+    one_reached.bind_cancellation(Cancel::new());
     let initial = one_reached.initial().expect("the seed is admitted");
     assert!(one_reached
         .demanded_guards(initial)
@@ -532,25 +529,10 @@ fn checker_bounds_and_cancels_the_virtual_history_frontier() {
         "eventually once[1,64] eventually[0,64] holds(c.level = 1)",
     );
     let clause = declaration(&unit).clause();
-    let mut limited =
-        translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
-    let storage = StorageBudget::new(StorageClass::Builder, 1024);
-    limited.bind_resources(Cancel::new(), storage.clone());
-    let initial = limited.initial().expect("the seed is admitted");
-    assert!(matches!(
-        limited.demanded_guards(initial),
-        Err(AutomatonError::WorkspaceLimit {
-            class: StorageClass::Builder,
-            bound: 1024,
-            ..
-        })
-    ));
-    assert_eq!(storage.live(), 0);
-
     let cancel = Cancel::new();
     let mut interrupted =
         translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
-    interrupted.bind_resources(cancel.clone(), storage);
+    interrupted.bind_cancellation(cancel.clone());
     let initial = interrupted.initial().expect("the seed is admitted");
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert_eq!(

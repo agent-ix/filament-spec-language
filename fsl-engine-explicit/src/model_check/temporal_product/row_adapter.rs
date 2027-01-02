@@ -20,7 +20,7 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 use tl_mltl::discrete::{
     AtomAnswer, AtomCell, ExecutionHost, ExecutionRegistryIdentity, HostStop, PlanPreparationError,
-    PreparationLimits, PreparedPlan, StorageReservation, TemporalAtoms, TemporalCompileError,
+    PreparationLimits, PreparedPlan, TemporalAtoms, TemporalCompileError,
     TemporalError, TemporalProgram,
     TemporalReadError, TemporalTransition,
 };
@@ -639,19 +639,6 @@ struct PreparationHost<'eval, 'bounds> {
     stop: Option<Stop>,
 }
 
-/// Reserve TL plan storage under the original FSL execution owner.
-pub fn reserve_temporal_storage(
-    eval: &EvalContext<'_>,
-    bytes: u64,
-) -> Result<StorageReservation, Stop> {
-    let mut lease = eval.builder().reserve(bytes)?;
-    let mut remaining = bytes;
-    Ok(StorageReservation::new(bytes, move |released| {
-        remaining = remaining.saturating_sub(released);
-        let _ = lease.resize(remaining);
-    }))
-}
-
 impl ExecutionHost for PreparationHost<'_, '_> {
     type Payload = ();
 
@@ -659,17 +646,6 @@ impl ExecutionHost for PreparationHost<'_, '_> {
         self.eval.bounds().poll().map_err(|stop| {
             self.stop = Some(stop);
             HostStop::Cancelled(())
-        })
-    }
-
-    fn charge_work(&mut self, _units: u64) -> Result<(), HostStop<()>> {
-        Ok(())
-    }
-
-    fn reserve_storage(&mut self, bytes: u64) -> Result<StorageReservation, HostStop<()>> {
-        reserve_temporal_storage(self.eval, bytes).map_err(|stop| {
-            self.stop = Some(stop);
-            HostStop::Storage(())
         })
     }
 

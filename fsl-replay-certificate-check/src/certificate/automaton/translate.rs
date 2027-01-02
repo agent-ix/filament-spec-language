@@ -58,14 +58,12 @@ use crate::certificate::automaton::letter::{Atom, Guard, Letter};
 use crate::certificate::automaton::numbering::Numbering;
 use crate::certificate::automaton::past::{Memory, Outcome, Past, VirtualRun};
 use crate::certificate::automaton::state::StateId;
-use filament_exact::{StorageBudget, StorageClass};
-use fsl_foundation::eval_storage::LeasedVec;
-
-fn scratch_error(stop: filament_exact::Stop) -> AutomatonError {
-    match stop {
-        filament_exact::Stop::Physical(stop) => stop.into(),
-        _ => invariant("tableau-storage-stop"),
-    }
+fn push_row<T>(rows: &mut Vec<T>, row: T) -> Result<(), AutomatonError> {
+    rows.try_reserve(1).map_err(|_| AutomatonError::Allocation {
+        requested: std::mem::size_of::<T>(),
+    })?;
+    rows.push(row);
+    Ok(())
 }
 
 /// How the steps of a behaviour count for interval distance.
@@ -123,13 +121,8 @@ pub(crate) struct PropertyAutomaton {
 }
 
 impl PropertyAutomaton {
-    pub(crate) fn bind_resources(
-        &mut self,
-        cancel: filament_exact::Cancel,
-        storage: StorageBudget,
-    ) {
+    pub(crate) fn bind_cancellation(&mut self, cancel: filament_exact::Cancel) {
         self.translator.cancel = Some(cancel);
-        self.translator.scratch = storage;
     }
 
     /// Export independently reached facts for comparison with an imported
@@ -820,7 +813,6 @@ fn build_translation(
         independent_live,
         common_intervals,
         constants,
-        scratch: StorageBudget::new(StorageClass::Builder, u64::MAX),
         cancel: None,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
@@ -1072,7 +1064,6 @@ struct Translator {
     independent_live: bool,
     common_intervals: BTreeSet<AutomatonNodeId>,
     constants: Vec<Option<bool>>,
-    scratch: StorageBudget,
     cancel: Option<filament_exact::Cancel>,
 }
 
@@ -1122,10 +1113,6 @@ impl Translator {
             }
         }
         Ok(())
-    }
-
-    fn live_rows<T>(&self) -> Result<LeasedVec<T>, AutomatonError> {
-        LeasedVec::on_budget(&self.scratch).map_err(scratch_error)
     }
 
     fn past(&self, kind: super::formula::PastKind, window: Window) -> Past {
@@ -1489,9 +1476,7 @@ impl Translator {
         counted: bool,
     ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
         if !self.independent_live {
-            return self
-                .expand_sample(config, counted, SampleChoice::default())
-                .map(LeasedVec::into_vec);
+            return self.expand_sample(config, counted, SampleChoice::default());
         }
         let samples: Vec<_> = self
             .history_samples
@@ -1501,21 +1486,21 @@ impl Translator {
         let mut seeds = if config.before_origin {
             boundary::virtual_seeds(self, config)?
         } else {
-            let mut seeds = self.live_rows()?;
-            seeds.push(config.clone()).map_err(scratch_error)?;
+            let mut seeds = Vec::new();
+            push_row(&mut seeds, config.clone())?;
             seeds
         };
-        let mut transitions = self.live_rows()?;
-        for seed in seeds.drain() {
+        let mut transitions = Vec::new();
+        for seed in seeds.drain(..) {
             for sample in SampleChoice::enumerate(&samples) {
                 self.poll_live()?;
                 let mut row = self.expand_sample(&seed, counted, sample)?;
-                for transition in row.drain() {
-                    transitions.push(transition).map_err(scratch_error)?;
+                for transition in row.drain(..) {
+                    push_row(&mut transitions, transition)?;
                 }
             }
         }
-        Ok(transitions.into_vec())
+        Ok(transitions)
     }
 
     /// Reconstruct a completed historical reading and check each of its
@@ -1526,7 +1511,7 @@ impl Translator {
         config: &Config,
         counted: bool,
         sample: SampleChoice,
-    ) -> Result<LeasedVec<(Guard, Config)>, AutomatonError> {
+    ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
         let truths = self.truths(&config.memory, counted, &sample.truths)?;
         let memories = Self::memories(&truths);
         let mut inherited = config.history.clone();
@@ -1537,14 +1522,12 @@ impl Translator {
                 .must
                 .insert(assertion.signed);
         }
-        let mut histories = self.live_rows()?;
-        histories
-            .push((Guard::checker_always(), BTreeMap::new()))
-            .map_err(scratch_error)?;
+        let mut histories = Vec::new();
+        push_row(&mut histories, (Guard::checker_always(), BTreeMap::new()))?;
         for (owner, debt) in inherited {
             let successors = self.branches(&debt, &truths, counted)?;
-            let mut extended = self.live_rows()?;
-            for (guard, history) in histories.drain() {
+            let mut extended = Vec::new();
+            for (guard, history) in histories.drain(..) {
                 for (successor_guard, successor) in &successors {
                     self.poll_live()?;
                     let joined = guard.checker_conjoined(*successor_guard);
@@ -1555,12 +1538,12 @@ impl Translator {
                     if !successor.is_empty() {
                         history.insert(owner, successor.clone());
                     }
-                    extended.push((joined, history)).map_err(scratch_error)?;
+                    push_row(&mut extended, (joined, history))?;
                 }
             }
             histories = extended;
         }
-        let mut transitions = self.live_rows()?;
+        let mut transitions = Vec::new();
         for (cube, next) in self.branches(&config.selected, &truths, counted)? {
             for (memory_cube, memory) in &memories {
                 let guard = cube.checker_conjoined(*memory_cube);
@@ -1571,8 +1554,7 @@ impl Translator {
                     self.poll_live()?;
                     let guard = guard.checker_conjoined(*sample_guard);
                     if guard.checker_is_satisfiable() {
-                        transitions
-                            .push((
+                        push_row(&mut transitions, (
                                 guard,
                                 Config {
                                     selected: next.clone(),
@@ -1580,8 +1562,7 @@ impl Translator {
                                     history: history.clone(),
                                     before_origin: false,
                                 },
-                            ))
-                            .map_err(scratch_error)?;
+                            ))?;
                     }
                 }
             }

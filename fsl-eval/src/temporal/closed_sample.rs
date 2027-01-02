@@ -10,7 +10,7 @@ use tl_mltl::discrete::{
     DiscreteEvaluationPossibilities, DiscreteEvaluationStop, DiscreteEvaluationStopLimit,
     DistanceMode, ExecutionBindingIdentity, ExecutionError, ExecutionHost, ExecutionLimits,
     ExecutionRegistryIdentity, ExecutionState, ExecutionStream, HostStop, PlanPreparationError,
-    PreparationError, PreparationLimits, PreparedPlan, StorageReservation,
+    PreparationError, PreparationLimits, PreparedPlan,
 };
 use tl_syntax::formula::discrete::{
     AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteGraphLimits,
@@ -257,24 +257,8 @@ struct SampleHost<'a, 'ctx> {
     stopped: Option<Stop>,
 }
 
-// A single copied row index and anchor plus the two-node graph walks:
-// one leaf per visited/slot set and traversal vectors of at most two entries.
-// TL includes evaluation rows, memo and evidence in its own leases.
-const EVALUATION_SETUP_BYTES: u64 = 1024;
-
 fn allocation(requested: usize) -> Stop {
     Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
-}
-
-fn storage(ctx: &EvalContext<'_>, bytes: u64) -> Result<filament_exact::StorageLease, Stop> {
-    use super::visit::Kernel;
-    ctx.builder()
-        .reserve(bytes)
-        .map_err(|stop| match super::visit::kernel(ctx, stop) {
-            Kernel::Record(stop) => stop.into(),
-            Kernel::Allocation(requested) => allocation(requested),
-            Kernel::Refused => super::plan::fault("closed-sample-tl-storage").into(),
-        })
 }
 
 impl SampleHost<'_, '_> {
@@ -295,24 +279,6 @@ impl ExecutionHost for SampleHost<'_, '_> {
         })
     }
 
-    fn charge_work(&mut self, _units: u64) -> Result<(), HostStop<()>> {
-        // TL bounds its own work. It does not inherit the old evaluator's
-        // dispatch charges, but it always observes the caller's cancellation.
-        self.poll_cancel()
-    }
-
-    fn reserve_storage(&mut self, bytes: u64) -> Result<StorageReservation, HostStop<()>> {
-        let mut lease = storage(self.ctx, bytes).map_err(|stop| {
-            self.stopped = Some(stop);
-            HostStop::Storage(())
-        })?;
-        let mut held = bytes;
-        Ok(StorageReservation::new(bytes, move |released| {
-            held -= released;
-            let _ = lease.resize(held);
-        }))
-    }
-
     fn position_available(&mut self, position: u64) -> Result<bool, HostStop<()>> {
         Ok(position == 0)
     }
@@ -331,10 +297,7 @@ impl ExecutionHost for SampleHost<'_, '_> {
 }
 
 fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> {
-    // These are local ceilings for an exact two-node graph and one known
-    // sample. Actual storage is reserved against the original caller budget.
-    const MAX_WORK: u64 = 64;
-    const MAX_BYTES: u64 = 4096;
+    const GRAPH_VALIDATION_LIMIT: u64 = 64;
     let extent = DiscreteExtent::Closed { last: 0 };
     let nodes = [
         DiscreteNode {
@@ -376,10 +339,8 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             graph: DiscreteGraphLimits {
                 max_nodes: 2,
                 max_atom_slots: 1,
-                max_work: MAX_WORK,
+                max_work: GRAPH_VALIDATION_LIMIT,
             },
-            max_work: MAX_WORK,
-            max_plan_bytes: MAX_BYTES,
         },
         &mut host,
     )
@@ -401,7 +362,6 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
         },
         ExecutionLimits {
             max_carried_positions: 1,
-            max_storage_bytes: MAX_BYTES,
         },
         &mut host,
     )
@@ -426,7 +386,6 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             &mut host,
         )
         .map_err(|_| host.failure("closed-sample-tl-advance"))?;
-    let _setup = storage(host.ctx, EVALUATION_SETUP_BYTES)?;
     #[cfg(feature = "test-support")]
     if TL_PROBE.with_borrow_mut(|probe| {
         let Some((disconnect, observed)) = probe else {
@@ -443,10 +402,8 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
         0,
         DistanceMode::Position,
         DiscreteEvaluationLimits {
-            max_diagnostic_polls: MAX_WORK,
             max_work: MAX_WORK,
             max_completions: 1,
-            max_scratch_bytes: MAX_BYTES,
         },
         &mut host,
     )
@@ -486,33 +443,23 @@ mod tests {
 
     use crate::context::StorageSettings;
 
-    use super::{evaluate_sample, EvalContext, Stop, EVALUATION_SETUP_BYTES};
+    use super::{evaluate_sample, EvalContext, Stop};
 
     #[test]
-    fn closed_sample_setup_uses_the_original_builder_storage() {
+    fn closed_sample_preserves_cancellation_without_entering_tl() {
         let bounds = crate::temporal::testing::bounds();
-        let limit = EVALUATION_SETUP_BYTES - 1;
         let mut ctx = EvalContext::route_root(
             &bounds,
-            StorageLimits {
-                builder_bytes: limit,
-                ..StorageLimits::default()
-            },
+            StorageLimits::default(),
             StorageSettings {
                 builder: "storage.builder_bytes",
                 pending: "storage.session_bytes",
             },
         );
+        bounds.cancel().cancel(filament_exact::CancelCause::Requested);
         let Err(Stop::Incomplete(stop)) = evaluate_sample(true, &mut ctx) else {
-            panic!("the original storage owner refuses the setup");
+            panic!("the original interruption stops the sample");
         };
-        assert_eq!(stop.cause, StopCause::StorageLimit);
-        assert_eq!(stop.setting, Some("storage.builder_bytes"));
-        assert_eq!(stop.bound, Some(limit));
-        assert!(matches!(
-            stop.needed.map(|needed| needed.amount),
-            Some(filament_exact::Needed::Exact(bytes)) if bytes >= EVALUATION_SETUP_BYTES
-        ));
-        assert_eq!(ctx.builder().live(), 0);
+        assert_eq!(stop.cause, StopCause::Cancelled);
     }
 }

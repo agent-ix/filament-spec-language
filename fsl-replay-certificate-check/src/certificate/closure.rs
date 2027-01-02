@@ -1475,7 +1475,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         let cancel = self.exec.read(|ctx| ctx.bounds().cancel().clone());
         translation
             .automaton
-            .bind_resources(cancel, self.exec.storage().clone());
+            .bind_cancellation(cancel);
         let start = translation
             .automaton
             .initial()

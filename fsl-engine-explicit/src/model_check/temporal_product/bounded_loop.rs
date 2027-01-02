@@ -10,7 +10,6 @@ use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
 use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::{CheckedProtocolWalk, CompleteLoopObservation, ProtocolWalkError};
-use fsl_foundation::eval_storage::LeasedVec;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_base::model_check::item::ModelCheckItem;
 use tl_mltl::discrete::{
@@ -115,8 +114,6 @@ pub(in crate::model_check) fn close_bounded_protocol_witness<M: MemoryModel>(
                 max_atom_slots: u64::MAX,
                 max_work: u64::MAX,
             },
-            max_work: u64::MAX,
-            max_plan_bytes: u64::MAX,
         },
         binding,
         ctx,
@@ -165,11 +162,11 @@ impl Witness<'_, '_, '_> {
         {
             return Err(fault("bounded-protocol-loop-request").into());
         }
-        let mut branches = LeasedVec::on_budget(ctx.builder()).map_err(stopped_refusal)?;
+        let mut branches = Vec::new();
         self.open_visit(walk, 0, entry, None, &mut branches, ctx)?;
         for index in 1..end {
-            let mut next = LeasedVec::on_budget(ctx.builder()).map_err(stopped_refusal)?;
-            for branch in branches.drain() {
+            let mut next = Vec::new();
+            for branch in branches {
                 self.open_visit(walk, index, entry, Some(&branch), &mut next, ctx)?;
             }
             branches = next;
@@ -260,7 +257,7 @@ impl Witness<'_, '_, '_> {
         index: usize,
         entry: usize,
         previous: Option<&Branch>,
-        output: &mut LeasedVec<Branch>,
+        output: &mut Vec<Branch>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), BoundedWitnessError> {
         let (authority, instance, observation) = walk
@@ -362,13 +359,8 @@ impl Witness<'_, '_, '_> {
                         .then(|| captures.clone())
                         .flatten()
                 });
-            output
-                .push(Branch {
-                    state,
-                    entry,
-                    captures,
-                })
-                .map_err(stopped_refusal)?;
+            output.try_reserve(1).map_err(|_| BoundedWitnessError::Allocation)?;
+            output.push(Branch { state, entry, captures });
         }
         Ok(())
     }
@@ -425,7 +417,9 @@ fn path_failure(letters: &dyn ModelLetters, error: ProtocolWalkError) -> ModelCh
         ProtocolWalkError::Binding(error) => carried_atom_refusal(letters.c4_stop(error)),
         ProtocolWalkError::Initial(error) => ModelCheckRefusal::Protocol(error),
         ProtocolWalkError::Key(error) => carried_atom_refusal(error.into()),
-        ProtocolWalkError::Storage(stop) => stopped_refusal(stop),
+        ProtocolWalkError::Allocation { requested_bytes } => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Allocation { requested_bytes })
+        }
         ProtocolWalkError::Stopped(stop) => carried_atom_refusal(AtomStop::Stopped(*stop)),
         ProtocolWalkError::Expansion(ModelKeyExpansionError::Expansion(error))
         | ProtocolWalkError::Report(error) => ModelCheckRefusal::StateUnobservable(error),
