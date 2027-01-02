@@ -1162,12 +1162,10 @@ fn prepare_invariant_relation(
 ) -> Result<(), ModelCheckRefusal> {
     #[cfg(feature = "engine-probe")]
     if force_generic_fixed_stride {
-        return relation.compile(meter).map(|_| ()).map_err(|error| {
-            invariant_preparation_refusal(
-                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error)),
-                meter,
-            )
-        });
+        return relation
+            .prepare_fixed_stride(first_root, ctx, meter)
+            .map(|_| ())
+            .map_err(|error| invariant_preparation_refusal(error, meter));
     }
     relation
         .prepare_invariant(first_root, ctx, meter)
