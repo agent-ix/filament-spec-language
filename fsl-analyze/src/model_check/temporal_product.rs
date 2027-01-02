@@ -17,7 +17,7 @@ mod tests {
     };
     use fsl_eval::simulation::runtime_contract::{
         ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, ExpansionSummary,
-        StepRef, SuccessorSink,
+        RowRef, StepRef, SuccessorSink,
     };
     use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
     use ix_trace_rs::trace;
@@ -746,7 +746,7 @@ mod tests {
         product: &'a TemporalProduct<'p, 's, 'm>,
         relation: &'a BorrowedRelation<'s, 'm>,
         foreign: &'a BorrowedRelation<'s, 'm>,
-        row: fsl_eval_kernel::row_view::RowRef<'a>,
+        row: RowRef<'a>,
         target: &'a TemporalState,
         cancel: &'a Cancel,
         refused: bool,
@@ -788,7 +788,7 @@ mod tests {
     #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
     fn c5_bounded_ordinary_loop_is_refused_with_its_real_closing_row() {
         with_counter_product(
-            "eventually[0,0] holds(c.value = 1)",
+            "eventually[1,1] holds(c.value = 1)",
             "post Inc using v on M::Counter::inc { self.value = pre(self.value) }\n",
             TemporalBindingContext {
                 stream: ExecutionStream {
@@ -804,27 +804,48 @@ mod tests {
                 let cancel = eval.bounds().cancel().clone();
                 relation.with_admitted_root(initial, eval, |root, eval| {
                     let mut targets = Vec::new();
-                    product.initial(
-                        &TemporalProductVisit {
-                            position: 0, counted_edge: true, active: true, closure: TemporalClosure::Open,
-                        },
-                        &root.observation_context(),
-                        relation.predicate_reader(eval),
-                        &cancel,
-                    )?.emit_initial(&mut |state, _: TemporalProductEdge| {
-                        targets.push(state);
-                        Ok::<_, ProgressFailure>(())
-                    })?;
+                    product
+                        .initial(
+                            &TemporalProductVisit {
+                                position: 0,
+                                counted_edge: true,
+                                active: true,
+                                closure: TemporalClosure::Open,
+                            },
+                            &root.observation_context(),
+                            relation.predicate_reader(eval),
+                            &cancel,
+                        )
+                        .expect("the checked root prepares the pending bounded target")
+                        .emit_initial(&mut |state, _: TemporalProductEdge| {
+                            targets.push(state);
+                            Ok::<_, Infallible>(())
+                        })
+                        .expect("the test sink accepts the root target");
                     let [target] = targets.as_slice() else {
                         panic!("the bounded false letter leaves one pending target");
                     };
                     let parent = relation.context(NativeParentOrdinal(0), root.row())?;
                     let mut sink = ClosingVisit {
-                        product, relation, foreign, row: root.row(), target, cancel: &cancel, refused: false,
+                        product,
+                        relation,
+                        foreign,
+                        row: root.row(),
+                        target,
+                        cancel: &cancel,
+                        refused: false,
                     };
-                    relation.expand(root.row(), &parent, eval, &mut ExpansionScratch::new(&mut []), &mut sink)?;
+                    relation
+                        .expand_all_results(
+                            root.row(),
+                            &parent,
+                            eval,
+                            &mut ExpansionScratch::new(&mut []),
+                            &mut sink,
+                        )
+                        .expect("the real closing step reaches the C5 sink");
                     assert!(sink.refused);
-                    Ok::<_, ProgressFailure>(())
+                    Ok(())
                 }).unwrap();
             },
         );
