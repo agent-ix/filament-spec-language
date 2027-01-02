@@ -438,6 +438,26 @@ fn a_bounded_protocol_lasso_rejects_a_reordered_transition_and_an_open_close() {
     }
 }
 
+#[trace("FR-1097-AC-11", "FR-329-AC-8", "FSpec-FR-828-AC-3")]
+#[test]
+fn bounded_protocol_replay_keeps_the_closing_step_observation_in_the_periodic_word() {
+    let sent = "present(filament::protocol::message(Echo::Snd))";
+    let clause = claim(&format!(
+        "once[0,0] holds({sent}) implies eventually[0,0] holds({sent})"
+    ))
+    .replace(
+        "on origin",
+        &format!("on each (q: M::Cell) when (not {sent})"),
+    );
+    let case = Case::new(&(echo_body("scheduling adversarial;") + &clause));
+    let payload = echo_lasso(&case);
+    // The counted send enters the loop once. An activation at the first
+    // duplicate sees that send in its past. Every later letter at distance
+    // zero comes from duplicate or lose and cannot fulfil the eventuality.
+    assert_reproduced_at(replay(&case, &payload), 2);
+    assert_reproduced_at(replay_input(&case, &payload, false, true), 2);
+}
+
 /// A fair fork/join cycle has no counted transition. The interval in this
 /// TP-4 obligation therefore never reaches distance one, even though its
 /// atom holds at every protocol position.
