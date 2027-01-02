@@ -259,23 +259,40 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
     let ordinary = ordinary("Holds");
     let checked = checked("Holds");
     let TerminalValue::Proved {
-        basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+        basis: ProofBasis::ExactValue { value, entries, .. },
         certification: Certification::Uncertified,
     } = ordinary.terminal().unwrap().value().native_value()
     else {
         panic!("ordinary immediate target: {:?}", ordinary.terminal());
     };
     let TerminalValue::Proved {
-        basis: checked_basis,
+        basis: ProofBasis::ExactValue {
+            value: checked_value,
+            entries: checked_entries,
+            ..
+        },
         certification: Certification::Certified,
     } = checked.terminal().unwrap().value().native_value()
     else {
         panic!("checked immediate target: {:?}", checked.terminal());
     };
-    assert_eq!(basis, checked_basis);
     assert_eq!(value.value(), &ratio(1, 1));
+    assert_eq!(value.value(), checked_value.value());
+    assert!(matches!(
+        entries.as_slice(),
+        [entry] if entry.extremum == Some(fsl_replay::Extremum::Min)
+    ));
+    assert!(matches!(
+        checked_entries.as_slice(),
+        [entry] if entry.extremum.is_none()
+    ));
     assert!(
-        matches!(entries.as_slice(), [entry] if entry.initial == 0 && entry.instance.is_some())
+        matches!((entries.as_slice(), checked_entries.as_slice()), ([ordinary], [checked])
+            if ordinary.initial == checked.initial
+                && ordinary.binding == checked.binding
+                && ordinary.instance == checked.instance
+                && ordinary.initial == 0
+                && ordinary.instance.is_some())
     );
     assert!(ordinary.exact_probabilistic.is_none());
 }
