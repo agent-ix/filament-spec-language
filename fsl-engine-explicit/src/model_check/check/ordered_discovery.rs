@@ -965,6 +965,10 @@ where
         parent: StoreProductStateId,
         ctx: &mut EvalContext<'_>,
     ) -> Step<bool> {
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_boundary(
+            fsl_eval::simulation::model::ProductRouteBoundary::OrderedParent(parent.index()),
+        );
         if self.prefetched.as_slice().is_empty() {
             let positions = if self.run.spill_memory_ceiling_bytes.is_some() {
                 vec![parent.index()]
