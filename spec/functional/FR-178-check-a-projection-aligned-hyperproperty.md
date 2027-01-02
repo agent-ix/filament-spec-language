@@ -158,7 +158,10 @@ Skipped/visible marks and each trace’s own stem/loop split belong to retained
 edge and lasso provenance, not an unbounded sequence in product identity; a
 repeated skipped self-loop therefore cannot create a fresh key solely by
 extending history. A shared joint loop position does not imply equal component
-loop positions. The shared C5 identity control
+loop positions. Every checked skipped-step occurrence remains in the closed
+parent edge range in producer order, including multiple occurrences that
+reach one equal target. Edge occurrences do not enlarge position identity. The
+shared C5 identity control
 `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
 ordered tuple, pending movement, and obligation distinctions. See
 [FR-1097-AC-11](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).

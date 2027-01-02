@@ -4,6 +4,8 @@ use fsl_engine_kernel::model_check::runtime_contract::Position;
 use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
 use crate::model_check::RetainedGraph;
@@ -35,8 +37,7 @@ fn qsl3561_refused_only_member_conjunction_is_undecided() {
         FirstHit::Violated(_) | FirstHit::Unstated
     ));
 }
-
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SharedHyperIdentity {
     aliases: Vec<u8>,
     bindings: Vec<u8>,
@@ -47,23 +48,31 @@ struct SharedHyperIdentity {
     alignment_obligations: Vec<bool>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct WitnessMember {
     tuple: Vec<u8>,
     automaton_state: u8,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct UniversalWitnessSet {
     universal_tuple: Vec<u8>,
     members: Vec<WitnessMember>,
 }
 
+#[derive(Default)]
+struct ConstantHasher;
+
+impl Hasher for ConstantHasher {
+    fn finish(&self) -> u64 {
+        0
+    }
+
+    fn write(&mut self, _bytes: &[u8]) {}
+}
+
 #[test]
-#[trace(
-    "TC-602",
-    "FR-177-AC-15"
-)]
+#[trace("TC-602", "FR-177-AC-15")]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     let baseline = Position {
         model: vec![10, 20, 30],
@@ -76,13 +85,22 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 30],
                     members: vec![
-                        WitnessMember { tuple: vec![7], automaton_state: 1 },
-                        WitnessMember { tuple: vec![8], automaton_state: 2 },
+                        WitnessMember {
+                            tuple: vec![7, 8],
+                            automaton_state: 1,
+                        },
+                        WitnessMember {
+                            tuple: vec![8],
+                            automaton_state: 2,
+                        },
                     ],
                 },
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 31],
-                    members: vec![WitnessMember { tuple: vec![9], automaton_state: 3 }],
+                    members: vec![WitnessMember {
+                        tuple: vec![9],
+                        automaton_state: 3,
+                    }],
                 },
                 UniversalWitnessSet {
                     universal_tuple: vec![10, 20, 32],
@@ -94,7 +112,13 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
         },
     };
 
-    assert_eq!(baseline, baseline.clone());
+    let mut positions = HashSet::with_hasher(BuildHasherDefault::<ConstantHasher>::default());
+    assert!(positions.insert(baseline.clone()));
+    assert!(
+        !positions.insert(baseline.clone()),
+        "an unchanged tuple and product remainder reuse one position"
+    );
+
     let mut distinct = Vec::new();
     let mut reordered = baseline.clone();
     reordered.model.swap(0, 1);
@@ -112,16 +136,27 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.joint_property = 6;
     distinct.push(changed);
     let mut changed = baseline.clone();
-    changed.property.witness_sets[0].members.push(WitnessMember {
-        tuple: vec![9],
-        automaton_state: 3,
-    });
+    changed.property.witness_sets[0]
+        .members
+        .push(WitnessMember {
+            tuple: vec![9],
+            automaton_state: 3,
+        });
     distinct.push(changed);
     let mut changed = baseline.clone();
     changed.property.witness_sets[0].members[0].automaton_state = 4;
     distinct.push(changed);
     let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members[0].tuple.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
     changed.property.witness_sets[2].universal_tuple[2] = 33;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets.pop();
     distinct.push(changed);
     let mut changed = baseline.clone();
     changed.property.alignment_obligations[1] = true;
@@ -133,7 +168,11 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     for position in distinct {
         assert_ne!(
             baseline, position,
-            "every ordered hyper component is identity"
+            "every ordered hyper component and current obligation is identity"
+        );
+        assert!(
+            positions.insert(position),
+            "a changed component tuple or obligation remains a distinct position"
         );
     }
 }
