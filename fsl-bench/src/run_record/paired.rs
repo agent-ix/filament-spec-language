@@ -538,7 +538,7 @@ mod tests {
                 harness_revision: "harness".to_owned(),
                 lockfile_sha256: "lockfile".to_owned(),
                 toolchain: "compiler".to_owned(),
-                build_profile: "release".to_owned(),
+                build_profile: "benchmark".to_owned(),
             },
             host: HostConditions {
                 operating_system: "test os".to_owned(),

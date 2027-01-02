@@ -6,6 +6,12 @@ no stored measurements or past results are comparison inputs.
 
 ## Running the benchmarks
 
+Use Cargo's `benchmark` profile for measurement builds. It inherits the
+previous optimization settings without overrides. FSL uses opt-level 3,
+16 codegen units and Cargo's default local LTO. Driver and Integration
+keep thin LTO and one codegen unit. Benchmark artifacts are in
+`target/benchmark` with Cargo's default target directory.
+
 | Axis | Command | Bench file | Input generator |
 | --- | --- | --- | --- |
 | Parser: nesting depth and volume | `make bench-parser` | `benches/parser.rs` | `src/parse.rs` |
@@ -24,7 +30,7 @@ no stored measurements or past results are comparison inputs.
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
 `make bench` runs all Criterion suites. Each target runs
-`cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
+`cargo bench --locked --profile benchmark -j 4 -p fsl-bench --bench <axis>`, and criterion options go
 through `BENCH_ARGS`. Select `-p fsl-bench` to keep the feature set stable.
 
 The EN-4 harness applies Criterion's filter before building the model or
@@ -183,7 +189,7 @@ enable `heap-probe` and pass the count plus its sum and let controls:
 
 ```sh
 ix-build run --ticket QSL-5082 --class block -- \
-  cargo run --release --locked -j 4 -p fsl-bench --features heap-probe \
+  cargo run --profile benchmark --locked -j 4 -p fsl-bench --features heap-probe \
   --bin fsl-bench-probe -- package overlap read 500 10000 5000
 ```
 
@@ -225,12 +231,22 @@ controlled vector profile rather than a real-package family.
 
 `make bench-performance_cases` runs named FSL commands from an explicitly
 provided, separately checked-out `filament-examples` tree. Pass the checkout as
-a Make argument; `cargo bench` builds the FSL libraries in release mode for
+a Make argument; `cargo bench` builds the FSL libraries with the benchmark profile for
 each revision. This campaign excludes the JIT, per the QSL-4864 scope:
 
 ```sh
 make bench-performance_cases \
   BENCH_EXAMPLES_ROOT=/path/to/filament-examples
+```
+
+For a small fresh-process campaign, use a clean, pinned `filament-examples`
+checkout available on the build host, and set `EXAMPLES_REVISION` to its full
+commit SHA. The JSON report records `metadata.executable_profile` as `benchmark`.
+
+```sh
+ix-build run --require-central -- cargo run --locked --profile benchmark -j 4 \
+  -p fsl-bench --bin fsl-bench-probe -- example-campaign /path/to/filament-examples \
+  --expected-examples-revision "$EXAMPLES_REVISION" --case lock/analyze-served-weak-each
 ```
 
 The Criterion groups are `zone`, `exact_probability`, `analyze`, `prove`,
@@ -248,10 +264,10 @@ prepares its request and dependency documents before Criterion timing.
 For one-case wall time and peak RSS, use a fresh probe process per case:
 
 ```sh
-cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+cargo run --profile benchmark --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
   peak-rss rover timed-zone-deadline-holds \
   /path/to/filament-examples
-cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+cargo run --profile benchmark --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
   peak-rss prove
 ```
 
@@ -545,7 +561,7 @@ experiment; it is separate from the 1,024-byte spill threshold above.
 
 ### Prepared execution
 
-Build the release binary `fsl-bench-jit` from this package. Run it with
+Build the benchmark binary `fsl-bench-jit` from this package. Run it with
 `chain 100`, `bounded 10`, `mutual 10`, `sum 10`, `compare 10` or `fold 10`. Each invocation prepares
 the same selection per backend, times first calls separately, then alternates
 51 calls each and reports medians in nanoseconds. Fresh context and supplied
@@ -610,7 +626,7 @@ setting, and observed amount.
   domain. The TLAPS theorem covers generic finite populations with no bound on
   population size or execution length. State both scopes when comparing costs.
 
-Build release binaries separately before measurement. Prepare each specimen and
+Build benchmark binaries separately before measurement. Prepare each specimen and
 configuration before starting its parent process clock. For each
 explicit–Apalache or finite–TLAPS row, measure five fresh-process pairs,
 alternating tool order between pairs on the same host with one visible worker.
@@ -681,7 +697,7 @@ in `accounting.method`. The paired matrix is exactly
 `(3,4)`, `(3,5)`, `(5,6)`, `(5,7)`, `(7,8)`, `(7,9)`; do not rerun inherited
 QSL-5084 baselines by themselves.
 
-Build release binaries before timing. Supply the linked Driver executable,
+Build benchmark binaries before timing. Supply the linked Driver executable,
 the absolute pinned cvc5 executable, and an address-space cap in bytes to the
 comparator. It verifies and records the cvc5 1.4.2 binary digest and version
 and passes the verified path through `FSL_CVC5`.
@@ -750,7 +766,10 @@ outside the process intervals.
 ## Complete product request rows
 
 Use `fsl-bench-product-runner` for a cold request through two public Driver
-executables. Each arm starts a new process, invokes `analyze <request>
+executables. Build each Driver revision from its own workspace with
+`cargo build --locked --profile benchmark -j 4 -p fsl-cli --bin fsl` and
+pass its `target/benchmark/fsl` executable to the runner. Each arm starts a
+new process, invokes `analyze <request>
 --format json --observe-routes`, captures the complete process output and exit, and samples the
 product process RSS while it runs. It reports the sampled maximum `VmRSS` as a
 lower bound and Linux's OS-reported child `VmHWM` separately. The request is copied beside its source and
@@ -766,7 +785,7 @@ product publishes. A missing executed class is recorded as `route_not_exposed`.
 Run at least five counterbalanced pairs for one declared scorecard row:
 
 ```sh
-cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
+cargo run --locked --profile benchmark -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
   commit-12-safety /path/to/baseline/fsl en-1 \
   /path/to/candidate/fsl packed-native \
   /path/to/commit-12.native-analyze.json 5 900000 0 \

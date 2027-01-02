@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Benchmark-only matched pageable and pinned CUDA transfer and R11 controls for RES-112.
 //!
-//! Run copy controls with `cargo run -p fsl-gpu --example res112-riser_transfer --release`.
+//! Run copy controls with `cargo run -p fsl-gpu --example res112-riser_transfer --profile benchmark`.
 //! Append `-- --r11` to opt in to the standalone full-return R11 control.
 //! CUDA is loaded dynamically; the library has no link-time CUDA dependency.
 //! The round-trip is a copy control, not the R11 workload. The full-return R11
@@ -633,7 +633,7 @@ END: ret; }\n",
         let mut pinned = R11Buffers::allocate(driver, &parents, input_bytes, output_bytes, true)?;
 
         println!(
-            "r11_control invocation=\"cargo run -p fsl-gpu --example res112-riser_transfer --release -- --r11\" gpu_name={gpu_name:?} ring_width={R11_RING_WIDTH} digit_domain=0..3 parent_digit_sum=16 parents={} successors_per_parent={} output_order=action-major input_bytes={input_bytes} output_words={R11_SUCCESSOR_COUNT} output_bytes={output_bytes} warmups_per_mode=2 measured_per_mode=11 order=alternating artifact_staging={artifact_directory:?}",
+            "r11_control invocation=\"cargo run -p fsl-gpu --example res112-riser_transfer --profile benchmark -- --r11\" gpu_name={gpu_name:?} ring_width={R11_RING_WIDTH} digit_domain=0..3 parent_digit_sum=16 parents={} successors_per_parent={} output_order=action-major input_bytes={input_bytes} output_words={R11_SUCCESSOR_COUNT} output_bytes={output_bytes} warmups_per_mode=2 measured_per_mode=11 order=alternating artifact_staging={artifact_directory:?}",
             parents.len(), R11_RING_WIDTH
         );
 

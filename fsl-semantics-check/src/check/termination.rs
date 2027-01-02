@@ -956,7 +956,7 @@ mod tests {
 /// Informal timing of `check` alone on N
 /// self-recursive members, each its own refused component. Wall-clock, so
 /// `#[ignore]`d out of the default run; run with
-/// `cargo test --release -p fsl-semantics termination_scaling -- --ignored --nocapture`.
+/// `make termination-scaling` runs this case with the benchmark profile.
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod scaling {
     use super::*;

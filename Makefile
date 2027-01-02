@@ -720,17 +720,17 @@ examples-acceptance:
 	cargo test --locked -j 4 --package fsl-command --test it_run --features test-support -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
 
 # Timing probe: wall time of the termination check over 5k to 40k self-recursive
-# members; asserts only the refusal count, so it runs by exact name in release.
+# members; asserts only the refusal count, so it runs by exact name in the benchmark profile.
 .PHONY: termination-scaling
 termination-scaling:
-	cargo test --locked --release --package fsl-semantics-check --lib -- --ignored --exact --nocapture check::termination::scaling::termination_scaling_over_self_recursive_members
+	cargo test --locked --profile benchmark -j 4 --package fsl-semantics-check --lib -- --test-threads=4 --ignored --exact --nocapture check::termination::scaling::termination_scaling_over_self_recursive_members
 
 # Parser nesting probes: the longest chain of each shape the default ceilings
-# admit, and wall-clock parse time of long chains (release).
+# admit, and wall-clock parse time of long chains (benchmark profile).
 .PHONY: parser-nesting-probes
 parser-nesting-probes:
 	cargo test --locked --package fsl-cst --test it -- --ignored --exact --nocapture nesting_levels::probe_longest_chains_at_default_ceilings
-	cargo test --locked --release --package fsl-cst --test it -- --ignored --exact --nocapture nesting_levels::probe_chain_parse_time
+	cargo test --locked --profile benchmark -j 4 --package fsl-cst --test it -- --test-threads=4 --ignored --exact --nocapture nesting_levels::probe_chain_parse_time
 
 # FR-064-AC-10: installs fsl-string-edge from its private Git source over the
 # network and runs it from outside FSL; needs network and private Git access.
@@ -862,18 +862,18 @@ endif
 bench: $(addprefix bench-,$(BENCH_AXES))
 
 $(addprefix bench-,$(BENCH_GENERIC_AXES)): bench-%:
-	cargo bench --locked -p fsl-bench --bench $* -- $(BENCH_ARGS)
+	cargo bench --locked --profile benchmark -j 4 -p fsl-bench --bench $* -- $(BENCH_ARGS)
 
 bench-package:
 	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- start
-	cargo bench --locked -p fsl-bench --bench package -- $(BENCH_ARGS)
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 1
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 10
-	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 100
+	cargo bench --locked --profile benchmark -j 4 -p fsl-bench --bench package -- $(BENCH_ARGS)
+	cargo run --locked --profile benchmark -j 4 -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 1
+	cargo run --locked --profile benchmark -j 4 -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 10
+	cargo run --locked --profile benchmark -j 4 -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 100
 	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- $(BENCH_PACKAGE_REPORT)
 
 bench-performance_cases:
-	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" cargo bench --locked -j 4 -p fsl-bench --bench performance_cases -- $(BENCH_ARGS)
+	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" cargo bench --locked --profile benchmark -j 4 -p fsl-bench --bench performance_cases -- $(BENCH_ARGS)
 
 bench-package-ab:
 	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
@@ -881,11 +881,11 @@ bench-package-ab:
 
 bench-evaluator_kernel:
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- start
-	cargo bench --locked -p fsl-bench --bench evaluator_kernel -- $(BENCH_ARGS)
+	cargo bench --locked --profile benchmark -j 4 -p fsl-bench --bench evaluator_kernel -- $(BENCH_ARGS)
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- report -- $(BENCH_ARGS)
 
 # One process per `check`/`eval` size: peak RSS is process-wide.
-BENCH_PROBE := cargo run --locked --release -q -p fsl-bench --bin fsl-bench-probe --
+BENCH_PROBE := cargo run --locked --profile benchmark -j 4 -q -p fsl-bench --bin fsl-bench-probe --
 bench-probe:
 	$(BENCH_PROBE) parse
 	$(BENCH_PROBE) cst

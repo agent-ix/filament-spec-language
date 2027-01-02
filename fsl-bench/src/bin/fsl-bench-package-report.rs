@@ -25,6 +25,7 @@ const AXES: [Axis; 6] = [
 ];
 const ROUNDS: u8 = 3;
 const MARKER: &str = "package-run-start-nanos";
+const BENCHMARK_PROFILE: &str = "benchmark";
 
 /// One side of the A/B session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -332,7 +333,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             let target = required_path(&mut arguments, "artifact target directory")?;
             let (cargo_args, name, kind, filename) = if command == "build-bench" {
                 (
-                    &["--release", "-p", "fsl-bench", "--bench", "package"][..],
+                    &["-p", "fsl-bench", "--bench", "package"][..],
                     "package",
                     TargetKind::Bench,
                     "package-bench-executable",
@@ -340,7 +341,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             } else if command == "build-owner-probe" {
                 (
                     &[
-                        "--release", "-p", "fsl-bench", "--features", "writer-owner-profile,counters",
+                        "-p", "fsl-bench", "--features", "writer-owner-profile,counters",
                         "--bin", "writer-owner-profile",
                     ][..],
                     "writer-owner-profile",
@@ -350,7 +351,6 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             } else {
                 (
                     &[
-                        "--release",
                         "-p",
                         "fsl-bench",
                         "--features",
@@ -522,7 +522,7 @@ fn run_candidate(
     let mut results = CandidateResults {
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     persist_candidate_results(result_path, &results)?;
@@ -863,14 +863,14 @@ fn run_ab(
         side: Side::A,
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id: session_id.to_owned(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let a_criterion_home = a_result_path.with_extension("criterion");
@@ -1044,14 +1044,14 @@ fn run_ab_cell(
         side: Side::A,
         session_id: session_id.clone(),
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
         side: Side::B,
         session_id,
         host: host_identity(),
-        build_profile: "bench".to_owned(),
+        build_profile: BENCHMARK_PROFILE.to_owned(),
         rounds: Vec::new(),
     };
     let run_round = |side: Side, round: u8| {
@@ -1380,6 +1380,34 @@ fn recorded_artifact(target: &Path, filename: &str) -> Result<PathBuf, String> {
             executable.display()
         ));
     }
+    let target = target
+        .canonicalize()
+        .map_err(|error| format!("resolve Cargo target directory {}: {error}", target.display()))?;
+    let executable = executable.canonicalize().map_err(|error| {
+        format!("resolve recorded Cargo artifact {}: {error}", executable.display())
+    })?;
+    let profile_matches = executable.strip_prefix(&target).is_ok_and(|relative| {
+        let Some(directory) = relative.parent() else {
+            return false;
+        };
+        // Cargo can put test executables under benchmark/deps or the newer
+        // <target>/benchmark/build/<package>/... layout.
+        directory.ancestors().any(|profile| {
+            profile.ends_with(BENCHMARK_PROFILE)
+                && (1..=2).contains(&profile.components().count())
+                && directory.strip_prefix(profile).is_ok_and(|subdir| {
+                    subdir.as_os_str().is_empty()
+                        || subdir.starts_with("deps")
+                        || subdir.starts_with("build")
+                })
+        })
+    });
+    if !profile_matches {
+        return Err(format!(
+            "recorded Cargo artifact is outside the {BENCHMARK_PROFILE} profile directory: {}; rebuild it with the package report's build command",
+            executable.display()
+        ));
+    }
     Ok(executable)
 }
 
@@ -1613,6 +1641,8 @@ fn build_artifact(
         .args([
             "build",
             "--locked",
+            "--profile",
+            BENCHMARK_PROFILE,
             "-j",
             "4",
             "--message-format=json-render-diagnostics",
@@ -2380,14 +2410,42 @@ fn complete_probe_report(report: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
+        complete_probe_report, exponent_summary_line, median, metric_summary_line,
+        recorded_artifact, report_ab_files,
         scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
         ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, OVERLAP_AXES,
-        OVERLAP_SIZES, ROUNDS,
+        BENCHMARK_PROFILE, OVERLAP_SIZES, ROUNDS,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+
+    #[trace("NFR-160-AC-1")]
+    #[test]
+    fn package_report_rejects_a_marker_for_the_old_profile() {
+        let target = tempfile::tempdir().unwrap();
+        let marker = target.path().join("package-bench-executable");
+        for (profile, accepted) in [("release", false), (BENCHMARK_PROFILE, true)] {
+            let directories = [
+                target.path().join(profile).join("deps"),
+                target
+                    .path()
+                    .join("x86_64-unknown-linux-gnu")
+                    .join(profile)
+                    .join("build/fsl-bench-example/deps"),
+            ];
+            for deps in directories {
+                std::fs::create_dir_all(&deps).unwrap();
+                let executable = deps.join("package-bench");
+                std::fs::write(&executable, b"artifact").unwrap();
+                std::fs::write(&marker, executable.to_str().unwrap()).unwrap();
+                assert_eq!(
+                    recorded_artifact(target.path(), "package-bench-executable").is_ok(),
+                    accepted,
+                );
+            }
+        }
+    }
 
     #[test]
     fn overlap_axes_match_both_tc3321_endpoint_workloads() {
@@ -2424,7 +2482,7 @@ mod tests {
         let candidate = super::CandidateResults {
             session_id: "candidate-session".to_owned(),
             host: "fixture-host".to_owned(),
-            build_profile: "bench".to_owned(),
+            build_profile: BENCHMARK_PROFILE.to_owned(),
             rounds: side.rounds,
         };
         super::report_candidate(&candidate)

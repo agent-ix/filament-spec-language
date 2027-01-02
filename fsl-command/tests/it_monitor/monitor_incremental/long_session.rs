@@ -17,7 +17,7 @@ temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
 fn release_monitor_session_retention() {
     assert!(
         !cfg!(debug_assertions),
-        "run the measurement in release mode"
+        "run the measurement with --profile benchmark"
     );
     let scenario = std::env::var("FSL_MONITOR_SCENARIO").unwrap();
     let length: u64 = std::env::var("FSL_MONITOR_RECORDS")

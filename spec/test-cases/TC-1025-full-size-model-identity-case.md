@@ -25,6 +25,14 @@ states no stack bound.
 Implement as the Rust integration test
 `tests/it/model_identity_full_size.rs::ten_thousand_edge_chain`.
 
+For the resource measurement, run the isolated child via the benchmark build:
+
+```sh
+ix-build run --require-central -- cargo test --locked --profile benchmark -j 4 \
+  -p fsl-semantics --features test-support --test it_model -- --test-threads=4 --exact --nocapture \
+  model_identity_full_size::ten_thousand_edge_chain
+```
+
 1. Generate a single-inheritance chain of 10,001 object types `T0` through
    `T10000` in package `test/orders`; each type after `T0` names only the
    preceding type as its supertype. Fail setup rather than shrink the chain.
@@ -34,7 +42,7 @@ Implement as the Rust integration test
 3. Read the counter after complete normalization: retained facts. Read the child's peak resident set
    from `VmHWM` in `/proc/self/status` after the result is retained.
 4. Measure monotonic wall time in the child from package input admission through
-   retention of the complete result, in the release profile. Fixture generation,
+   retention of the complete result, in the benchmark profile. Fixture generation,
    process launch and compilation are outside the interval.
 
 ## Expected Results
