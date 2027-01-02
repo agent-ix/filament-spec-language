@@ -1644,6 +1644,86 @@ pub(crate) fn no_samples() -> ModelCheckLimits {
     }
 }
 
+/// Distinct checked operations that reach one target retain separate edge
+/// occurrences in operation order, even after the state cap is reached.
+#[trace("TC-3319", "FR-1097-AC-3", "FR-1097-AC-16")]
+#[test]
+fn graph_bfs_preserves_ordered_edges_when_distinct_operations_hit_one_row() {
+    let model = Model {
+        package: "test/shared-post",
+        alias: "S",
+        object: "State",
+        population: "states",
+        symmetric: false,
+        fields: vec![Field {
+            name: "value",
+            range: Some((0, 1)),
+        }],
+        operations: vec![
+            Operation {
+                name: "first",
+                modifies: &["value"],
+            },
+            Operation {
+                name: "second",
+                modifies: &["value"],
+            },
+        ],
+    };
+    let body = "post First using v on S::State::first { self.value = 1 }\n\
+                post Second using v on S::State::second { self.value = 1 }\n\
+                possible AtOne using v over (s: S::State) { s.value = 1 }\n";
+    let initial: [(&str, &[(&str, i64)]); 1] = [("s", &[("value", 0)])];
+    let world = World::new(model, body, &[&initial]);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut first_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut request = world.request(
+        &["s"],
+        vec![world.item("AtOne")],
+        max_states(no_samples(), 2),
+    );
+    request.max_depth = Some(1);
+    let first = run(request, &mut first_output_owner);
+    let mut second_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut request = world.request(
+        &["s"],
+        vec![world.item("AtOne")],
+        max_states(no_samples(), 2),
+    );
+    request.max_depth = Some(1);
+    request.spill_memory_ceiling_bytes = Some(1024);
+    let second = run(request, &mut second_output_owner);
+
+    assert_eq!(first.graph.edges, second.graph.edges);
+    for result in [&first, &second] {
+        assert_eq!(result.graph.stats.nodes, 2);
+        assert_eq!(result.graph.transition_count(), 2);
+        let [first_edge, second_edge] = result.graph.edges.as_slice() else {
+            panic!("the root retains both edge occurrences");
+        };
+        let root = result.graph.initial()[0];
+        assert_eq!(first_edge.source, root);
+        assert_eq!(second_edge.source, root);
+        assert_eq!(first_edge.target, second_edge.target);
+        assert_eq!(edge_names(result, root), ["first", "second"]);
+
+        let [witness] = witnesses(&result.items[0][0].outcome) else {
+            panic!("the target has one witness from the root");
+        };
+        assert_eq!(witness.source, WitnessSource::Explored);
+        assert_eq!(witness.path.initial, 0);
+        let [step] = witness.path.steps.as_slice() else {
+            panic!("the witness reaches the target in one step");
+        };
+        assert_eq!(operation(step), "first");
+        assert_eq!(result.graph.transition(first_edge), Some(&step.transition));
+    }
+}
+
 /// The walk budget of the tests whose walks never reach their target: an
 /// unoptimized `ModelSystem` expansion of §7.1 takes milliseconds, so 64
 /// walks of the published 4,096 steps per instance would take minutes. The

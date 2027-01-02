@@ -1492,6 +1492,8 @@ fn strongly_connected(
     adjacent: &BTreeMap<usize, Vec<usize>>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<BTreeSet<usize>>, ProbabilityDocumentError> {
+    #[cfg(feature = "test-support")]
+    fsl_engine_probabilistic::exact_probabilistic::observe_partition();
     let nodes = adjacent.keys().copied().collect::<Vec<_>>();
     let local = nodes
         .iter()

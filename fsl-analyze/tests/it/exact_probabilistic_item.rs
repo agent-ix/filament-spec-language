@@ -256,27 +256,65 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
         assert!(native.subsystem.is_none());
         assert_eq!(wire(ordinary)["counterexample"], wire(checked)["counterexample"]);
     }
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let ordinary = ordinary("Holds");
+    let ordinary_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 ordinary on-each item work: {ordinary_work:?}");
+    assert_eq!(ordinary_work.graph_builds, 0);
+    assert_eq!(ordinary_work.partitions, 0);
+    assert_eq!(ordinary_work.solves, 0);
+
+    let _ = fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
     let checked = checked("Holds");
+    let checked_work =
+        fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
+    eprintln!("QSL-5144 checked on-each item work: {checked_work:?}");
+    assert_eq!(checked_work.graph_builds, 2);
+    assert_eq!(checked_work.partitions, 1);
+    assert_eq!(checked_work.solves, 1);
     let TerminalValue::Proved {
-        basis: basis @ ProofBasis::ExactValue { value, entries, .. },
+        basis: ProofBasis::ExactValue {
+            value,
+            entries,
+            reductions,
+        },
         certification: Certification::Uncertified,
     } = ordinary.terminal().unwrap().value().native_value()
     else {
         panic!("ordinary immediate target: {:?}", ordinary.terminal());
     };
     let TerminalValue::Proved {
-        basis: checked_basis,
+        basis: ProofBasis::ExactValue {
+            value: checked_value,
+            entries: checked_entries,
+            reductions: checked_reductions,
+        },
         certification: Certification::Certified,
     } = checked.terminal().unwrap().value().native_value()
     else {
         panic!("checked immediate target: {:?}", checked.terminal());
     };
-    assert_eq!(basis, checked_basis);
     assert_eq!(value.value(), &ratio(1, 1));
-    assert!(
-        matches!(entries.as_slice(), [entry] if entry.initial == 0 && entry.instance.is_some())
-    );
+    assert_eq!(value.value(), checked_value.value());
+    assert_eq!(reductions, checked_reductions);
+    assert!(matches!(
+        entries.as_slice(),
+        [entry] if entry.extremum == Some(fsl_replay::Extremum::Min)
+    ));
+    assert!(matches!(
+        checked_entries.as_slice(),
+        [entry] if entry.extremum.is_none()
+    ));
+    let ([ordinary_entry], [checked_entry]) = (entries.as_slice(), checked_entries.as_slice()) else {
+        panic!("expected one ordinary and checked initial entry");
+    };
+    assert_eq!(ordinary_entry.value, checked_entry.value);
+    assert_eq!(ordinary_entry.initial, checked_entry.initial);
+    assert_eq!(ordinary_entry.binding, checked_entry.binding);
+    assert_eq!(ordinary_entry.instance, checked_entry.instance);
+    assert_eq!(ordinary_entry.initial, 0);
+    assert!(ordinary_entry.instance.is_some());
     assert!(ordinary.exact_probabilistic.is_none());
 }
 
@@ -539,6 +577,7 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
         (&service, "Weighted"),
         (&service, "Every"),
     ] {
+        fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
         let record = settle(
             world,
             claim,
@@ -547,6 +586,11 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
                 ..ModelCheckLimits::default()
             },
         );
+        let work = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+        eprintln!("QSL-5144 partial product {claim} work: {work:?}");
+        assert_eq!(work.graph_builds, 1, "partial {claim}: {work:?}");
+        assert_eq!(work.partitions, 0, "partial {claim}: {work:?}");
+        assert_eq!(work.solves, 0, "a partial product does not enter the solver: {work:?}");
         if !matches!(
             record.terminal().map(|terminal| terminal.value()),
             Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))

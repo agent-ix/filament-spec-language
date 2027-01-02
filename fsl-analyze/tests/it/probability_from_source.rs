@@ -926,6 +926,18 @@ fn run_from(name: &str, claims: &str, start: Vec<u8>, items: Value) -> Value {
     run_link_document(name, claims, start, json!({"items": items}))
 }
 
+fn run_from_snapshots(name: &str, claims: &str, starts: &[Vec<u8>], items: Value) -> Value {
+    let ws = Workspace::new(name);
+    let request = request_over(
+        &ws,
+        &unit(claims),
+        LINK_MODEL,
+        starts,
+        json!({"items": items}),
+    );
+    analyze(&request).document()
+}
+
 /// The exact outcome item from a Kernel-checked fixture whose on-each guard
 /// or target reads division by zero at the initial state.
 fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> Value {
@@ -3033,9 +3045,8 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
 
 /// "Instances": an empty instance set settles `no-instance` before
 /// the profile is admitted, so each out-of-profile form of TC-3211 over an
-/// empty `msgs` population is `no-instance`, not `unsupported`. No
-/// acceptance criterion states this precedence yet; the test is traced to
-/// the requirement.
+/// empty `msgs` population is `no-instance`, not `unsupported`.
+#[trace("FR-875-AC-1")]
 #[test]
 fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     let exact = json!({"claim": "E", "probabilistic": {"evidence": "exact"}});
@@ -3107,6 +3118,157 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
         let (_, none) = on_each_both(case, &source, request);
         settles_no_instance(case, &none);
     }
+}
+
+/// Native settlement records every canonical root, and a later undecided
+/// root makes the fast path fall back to the ordinary exact route.
+#[trace("FR-203-AC-23", "FR-741-AC-3")]
+#[test]
+fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
+    let claim =
+        "probabilistic AllTrue using inf on M under every scheduler \
+         on each (k: M::Msg) \
+         { probability >= rational(99, 100) [ eventually holds(k.delivered) ] }";
+    let first = link_start(&[("m", true), ("n", true)]);
+    let mut second: Value = serde_json::from_slice(&first).expect("the Link snapshot");
+    second["identity"]["identity"] = json!("start-second");
+    second["populations"][0]["objects"][1]["fields"]["attempts"]["integer"] = json!("1");
+    let second = serde_json::to_vec(&second).expect("the second Link snapshot");
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
+    let native_document = run_from_snapshots(
+        "on-each-root-decisive",
+        claim,
+        &[first, second],
+        json!([{"claim": "AllTrue"}]),
+    );
+    let native_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    eprintln!("QSL-5144 ordinary on-each work: {native_work:?}");
+    assert_eq!(native_work.graph_builds, 0, "decisive roots avoid a product graph");
+    assert_eq!(native_work.partitions, 0);
+    assert_eq!(native_work.solves, 0);
+    let all_true = &native_document["items"][0];
+    assert!(all_true.is_object(), "native root settlement: {native_document}");
+    assert_eq!(label(all_true), "proved", "{all_true}");
+    assert!(
+        all_true.get("certificate").is_none(),
+        "native path: {all_true}"
+    );
+    let entries = all_true["record"]["basis"]["entries"]
+        .as_array()
+        .expect("complete root entries");
+    assert_eq!(
+        entries.len(),
+        4,
+        "one entry per root and activation key: {all_true}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["initial"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 0, 1, 1],
+        "canonical root ordinals and all activation instances: {all_true}"
+    );
+    for entry in entries {
+        assert_eq!(entry["value"]["type"], "exact", "{entry}");
+        assert_eq!(
+            entry["value"]["value"],
+            json!({"numerator": "1", "denominator": "1"}),
+            "{entry}"
+        );
+        assert_eq!(entry["extremum"], "min", "every-scheduler entry: {entry}");
+    }
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["instance"]["identity"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["6d", "6e", "6d", "6e"],
+        "each canonical root has both exact instance identities: {all_true}"
+    );
+
+    let duplicate = link_start(&[("m", true), ("n", true)]);
+    let mut repeated: Value = serde_json::from_slice(&duplicate).expect("the duplicate snapshot");
+    repeated["identity"]["identity"] = json!("start-duplicate");
+    let repeated = serde_json::to_vec(&repeated).expect("the repeated snapshot bytes");
+    let duplicate_document = run_from_snapshots(
+        "on-each-duplicate-root",
+        claim,
+        &[duplicate, repeated],
+        json!([{"claim": "AllTrue"}]),
+    );
+    let duplicate_item = &duplicate_document["items"][0];
+    assert!(
+        duplicate_item.is_object(),
+        "duplicate-root settlement: {duplicate_document}"
+    );
+    assert_eq!(label(duplicate_item), "proved", "{duplicate_item}");
+    let duplicate_entries = duplicate_item["record"]["basis"]["entries"]
+        .as_array()
+        .expect("the repeated root settles natively");
+    assert_eq!(
+        duplicate_entries.len(),
+        2,
+        "one deduplicated root: {duplicate_item}"
+    );
+    assert!(
+        duplicate_entries
+            .iter()
+            .all(|entry| entry["initial"] == json!(0)),
+        "duplicate snapshots share canonical root zero: {duplicate_item}"
+    );
+    assert_eq!(
+        duplicate_entries
+            .iter()
+            .map(|entry| entry["instance"]["identity"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["6d", "6e"],
+        "the root retains both exact instance identities: {duplicate_item}"
+    );
+
+    let single = &run_from(
+        "on-each-single-root-extremum",
+        claim,
+        link_start(&[("m", true)]),
+        json!([{"claim": "AllTrue"}]),
+    )["items"][0];
+    assert_eq!(label(single), "proved", "{single}");
+    assert_eq!(single["record"]["basis"]["entries"][0]["extremum"], "min");
+
+    let late_first = link_start(&[("a", true), ("z", true)]);
+    let mut late_second: Value =
+        serde_json::from_slice(&link_start(&[("a", true), ("z", false)]))
+            .expect("the later Link snapshot");
+    late_second["identity"]["identity"] = json!("start-late-second");
+    let late_second = serde_json::to_vec(&late_second).expect("the later snapshot bytes");
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
+    let _ = fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
+    let late_document = run_from_snapshots(
+        "on-each-late-undecided-root",
+        claim,
+        &[late_first, late_second],
+        json!([{"claim": "AllTrue"}]),
+    );
+    let fallback_work =
+        fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    let fallback_checker_work =
+        fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
+    eprintln!("QSL-5144 late fallback work: {fallback_work:?}");
+    eprintln!("QSL-5144 late fallback checker work: {fallback_checker_work:?}");
+    assert_eq!(fallback_work.graph_builds, 0, "late fallback reuses decisive facts");
+    assert_eq!(fallback_work.partitions, 0);
+    assert_eq!(fallback_work.solves, 0);
+    assert_eq!(fallback_checker_work.graph_builds, 3);
+    assert_eq!(fallback_checker_work.partitions, 4);
+    assert_eq!(fallback_checker_work.solves, 1);
+    let late_undecided = &late_document["items"][0];
+    assert!(late_undecided.is_object(), "late-root fallback: {late_document}");
+    assert_eq!(label(late_undecided), "refuted", "{late_undecided}");
+    assert!(
+        late_undecided["counterexample"].is_object(),
+        "the later root must use the ordinary fallback: {late_undecided}"
+    );
 }
 
 /// The two-send Link model loses both sends with probability 1/25 under

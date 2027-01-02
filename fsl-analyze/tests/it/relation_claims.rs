@@ -222,6 +222,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
 
 /// FR-179 binds result values even when distinct results reach the same state.
 #[trace("TC-604", "FR-179-AC-2")]
+#[trace("TC-3319", "FR-1097-AC-1", "FR-1097-AC-3")]
 #[test]
 fn relation_tuple_witness_preserves_coalesced_operation_results() {
     let cancel = Cancel::new();
@@ -255,6 +256,29 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
     else {
         panic!("different result pairs refute equality: {outcome:?}");
     };
+    let repeat_root = TestRoot::new();
+    let mut repeat_exec = repeat_root.exec();
+    let repeated = check_model_relation(
+        ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            relation: &relation.0,
+            package: &package,
+            subjects: subjects(&package, &packages, &snapshots, &initial),
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+        },
+        &mut repeat_exec,
+    )
+    .expect("the same relation request is admitted again");
+    let ModelRelationOutcome::Refuted {
+        counterexample: repeated_counterexample,
+        ..
+    } = repeated
+    else {
+        panic!("the repeated result-pair request refutes: {repeated:?}");
+    };
+    assert_eq!(repeated_counterexample, counterexample);
     assert_eq!(stats.transitions, 4);
     assert_eq!(
         counterexample.traces[0].results.last().cloned().flatten(),

@@ -1174,6 +1174,8 @@ fn roots_over(
     cancel: &Cancel,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
+    #[cfg(feature = "test-support")]
+    crate::measurement_support::observe_probability_graph_build();
     let mut spent = Spent::default();
     let mut found = Vec::new();
     for (initial_index, start) in canonical_initials(system, limits, cancel, meter)?
@@ -1387,6 +1389,8 @@ fn solve(
     roots: &[Root],
     arith: &mut Arith<'_, '_>,
 ) -> Result<(Rows, Rows, BTreeMap<Key, u64>), ProbabilityDocumentError> {
+    #[cfg(feature = "test-support")]
+    crate::measurement_support::observe_probability_solve();
     let mut numerator = Rows::new();
     let mut denominator = Rows::new();
     let mut heights: BTreeMap<Key, u64> = BTreeMap::new();
@@ -1649,6 +1653,8 @@ fn reset_optimum_outcome(
     cancel: &Cancel,
     work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
+    #[cfg(feature = "test-support")]
+    crate::measurement_support::observe_probability_solve();
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
     let mut post_values = BTreeMap::new();
     let mut post_ranks = BTreeMap::new();
@@ -4677,6 +4683,8 @@ mod rebuilt {
         meter: &ProbabilityCheck<'_>,
         root_indexed: bool,
     ) -> Result<Graph, ProbabilityDocumentError> {
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::observe_probability_graph_build();
         let claim = subject.claim;
         let overs: Vec<Option<(ModelInstance, ObjectReference)>> = match &claim.over() {
             None => vec![None],
@@ -5287,6 +5295,8 @@ fn check_optimum_document(
             .filter(|key| graph.nodes.get(*key).is_some_and(|node| !node.active))
             .cloned()
             .collect::<BTreeSet<_>>();
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::observe_probability_partition();
         let mut partition_choices = BTreeMap::new();
         for key in &partition {
             let node = graph

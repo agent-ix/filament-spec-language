@@ -266,6 +266,8 @@ fn a_liveness_refutation_is_a_timed_lasso() {
     let lasso = counterexample.lasso.as_ref().expect("a lasso");
     assert!(!lasso.terminal_stutter);
     assert!(fixture_less(&zero(), &loop_delay(&counterexample)));
+    let repeated = reproduced_lasso(&world, decide(&world));
+    assert_eq!(repeated, counterexample, "the full lasso is deterministic");
 }
 
 /// FR-240 under strong fairness: in `Serve` with guard `x >= 1 ms`, every

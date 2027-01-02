@@ -9,6 +9,9 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-4, type: verifies }
   - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-5, type: verifies }
   - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-6, type: verifies }
+  - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-9, type: verifies }
+  - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-10, type: verifies }
+  - { target: ix://agent-ix/filament-spec-language/FR-1097-AC-11, type: verifies }
 ---
 # TC-3319: Check exact product row visitors and lifetime controls
 
@@ -72,6 +75,17 @@ ordering, context sharing, ownership release, property views, and fallback.
    caller budget. In each run, compare the other request's canonical result
    and ordered charges with its isolated execution, including its first stop
    or complete outcome.
+8. Exercise the other retained-BFS graph clients with adversarial product
+   targets. In a state graph, retain two distinct checked occurrences that
+   reach the same concrete row and verify both hit edges remain in canonical
+   order. In a relation product, give distinct operation results the same
+   post-row and compare the full typed witness across repeated runs. For
+   liveness and hyper products, pair equal model-row tuples with different
+   obligations or joint monitor states and verify they remain distinct; also
+   authenticate an atom-free observation that emits no property branch while
+   raw model enabledness remains available. Close every parent before SCC or
+   witness reads, then repeat the same retained graph search and require the
+   same first stem, loop entry, and ordered nonempty loop including closure.
 
 ## Expected Results
 
@@ -94,4 +108,7 @@ requests selected out before admission use exact generic fallback; cancellation
 or physical allocation failure after admission returns its typed outcome
 without retrying generic execution. Interleaved requests remain isolated in
 their results and ordered charges when another request cancels or exhausts
-its budget.
+its budget. State-graph and relation products preserve each ordered occurrence
+even when C2 returns an existing target. Liveness and hyper products compare
+the full obligation-bearing state, authenticate empty letters, and return a
+deterministic lasso only from completed retained ranges.
