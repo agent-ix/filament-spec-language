@@ -1741,6 +1741,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
+    timed_model_facts: Vec<fsl_semantics::source::TimedModelFacts>,
     clock_size_places: Vec<NodeKey>,
     timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
@@ -1760,6 +1761,18 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
+    /// Return the retained facts for a timed model loaned by this input.
+    #[implements("FR-940-AC-77")]
+    pub fn timed_model_facts_of(
+        &self,
+        model: &CheckedTimedModel,
+    ) -> Option<&fsl_semantics::source::TimedModelFacts> {
+        self.timed_models
+            .iter()
+            .zip(&self.timed_model_facts)
+            .find_map(|(candidate, facts)| std::ptr::eq(candidate, model).then_some(facts))
+    }
+
     /// Prepare an original declaration key through the retained canonical graph.
     ///
     /// # Errors
@@ -2392,7 +2405,7 @@ impl<'p> PackageModelInput<'p> {
             storage,
         )
         .map_err(PendingPackageForm::Probabilistic)?;
-        let (timed_models, time_sources, clock_size_places) = if timed_trace {
+        let (timed_tables, time_sources, clock_size_places) = if timed_trace {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
@@ -2405,15 +2418,9 @@ impl<'p> PackageModelInput<'p> {
             );
             unavailable_sources
                 .direct_dense_tables(&model, &operations, &timed_keys, &mut preparation)
-                .map_err(pending_timed_model)
-                .map(|(tables, sources, clock_size_places)| {
-                    (
-                        tables.into_iter().map(|(model, _facts)| model).collect(),
-                        sources,
-                        clock_size_places,
-                    )
-                })?
+                .map_err(pending_timed_model)?
         };
+        let (timed_models, timed_model_facts) = timed_tables.into_iter().unzip();
         #[cfg(test)]
         match &owner {
             InputBudget::Bounded(bounds, storage) => dense_data::restore(
@@ -2551,6 +2558,7 @@ impl<'p> PackageModelInput<'p> {
             state_clauses,
             terminals,
             timed_models,
+            timed_model_facts,
             clock_size_places,
             timed_keys,
             dependency_keys: std::sync::Mutex::new(Vec::new()),

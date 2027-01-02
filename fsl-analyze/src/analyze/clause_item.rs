@@ -1868,6 +1868,130 @@ impl<'a> PackageClauseSubject<'a> {
         .claimed(claim)
     }
 
+    /// Run EN-1 digital clocks over the checked package and its consuming claim.
+    #[implements("FR-632-AC-2", "FR-940-AC-6", "FR-128-AC-20")]
+    pub(super) fn digital_item(
+        mut self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
+        use super::digital_item::{
+            digital_form_supported, digital_limits, digital_refusal, finish_digital,
+            settle_digital_unchecked,
+        };
+        use super::timed_item::subject_refusal;
+        use crate::model_check::digital::{check_digital_with_search, DigitalRequest};
+        use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
+        use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+        use fsl_replay::{ModelCheckOutcome, ModelSettlementRequest, SettlementClockSelection, TimedReplay};
+
+        let claim = self.occurrence.clone();
+        let form = self.temporal.take().unwrap_or_default();
+        AnalyzeItem::new_with_output_admission(
+            index,
+            Capability::TemporalSatisfaction,
+            CLAUSE_FAMILY,
+            Mode::Bounded,
+            en1::BACKEND_ID,
+            move |cancel, _, _, _, output_owner| {
+                if !digital_form_supported(&self.source_clause, &form) {
+                    return Ok(EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET)));
+                }
+                let root = self.limits.route_root(cancel);
+                let mut exec = root.exec();
+                let simulation = self.simulation();
+                let system = match owned_model(simulation.clone(), Some(&form), &self.limits, &mut exec) {
+                    Ok(system) => system,
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
+                };
+                let Some(binding) = self.facts.time_binding() else {
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                };
+                let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
+                let timed = match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks, &exec) {
+                    Ok(timed) => timed,
+                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
+                };
+                let Some(model_facts) = system.input().package_owner()
+                    .and_then(|owner| owner.timed_model_facts_of(timed.model()))
+                else {
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                };
+                let letters = match system.package_clause_letters_for_use_with_identity(
+                    &self.source_clause,
+                    &self.occurrence,
+                    system.identity_limits(),
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
+                };
+                let request = DigitalRequest {
+                    subject: &timed,
+                    clause: &self.source_clause,
+                    facts: &self.facts,
+                    model_facts,
+                    letters: &letters,
+                    limits: digital_limits(&form),
+                };
+                let search = self.limits.effective_model_check_search();
+                let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+                let outcome = match check_digital_with_search(&request, search, Some(&mut accounting), &mut exec) {
+                    Ok(outcome) => outcome,
+                    Err(refusal) => {
+                        return Ok(EngineReport::Refused(digital_refusal(&refusal, &exec))
+                            .with_accounting(accounting));
+                    }
+                };
+                let confirm_inexact_finding = search.fingerprint.is_some()
+                    && matches!(&outcome.outcome, ModelCheckOutcome::Violated { .. });
+                let record = if evidence_mode.is_checked() || confirm_inexact_finding {
+                    let proof_bounds = match self.proof_bounds.iter()
+                        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(bounds) => bounds,
+                        Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+                    };
+                    let Some(subject) = fsl_replay::checked_subject(&simulation, proof_bounds) else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let certificate = CertificateRequest {
+                        temporal_clock_selections: &[],
+                        subject,
+                        package_provision: Ok(None),
+                        item: fsl_replay::CheckItem::Clause { claim: &self.occurrence },
+                        smt_encoding: form.smt_encoding.unwrap_or_default(),
+                    };
+                    let reading = Some(TimedReplay {
+                        model: binding.model().to_owned(),
+                        exploration: ExplorationLimits::default(),
+                        max_clocks,
+                        digital: true,
+                    });
+                    let replay = self.settlement_replay_data(reading.clone(), exec.bounds(), exec.builder());
+                    fsl_replay::settle_model_check(
+                        outcome.outcome,
+                        ModelSettlementRequest {
+                            clocks: SettlementClockSelection::RetainedNative,
+                            reading,
+                            certificate: &certificate,
+                            limits: &form.limits,
+                            replay,
+                        },
+                        output_owner,
+                        &mut exec,
+                    )
+                } else {
+                    settle_digital_unchecked(outcome.outcome, &form.limits, output_owner, &mut exec)
+                };
+                finish_digital(&system, &letters, record, outcome.non_zeno, &self.occurrence, &exec)
+                    .map(|report| report.with_accounting(accounting))
+            },
+        )
+        .claimed(claim)
+    }
+
     /// The `temporal-satisfaction` item that runs the package-form clause
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
@@ -1984,7 +2108,7 @@ impl<'a> PackageClauseSubject<'a> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let name = named(self.source_clause.name(), bounds, storage).map_err(clause_refusal)?;
-        let backend = if timed.is_some() {
+        let backend = if timed.as_ref().is_some_and(|reading| !reading.digital) {
             crate::zone_check::manifest::BACKEND_ID
         } else {
             en1::BACKEND_ID

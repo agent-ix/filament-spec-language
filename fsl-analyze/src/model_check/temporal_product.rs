@@ -789,7 +789,8 @@ mod tests {
     fn c5_bounded_ordinary_loop_is_refused_with_its_real_closing_row() {
         with_counter_product(
             "eventually[1,1] holds(c.value = 1)",
-            "post Inc using v on M::Counter::inc { self.value = pre(self.value) }\n",
+            "pre CanInc using v on M::Counter::inc { self.value = 0 }\n\
+             post Inc using v on M::Counter::inc { self.value - pre(self.value) = 0 }\n",
             TemporalBindingContext {
                 stream: ExecutionStream {
                     extent: DiscreteExtent::Open { origin: 0 },
@@ -835,7 +836,7 @@ mod tests {
                         cancel: &cancel,
                         refused: false,
                     };
-                    relation
+                    let expansion = relation
                         .expand_all_results(
                             root.row(),
                             &parent,
@@ -844,7 +845,7 @@ mod tests {
                             &mut sink,
                         )
                         .expect("the real closing step reaches the C5 sink");
-                    assert!(sink.refused);
+                    assert!(sink.refused, "expected a closing self-loop: {expansion:?}");
                     Ok(())
                 }).unwrap();
             },

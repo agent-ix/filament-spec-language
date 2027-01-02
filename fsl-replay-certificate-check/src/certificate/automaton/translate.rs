@@ -1804,7 +1804,7 @@ impl Translator {
         id: AutomatonNodeId,
         truths: &Truths,
     ) -> Result<Progress, AutomatonError> {
-        if !branch.asserted.insert(id) {
+        if !self.independent_live && !branch.asserted.insert(id) {
             return Ok(Progress::Continue(vec![branch]));
         }
         if let Some(constant) = self.constants.get(id.index()).copied().flatten() {
@@ -1894,7 +1894,9 @@ impl Translator {
         else {
             return Err(invariant("state-interval-names-future-operator"));
         };
-        if !branch.visited_intervals.insert(interval) {
+        // An inherited eventuality and a new instance can each choose at
+        // this position, even when their remaining intervals coincide.
+        if !self.independent_live && !branch.visited_intervals.insert(interval) {
             return Ok(Progress::Continue(vec![branch]));
         }
         let may_carry = interval.upper != Some(0) || self.subject == SubjectKind::Protocol;

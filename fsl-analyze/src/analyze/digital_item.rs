@@ -85,10 +85,7 @@ pub(super) fn digital_clause_item<'a>(
                 let root = limits.route_root(cancel);
                 let mut exec = root.exec();
                 let report = (|| {
-                    if form.abstract_subject.is_some()
-                        || form.stutter_closure.is_some()
-                        || form.fairness != node.clause().fairness()
-                    {
+                    if !digital_form_supported(node.clause(), &form) {
                         return Ok(EngineReport::Refused(Refusal::Unsupported(NOT_YET)));
                     }
                     let simulation = || certificate_simulation(&input, &binding, limits, &form);
@@ -124,13 +121,7 @@ pub(super) fn digital_clause_item<'a>(
                         facts,
                         model_facts,
                         letters: &letters,
-                        limits: DigitalLimits {
-                            max_states: u64::try_from(form.limits.limits.max_states)
-                                .unwrap_or(u64::MAX),
-                            max_transitions: u64::try_from(form.limits.limits.max_transitions)
-                                .unwrap_or(u64::MAX),
-                            max_automaton_states: form.limits.max_automaton_states,
-                        },
+                        limits: digital_limits(&form),
                     };
                     let search = limits.effective_model_check_search();
                     let outcome = match check_digital_with_search(
@@ -227,48 +218,16 @@ pub(super) fn digital_clause_item<'a>(
                             &mut exec,
                         )
                     } else {
-                        let outcome = match outcome.outcome {
-                            ModelCheckOutcome::Violated {
-                                counterexample,
-                                stats,
-                            } => ModelCheckOutcome::ViolatedUnchecked {
-                                counterexample,
-                                stats,
-                            },
-                            outcome => outcome,
-                        };
-                        settle_model_check_unchecked(outcome, &form.limits, owner, &mut exec)
+                        settle_digital_unchecked(outcome.outcome, &form.limits, owner, &mut exec)
                     };
-                    let record = match record {
-                        Ok(record) => record,
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(
-                                super::items::model_settlement_refusal(stop)?,
-                            ))
-                        }
-                    };
-                    let over = match record
-                        .counterexample()
-                        .or_else(|| record.finding())
-                        .and_then(|found| found.over_binding.as_ref())
-                        .map(|instance| letters.instance_reference(instance, &exec))
-                        .transpose()
-                    {
-                        Ok(over) => over.flatten(),
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )))
-                        }
-                    };
-                    Ok(super::reference_output::clause(
+                    finish_digital(
                         &system,
-                        Box::new(record),
-                        over,
+                        &letters,
+                        record,
                         outcome.non_zeno,
-                        Some(&output_claim),
+                        &output_claim,
                         &exec,
-                    ))
+                    )
                 })();
                 report.map(|report| report.with_accounting(accounting))
             },
@@ -277,11 +236,72 @@ pub(super) fn digital_clause_item<'a>(
     )
 }
 
+pub(super) fn digital_form_supported(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    form: &TemporalItem,
+) -> bool {
+    form.abstract_subject.is_none()
+        && form.stutter_closure.is_none()
+        && form.fairness == clause.fairness()
+}
+
+pub(super) fn digital_limits(form: &TemporalItem) -> DigitalLimits {
+    DigitalLimits {
+        max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
+        max_transitions: u64::try_from(form.limits.limits.max_transitions).unwrap_or(u64::MAX),
+        max_automaton_states: form.limits.max_automaton_states,
+    }
+}
+
+pub(super) fn settle_digital_unchecked(
+    outcome: ModelCheckOutcome,
+    limits: &fsl_replay::ModelCheckLimits,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut EvalContext<'_>,
+) -> Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError> {
+    let outcome = match outcome {
+        ModelCheckOutcome::Violated { counterexample, stats } => {
+            ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
+        }
+        outcome => outcome,
+    };
+    settle_model_check_unchecked(outcome, limits, owner, exec)
+}
+
+pub(super) fn finish_digital(
+    system: &ModelSystem<'_>,
+    letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
+    record: Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError>,
+    non_zeno: Option<fsl_replay::NonZeno>,
+    claim: &OccurrenceKey,
+    exec: &EvalContext<'_>,
+) -> Result<EngineReport, super::AnalyzeRefusal> {
+    let record = match record {
+        Ok(record) => record,
+        Err(stop) => return Ok(EngineReport::Refused(super::items::model_settlement_refusal(stop)?)),
+    };
+    let over = match record
+        .counterexample()
+        .or_else(|| record.finding())
+        .and_then(|found| found.over_binding.as_ref())
+        .map(|instance| letters.instance_reference(instance, exec))
+        .transpose()
+    {
+        Ok(over) => over.flatten(),
+        Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
+    };
+    let report = super::reference_output::clause(system, Box::new(record), over, non_zeno, Some(claim), exec);
+    Ok(match letters.take_use_failure() {
+        Some(failure) => super::reference_output::consuming_use(report, failure, claim),
+        None => report,
+    })
+}
+
 /// FR-243 "Refusals": a strict constraint or interval declines the item
 /// `invalid-input` naming it, before any search; a clause with no claim
 /// automaton the route reads is unsupported, as EN-6 reads it.
 #[implements("FR-126-AC-35")]
-fn digital_refusal(refusal: &DigitalRefusal, exec: &EvalContext<'_>) -> Refusal {
+pub(super) fn digital_refusal(refusal: &DigitalRefusal, exec: &EvalContext<'_>) -> Refusal {
     match refusal {
         DigitalRefusal::SpillStorage(error) => super::items::model_refusal(
             crate::model_check::ModelCheckRefusal::SpillStorage(error.clone()),

@@ -4822,23 +4822,21 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     protocol: None,
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
+                let form = match self.checked_temporal(form) {
+                    Ok(form) => form,
+                    Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
+                };
                 if subject.facts().time_binding().is_some() {
-                    let form = match self.checked_temporal(form) {
-                        Ok(form) => form,
-                        Err(stop) => {
-                            return self.temporal_copy_stop(item, negotiated, family, stop)
-                        }
-                    };
-                    subject
-                        .configured(form)
-                        .zone_item(item.request_index, self.evidence_mode)
+                    let digital = item.options.backend_options
+                        .get(crate::zone_check::manifest::METHOD)
+                        .is_some_and(|method| method == crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
+                    let subject = subject.configured(form);
+                    if digital {
+                        subject.digital_item(item.request_index, self.evidence_mode)
+                    } else {
+                        subject.zone_item(item.request_index, self.evidence_mode)
+                    }
                 } else {
-                    let form = match self.checked_temporal(form) {
-                        Ok(form) => form,
-                        Err(stop) => {
-                            return self.temporal_copy_stop(item, negotiated, family, stop)
-                        }
-                    };
                     subject
                         .configured(form)
                         .item_with_evidence_mode(item.request_index, self.evidence_mode)

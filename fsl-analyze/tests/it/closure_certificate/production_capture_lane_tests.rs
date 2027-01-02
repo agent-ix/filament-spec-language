@@ -164,7 +164,7 @@ fn routes(
     )
     .expect("package subject admits");
     let letters = system
-        .package_clause_letters(&clause, claim.node(), &crate::route::TestRoot::new().exec())
+        .package_clause_letters_for_use(&clause, &claim, &crate::route::TestRoot::new().exec())
         .expect("package letters");
     control(&package, &packaged, &clause, &letters, &claim);
 }
