@@ -1,0 +1,14 @@
+dtmc
+
+// One 16-chunk file with an original attempt and at most two retries per chunk.
+module sender
+    delivered : [0..17] init 0;
+    retries : [0..2] init 0;
+    [] delivered<16 & retries<2 ->
+        4851/5000 : (delivered'=delivered+1) & (retries'=0)
+      + 149/5000 : (retries'=retries+1);
+    [] delivered<16 & retries=2 ->
+        4851/5000 : (delivered'=delivered+1) & (retries'=0)
+      + 149/5000 : (delivered'=17) & (retries'=0);
+    [] delivered>=16 -> true;
+endmodule

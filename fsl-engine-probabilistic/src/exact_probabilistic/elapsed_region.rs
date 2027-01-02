@@ -697,13 +697,13 @@ impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> 
         let source = match SourceGraph::build(&self) {
             Ok(source) => Rc::new(source),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
+            Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(path.into()), None)),
         };
         self.source_graph = Some(source.clone());
         let initial = match self.explore() {
             Ok(initial) => initial,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
+            Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(path.into()), None)),
         };
         let region = self.subdivisions > 1;
         let mixed = matches!(

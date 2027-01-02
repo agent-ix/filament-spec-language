@@ -1,0 +1,17 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model M = "test/qsl-5100-brp";
+
+pre Pending using v on M::Node::attempt { self.at < 16 }
+post Receipt using v on M::Node::attempt {
+  (ack = 1 and self.at = pre(self.at) + 1 and self.retry = 0) or
+  (ack = 0 and pre(self.retry) < 2 and self.at = pre(self.at) and self.retry = pre(self.retry) + 1) or
+  (ack = 0 and pre(self.retry) = 2 and self.at = 17 and self.retry = 0)
+}
+random Node::attempt(ack) ~ { 0: 149, 1: 4851 };
+workload Channel on M { weight Node::attempt = 1; }
+
+probabilistic NoSuccess using inf on M over (n: M::Node) under Channel on origin {
+  probability <= rational(1,1000) [ eventually holds(n.at = 17) ]
+}

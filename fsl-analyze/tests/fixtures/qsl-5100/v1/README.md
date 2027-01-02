@@ -1,8 +1,7 @@
 # QSL-5100 native exact probability inputs, version 1
 
-Each request names its checked source inputs: an FSL unit, a Semantic IR 2.0.0
-model package (version 1.0.0), and a complete initial snapshot for one
-`Node` named `n` at `Node.at = 0`. Each exact request contains one item, so the
+Each request names an FSL unit, a Semantic IR 2.0.0 model package and a
+complete initial snapshot. Each exact request contains one item, so the
 two MDP extrema can be timed in separate processes. The listed fractions are
 the expected exact initial values. The ordinary requests leave independent
 checking off.
@@ -54,6 +53,21 @@ The unbounded probability rows use infinite-path semantics. The inputs use
 no fairness conditions or randomness apart from the declared probability
 distributions.
 
+## Delivery and protocol objectives
+
+| Native analyze request | Matched reference | Objective | Exact initial value |
+| --- | --- | --- | ---: |
+| [Deliver minimum](link/minimum.analyze.json) | [Link](../../qsl-5088/deliver.prism) | `Pmin=? [ F<=2 "delivered" ]` | `24/25` |
+| [Deliver maximum](link/maximum.analyze.json) | [Link](../../qsl-5088/deliver.prism) | `Pmax=? [ F<=2 "delivered" ]` | `99/100` |
+| [DeliverEven](link/even.analyze.json) | [Even](../../qsl-5088/deliver-even.prism) | `P=? [ F "delivered" ]` | `391/400` |
+| [Bounded retransmission](brp/analyze.json) | [Sender projection](brp/mapping.md) | Probability of sender non-success | `1 - (1 - (149/5000)^3)^16` |
+| [Shared coin](consensus/analyze.json) | [Two participants](consensus/mapping.md) | Minimum probability that both decide one | `49/128` |
+
+The link stops on delivery or after two attempts. Bounds on every scheduler
+select the minimum for `>=` and the maximum for `<=`. The failure rates are
+`1/5` and `1/10`. Equal action weights give `3/20` per attempt. Squaring
+each failure rate and taking its complement gives the three exact values.
+
 ## Negative reward refusal control
 
 [The refusal request](cyclic-dtmc/negative-reward.analyze.json) reuses the
@@ -73,6 +87,11 @@ fsl analyze --format json cyclic-dtmc/analyze.json
 fsl analyze --format json cyclic-dtmc/reward.analyze.json
 fsl analyze --format json scheduler-mdp/minimum.analyze.json
 fsl analyze --format json scheduler-mdp/maximum.analyze.json
+fsl analyze --format json link/minimum.analyze.json
+fsl analyze --format json link/maximum.analyze.json
+fsl analyze --format json link/even.analyze.json
+fsl analyze --format json brp/analyze.json
+fsl analyze --format json consensus/analyze.json
 fsl analyze --format json stationary/analyze.json
 fsl analyze --format json cyclic-dtmc/negative-reward.analyze.json
 ```

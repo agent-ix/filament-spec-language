@@ -7470,22 +7470,28 @@ fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
     );
     for bound in [0, all / 2, all - 1] {
         let (result, live) = budgeted(bound);
-        match result {
+        // Expansion, key encoding and product retention share one storage
+        // owner. Any of them can be first to exhaust it.
+        let stop = match result {
             Err(BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(
                 record,
-            )))) => {
-                assert_eq!(record.cause, StopCause::StorageLimit);
-                assert_eq!(record.bound, Some(bound));
+            )))) => *record,
+            Err(BudgetedProductError::Product(ProductRefusal::Expansion(error))) => {
+                let fsl_eval::simulation::ExpansionFailure::Stopped(stop) = *error else {
+                    panic!("{bound}: expected a storage stop")
+                };
+                stop
             }
             Err(BudgetedProductError::Key(error)) => {
                 let fsl_eval::simulation::model::ModelKeyError::Stopped(stop) = *error else {
                     panic!("{bound}: expected a storage stop")
                 };
-                assert_eq!(stop.cause, StopCause::StorageLimit);
-                assert_eq!(stop.bound, Some(bound));
+                stop
             }
             other => panic!("{bound}: expected a storage stop, got {other:?}"),
-        }
+        };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
+        assert_eq!(stop.bound, Some(bound));
         assert!(live <= bound, "{bound}: retained {live}");
     }
 }

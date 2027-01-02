@@ -1,0 +1,541 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://test/qsl-5100-consensus/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "test/qsl-5100-consensus",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "value_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.value-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/qsl-5100-consensus/At",
+      "displayName": "ix://test/qsl-5100-consensus/At",
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-consensus/At",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-consensus/At"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-consensus/At/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/At/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/At/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/At/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "12"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/At/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/At/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-consensus/Phase",
+      "displayName": "ix://test/qsl-5100-consensus/Phase",
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-consensus/Phase",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-consensus/Phase"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-consensus/Phase/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Phase/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Phase/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Phase/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "5"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Phase/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Phase/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-consensus/Bit",
+      "displayName": "ix://test/qsl-5100-consensus/Bit",
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-consensus/Bit",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-consensus/Bit"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-consensus/Bit/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Bit/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Bit/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Bit/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "1"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Bit/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Bit/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-consensus/Node",
+      "displayName": "ix://test/qsl-5100-consensus/Node",
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-consensus/Node",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-consensus/Node"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/at",
+          "name": "at",
+          "typeRef": "ix://test/qsl-5100-consensus/At",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Node/at",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Node/at"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/left",
+          "name": "left",
+          "typeRef": "ix://test/qsl-5100-consensus/Phase",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Node/left",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Node/left"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/right",
+          "name": "right",
+          "typeRef": "ix://test/qsl-5100-consensus/Phase",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-consensus/Node/right",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-consensus/Node/right"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/drawLeft",
+          "name": "drawLeft",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-consensus/Node/drawLeft/bit",
+              "name": "bit",
+              "typeRef": "ix://test/qsl-5100-consensus/Bit",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-consensus/Node/drawLeft/bit",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-consensus/Node/drawLeft/bit"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/left"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/drawRight",
+          "name": "drawRight",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-consensus/Node/drawRight/bit",
+              "name": "bit",
+              "typeRef": "ix://test/qsl-5100-consensus/Bit",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-consensus/Node/drawRight/bit",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-consensus/Node/drawRight/bit"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/right"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/addLeft",
+          "name": "addLeft",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/left",
+              "ix://test/qsl-5100-consensus/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/addRight",
+          "name": "addRight",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/right",
+              "ix://test/qsl-5100-consensus/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/lookLeft",
+          "name": "lookLeft",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/left"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-consensus/Node/lookRight",
+          "name": "lookRight",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-consensus/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-consensus/Node/right"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/qsl-5100-consensus/nodes",
+      "displayName": "ix://test/qsl-5100-consensus/nodes",
+      "kind": {
+        "module": "test/qsl-5100-consensus",
+        "name": "population"
+      },
+      "members": [
+        "ix://test/qsl-5100-consensus/Node"
+      ],
+      "extent": "closed",
+      "symmetric": false,
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-consensus/nodes",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-consensus/nodes"
+          ]
+        }
+      }
+    }
+  ]
+}

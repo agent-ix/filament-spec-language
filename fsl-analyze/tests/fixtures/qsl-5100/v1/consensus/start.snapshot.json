@@ -1,0 +1,38 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {
+    "authority": "test",
+    "identity": "qsl-5100/consensus/start"
+  },
+  "model": {
+    "identity": "test/qsl-5100-consensus"
+  },
+  "observation": "current",
+  "anchor": {
+    "kind": "initialization",
+    "name": "start"
+  },
+  "populations": [
+    {
+      "population": "ix://test/qsl-5100-consensus/nodes",
+      "complete": true,
+      "objects": [
+        {
+          "key": "n",
+          "type": "ix://test/qsl-5100-consensus/Node",
+          "fields": {
+            "at": {
+              "integer": "6"
+            },
+            "left": {
+              "integer": "0"
+            },
+            "right": {
+              "integer": "0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

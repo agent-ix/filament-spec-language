@@ -3205,7 +3205,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     let observed_goals = std::mem::take(&mut self.observed_goals);
                     let product = match self.finish(initial) {
                         Err(ProductRefusal::ZeroWeightWindow { path }) => {
-                            return Ok(ProbBuild::Undefined(*path));
+                            return Ok(ProbBuild::Undefined(path));
                         }
                         other => other?,
                     };
@@ -3220,14 +3220,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     match self.finish(initial) {
                         Ok(product) => Ok(ProbBuild::Built(product)),
                         Err(ProductRefusal::ZeroWeightWindow { path }) => {
-                            Ok(ProbBuild::Undefined(*path))
+                            Ok(ProbBuild::Undefined(path))
                         }
                         Err(refusal) => Err(refusal),
                     }
                 }
             }
             Err(Halt::Refusal(refusal)) => Err(refusal),
-            Err(Halt::Undefined(path)) => Ok(ProbBuild::Undefined(*path)),
+            Err(Halt::Undefined(path)) => Ok(ProbBuild::Undefined(path.into())),
         }
     }
 
@@ -3237,7 +3237,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             Ok(initial) => initial,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Undefined(path)) => {
-                return Ok(ProbBuild::Undefined(*path));
+                return Ok(ProbBuild::Undefined(path.into()));
             }
         };
         let roots = self
@@ -5668,6 +5668,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             key: Box::new(key),
             read: hit.read,
             cause: hit.cause,
+            _storage: None,
         })
     }
 
@@ -9553,7 +9554,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     ) else {
                         return Err(fault("zero-weight-window-is-undefined"));
                     };
-                    return Err(ProductRefusal::ZeroWeightWindow { path });
+                    return Err(ProductRefusal::ZeroWeightWindow { path: path.into() });
                 }
             };
             let accept = if window.mean {

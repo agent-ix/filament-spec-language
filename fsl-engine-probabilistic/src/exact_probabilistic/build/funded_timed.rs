@@ -175,6 +175,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         unique_draw_successors: true,
         omitted: Vec::new(),
         key_lease: std::cell::RefCell::new(None),
+        path_lease: std::cell::RefCell::new(None),
     };
     builder.run()
 }

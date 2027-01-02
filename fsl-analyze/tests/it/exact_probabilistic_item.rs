@@ -435,14 +435,17 @@ fn witness_replay_settles_refuted_with_its_counterexample() {
     );
 }
 
-/// Undefined-path re-exploration refutes with replayed undefined evidence.
+/// The admitted search supplies the original path to independent replay.
 #[trace("FR-203-AC-33", "FR-196-AC-5")]
 #[test]
-fn undefined_reexploration_settles_refuted_with_replayed_evidence() {
+fn one_budgeted_search_settles_undefined_with_replayed_evidence() {
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
+    fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
     let complete_record = settle(&world, "Dropped", ModelCheckLimits::default());
+    let counts = fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    assert_eq!(counts.graph_builds, 1, "{counts:?}");
     assert!(matches!(
         complete_record.terminal().unwrap().value(),
         TerminalValue::Refuted
