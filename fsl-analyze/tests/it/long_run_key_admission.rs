@@ -186,9 +186,10 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
             &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
-        (result, item.storage().peak_live())
+        (result, item.storage().clone())
     };
-    let (built, peak) = build(crate::route::STORAGE_BYTES);
+    let (built, storage) = build(crate::route::STORAGE_BYTES);
+    let peak = storage.peak_live();
     let built = built.expect("a late contract failure retains its original path");
     let ProbBuild::Undefined(path) = built else {
         panic!("expected a contract failure beyond the decided root");
@@ -211,11 +212,12 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
     let key_bytes = |key: &fsl_analyze::exact_probabilistic::ProbKey| {
         std::mem::size_of_val(key) + key.model.len() + binding_bytes(key.binding.as_ref().unwrap())
     };
-    let mut retained = std::mem::size_of_val(&path)
+    let mut retained = std::mem::size_of_val(path.as_ref())
         + key_bytes(&path.initial_key)
         + key_bytes(&path.key)
         + binding_bytes(path.binding.as_ref().unwrap())
         + path.state_key.byte_len();
+    let mut swept_keys = 0_usize;
     for step in &path.steps {
         let source = step.choice_source.as_deref().expect("scheduler source");
         assert_eq!(source, previous);
@@ -224,18 +226,14 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
         assert_eq!(step.target.binding, path.binding);
         assert!(step.target.pending.is_none());
         assert!(step.resolved.is_none());
-        retained += std::mem::size_of_val(step)
-            + key_bytes(source)
-            + key_bytes(&step.target)
-            // The distinct reached model keys are also live in the sweep.
-            + std::mem::size_of::<Vec<u8>>()
-            + step.target.model.len();
+        retained += std::mem::size_of_val(step) + key_bytes(source) + key_bytes(&step.target);
+        swept_keys += std::mem::size_of::<Vec<u8>>() + step.target.model.len();
         previous = &step.target;
     }
-    let retained = u64::try_from(retained).unwrap();
+    let build_floor = u64::try_from(retained + swept_keys).unwrap();
     assert!(
-        peak >= retained,
-        "peak {peak} must cover at least {retained} live bytes"
+        peak >= build_floor,
+        "peak {peak} must cover the path and sweep keys ({build_floor} bytes)"
     );
     assert!(matches!(build(peak).0, Ok(ProbBuild::Undefined(_))));
     let bound = peak - 1;
@@ -250,6 +248,13 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
         .action
         .as_ref()
         .is_some_and(|op| op.operation.contains("Server/grow"))));
+    let live = storage.live();
+    assert!(live >= u64::try_from(retained).unwrap());
+    let shared = path.clone();
+    drop(path);
+    assert_eq!(storage.live(), live, "the last owner still holds the lease");
+    drop(shared);
+    assert_eq!(storage.live(), 0, "dropping the path releases its storage");
 }
 
 #[trace("TC-636", "FR-201-AC-22", "FR-282-AC-17")]

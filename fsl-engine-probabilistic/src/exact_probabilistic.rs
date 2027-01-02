@@ -1230,7 +1230,7 @@ pub struct PathStep {
 
 /// A path to a product state at which the claim reads an undefined value
 /// (ADR-028 XV-8, ADR-018 UE-1): the refutation's evidence.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct UndefinedPath {
     /// The index of the initial state in the subject.
     pub initial: u32,
@@ -1253,6 +1253,8 @@ pub struct UndefinedPath {
     pub read: UndefinedRead,
     /// Why it has none.
     pub cause: UndefinedCause,
+    /// The untimed builder's reservation for this path's owned payloads.
+    _storage: Option<filament_exact::StorageLease>,
 }
 
 /// What a completed build found.
@@ -1283,7 +1285,7 @@ pub enum ProbBuild {
     },
     /// The first product state, in breadth-first order, at which the claim
     /// reads an undefined value.
-    Undefined(UndefinedPath),
+    Undefined(std::sync::Arc<UndefinedPath>),
 }
 
 /// The budget or cancellation that ended a build.
@@ -1398,7 +1400,7 @@ pub enum ProductRefusal {
     #[error("a time-window fraction weighs 0 in total")]
     ZeroWeightWindow {
         /// The path to the state whose window has no value.
-        path: Box<UndefinedPath>,
+        path: std::sync::Arc<UndefinedPath>,
     },
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").

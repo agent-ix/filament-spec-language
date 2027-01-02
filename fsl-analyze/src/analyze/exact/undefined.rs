@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 pub(super) fn run<'exec>(
     simulation: ModelSimulationRequest<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    path: UndefinedPath,
+    path: std::sync::Arc<UndefinedPath>,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
@@ -1157,19 +1157,20 @@ mod receipt_tests {
             serde_json::from_slice(witness.product_state.as_bytes()).unwrap();
         assert_eq!(key[7][0], "tied");
         assert_eq!(key[7][1].as_array().unwrap().len(), 1);
-        let mut changed = path.clone();
+        let mut changed = std::sync::Arc::try_unwrap(path).expect("the fixture owns the path");
+        let initial = changed.initial;
         changed.initial = u32::MAX;
         match materialize_inner(&system, claim, &changed, None, &limits, &cancel, &exec) {
             Err(ProbabilityWitnessError::Refused) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("the invalid initial-state witness is refused"),
         }
-        let mut missing_choice = path.clone();
-        missing_choice.steps[0].choice = None;
+        changed.initial = initial;
+        changed.steps[0].choice = None;
         match materialize_inner(
             &system,
             claim,
-            &missing_choice,
+            &changed,
             None,
             &limits,
             &cancel,

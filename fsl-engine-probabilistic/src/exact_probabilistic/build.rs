@@ -7,14 +7,16 @@ use crate::exact_probabilistic::{Fail, Rewards, Sid, Values, Q};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor};
 use std::alloc::Layout;
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::AtomicUsize;
+use std::sync::{atomic::AtomicUsize, Arc};
 
 use super::item::ItemExec;
 use super::route::ProbabilityOperations;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
-use filament_exact::{Cancel, Identifier, ObjectReference, Value, ValueType};
+use filament_exact::{Cancel, Identifier, ObjectReference, StorageLease, Value, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
 use fsl_eval::model_subject::ModelInstance;
@@ -702,7 +704,9 @@ struct Builder<'r, 'i, 'c, 'p> {
     omitted: Vec<(usize, OmittedEdge)>,
     /// The builder storage the keyed product retains, leased from the item
     /// and released when the builder drops.
-    key_lease: std::cell::RefCell<Option<filament_exact::StorageLease>>,
+    key_lease: RefCell<Option<StorageLease>>,
+    /// Separate custody for the materialized path when the product drops.
+    path_lease: RefCell<Option<StorageLease>>,
 }
 
 /// One model state the sweep beyond decided control reached.
@@ -853,12 +857,13 @@ impl Builder<'_, '_, '_, '_> {
                 fault, None, None, self.item,
             ))),
             Err(Halt::Key(error)) => Err(BudgetedProductError::Key(error)),
-            Err(Halt::Undefined(path)) => {
+            Err(Halt::Undefined(mut path)) => {
                 let monitor = match self.plan {
                     Plan::Formula(monitor) => Some(*monitor),
                     _ => None,
                 };
-                Ok((ProbBuild::Undefined(*path), monitor))
+                path._storage = self.path_lease.into_inner();
+                Ok((ProbBuild::Undefined(Arc::new(*path)), monitor))
             }
         }
     }
@@ -890,7 +895,7 @@ impl Builder<'_, '_, '_, '_> {
                             pending: None,
                             certificate_state: None,
                         };
-                        return Err(self.undefined(None, None, false, at, key, hit));
+                        return Err(self.undefined(None, None, false, at, Cow::Owned(key), hit));
                     }
                 };
                 let (monitor, accumulator) = self.plan.start(&truths, self.item)?;
@@ -1013,11 +1018,19 @@ impl Builder<'_, '_, '_, '_> {
     /// Lease `bytes` more of the item's builder storage for the keyed
     /// product, held until the builder drops.
     fn reserve_key(&self, bytes: usize) -> Step<()> {
+        self.reserve_bytes(&self.key_lease, bytes)
+    }
+
+    fn reserve_path(&self, bytes: usize) -> Step<()> {
+        self.reserve_bytes(&self.path_lease, bytes)
+    }
+
+    fn reserve_bytes(&self, lease: &RefCell<Option<StorageLease>>, bytes: usize) -> Step<()> {
         if self.key_policy.is_none() {
             return Ok(());
         }
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let mut held = self.key_lease.borrow_mut();
+        let mut held = lease.borrow_mut();
         let grown = match held.as_mut() {
             Some(lease) => lease.resize(lease.bytes().saturating_add(bytes)),
             None => self.item.storage().reserve(bytes).map(|lease| {
@@ -1297,7 +1310,7 @@ impl Builder<'_, '_, '_, '_> {
             .pending
             .as_ref()
             .map_or(0, |pending| payload_bytes(&pending.identity_bytes));
-        self.reserve_key(
+        self.reserve_path(
             std::mem::size_of::<ProbKey>()
                 .saturating_add(payload_bytes(&key.model))
                 .saturating_add(Self::path_binding_bytes(key.binding.as_ref()))
@@ -1323,24 +1336,25 @@ impl Builder<'_, '_, '_, '_> {
         if self.key_policy.is_none() {
             return Ok(state.unwrap_or_else(|| StateKey::from_canonical_bytes(model.to_vec())));
         }
-        let size_overflow = || Halt::Key(Box::new(ModelKeyError::SizeOverflow));
-        let shared_size = |payload: Layout| {
-            Layout::new::<[AtomicUsize; 2]>()
-                .extend(payload)
-                .map(|(layout, _)| layout.pad_to_align().size())
-                .map_err(|_| size_overflow())
-        };
         let bytes = match state.as_ref() {
             Some(existing) => {
-                let layout = Layout::array::<u8>(existing.byte_len()).map_err(|_| size_overflow())?;
-                shared_size(layout)?
+                let layout = Layout::array::<u8>(existing.byte_len())
+                    .map_err(|_| Halt::Key(Box::new(ModelKeyError::SizeOverflow)))?;
+                Self::shared_allocation_bytes(layout)?
             }
             None => model.len(),
         };
-        let storage = shared_size(StateKey::storage_layout())?;
-        self.reserve_key(storage.saturating_add(bytes))?;
+        let storage = Self::shared_allocation_bytes(StateKey::storage_layout())?;
+        self.reserve_path(storage.saturating_add(bytes))?;
         self.poll()?;
         Ok(state.unwrap_or_else(|| StateKey::from_owned_canonical_bytes(model.to_vec())))
+    }
+
+    fn shared_allocation_bytes(payload: Layout) -> Step<usize> {
+        Layout::new::<[AtomicUsize; 2]>()
+            .extend(payload)
+            .map(|(layout, _)| layout.pad_to_align().size())
+            .map_err(|_| Halt::Key(Box::new(ModelKeyError::SizeOverflow)))
     }
 
     /// The path to the state `hit` names: the steps to node `parent`, then
@@ -1352,7 +1366,7 @@ impl Builder<'_, '_, '_, '_> {
         step: Option<&TraceStep>,
         resolved: bool,
         initial: u32,
-        key: ProbKey,
+        key: Cow<'_, ProbKey>,
         hit: Hit,
     ) -> Halt {
         self.try_undefined(parent, step, resolved, initial, key, hit)
@@ -1367,17 +1381,20 @@ impl Builder<'_, '_, '_, '_> {
         step: Option<&TraceStep>,
         resolved: bool,
         initial: u32,
-        key: ProbKey,
+        key: Cow<'_, ProbKey>,
         hit: Hit,
     ) -> Step<Box<UndefinedPath>> {
         self.poll()?;
-        self.reserve_key(std::mem::size_of::<UndefinedPath>())?;
-        let key = self.box_path_key(key)?;
+        self.reserve_path(Self::shared_allocation_bytes(Layout::new::<UndefinedPath>())?)?;
+        let key = match key {
+            Cow::Borrowed(key) => self.copy_path_key(key)?,
+            Cow::Owned(key) => self.box_path_key(key)?,
+        };
         let state_key = self.retain_fault_state_key(hit.state_key, &key.model)?;
-        self.reserve_key(Self::path_binding_bytes(key.binding.as_ref()))?;
+        self.reserve_path(Self::path_binding_bytes(key.binding.as_ref()))?;
         let mut steps: Vec<PathStep> = Vec::new();
         if let Some(step) = step {
-            self.reserve_key(std::mem::size_of::<PathStep>())?;
+            self.reserve_path(std::mem::size_of::<PathStep>())?;
             steps.push(PathStep {
                 choice_source: if self.workload.is_none() {
                     parent
@@ -1408,7 +1425,7 @@ impl Builder<'_, '_, '_, '_> {
             };
             match taken {
                 Some(taken) => {
-                    self.reserve_key(std::mem::size_of::<PathStep>())?;
+                    self.reserve_path(std::mem::size_of::<PathStep>())?;
                     let resolution = chosen.take();
                     steps.push(PathStep {
                         choice_source: if self.workload.is_none() {
@@ -1451,6 +1468,7 @@ impl Builder<'_, '_, '_, '_> {
             key,
             read: hit.read,
             cause: hit.cause,
+            _storage: None,
         }))
     }
 
@@ -1496,7 +1514,7 @@ impl Builder<'_, '_, '_, '_> {
                     step,
                     resolved,
                     self.nodes[at].initial,
-                    key,
+                    Cow::Owned(key),
                     hit,
                 ));
             }
@@ -1542,7 +1560,14 @@ impl Builder<'_, '_, '_, '_> {
                     state_key: None,
                 };
                 let resolved = step.is_none();
-                return Err(self.undefined(Some(at), step, resolved, source.initial, key, hit));
+                return Err(self.undefined(
+                    Some(at),
+                    step,
+                    resolved,
+                    source.initial,
+                    Cow::Owned(key),
+                    hit,
+                ));
             }
             Err(error) => return Err(error.into()),
         };
@@ -1579,7 +1604,14 @@ impl Builder<'_, '_, '_, '_> {
             state_key: Some(undecided.state),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        self.undefined(Some(at), None, false, node.initial, node.key.clone(), hit)
+        self.undefined(
+            Some(at),
+            None,
+            false,
+            node.initial,
+            Cow::Borrowed(&node.key),
+            hit,
+        )
     }
 
     /// The number of model steps from an initial state to node `at`: its
@@ -1731,12 +1763,19 @@ impl Builder<'_, '_, '_, '_> {
             state_key: Some(state),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        let mut path = self.try_undefined(Some(root), None, false, node.initial, last_key, hit)?;
+        let mut path = self.try_undefined(
+            Some(root),
+            None,
+            false,
+            node.initial,
+            Cow::Owned(last_key),
+            hit,
+        )?;
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, &swept[cursor].step) {
             self.poll()?;
-            self.reserve_key(std::mem::size_of::<PathStep>())?;
+            self.reserve_path(std::mem::size_of::<PathStep>())?;
             let target = if cursor == last {
                 self.copy_path_key(&path.key)?
             } else {

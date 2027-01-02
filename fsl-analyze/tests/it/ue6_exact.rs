@@ -379,7 +379,7 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
             panic!("an undefined precondition ends the build: {build:?}");
         };
         assert_eq!(path.position, 1, "the contract is read at v = 1");
-        let UndefinedRead::Contract(contract) = path.read else {
+        let UndefinedRead::Contract(contract) = &path.read else {
             panic!("the undefined read is the model contract: {:?}", path.read);
         };
         assert_eq!(contract.clause, "CanInc");
