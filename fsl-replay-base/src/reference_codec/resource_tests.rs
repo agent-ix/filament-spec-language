@@ -52,6 +52,33 @@ impl Budget {
     }
 }
 
+#[test]
+#[trace("FR-277-AC-14")]
+fn retained_json_uses_the_same_depth_and_storage_admission_as_a_copy() {
+    let trace = json!({
+        "states": [{"field": "雪🙂"}, {"field": 3}],
+        "steps": [{"transition": ["advance", true, null]}],
+    });
+    let borrowed = Budget::new(16_384);
+    let original = Admission::new(&borrowed.bounds, &borrowed.storage, &borrowed.held, true);
+    let moved = Budget::new(16_384);
+    let retained = Admission::new(&moved.bounds, &moved.storage, &moved.held, true);
+    assert_eq!(original.borrowed_json(&trace, 4).unwrap(), trace);
+    retained.admit_owned_json(&trace, 4).unwrap();
+    assert!(borrowed.storage.live() > 0);
+    assert_eq!(retained.storage.live(), borrowed.storage.live());
+
+    for result in [
+        original.borrowed_json(&trace, 3).map(drop),
+        retained.admit_owned_json(&trace, 3),
+    ] {
+        assert!(matches!(
+            result,
+            Err(ModelKeyError::Unsupported(super::json::DEPTH))
+        ));
+    }
+}
+
 #[trace("FR-1059-AC-4")]
 #[test]
 fn native_leaf_spelling_stays_within_its_original_reader_bound() {

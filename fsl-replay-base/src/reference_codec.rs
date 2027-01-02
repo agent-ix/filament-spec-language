@@ -752,11 +752,27 @@ impl Scope<'_> {
         Ok(number)
     }
     fn json(&mut self, value: &Value, depth: usize) -> Result<Value, ReferenceCodecError> {
+        self.json_admission(depth, |admission, remaining| {
+            admission.borrowed_json(value, remaining)
+        })
+    }
+
+    fn admit_owned_json(&mut self, value: &Value) -> Result<(), ReferenceCodecError> {
+        self.json_admission(0, |admission, remaining| {
+            admission.admit_owned_json(value, remaining)
+        })
+    }
+
+    fn json_admission<T>(
+        &mut self,
+        depth: usize,
+        admit: impl FnOnce(&Admission<'_>, usize) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ReferenceCodecError> {
         if depth > self.max_depth {
             return Err(self.fail(ReferenceFailure::DepthLimit));
         }
         let remaining = self.max_depth - depth;
-        match self.with_admission(|admission| admission.borrowed_json(value, remaining)) {
+        match self.with_admission(|admission| admit(admission, remaining)) {
             Err(ReferenceCodecError::Key {
                 source: ModelKeyError::Unsupported(json::DEPTH),
                 ..

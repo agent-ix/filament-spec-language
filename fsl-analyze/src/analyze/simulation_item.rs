@@ -286,6 +286,22 @@ fn transition_value(
     fsl_replay::task_source_transition_wire(transition).map_err(|_| SimulationFault::Fault)
 }
 
+fn step_value(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+) -> Result<Value, SimulationFault> {
+    Ok(Value::Object(Map::from_iter([(
+        "transition".to_owned(),
+        transition_value(transition)?,
+    )])))
+}
+
+fn trace_members(states: Vec<Value>, steps: Vec<Value>) -> Map<String, Value> {
+    Map::from_iter([
+        ("states".to_owned(), Value::Array(states)),
+        ("steps".to_owned(), Value::Array(steps)),
+    ])
+}
+
 fn coverage_value(coverage: &Coverage) -> Value {
     json!({
         "states": coverage.states.to_string(),
@@ -424,11 +440,13 @@ fn write_simulation(
         )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
-    let mut document = Value::Object(document);
-    if let Some(scope) = scope {
+    let document = Value::Object(document);
+    let document = if let Some(scope) = scope {
         let _reference_output = AnalyzePhase::SimulationReferenceOutput.begin(phases);
-        document = scope.encode_output(&document, fsl_replay::ReferenceOutputKind::Simulation)?;
-    }
+        scope.encode_owned_output(document, fsl_replay::ReferenceOutputKind::Simulation)?
+    } else {
+        document
+    };
     Ok((document, category))
 }
 
@@ -638,17 +656,19 @@ fn enumerate(
             .map(|at| position(*at))
             .collect::<Result<Vec<_>, _>>()?;
         let choices = transitions
-            .iter()
-            .map(|transition| Ok(json!({"transition": transition_value(transition)?})))
+            .into_iter()
+            .map(step_value)
             .collect::<Result<Vec<_>, SimulationFault>>()?;
-        let mut trace = json!({"states": states, "steps": choices});
-        if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(
-                &trace,
+        let trace = Value::Object(trace_members(states, choices));
+        let trace = if let Some(scope) = scope.as_deref_mut() {
+            scope.convert_owned_output_at(
+                trace,
                 fsl_replay::ReferenceOutputKind::SimulationTrace,
                 &format!("/traces/{}", traces.len()),
-            )?;
-        }
+            )?
+        } else {
+            trace
+        };
         match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {
@@ -919,21 +939,25 @@ fn sample(
         };
         if keep(&trace.initial)? {
             for step in &trace.steps {
-                steps.push(json!({"transition": transition_value(&step.transition)?}));
+                steps.push(step_value(&step.transition)?);
                 if !keep(&step.key)? {
                     break;
                 }
             }
         }
-        let mut trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
-            "states": states, "steps": steps});
-        if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(
-                &trace,
+        let mut members = trace_members(states, steps);
+        members.insert("seed".to_owned(), Value::String(seed.to_string()));
+        members.insert("trace_index".to_owned(), Value::String(index.to_string()));
+        let trace = Value::Object(members);
+        let trace = if let Some(scope) = scope.as_deref_mut() {
+            scope.convert_owned_output_at(
+                trace,
                 fsl_replay::ReferenceOutputKind::SimulationTrace,
                 &format!("/traces/{}", written.len()),
-            )?;
-        }
+            )?
+        } else {
+            trace
+        };
         match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {
