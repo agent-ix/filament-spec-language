@@ -207,15 +207,24 @@ impl Witness<'_, '_, '_> {
                             entry,
                             closing: end_position,
                             proof,
+                            admitted: false,
                         };
-                        program.advance_pull_checked_loop(
+                        let branches = program.advance_pull_checked_loop(
                             self.product.binding.identity,
                             &branch.state,
                             visit,
                             &mut source,
                             self.product.binding.limits,
                             Some(&CallerCancel(&cancel)),
-                        )
+                        )?;
+                        if !source.admitted
+                            || branches
+                                .iter()
+                                .any(|branch| branch.loop_target.as_ref() != Some(target))
+                        {
+                            return Err(TemporalError::InvalidClosure.into());
+                        }
+                        Ok(branches)
                     },
                 )
                 .map_err(|error| visit_failure(self.letters, progress_failure(error), ctx))?;
@@ -350,6 +359,7 @@ struct ClosingSource<'a, 'read, 'owner, 'r> {
     entry: u64,
     closing: u64,
     proof: &'a LoopObservation<'a, 'r>,
+    admitted: bool,
 }
 
 impl TemporalAtoms for ClosingSource<'_, '_, '_, '_> {
@@ -363,7 +373,8 @@ impl TemporalAtoms for ClosingSource<'_, '_, '_, '_> {
 impl TemporalPullLoopAdmission for ClosingSource<'_, '_, '_, '_> {
     fn admits(&mut self, scope: &TemporalPullLoopScope<'_>) -> bool {
         let visit = scope.closing_visit();
-        scope.property() == self.property
+        let admitted = !self.admitted
+            && scope.property() == self.property
             && scope.root() == self.root
             && scope.binding() == self.binding
             && scope.context() == self.context
@@ -374,7 +385,9 @@ impl TemporalPullLoopAdmission for ClosingSource<'_, '_, '_, '_> {
             && !visit.active
             && !scope.counted_edge()
             && u64::try_from(self.proof.ordered_edges().len()).ok()
-                == self.closing.checked_sub(self.entry)
+                == self.closing.checked_sub(self.entry);
+        self.admitted = admitted;
+        admitted
     }
 }
 
