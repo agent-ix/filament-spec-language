@@ -944,10 +944,9 @@ fn policy_evaluation_stops_at_the_working_storage_limit() {
     assert!(decided.is_ok(), "{:?}", decided.err());
 }
 
-/// A 10k-state sparse chain fits beneath the 1 GiB working-storage ceiling,
-/// while its equivalent dense system is refused. A stochastic cyclic system
-/// also exercises fill-in during sparse elimination.
-#[trace("FR-203-AC-28")]
+/// The qualitative pass settles the long deterministic chain. The stochastic
+/// cycle needs sparse elimination and exercises fill-in.
+#[trace("FR-198-AC-3", "FR-203-AC-28")]
 #[test]
 fn policy_evaluation_uses_sparse_exact_storage_for_stochastic_and_long_rows() {
     let states = 10_001;
@@ -967,8 +966,20 @@ fn policy_evaluation_uses_sparse_exact_storage_for_stochastic_and_long_rows() {
         ),
         Err(UnboundedError::MaxWorkingBytes)
     ));
-    let result = decide_reachability(&product, &target, UnboundedObjective::Max, &limits, &item())
-        .expect("the deterministic chain is exact without a dense matrix");
+    #[cfg(feature = "test-support")]
+    let exec = crate::exact_probabilistic::item::fixture::item_with(
+        Cancel::observing(|| {
+            assert!(
+                !solving_exact_equations(),
+                "the deterministic chain entered numeric policy evaluation"
+            );
+        }),
+        u64::MAX,
+    );
+    #[cfg(not(feature = "test-support"))]
+    let exec = item();
+    let result = decide_reachability(&product, &target, UnboundedObjective::Max, &limits, &exec)
+        .expect("the deterministic chain is exact from graph reachability");
     assert_eq!(result.values.len(), states);
     assert!(result
         .values

@@ -356,7 +356,7 @@ impl<'a> ModelSystem<'a> {
         match state.origin_custody() {
             Some((indices, writes)) => self
                 .model
-                .observation_with_origins_with_budget(
+                .observation_with_origins(
                     state.state(),
                     state_document(),
                     indices,
