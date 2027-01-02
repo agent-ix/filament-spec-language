@@ -24,10 +24,10 @@ mod behaviours;
 mod claim_expansions;
 mod claim_preparation;
 #[cfg(feature = "test-support")]
-pub use claim_preparation::{take_preparation_counts, PreparationCounts};
-#[cfg(feature = "test-support")]
 pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
+#[cfg(feature = "test-support")]
+pub use claim_preparation::{take_preparation_counts, PreparationCounts};
 mod clock_domain;
 mod clock_size;
 pub use clock_domain::ClockDomainRefusal;
@@ -72,7 +72,7 @@ mod input;
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
     BoundAtomReader, BoundPredicateReader, CanonicalKeyProjection, CompletedDelivery,
-    NativeScalarRelation, SelectedInvariantFinding,
+    SelectedInvariantFinding,
 };
 pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod native_expansion;
@@ -1790,12 +1790,11 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
-    /// Specialize a validated initial state for a pure invariant request.
+    /// Prepare checked action positions for a validated single-word row.
     fn scalar_plan<'a>(
         &'a self,
         _system: &ModelSystem<'_>,
         _root: u64,
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -1806,7 +1805,6 @@ pub trait NativeSuccessorKernel: Send + Sync {
         &'a self,
         _system: &ModelSystem<'_>,
         _root: &[u8],
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -2051,6 +2049,86 @@ impl NativeCandidateMeter {
 struct InstalledNativeKernel {
     kernel: Arc<dyn NativeSuccessorKernel>,
     model: Arc<native_ir::NativeModelIr>,
+    retained: u64,
+    owner: Option<NativeKernelPreparationCapability>,
+}
+
+/// Forward every charge before the compiler retains its output. Keep the
+/// admitted amount so another request can budget a shared kernel exactly.
+struct KernelAdmission<'a> {
+    meter: &'a mut dyn NativeKernelPreparationMeter,
+    retained: u64,
+}
+
+impl NativeKernelPreparationMeter for KernelAdmission<'_> {
+    #[implements("FR-1070-AC-8")]
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.visit()
+    }
+
+    #[implements("FR-1070-AC-7")]
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.retain_code(bytes)?;
+        self.retained = self
+            .retained
+            .checked_add(bytes)
+            .ok_or(NativeKernelPreparationStopped)?;
+        Ok(())
+    }
+
+    #[implements("FR-1070-AC-8")]
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.meter.check_reuse()
+    }
+
+    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+        self.meter.reuse_capability()
+    }
+}
+
+impl InstalledNativeKernel {
+    #[implements("FR-1070-AC-2", "FR-1070-AC-9")]
+    fn compile(
+        compiler: &dyn NativeKernelCompiler,
+        model: native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Self, NativeModelPreparationError> {
+        let model = Arc::new(model);
+        let mut admission = KernelAdmission { meter, retained: 0 };
+        let kernel = compiler
+            .compile(Arc::clone(&model), &mut admission)
+            .map_err(NativeModelPreparationError::Compile)?;
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&model, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        Ok(Self {
+            kernel,
+            model,
+            retained: admission.retained,
+            owner: admission.reuse_capability(),
+        })
+    }
+
+    #[implements("FR-1070-AC-7", "FR-1070-AC-8", "FR-1070-AC-9")]
+    fn admit_reuse(
+        &self,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<(), NativeKernelPreparationStopped> {
+        if self
+            .owner
+            .as_ref()
+            .zip(meter.reuse_capability())
+            .is_some_and(|(owner, request)| owner.same_owner(&request))
+        {
+            return meter.check_reuse();
+        }
+        meter.retain_code(self.retained)
+    }
 }
 
 impl std::ops::Deref for InstalledNativeKernel {
@@ -2067,6 +2145,9 @@ pub struct ModelSystem<'a> {
     /// Optional compiled successor provider installed after complete model
     /// admission. EN-1 remains the owner of all search and replay state.
     native_successors: std::sync::OnceLock<InstalledNativeKernel>,
+    /// Action-only IR can serve checked C3 positions, but cannot answer a
+    /// complete successor request or issue invariant observations.
+    native_positions: std::sync::OnceLock<InstalledNativeKernel>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -3024,18 +3105,6 @@ impl<'a> ModelSystem<'a> {
         Self::over(request, selections, None, ctx)
     }
 
-    /// Install one completely prepared native successor provider. A model
-    /// system cannot change providers after its first installation.
-    fn install_native_successors(
-        &self,
-        kernel: Arc<dyn NativeSuccessorKernel>,
-        model: Arc<native_ir::NativeModelIr>,
-    ) -> Result<(), Arc<dyn NativeSuccessorKernel>> {
-        self.native_successors
-            .set(InstalledNativeKernel { kernel, model })
-            .map_err(|binding| binding.kernel)
-    }
-
     /// Export and compile this exact admitted model, then install its provider
     /// atomically. The caller supplies the request's preparation meter.
     #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
@@ -3053,19 +3122,9 @@ impl<'a> ModelSystem<'a> {
         let Some(ir) = ir else {
             return Ok(false);
         };
-        let ir = Arc::new(ir);
-        let kernel = compiler
-            .compile(Arc::clone(&ir), meter)
-            .map_err(NativeModelPreparationError::Compile)?;
-        if kernel
-            .prepared_model()
-            .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))
-        {
-            return Err(NativeModelPreparationError::Compile(
-                NativeKernelCompileError::MalformedIr,
-            ));
-        }
-        self.install_native_successors(kernel, ir)
+        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, meter)?;
+        self.native_successors
+            .set(binding)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
         Ok(true)
     }
@@ -4202,6 +4261,7 @@ impl<'a> ModelSystem<'a> {
         let mut system = Self {
             identity: input.operation_identity_limits(),
             native_successors: std::sync::OnceLock::new(),
+            native_positions: std::sync::OnceLock::new(),
             shared_expansions: None,
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,

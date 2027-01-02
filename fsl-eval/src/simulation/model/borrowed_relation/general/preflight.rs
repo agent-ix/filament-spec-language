@@ -902,7 +902,6 @@ mod tests {
             parent: RowRef<'a>,
             preflight_complete: bool,
             rejected: usize,
-            first_edge_live: Option<u64>,
             keys: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal)>,
             arguments: Vec<(u128, NativeRowOrdinal)>,
             choices: Vec<(u128, NativeRowOrdinal)>,
@@ -936,9 +935,21 @@ mod tests {
                     self.parent,
                     NativeParentOrdinal(0),
                 ));
-                assert!(step.bound_choice().prepared.is_none());
+                // Compact pages and saved occurrences both lend the same
+                // authenticated selection when reopening an ordered edge.
+                let choice = step.bound_choice();
+                assert_eq!(choice.occurrence(), step.occurrence());
+                assert!(choice
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|saved| { saved.same_selection(step.occurrence(), eval) }));
                 step.post_state().check_publication().unwrap();
-                self.first_edge_live.get_or_insert(eval.builder().live());
+                // A generated page shares label and frame data. Only the
+                // reopened step must be live for this particular observation.
+                assert!(
+                    eval.builder().live()
+                        >= filament_exact::length_amount(std::mem::size_of::<StagedStep>())
+                );
                 let ordinal = step.occurrence().ordinal();
                 self.keys.push((
                     step.encode_transition(eval).unwrap(),
@@ -982,7 +993,6 @@ mod tests {
                     parent: row,
                     preflight_complete: false,
                     rejected: 0,
-                    first_edge_live: None,
                     keys: Vec::new(),
                     arguments: Vec::new(),
                     choices: Vec::new(),
@@ -1002,13 +1012,6 @@ mod tests {
                 assert_eq!(sink.rejected, 1);
                 assert_eq!(sink.keys.len(), 2 * fanout);
                 assert!(sink.keys.windows(2).all(|pair| pair[0] < pair[1]));
-                let key_bytes: usize = sink
-                    .keys
-                    .iter()
-                    .take(window)
-                    .map(|(transition, post, _)| transition.len() + post.len())
-                    .sum();
-                assert!(sink.first_edge_live.unwrap() >= filament_exact::length_amount(key_bytes));
                 for mut ranks in [sink.arguments, sink.choices] {
                     ranks.sort_unstable();
                     assert_eq!(

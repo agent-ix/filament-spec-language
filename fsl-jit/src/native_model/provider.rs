@@ -123,32 +123,26 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         &'a self,
         system: &ModelSystem<'_>,
         root: u64,
-        invariant: &str,
         ctx: &EvalContext<'_>,
     ) -> Result<
         Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>>,
         fsl_eval::simulation::model::ModelKeyExpansionError,
     > {
-        if !self
-            .candidate_ceiling
-            .is_some_and(|count| count <= system.native_candidate_meter().limit())
-        {
-            return Ok(None);
-        }
-        super::scalar::prepare(self, system, root, invariant, ctx)
+        // C3 keeps original frame ranks and charges the actual demanded
+        // candidates, even when just one checked position is supported.
+        super::scalar::prepare(self, system, root, ctx)
     }
 
     fn fixed_position_plan<'a>(
         &'a self,
         system: &ModelSystem<'_>,
         root: &[u8],
-        invariant: &str,
         ctx: &EvalContext<'_>,
     ) -> Result<
         Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>>,
         fsl_eval::simulation::model::ModelKeyExpansionError,
     > {
-        super::scalar::prepare_fixed(self, system, root, invariant, ctx)
+        super::scalar::prepare_fixed(self, system, root, ctx)
     }
 
     fn supports_candidate_cursor(&self) -> bool {

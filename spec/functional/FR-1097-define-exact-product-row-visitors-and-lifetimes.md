@@ -580,10 +580,9 @@ implement that canonical position. Executors with complete coverage default to
 checked operation, receiver and argument binding. The cursor SHALL bind the
 exact instructions for an unsupported position and step them in the same
 cursor and order as supported positions. The cursor SHALL call the packed
-executor only for positions it admitted during preparation. A whole-plan
-caller SHALL decline sparse coverage before visiting a position. A plan with
-its own complete whole-plan visitor can supply that visitor without exposing a
-position executor.
+executor only for positions it admitted during preparation. The prepared
+executor evaluates one position at a time. The C3 cursor owns traversal,
+ordering, and delivery for the complete relation.
 
 By default the sink observes individual disabled positions. A sink MAY
 decline these observations. The cursor SHALL still charge any proved range
@@ -882,10 +881,9 @@ reading SHALL run at its own observation, including repeated rows. Reuse by
 row requires a proven state-local read under the same complete relevant
 owner-bound context.
 
-Ordinary invariant checking SHALL select the C4 reader independently of the
-packed action plan's `NativeScalarPlan::supports_invariant` capability.
-Whole-plan scalar consumers SHALL check that capability during preparation
-and read the invariant only at its demanded positions.
+Ordinary invariant checking SHALL select the C4 reader independently of
+packed action coverage and read the selected invariant at its demanded
+observations.
 
 An `ObservationContext` SHALL be created by one prepared model and carry an
 opaque owner shared by its current rows, pre-state, checked operation binding,

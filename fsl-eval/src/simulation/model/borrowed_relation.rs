@@ -3,7 +3,6 @@
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod atoms;
-mod bind;
 pub use atoms::{
     BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
 };
@@ -14,14 +13,11 @@ mod conditions;
 mod general;
 pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
-mod membership;
 pub(super) mod observation;
 mod origins;
-mod results;
 mod root_loan;
 pub use root_loan::{AdmittedRoot, SelectedInvariantFinding};
 mod scalar;
-pub use scalar::NativeScalarRelation;
 mod scratch;
 
 use super::{
@@ -85,7 +81,6 @@ pub struct BorrowedRelation<'s, 'm> {
     canonical_key: super::packed::PreparedRowKey,
     general: general::PreparedActions<'s>,
     predicates: conditions::CurrentPredicates,
-    selected_invariant: Option<&'s str>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     root_origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
@@ -96,6 +91,12 @@ pub struct BorrowedRelation<'s, 'm> {
 }
 
 impl<'m> ModelSystem<'m> {
+    // A single staged base can vary its fields. Separate roots and a
+    // domain generator can introduce other initial memberships.
+    pub(in crate::simulation::model) fn single_initial_membership(&self) -> bool {
+        !self.initial_domain && self.initial_base.len() == 1
+    }
+
     /// Bind the selected invariant and every operation over the admitted row
     /// schema, choosing an implementation independently at each checked site.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
@@ -232,9 +233,6 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         let predicates = conditions::CurrentPredicates::prepare(self, &layout, invariant, ctx)?;
-        let selected_invariant = invariant
-            .and_then(|name| self.scalar_invariant(name))
-            .map(|(_, claim)| claim.name.as_str());
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
@@ -242,7 +240,6 @@ impl<'m> ModelSystem<'m> {
             layout,
             general,
             predicates,
-            selected_invariant,
             root_anchor,
             root_origins,
             root_source,
@@ -289,8 +286,8 @@ impl<'s> BorrowedRelation<'s, '_> {
             native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
         };
         let broken = || FusedPrepareError::Binding(stop(BROKEN).into());
-        let invariant = self.selected_invariant.ok_or_else(broken)?;
-        if !first_root.admitted_by(&self.system.observation_owner)
+        if !self.predicates.has_selected_invariant()
+            || !first_root.admitted_by(&self.system.observation_owner)
             || !self.root_source.matches(first_root)
         {
             return Err(broken());
@@ -298,37 +295,35 @@ impl<'s> BorrowedRelation<'s, '_> {
         let coverage = self.compile(meter).map_err(|error| {
             FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
         })?;
-        if !self
-            .system
-            .prepare_packed_provider(first_root, invariant, eval, meter)?
-        {
+        let root = self.root.row_view().map_err(|_| broken())?;
+        if root.bytes().is_empty() {
             return Ok(coverage);
         }
-        let root = self.root.row_view().map_err(|_| broken())?;
+        let Some(provider) = self.system.prepare_packed_provider(eval, meter)? else {
+            return Ok(coverage);
+        };
         let fixed = force_stride || root.bytes().len() != 8;
         let plan = if fixed {
-            self.system
-                .prepare_fixed_position_plan(first_root, root.bytes(), invariant, eval)
+            provider.fixed_position_plan(self.system, root.bytes(), eval)
         } else {
-            self.system
-                .prepare_scalar_plan(first_root, invariant, eval, true)
+            let word = u64::from_le_bytes(root.bytes().try_into().map_err(|_| broken())?);
+            provider.scalar_plan(self.system, word, eval)
         };
         check_fused_preparation(meter)?;
         let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
             return Ok(coverage);
         };
+        if fixed {
+            if plan.fixed_root() != Some(root.bytes()) {
+                return Err(broken());
+            }
+        } else if plan.root().to_le_bytes().as_slice() != root.bytes() {
+            return Err(broken());
+        }
         if plan.position_executor().is_none() {
             return Ok(coverage);
         }
-        if !fixed && root.bytes() != plan.root().to_le_bytes() {
-            return Err(broken());
-        }
-        let model = &self
-            .system
-            .native_successors
-            .get()
-            .ok_or_else(broken)?
-            .model;
+        let model = &provider.model;
         if !self.system.native_scalar_matches(model) {
             return Err(broken());
         }
@@ -356,7 +351,11 @@ impl<'s> BorrowedRelation<'s, '_> {
             .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
             .map_err(preparation_stopped)?;
         check_fused_preparation(meter)?;
+        let ready = (positions.plan.action_count(), positions.plan.key_bits());
         self.general.install_packed_positions(positions);
+        if let Some(probe) = self.system.input().native_probe() {
+            probe.scalar_ready(ready.0, ready.1);
+        }
         Ok(coverage)
     }
 }
@@ -653,103 +652,6 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
         self.general.label(self.system, index, ctx)
     }
-}
-
-impl bind::Action {
-    fn field_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        results: &[i128],
-        values: &'a mut Vec<filament_exact::FieldValue>,
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        values.clear();
-        values.try_reserve(results.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                results
-                    .len()
-                    .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-            )
-        })?;
-        for (assignment, &result) in self.writes.iter().zip(results) {
-            values.push(
-                assignment
-                    .domain
-                    .field_value(result, &object.variants[0].fields[assignment.field].domain)?,
-            );
-        }
-        self.prepared_updates(model, values)
-    }
-
-    fn prepared_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        values: &'a [filament_exact::FieldValue],
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        let receiver = &model.layout.references[self.reference].reference;
-        let updates = self
-            .writes
-            .iter()
-            .zip(values.iter())
-            .map(move |(assignment, value)| RowUpdate::Field {
-                population: &object.identity.population,
-                object: receiver,
-                field: &object.variants[0].fields[assignment.field].declaration,
-                value,
-            });
-        FieldUpdates::collect(updates)
-    }
-}
-
-enum FieldUpdates<'a> {
-    Inline([RowUpdate<'a>; 4], usize),
-    Owned(Vec<RowUpdate<'a>>),
-}
-
-impl<'a> FieldUpdates<'a> {
-    fn collect(
-        mut updates: impl ExactSizeIterator<Item = RowUpdate<'a>>,
-    ) -> Result<Self, ExpansionFailure> {
-        let count = updates.len();
-        if (1..=4).contains(&count) {
-            let mut inline = [updates.next().ok_or_else(|| stop(BROKEN))?; 4];
-            for (slot, update) in inline[1..].iter_mut().zip(updates) {
-                *slot = update;
-            }
-            return Ok(Self::Inline(inline, count));
-        }
-        let mut owned = Vec::new();
-        owned.try_reserve_exact(count).map_err(|_| {
-            ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()))
-        })?;
-        owned.extend(updates);
-        Ok(Self::Owned(owned))
-    }
-
-    fn as_slice(&self) -> &[RowUpdate<'a>] {
-        match self {
-            Self::Inline(rows, count) => &rows[..*count],
-            Self::Owned(rows) => rows,
-        }
-    }
-}
-
-fn checked_write(
-    layout: &PackedLayout,
-    parent: RowRef<'_>,
-    effects: &[RowUpdate<'_>],
-    out: &mut CheckedRowBuffer,
-    eval: &EvalContext<'_>,
-) -> Result<(), ExpansionFailure> {
-    checked_write_sequence(
-        layout,
-        parent,
-        effects.iter().copied(),
-        effects.len(),
-        out,
-        eval,
-    )
 }
 
 fn checked_write_sequence<'a>(

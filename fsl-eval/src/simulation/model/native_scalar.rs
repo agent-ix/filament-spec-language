@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! One-word state specialization for a pure invariant search.
+//! Checked action positions for word and fixed-stride relation loans.
 
 use super::{
     encode, frames,
-    native_ir::{NativeExpression, NativeIrExportError, NativeModelIr},
+    native_ir::{NativeIrExportError, NativeModelIr},
     ModelKeyExpansionError, ModelSimState, ModelSystem, ModelTransition,
-    NativeKernelPreparationMeter, NativeModelPreparationError, NativeScalarRelation,
+    NativeKernelPreparationMeter, NativeModelPreparationError,
 };
 use crate::context::EvalContext;
 use ix_trace_rs::implements;
@@ -75,38 +75,8 @@ pub trait NativeScalarPlan: Send + Sync {
     }
     /// Variable field bits, excluding fixed membership and variant.
     fn key_bits(&self) -> u32;
-    /// Exact variable bits. Narrow only after checking the dense table width.
-    fn scalar_key(&self, row: u64) -> u64;
     /// Number of distinct canonical labels, including positions that need exact execution.
     fn action_count(&self) -> u32;
-    /// Emit (action index, post-state) in canonical order until false.
-    /// Return the number of guard positions actually reached.
-    ///
-    /// # Errors
-    /// Propagate a failed predicate call instead of treating it as a disabled action.
-    fn expand(
-        &self,
-        parent: u64,
-        emit: &mut dyn FnMut(u32, u64) -> bool,
-    ) -> Result<u32, super::NativeKernelProviderFailure> {
-        self.visit_positions(parent, &mut |index, post| {
-            post.is_none_or(|row| emit(index, row))
-        })
-    }
-    /// Visit a complete plan in order, with None for a disabled action. Stop
-    /// before evaluating the next guard when the visitor returns false. Callers
-    /// using the whole-plan visitor must preflight any exposed position executor.
-    fn visit_positions(
-        &self,
-        parent: u64,
-        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
-    ) -> Result<u32, super::NativeKernelProviderFailure>;
-    /// Report cold eligibility of the selected scalar invariant.
-    fn supports_invariant(&self) -> bool {
-        true
-    }
-    /// Evaluate a supported invariant once on discovery. None indicates a provider failure.
-    fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
     fn action(&self, index: u32) -> Option<&NativeScalarAction>;
     /// Checked operation, physical receiver and finite argument tuple ordinals.
@@ -125,94 +95,6 @@ pub trait NativeScalarPlan: Send + Sync {
     /// An unreported allocation cannot be admitted to fused preparation.
     fn retained_fused_bytes(&self) -> Option<u64> {
         None
-    }
-}
-
-pub(super) fn supports_complete_scalar_plan(
-    plan: &dyn NativeScalarPlan,
-    ctx: &EvalContext<'_>,
-) -> Result<bool, ModelKeyExpansionError> {
-    if !plan.supports_invariant() {
-        return Ok(false);
-    }
-    if let Some(executor) = plan.position_executor() {
-        for index in 0..plan.action_count() {
-            ctx.bounds().poll()?;
-            if !executor.supports_position(index) {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
-// Optional measurement is outside the production action loop.
-struct Observed<'a> {
-    inner: Box<dyn NativeScalarPlan + 'a>,
-    probe: &'a dyn super::NativeExecutionProbe,
-}
-
-impl NativeScalarPlan for Observed<'_> {
-    fn fixed_root(&self) -> Option<&[u8]> {
-        self.inner.fixed_root()
-    }
-    fn key_bits(&self) -> u32 {
-        self.inner.key_bits()
-    }
-    fn scalar_key(&self, row: u64) -> u64 {
-        self.inner.scalar_key(row)
-    }
-    fn root(&self) -> u64 {
-        self.inner.root()
-    }
-
-    fn action_count(&self) -> u32 {
-        self.inner.action_count()
-    }
-
-    fn visit_positions(
-        &self,
-        parent: u64,
-        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
-    ) -> Result<u32, super::NativeKernelProviderFailure> {
-        let mut successors = 0;
-        let positions = self.inner.visit_positions(parent, &mut |index, row| {
-            if row.is_some() {
-                successors += 1;
-            }
-            emit(index, row)
-        })?;
-        self.probe.scalar_expanded(successors);
-        self.probe.scalar_attempts(positions);
-        Ok(positions)
-    }
-
-    fn supports_invariant(&self) -> bool {
-        self.inner.supports_invariant()
-    }
-
-    fn holds(&self, state: u64) -> Option<bool> {
-        let holds = self.inner.holds(state)?;
-        self.probe.scalar_observed();
-        Some(holds)
-    }
-
-    fn action(&self, index: u32) -> Option<&NativeScalarAction> {
-        self.inner.action(index)
-    }
-
-    fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
-        self.inner.action_binding(index)
-    }
-
-    fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
-        self.inner.position_executor()
-    }
-
-    fn retained_fused_bytes(&self) -> Option<u64> {
-        self.inner
-            .retained_fused_bytes()?
-            .checked_add(u64::try_from(std::mem::size_of::<Self>()).ok()?)
     }
 }
 
@@ -250,54 +132,16 @@ impl NativeModelIr {
 }
 
 impl ModelSystem<'_> {
-    /// Prepare one immutable packed invariant relation before search publishes its root.
-    /// An unsupported capability keeps the original root stream available.
-    #[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
-    pub fn prepare_fused(
-        &self,
-        root: &ModelSimState,
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
-        preparation: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<NativeScalarRelation<'_>>, FusedPrepareError> {
-        if !self.prepare_packed_provider(root, invariant, ctx, preparation)? {
-            return Ok(None);
-        }
-        let broken = || FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into());
-        let installed = self.native_successors.get().ok_or_else(broken)?;
-        let index = self
-            .native_scalar_invariant_index(&installed.model, invariant)
-            .ok_or_else(broken)?;
-        let arithmetic_free = fused_predicates_without_arithmetic(&installed.model, index);
-        check_fused_preparation(preparation)?;
-        if !arithmetic_free {
-            return Ok(None);
-        }
-        let relation = self.native_scalar_relation_ordered(root, invariant, ctx);
-        check_fused_preparation(preparation)?;
-        let Some(relation) = relation.map_err(FusedPrepareError::Binding)? else {
-            return Ok(None);
-        };
-        if !Self::retain_fused_plan(relation.plan(), preparation)? {
-            return Ok(None);
-        }
-        check_fused_preparation(preparation)?;
-        Ok(Some(relation))
-    }
-
+    /// Lend only action positions to the shared relation. The projection has
+    /// no model-wide state predicates and cannot be installed as the complete
+    /// successor kernel, whose clients also demand invariant outcomes.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-7", "FR-1097-AC-9")]
     pub(super) fn prepare_packed_provider(
         &self,
-        root: &ModelSimState,
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
+        ctx: &EvalContext<'_>,
         preparation: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<bool, FusedPrepareError> {
-        if self.scalar_invariant(invariant).is_none() {
-            return Ok(false);
-        }
-        if !root.admitted_by(&self.observation_owner)
-            || !self.input().permits_untimed_native_invariant()
-            || self.initial_domain
+    ) -> Result<Option<&super::InstalledNativeKernel>, FusedPrepareError> {
+        if self.initial_domain
             || self.initial_base.len() != 1
             || !self.initial_stages.is_empty()
             || !self.member_bounds.is_empty()
@@ -305,54 +149,46 @@ impl ModelSystem<'_> {
             || *ctx.bounds().limits() != fsl_foundation::setting::default_value_limits()
             || self.identity_limits() != Default::default()
         {
-            return Ok(false);
-        }
-        let anchor = root
-            .required_anchor()
-            .map_err(|error| FusedPrepareError::Binding(error.into()))?;
-        if anchor.kind != super::AnchorKind::Initialization {
-            return Ok(false);
-        }
-        let Some(layout) = self
-            .packed_layout(ctx)
-            .map_err(|error| FusedPrepareError::Binding(error.into()))?
-        else {
-            return Ok(false);
-        };
-        if layout.packed_row_bytes() == 0 {
-            return Ok(false);
-        }
-        if self.native_successors.get().is_none() {
-            if self.input().native_kernel_compiler().is_none() {
-                return Ok(false);
-            }
-            check_fused_preparation(preparation)?;
-            let prepared = self.prepare_native_successors(ctx, preparation);
-            check_fused_preparation(preparation)?;
-            match prepared {
-                Ok(true) => {}
-                Ok(false)
-                | Err(NativeModelPreparationError::Export(
-                    NativeIrExportError::Unsupported { .. }
-                    | NativeIrExportError::UnrepresentableLayout,
-                )) => return Ok(false),
-                Err(error) => return Err(FusedPrepareError::Preparation(error)),
-            }
+            return Ok(None);
         }
         check_fused_preparation(preparation)?;
-        let installed = self
-            .native_successors
+        if let Some(installed) = self
+            .native_positions
             .get()
-            .ok_or_else(|| FusedPrepareError::Binding(super::walk::stop(super::BROKEN).into()))?;
-        if self
-            .native_scalar_invariant_index(&installed.model, invariant)
-            .is_none()
+            .or_else(|| self.native_successors.get())
         {
-            return Err(FusedPrepareError::Binding(
-                super::walk::stop(super::BROKEN).into(),
-            ));
+            installed.admit_reuse(preparation).map_err(|_| {
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                    super::NativeKernelCompileError::PreparationStopped,
+                ))
+            })?;
+            return Ok(Some(installed));
         }
-        Ok(true)
+        let Some(compiler) = self.input().native_kernel_compiler() else {
+            return Ok(None);
+        };
+        let exported = self.native_position_ir(ctx, &mut || preparation.visit());
+        check_fused_preparation(preparation)?;
+        let ir = match exported {
+            Ok(ir) => ir,
+            Err(
+                NativeIrExportError::Unsupported { .. }
+                | NativeIrExportError::UnrepresentableLayout,
+            ) => return Ok(None),
+            Err(error) => {
+                return Err(FusedPrepareError::Preparation(
+                    NativeModelPreparationError::Export(error),
+                ))
+            }
+        };
+        let compiled = super::InstalledNativeKernel::compile(compiler.as_ref(), ir, preparation);
+        check_fused_preparation(preparation)?;
+        self.native_positions
+            .set(compiled.map_err(FusedPrepareError::Preparation)?)
+            .map_err(|_| {
+                FusedPrepareError::Preparation(NativeModelPreparationError::AlreadyPrepared)
+            })?;
+        Ok(self.native_positions.get())
     }
 
     #[implements("FR-1070-AC-7")]
@@ -385,110 +221,6 @@ impl ModelSystem<'_> {
             ))
         })?;
         Ok(true)
-    }
-
-    /// Prepare before starting search. None retains ordinary expansion.
-    #[implements("FR-1070-AC-1")]
-    pub fn native_scalar_plan(
-        &self,
-        root: &ModelSimState,
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
-        let Some(plan) = self.prepare_scalar_plan(root, invariant, ctx, false)? else {
-            return Ok(None);
-        };
-        if !supports_complete_scalar_plan(plan.as_ref(), ctx)? {
-            return Ok(None);
-        }
-        Ok(Some(plan))
-    }
-
-    pub(super) fn prepare_scalar_plan(
-        &self,
-        root: &ModelSimState,
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
-        allow_arithmetic_effects: bool,
-    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
-        let Some(kernel) = self.native_successors.get() else {
-            return Ok(None);
-        };
-        let Some((clause, _)) = self.scalar_invariant(invariant) else {
-            return Ok(None);
-        };
-        if !self.input().permits_untimed_native_invariant() {
-            return Ok(None);
-        }
-        let selected = self
-            .native_scalar_invariant_index(&kernel.model, invariant)
-            .ok_or_else(|| super::walk::stop(super::BROKEN))?;
-        // A legacy ActionKernel loan can be expanded under different value
-        // limits later. It cannot issue the checked-default arithmetic plan.
-        if !allow_arithmetic_effects
-            && !legacy_scalar_clauses_without_arithmetic(&kernel.model, selected)
-        {
-            return Ok(None);
-        }
-        self.check_package_context_population_bound(root, clause, ctx)?;
-        let Some(layout) = self.packed_layout(ctx)? else {
-            return Ok(None);
-        };
-        let Some(word) = layout.scalar_root(root.state(), ctx.bounds(), ctx.builder())? else {
-            return Ok(None);
-        };
-        let Some(inner) = kernel.scalar_plan(self, word, invariant, ctx)? else {
-            return Ok(None);
-        };
-        if inner.root() != word {
-            return Err(super::walk::stop(super::BROKEN).into());
-        }
-        if let Some(probe) = self.input().native_probe() {
-            probe.scalar_ready(inner.action_count(), inner.key_bits());
-            return Ok(Some(Box::new(Observed { inner, probe })));
-        }
-        Ok(Some(inner))
-    }
-
-    pub(super) fn prepare_fixed_position_plan(
-        &self,
-        root: &ModelSimState,
-        bytes: &[u8],
-        invariant: &str,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
-        let Some(kernel) = self.native_successors.get() else {
-            return Ok(None);
-        };
-        let Some((clause, _)) = self.scalar_invariant(invariant) else {
-            return Ok(None);
-        };
-        self.check_package_context_population_bound(root, clause, ctx)?;
-        let Some(inner) = kernel.fixed_position_plan(self, bytes, invariant, ctx)? else {
-            return Ok(None);
-        };
-        if inner.fixed_root() != Some(bytes) {
-            return Err(super::walk::stop(super::BROKEN).into());
-        }
-        if let Some(probe) = self.input().native_probe() {
-            probe.scalar_ready(inner.action_count(), inner.key_bits());
-            return Ok(Some(Box::new(Observed { inner, probe })));
-        }
-        Ok(Some(inner))
-    }
-
-    /// Project a selected witness row from this system's plan. Membership
-    /// compares whole words directly and never needs this conversion.
-    ///
-    /// # Errors
-    /// Returns the ordinary decoding, value-size or identity refusal.
-    #[implements("FR-1070-AC-1")]
-    pub fn native_scalar_state_key(
-        &self,
-        word: u64,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<crate::simulation::StateKey>, super::ModelKeyExpansionError> {
-        self.native_fixed_state_key(&word.to_le_bytes(), ctx)
     }
 
     /// Project a complete fixed-stride row at preparation time to verify the
@@ -529,40 +261,6 @@ impl ModelSystem<'_> {
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
         self.native_actions_match(ir)
-    }
-
-    /// Find the exact exported predicate for one selected checked invariant.
-    /// Other claim sites have their own selection and settlement.
-    #[implements("FR-1070-AC-1", "FR-1097-AC-10")]
-    pub fn native_scalar_invariant_index(
-        &self,
-        ir: &NativeModelIr,
-        invariant: &str,
-    ) -> Option<usize> {
-        let (_, selected) = self.scalar_invariant(invariant)?;
-        let mut matches = ir.invariants.iter().enumerate().filter(|(_, clause)| {
-            clause.name == selected.name && clause.identity == selected.identity
-        });
-        let (index, _) = matches.next()?;
-        matches.next().is_none().then_some(index)
-    }
-
-    pub(super) fn scalar_invariant(
-        &self,
-        invariant: &str,
-    ) -> Option<(&super::ClauseInfo, &super::StateClauseEntry)> {
-        let mut matches = self.clauses.invariants.iter().filter_map(|clause| {
-            let entry = self.input.state_clauses.get(clause.source_index)?;
-            (clause.name == invariant
-                && entry.name == invariant
-                && entry.invariant
-                && entry.operation.is_none()
-                && entry.observation == filament_checked::model::observation::Observation::Current
-                && clause.identity == entry.identity)
-                .then_some((clause, entry))
-        });
-        let selected = matches.next()?;
-        matches.next().is_none().then_some(selected)
     }
 
     fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
@@ -624,21 +322,6 @@ impl ModelSystem<'_> {
                 })
                 .is_ok_and(|frame| frame == op.frame)
         })
-    }
-
-    /// Prepare a validated zero-argument label for a checked live receiver.
-    #[implements("FR-1070-AC-1")]
-    pub fn native_scalar_action(
-        &self,
-        ir: &NativeModelIr,
-        index: usize,
-        receiver_index: usize,
-        ctx: &EvalContext<'_>,
-    ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
-        let transition =
-            self.scalar_action_transition(ir, index, receiver_index, Vec::new(), ctx)?;
-        let key = self.shared_transition_key(&transition)?;
-        Ok(NativeScalarAction { key, transition })
     }
 
     /// Shared label construction for a checked operation and its typed arguments.
@@ -705,41 +388,6 @@ pub(super) fn check_fused_preparation(
     })
 }
 
-// The fused execution has no earlier contract-finding pass. Keep arithmetic
-// on the ordinary route until preparation proves every intermediate total.
-fn fused_predicates_without_arithmetic(model: &NativeModelIr, selected: usize) -> bool {
-    std::iter::once(&model.invariants[selected])
-        .chain(
-            model
-                .operations
-                .iter()
-                .flat_map(|operation| &operation.preconditions),
-        )
-        .all(scalar_clause_without_arithmetic)
-}
-
-fn legacy_scalar_clauses_without_arithmetic(model: &NativeModelIr, selected: usize) -> bool {
-    fused_predicates_without_arithmetic(model, selected)
-        && model
-            .operations
-            .iter()
-            .flat_map(|operation| &operation.postconditions)
-            .all(scalar_clause_without_arithmetic)
-}
-
-fn scalar_clause_without_arithmetic(clause: &super::native_ir::NativeClause) -> bool {
-    clause.nodes.iter().all(|node| {
-        !matches!(
-            node.expression,
-            NativeExpression::IntegerAdd(..)
-                | NativeExpression::IntegerSubtract(..)
-                | NativeExpression::IntegerMultiply(..)
-                | NativeExpression::IntegerModulo(..)
-                | NativeExpression::IntegerQuotient(..)
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,10 +396,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[trace("FR-1070-AC-1", "FR-1097-AC-10")]
-    fn scalar_selection_binds_each_claim_independently() {
+    #[trace("FR-1070-AC-2", "FR-1097-AC-9", "FR-1097-AC-10")]
+    fn position_export_preserves_action_identity_and_leaves_state_clauses_to_c4() {
         let fixture = World::new(&Model {
-            package: "test/scalar-claims",
+            package: "test/position-claims",
             object: "Cell",
             population: "cells",
             key: "a",
@@ -762,43 +410,30 @@ mod tests {
                 parameters: vec![],
                 modifies: vec!["ready"],
             }],
-            body: "invariant Second using v on M::Cell at current { self.ready }\n\
+            body: "constraint Admitted using v on M::Cell at current { not self.ready }\n\
                    invariant First using v on M::Cell at current { not self.ready }\n\
                    post Advance using v on M::Cell::advance { self.ready = true }"
                 .to_owned(),
             initial: json!({"ready": {"boolean": false}}),
         });
-        let system = fixture.system();
-        crate::simulation::test_route::with_ctx(|ctx| {
-            let mut ir = system
-                .native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()))
-                .unwrap()
-                .unwrap();
-            let first = system.native_scalar_invariant_index(&ir, "First").unwrap();
-            let second = system.native_scalar_invariant_index(&ir, "Second").unwrap();
-            assert_ne!(first, second);
-            assert_eq!(
-                ir.invariants[first].identity,
-                system.scalar_invariant("First").unwrap().1.identity
-            );
-            assert_eq!(
-                ir.invariants[second].identity,
-                system.scalar_invariant("Second").unwrap().1.identity
-            );
-            ir.invariants[second].nodes[0].expression = NativeExpression::IntegerAdd(0, 0);
-            assert!(fused_predicates_without_arithmetic(&ir, first));
-            assert!(!fused_predicates_without_arithmetic(&ir, second));
-            assert!(legacy_scalar_clauses_without_arithmetic(&ir, first));
-            ir.operations[0].postconditions[0].nodes[0].expression =
-                NativeExpression::IntegerAdd(0, 0);
-            assert!(fused_predicates_without_arithmetic(&ir, first));
-            assert!(!legacy_scalar_clauses_without_arithmetic(&ir, first));
-            ir.invariants[second].identity = ir.invariants[first].identity.clone();
-            assert_eq!(system.native_scalar_invariant_index(&ir, "Second"), None);
-            assert_eq!(
-                system.native_scalar_invariant_index(&ir, "First"),
-                Some(first)
-            );
-        });
+        let check = |system: ModelSystem<'_>| {
+            crate::simulation::test_route::with_ctx(|ctx| {
+                let mut meter = || Ok::<(), std::convert::Infallible>(());
+                assert!(matches!(
+                    system.native_model_ir(ctx, &mut meter),
+                    Err(NativeIrExportError::Unsupported {
+                        kind: super::super::native_ir::NativeIrUnsupported::ConstraintClause,
+                        ..
+                    })
+                ));
+                let ir = system.native_position_ir(ctx, &mut meter).unwrap();
+                assert!(ir.invariants.is_empty());
+                assert_eq!(ir.operations.len(), 1);
+                assert!(system.native_scalar_matches(&ir));
+                assert!(system.native_successors.get().is_none());
+            });
+        };
+        check(fixture.system());
+        fixture.with_package_system(check);
     }
 }

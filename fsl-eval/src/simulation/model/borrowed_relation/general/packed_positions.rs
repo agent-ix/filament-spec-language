@@ -752,21 +752,8 @@ mod tests {
             fn key_bits(&self) -> u32 {
                 3
             }
-            fn scalar_key(&self, row: u64) -> u64 {
-                row
-            }
             fn action_count(&self) -> u32 {
                 2
-            }
-            fn visit_positions(
-                &self,
-                _: u64,
-                _: &mut dyn FnMut(u32, Option<u64>) -> bool,
-            ) -> Result<u32, NativeKernelProviderFailure> {
-                panic!("the fixed cursor must execute individual positions")
-            }
-            fn holds(&self, _: u64) -> Option<bool> {
-                Some(true)
             }
             fn action(&self, index: u32) -> Option<&NativeScalarAction> {
                 self.actions.get(index as usize).map(|(_, label)| label)
@@ -966,8 +953,11 @@ mod tests {
                     .expect("the classic model has a native layout");
                 assert_eq!(ir.operations.len(), 6);
                 for claim in ["TypeOK", "NotSolved"] {
-                    let index = system.native_scalar_invariant_index(&ir, claim).unwrap();
-                    assert_eq!(ir.invariants[index].name, claim);
+                    let relation = system
+                        .borrowed_relation(&initial(&system), claim, eval)
+                        .unwrap()
+                        .unwrap();
+                    assert!(relation.predicates.has_selected_invariant());
                 }
                 for pour in ["pourBigToSmall", "pourSmallToBig"] {
                     let operation = ir
