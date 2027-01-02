@@ -2882,7 +2882,32 @@ struct Frontier {
     probability: Rational,
     order: usize,
     at: Key,
-    trail: Vec<Edge>,
+    trail: Trail,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Trail {
+    tail: Option<usize>,
+    len: usize,
+}
+
+struct TrailNode<T> {
+    parent: Option<usize>,
+    edge: T,
+}
+
+impl Trail {
+    fn append<T>(self, nodes: &mut Vec<TrailNode<T>>, edge: T) -> Self {
+        let index = nodes.len();
+        nodes.push(TrailNode {
+            parent: self.tail,
+            edge,
+        });
+        Self {
+            tail: Some(index),
+            len: self.len.saturating_add(1),
+        }
+    }
 }
 
 /// Take the most probable frontier node, the earliest on a tie. The ordering
@@ -2920,15 +2945,16 @@ fn evidence(
 ) -> Result<ProbabilisticCounterexample, ProbabilityDocumentError> {
     let meter = arith.meter;
     let reachable = activatable(&root.walk, arith.cancel)?;
-    let mut paths: Vec<Vec<Edge>> = Vec::new();
+    let mut paths: Vec<Trail> = Vec::new();
     let mut violating = meter.integer(0)?;
     let mut not_activated = meter.integer(0)?;
     let mut order = 0_usize;
+    let mut trails = Vec::<TrailNode<Edge>>::new();
     let mut frontier = vec![Frontier {
         probability: meter.integer(1)?,
         order,
         at: root.walk.root.clone(),
-        trail: Vec::new(),
+        trail: Trail::default(),
     }];
     // Most probable first; the graph is acyclic, so every trail ends.
     while let Some(node) = pop_most_probable(&mut frontier, meter)? {
@@ -2965,15 +2991,14 @@ fn evidence(
                         &node.probability,
                         &edge.probability,
                     ))?;
-                    let mut trail = Vec::new();
                     meter.kernel(crate::certificate::exact_ops::growth(
-                        &mut trail,
-                        node.trail.len() + 1,
+                        &mut trails,
+                        1,
                         meter,
                     ))?;
-                    for step in node.trail.iter().chain([edge]) {
-                        trail.push(copy_edge(step, system, meter)?);
-                    }
+                    let trail = node
+                        .trail
+                        .append(&mut trails, copy_edge(edge, system, meter)?);
                     frontier.push(Frontier {
                         probability: chance,
                         order,
@@ -2989,7 +3014,7 @@ fn evidence(
     }
     let paths = paths
         .iter()
-        .map(|trail| path_of(system, root, trail, meter))
+        .map(|trail| path_of(system, root, *trail, &trails, meter))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ProbabilisticCounterexample {
         item: item.clone(),
@@ -3006,11 +3031,30 @@ fn evidence(
 fn path_of(
     system: &ModelSystem<'_>,
     root: &Root,
-    trail: &[Edge],
+    trail: Trail,
+    trails: &[TrailNode<Edge>],
     meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityWitnessPath, ProbabilityDocumentError> {
-    let steps = trail
-        .iter()
+    let mut ordered = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut ordered,
+        trail.len,
+        meter,
+    ))?;
+    let mut cursor = trail.tail;
+    while let Some(index) = cursor {
+        let node = trails
+            .get(index)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        ordered.push(&node.edge);
+        cursor = node.parent;
+    }
+    if ordered.len() != trail.len {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    ordered.reverse();
+    let steps = ordered
+        .into_iter()
         .map(|edge| {
             let post = root
                 .walk
@@ -6879,5 +6923,40 @@ mod window_root_tests {
                 "the written bytes are the canonical bytes"
             );
         }
+    }
+
+    #[test]
+    fn branching_evidence_trails_append_one_edge_and_preserve_prefix_order() {
+        let mut nodes = Vec::new();
+        let mut prefix = Trail::default();
+        for edge in 0..512 {
+            prefix = prefix.append(&mut nodes, edge);
+        }
+        let first = prefix.append(&mut nodes, 10_001);
+        let second = prefix.append(&mut nodes, 10_002);
+
+        let ordered = |trail: Trail| {
+            let mut reversed = Vec::new();
+            let mut cursor = trail.tail;
+            while let Some(index) = cursor {
+                let node = &nodes[index];
+                reversed.push(node.edge);
+                cursor = node.parent;
+            }
+            reversed.reverse();
+            reversed
+        };
+        let first = ordered(first);
+        let second = ordered(second);
+        assert_eq!(nodes.len(), 514, "each extension stores one new edge");
+        assert_eq!(first.len(), 513);
+        assert_eq!(second.len(), 513);
+        assert_eq!(first[..512], (0..512).collect::<Vec<_>>());
+        assert_eq!(first[512], 10_001);
+        assert_eq!(second[512], 10_002);
+        eprintln!(
+            "QSL-5142 on-each-trails shared_prefix_nodes=512 branch_nodes=2 emitted_path_steps={}",
+            first.len() + second.len(),
+        );
     }
 }
