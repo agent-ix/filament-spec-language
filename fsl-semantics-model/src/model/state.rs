@@ -2157,6 +2157,34 @@ impl StateModel {
         })
     }
 
+    /// Prepare the known population and relationship evidence of a checked
+    /// row. Field values remain in the row and are read by its owner.
+    #[implements("FR-1097-AC-10")]
+    pub fn observation_membership_with_extents(
+        &self,
+        listed: BTreeMap<crate::model::key::PopulationKey, Vec<ObjectReference>>,
+        complete: Vec<DeclarationKey>,
+        extents: Vec<RelationshipExtent<DeclarationKey>>,
+        identity: DocumentRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Observation, AdmissionFailure> {
+        let facts = self.cached_observation_facts(bounds, storage)?;
+        let extents = crate::model::observation::admit_supplied_extents(
+            &self.types,
+            facts,
+            extents,
+            complete,
+            bounds,
+            storage,
+        )?;
+        let mut observation = self.observation_membership(listed, identity, bounds, storage)?;
+        observation.environment = observation
+            .environment
+            .with_extents_with_budget(extents, bounds, storage)?;
+        Ok(observation)
+    }
+
     /// The model's observation facts, computed once and then shared. A kernel
     /// stop is never a verdict about the model, so it is returned and not
     /// cached: the next caller computes under its own bounds.

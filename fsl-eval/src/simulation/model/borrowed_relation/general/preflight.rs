@@ -548,6 +548,7 @@ impl StagedStep {
             prepared: Some(staged),
             parent_origins: context.parent_origins,
             origins: step.origins.as_ref(),
+            authenticated_origins: context.origin_custody.is_authenticated(),
             history: context.history,
             clocks: context.clocks,
             label,

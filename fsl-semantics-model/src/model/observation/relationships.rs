@@ -1311,7 +1311,7 @@ pub(super) fn supplied_extents(
 
 /// The store over already supplied extents.
 #[implements("FR-120-AC-29")]
-pub(super) fn admit_supplied_extents(
+pub(crate) fn admit_supplied_extents(
     types: &TypeEnvironment,
     facts: &ModelFacts,
     supplied: Vec<RelationshipExtent<DeclarationKey>>,

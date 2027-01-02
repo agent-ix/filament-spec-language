@@ -15,7 +15,7 @@ mod general;
 pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod membership;
-mod observation;
+pub(super) mod observation;
 mod origins;
 mod results;
 mod root_loan;
@@ -34,10 +34,12 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, BoundChoice, ChoiceGroupEvent, ExpansionEvent,
-    ExpansionScratch, ExpansionSummary, ObservationContext, RetainedObservation,
-    RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
+    ActionKernel, ActionOccurrence, BoundChoice, CheckedRowBuffer, ChoiceGroupEvent,
+    ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, OriginCustody,
+    RetainedObservation, RetainedOriginPublisher, RetainedRowOrigins, RowLayoutErrorCode,
+    RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
@@ -68,6 +70,7 @@ fn issue_context<'a>(
         step: None,
         predicate: None,
         parent_origins: None,
+        origin_custody: OriginCustody::Unbound,
         observations: &[],
         history: &[],
         clocks: &[],
@@ -140,7 +143,7 @@ impl<'m> ModelSystem<'m> {
         };
         if !root.admitted_by(&self.observation_owner)
             || !supported
-            || !self.member_bounds.is_empty()
+            || (invariant.is_some() && !self.member_bounds.is_empty())
             || invariant.is_some_and(|name| {
                 self.has_constraint(name)
                     || self
@@ -154,9 +157,11 @@ impl<'m> ModelSystem<'m> {
         {
             return Ok(None);
         }
-        for clause in &self.clauses.invariants {
-            self.check_package_context_population_bound(root, clause, ctx)
-                .map_err(NativeIrExportError::Model)?;
+        if invariant.is_some() {
+            for clause in &self.clauses.invariants {
+                self.check_package_context_population_bound(root, clause, ctx)
+                    .map_err(NativeIrExportError::Model)?;
+            }
         }
         let root_anchor = root
             .required_anchor()
@@ -165,7 +170,7 @@ impl<'m> ModelSystem<'m> {
         if root_anchor.kind != super::AnchorKind::Initialization {
             return Ok(None);
         }
-        if compile_actions {
+        if compile_actions && invariant.is_some() {
             if let Some(extent) = root.state().extents.first() {
                 let declaration = extent.relationship.clone();
                 return Err(NativeIrExportError::Unsupported {
@@ -181,10 +186,12 @@ impl<'m> ModelSystem<'m> {
                 });
             }
         }
-        let Some(layout) = self
-            .packed_layout(ctx)
-            .map_err(NativeIrExportError::Model)?
-        else {
+        let layout = if invariant.is_none() {
+            self.graph_packed_layout(ctx)
+        } else {
+            self.packed_layout(ctx)
+        };
+        let Some(layout) = layout.map_err(NativeIrExportError::Model)? else {
             return Ok(None);
         };
         let root_source = root.version();
@@ -193,18 +200,19 @@ impl<'m> ModelSystem<'m> {
         } else {
             None
         };
-        let root = match layout.pack_borrowed_root(root, ctx.bounds()) {
+        let root = match layout.pack_borrowed_root(root, ctx) {
             Ok(root) => root,
             Err(error) if error.code == RowLayoutErrorCode::UnsupportedDomain => return Ok(None),
             Err(error) => return Err(NativeIrExportError::Model(observation::read_failure(error))),
         };
         // A package census bounds every later observation, including objects
         // created after initialization.
-        if !self.single_initial_membership()
-            || self.applications.values().flatten().any(|app| {
-                let effect = app.declaration.effect();
-                !effect.creates.is_empty()
-            })
+        if invariant.is_some()
+            && (!self.single_initial_membership()
+                || self.applications.values().flatten().any(|app| {
+                    let effect = app.declaration.effect();
+                    !effect.creates.is_empty()
+                }))
         {
             for clause in &self.clauses.invariants {
                 if !self
@@ -417,7 +425,7 @@ impl BorrowedRelation<'_, '_> {
             && self
                 .root
                 .row_view()
-                .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()))
+                .is_ok_and(|root| std::ptr::eq(root.bytes(), row.bytes()) && root == row)
         {
             context.parent_origins = self.root_origins.as_ref();
         }
@@ -442,15 +450,57 @@ impl BorrowedRelation<'_, '_> {
         Ok(context)
     }
 
-    /// Build a scoped parent context from a pinned C1 row and the origin-only
-    /// custody retained for that exact discovery.
+    /// Create the private origin publisher for one C2 graph store.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn graph_origin_publisher(&self) -> Option<RetainedOriginPublisher> {
+        self.layout
+            .has_reference_fields()
+            .then(|| RetainedOriginPublisher::new(self.discovery_key()))
+    }
+
+    /// Reopen a committed row with the origin custody issued for this
+    /// relation and discovery ordinal. The arena lends the authenticated row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn context_with_bound_origins<'a>(
+        &'a self,
+        ordinal: NativeParentOrdinal,
+        arena: &'a ModelRowArena,
+        row: ModelRowId,
+        origins: &'a RetainedRowOrigins,
+        publisher: &RetainedOriginPublisher,
+    ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
+        if !publisher.owns(self.discovery_key(), row, ordinal, origins) {
+            return Err(stop(BROKEN).into());
+        }
+        let row = arena.row(row).map_err(|_| stop(BROKEN))?;
+        if !row.issued_by_layout() || !self.admits_row(row) {
+            return Err(stop(BROKEN).into());
+        }
+        let mut context = issue_context(
+            &self.system.observation_owner,
+            self.binding,
+            ordinal,
+            row,
+            self.system.native_candidate_meter().limit(),
+        )?;
+        context.parent_origins = origins.origins.as_deref();
+        context.origin_custody = OriginCustody::Committed;
+        Ok(context)
+    }
+
+    /// Build a scoped parent context for a consumer holding legacy origin
+    /// custody. Use `context_with_bound_origins` for origin-sensitive graph
+    /// reads.
     pub fn context_with_origins<'a>(
         &'a self,
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
-        origins: &'a crate::simulation::runtime_contract::RetainedRowOrigins,
+        origins: &'a RetainedRowOrigins,
     ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
-        if origins.relation != self.discovery_key() || !self.admits_row(row) {
+        if origins.relation != self.discovery_key()
+            || origins.committed.is_some()
+            || !self.admits_row(row)
+        {
             return Err(stop(BROKEN).into());
         }
         let mut context = issue_context(
@@ -686,7 +736,7 @@ fn checked_write(
     layout: &PackedLayout,
     parent: RowRef<'_>,
     effects: &[RowUpdate<'_>],
-    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     checked_write_sequence(
@@ -704,11 +754,11 @@ fn checked_write_sequence<'a>(
     parent: RowRef<'_>,
     effects: impl Iterator<Item = RowUpdate<'a>> + Clone,
     effect_count: usize,
-    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     layout
-        .apply_update_sequence(parent, effects, effect_count, out, eval.bounds())
+        .apply_update_sequence(parent, effects, effect_count, out, eval)
         .map_err(|error| match error.code {
             RowLayoutErrorCode::Stopped => error
                 .stop

@@ -306,7 +306,7 @@ impl CheckedFrame {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         values: &mut Scratch<FieldValue>,
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         values.clear();

@@ -6,12 +6,12 @@ use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus
 use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
-use super::NativeRowOrdinal;
+use super::{NativeParentOrdinal, NativeRowOrdinal};
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
-use filament_exact::{FieldValue, ObjectReference, Value};
+use filament_exact::{FieldValue, ObjectReference, StorageLease, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
@@ -22,6 +22,7 @@ pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Stable code for a semantic row-layout failure.
@@ -259,11 +260,16 @@ pub struct Observation<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
-    pub(super) initial: Option<(BorrowedRelationKey, RowRef<'a>)>,
+    pub(super) initial: Option<(
+        BorrowedRelationKey,
+        RowRef<'a>,
+        &'a super::model::ModelSimState,
+    )>,
     pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     pub(super) step: Option<StepRef<'a>>,
     pub(super) predicate: Option<Observation<'a>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) origin_custody: OriginCustody,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -272,6 +278,20 @@ pub struct ObservationContext<'a> {
     pub(super) clocks: &'a [ClockObservation<'a>],
     /// The actual per-parent candidate limit. Zero admits no candidate.
     pub(super) candidate_limit: u64,
+}
+
+/// Authority for the reference origins carried by this observation.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OriginCustody {
+    Unbound,
+    Original,
+    Committed,
+}
+
+impl OriginCustody {
+    pub(super) fn is_authenticated(self) -> bool {
+        !matches!(self, Self::Unbound)
+    }
 }
 
 /// One typed clock read carried with a complete observation context.
@@ -350,6 +370,11 @@ impl<'a> ObservationContext<'a> {
             step: Some(step),
             predicate: None,
             parent_origins: step.parent_origins,
+            origin_custody: if step.authenticated_origins {
+                OriginCustody::Original
+            } else {
+                OriginCustody::Unbound
+            },
             observations: &[],
             history: step.history,
             clocks: step.clocks,
@@ -389,7 +414,7 @@ impl<'a> ObservationContext<'a> {
     pub fn current_state(&self) -> Option<RowRef<'a>> {
         self.step
             .map(StepRef::post_state)
-            .or_else(|| self.initial.map(|(_, row)| row))
+            .or_else(|| self.initial.map(|(_, row, _)| row))
             .or_else(|| self.pre_state())
     }
 
@@ -405,7 +430,7 @@ impl<'a> ObservationContext<'a> {
     }
 
     pub(super) fn relation_key(&self) -> Option<BorrowedRelationKey> {
-        self.initial.map(|(relation, _)| relation).or_else(|| {
+        self.initial.map(|(relation, ..)| relation).or_else(|| {
             self.relation
                 .map(|(relation, ..)| BorrowedRelationKey(relation))
         })
@@ -467,11 +492,60 @@ impl<'a> ObservationContext<'a> {
     }
 }
 
+/// A row buffer with custody of its graph payload's Builder charge.
+#[derive(Debug)]
+pub(super) struct CheckedRowBuffer {
+    row: RowBuffer,
+    graph_lease: Option<StorageLease>,
+}
+
+impl CheckedRowBuffer {
+    pub(super) fn new() -> Self {
+        Self {
+            row: RowBuffer::new(),
+            graph_lease: None,
+        }
+    }
+
+    pub(super) fn try_row(
+        &self,
+        schema: RowSchema,
+    ) -> Result<RowRef<'_>, fsl_eval_kernel::row_view::RowReadError> {
+        self.row.try_row(schema)
+    }
+
+    pub(super) fn as_slice(&self) -> &[u8] {
+        self.row.as_slice()
+    }
+
+    /// Discard graph bytes before returning their reservation to the request.
+    pub(super) fn clear_graph_component(&mut self) {
+        if self.graph_lease.is_some() {
+            self.row.clear();
+            self.graph_lease = None;
+        }
+    }
+
+    /// Replace the row under the existing owner. The writer clears ordinary
+    /// partial output and this buffer clears any charged output on failure.
+    pub(super) fn write<E>(
+        &mut self,
+        write: impl FnOnce(&mut RowBuffer, &mut Option<StorageLease>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.clear_graph_component();
+        let result = write(&mut self.row, &mut self.graph_lease);
+        if result.is_err() {
+            self.clear_graph_component();
+        }
+        result
+    }
+}
+
 /// Reusable worker-owned scratch for one action expansion.
 #[derive(Debug)]
 pub struct ExpansionScratch<'a> {
     bytes: &'a mut [u8],
-    pub(super) successor: RowBuffer,
+    pub(super) successor: CheckedRowBuffer,
     pub(super) frame_arms: FrameArmWorkspace,
     pub(super) fixed_stage: FixedStageWorkspace,
 }
@@ -482,7 +556,7 @@ impl<'a> ExpansionScratch<'a> {
     pub fn new(bytes: &'a mut [u8]) -> Self {
         Self {
             bytes,
-            successor: RowBuffer::new(),
+            successor: CheckedRowBuffer::new(),
             frame_arms: FrameArmWorkspace::default(),
             fixed_stage: FixedStageWorkspace::default(),
         }
@@ -804,12 +878,110 @@ pub struct RetainedObservation {
 
 /// Producer-issued reference-origin custody without a copied model row.
 ///
-/// This token is scoped to one admitted root or successful step and may be
-/// paired with the row retained by a separate C1 owner.
-#[derive(Clone)]
+/// Only the graph store's publisher can stamp this token with its committed
+/// C1 row and C2 ordinal.
+#[derive(Clone, Debug)]
 pub struct RetainedRowOrigins {
     pub(super) relation: BorrowedRelationKey,
-    pub(super) origins: Option<std::sync::Arc<ReferenceOriginIndices>>,
+    pub(super) origins: Option<Arc<ReferenceOriginIndices>>,
+    pub(super) authenticated: bool,
+    pub(super) committed: Option<RetainedOriginBinding>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct RetainedOriginBinding {
+    publisher: Arc<()>,
+    row: ModelRowId,
+    ordinal: NativeParentOrdinal,
+}
+
+/// Origin custody for the novel positions of one C2 graph store.
+///
+/// The store keeps this capability private and stages custody with the
+/// original token and exact row ID as part of its miss transaction.
+pub struct RetainedOriginPublisher {
+    relation: BorrowedRelationKey,
+    identity: Arc<()>,
+    next_ordinal: u128,
+}
+
+/// Origin custody staged for one new C2 position.
+///
+/// Dropping this loan releases the reservation without advancing the publisher.
+pub struct PreparedOriginReservation<'publisher> {
+    next_ordinal: &'publisher mut u128,
+    following_ordinal: u128,
+    origins: RetainedRowOrigins,
+}
+
+impl PreparedOriginReservation<'_> {
+    /// Attach this custody after successful C1 and C2 publication.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn commit(self) -> RetainedRowOrigins {
+        *self.next_ordinal = self.following_ordinal;
+        self.origins
+    }
+}
+
+impl RetainedOriginPublisher {
+    pub(super) fn new(relation: BorrowedRelationKey) -> Self {
+        Self {
+            relation,
+            identity: Arc::new(()),
+            next_ordinal: 0,
+        }
+    }
+
+    /// Prepare origin custody for this store's next committed position.
+    ///
+    /// A previously bound token is accepted only as an alias of the same
+    /// committed row from an earlier position in this publisher.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn prepare_new(
+        &mut self,
+        row_id: ModelRowId,
+        mut origins: RetainedRowOrigins,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        let broken = || ExpansionFailure::fault(super::model::BROKEN);
+        if origins.relation != self.relation || !origins.authenticated {
+            return Err(broken());
+        }
+        if let Some(source) = &origins.committed {
+            if !Arc::ptr_eq(&source.publisher, &self.identity)
+                || source.row != row_id
+                || source.ordinal.0 >= self.next_ordinal
+            {
+                return Err(broken());
+            }
+        }
+        let following_ordinal = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
+        origins.committed = Some(RetainedOriginBinding {
+            publisher: Arc::clone(&self.identity),
+            row: row_id,
+            ordinal: NativeParentOrdinal(self.next_ordinal),
+        });
+        Ok(PreparedOriginReservation {
+            next_ordinal: &mut self.next_ordinal,
+            following_ordinal,
+            origins,
+        })
+    }
+
+    pub(super) fn owns(
+        &self,
+        relation: BorrowedRelationKey,
+        row: ModelRowId,
+        ordinal: NativeParentOrdinal,
+        origins: &RetainedRowOrigins,
+    ) -> bool {
+        self.relation == relation
+            && origins.relation == relation
+            && origins.committed.as_ref().is_some_and(|binding| {
+                Arc::ptr_eq(&binding.publisher, &self.identity)
+                    && binding.row == row
+                    && binding.ordinal == ordinal
+            })
+    }
 }
 
 impl RetainedObservation {
@@ -858,6 +1030,7 @@ pub struct StepRef<'a> {
     pub(super) prepared: Option<&'a triomphe::Arc<super::model::StagedStep>>,
     pub(super) parent_origins: Option<&'a ReferenceOriginIndices>,
     pub(super) origins: Option<&'a ReferenceOriginIndices>,
+    pub(super) authenticated_origins: bool,
     pub(super) history: &'a [Observation<'a>],
     pub(super) clocks: &'a [ClockObservation<'a>],
     pub(super) label: &'a dyn TransitionLabel,
@@ -942,7 +1115,9 @@ impl<'a> StepRef<'a> {
         };
         Ok(RetainedRowOrigins {
             relation: BorrowedRelationKey(relation),
-            origins: self.origins.cloned().map(std::sync::Arc::new),
+            origins: self.origins.cloned().map(Arc::new),
+            authenticated: self.authenticated_origins,
+            committed: None,
         })
     }
 

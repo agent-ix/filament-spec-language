@@ -12,7 +12,7 @@ use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval_kernel::row_view::{RowBuffer, RowObject, ValueRef};
+use fsl_eval_kernel::row_view::{RowObject, ValueRef};
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -39,7 +39,8 @@ use super::{
     TransitionLabel, BROKEN,
 };
 use crate::simulation::runtime_contract::{
-    ChoiceGroupEvent, PreparedAction, RowLayout, StepEffects,
+    CheckedRowBuffer, ChoiceGroupEvent, ObservationPhase, OriginCustody, PreparedAction, RowLayout,
+    StepEffects,
 };
 use crate::simulation::{
     NativeExpansionOrdinal, NativeExpansionProviderStop, NativeKernelProviderFailure,
@@ -987,6 +988,15 @@ impl BorrowedRelation<'_, '_> {
         result_policy: ResultPolicy,
     ) -> Result<ExpansionSummary, S::Error> {
         self.validate_general_parent(parent, context)?;
+        if matches!(result_policy, ResultPolicy::AllResults)
+            && self.layout.has_graph_component()
+            && (!self.system.clauses.invariants.is_empty() || !self.system.member_bounds.is_empty())
+        {
+            self.with_materialized_observation(context, eval, |state, eval| {
+                let walk = super::super::walk::walk_of(self.system, state, None, eval)?;
+                super::super::contracts::check_graph_parent(&walk)
+            })?;
+        }
         let mut owner = ParentCursor::new(self, context, result_policy)?;
         let observes_disabled = sink.observes_disabled();
         if !observes_disabled
@@ -1168,7 +1178,10 @@ impl BorrowedRelation<'_, '_> {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            order.publish(self, parent, context, &mut scratch.successor, eval, sink)?;
+            let published =
+                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
+            scratch.successor.clear_graph_component();
+            published?;
         }
         record_action_flags(&self.action_execution, COMPLETED_STAGED);
         Ok(summary)
@@ -1223,13 +1236,23 @@ impl BorrowedRelation<'_, '_> {
         context: &ObservationContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let (binding, _, _, expected) = context.relation.ok_or_else(|| stop(BROKEN))?;
-        if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
+        if context.phase() != ObservationPhase::Parent
+            || !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
-            || !self
-                .layout
+        {
+            return Err(stop(BROKEN));
+        }
+        let exact = matches!(context.origin_custody, OriginCustody::Committed)
+            || (context.origin_custody.is_authenticated()
+                && (self.layout.has_reference_fields() || context.parent_origins.is_some()));
+        let matches = if exact {
+            std::ptr::eq(parent.bytes(), expected.bytes()) && parent == expected
+        } else {
+            self.layout
                 .equivalent_rows(parent, &self.layout, expected)
                 .map_err(read_failure)?
-        {
+        };
+        if !matches {
             return Err(stop(BROKEN));
         }
         Ok(())
@@ -1372,7 +1395,10 @@ impl BorrowedRelation<'_, '_> {
                     observations: &observations,
                     revisited,
                 };
-                traversal.invocation(invocation, packed, &members, out, frame_arms, eval)?;
+                let invoked =
+                    traversal.invocation(invocation, packed, &members, out, frame_arms, eval);
+                out.clear_graph_component();
+                invoked?;
                 if traversal.distribution.finished_target() {
                     return Ok(traversal.summary);
                 }
@@ -2141,6 +2167,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             prepared: None,
             parent_origins: context.parent_origins,
             origins: context.parent_origins,
+            authenticated_origins: context.origin_custody.is_authenticated(),
             history: context.history,
             clocks: context.clocks,
             label,
@@ -2213,7 +2240,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         invocation: Invocation<'_>,
         packed: Option<(&PackedPositions<'_>, &packed_positions::Position<'_>)>,
         live: &[Member<'_>],
-        out: &mut RowBuffer,
+        out: &mut CheckedRowBuffer,
         frame_arms: &mut lowering::FrameArmScratch,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
@@ -3725,6 +3752,7 @@ impl StepLoan<'_> {
             prepared: None,
             parent_origins: context.parent_origins,
             origins: self.origins,
+            authenticated_origins: context.origin_custody.is_authenticated(),
             history: context.history,
             clocks: context.clocks,
             label,

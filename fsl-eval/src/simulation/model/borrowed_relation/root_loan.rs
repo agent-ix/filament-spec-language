@@ -3,12 +3,12 @@
 
 use super::super::{ModelFinding, ModelKeyError, RowKeyExpansionError};
 use super::{BorrowedRelation, EvalContext, ExpansionFailure, ModelSimState, RowRef};
+use crate::simulation::runtime_contract::CheckedRowBuffer;
 use crate::simulation::runtime_contract::{
-    BorrowedRelationKey, ObservationContext, RetainedObservation, RetainedRowOrigins, RowLayout,
-    RowLayoutError,
+    BorrowedRelationKey, ObservationContext, OriginCustody, RetainedObservation,
+    RetainedRowOrigins, RowLayout, RowLayoutError,
 };
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
-use fsl_eval_kernel::row_view::RowBuffer;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
@@ -77,6 +77,8 @@ impl<'loan> AdmittedRoot<'loan> {
         RetainedRowOrigins {
             relation: self.owner,
             origins: self.origins.cloned().map(std::sync::Arc::new),
+            authenticated: true,
+            committed: None,
         }
     }
 
@@ -151,9 +153,11 @@ impl BorrowedRelation<'_, '_> {
             return Err(super::stop(super::BROKEN).into());
         }
         ctx.bounds().poll().map_err(ModelKeyError::from)?;
-        for clause in &self.system.clauses.invariants {
-            self.system
-                .check_package_context_population_bound(initial, clause, ctx)?;
+        if !self.layout.has_graph_component() {
+            for clause in &self.system.clauses.invariants {
+                self.system
+                    .check_package_context_population_bound(initial, clause, ctx)?;
+            }
         }
         let mut packed;
         let row = if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits()
@@ -162,8 +166,8 @@ impl BorrowedRelation<'_, '_> {
                 .row_view()
                 .map_err(|_| super::stop(super::BROKEN))?
         } else {
-            packed = RowBuffer::new();
-            self.layout.encode(initial, &mut packed, ctx.bounds())?;
+            packed = CheckedRowBuffer::new();
+            self.layout.encode_borrowed(initial, &mut packed, ctx)?;
             packed
                 .try_row(self.layout.schema())
                 .map_err(crate::simulation::runtime_contract::RowLayoutError::from)?
@@ -181,11 +185,12 @@ impl BorrowedRelation<'_, '_> {
         };
         let observation = ObservationContext {
             owner: &self.system.observation_owner,
-            initial: Some((self.discovery_key(), row)),
+            initial: Some((self.discovery_key(), row, initial)),
             relation: None,
             step: None,
             predicate: None,
             parent_origins: origins.as_ref(),
+            origin_custody: OriginCustody::Original,
             observations: &[],
             history: &[],
             clocks: &[],

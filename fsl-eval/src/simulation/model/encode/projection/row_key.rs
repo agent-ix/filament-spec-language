@@ -33,6 +33,7 @@ pub(in crate::simulation::model::encode) fn project_row_state(
         return Err(ModelKeyError::Unsupported("packed clock identity").into());
     }
     let row = layout.canonical_row_view(row)?;
+    let graph = layout.row_graph(row, ctx.bounds())?;
     let projection = RowProjection {
         layout,
         row,
@@ -43,7 +44,13 @@ pub(in crate::simulation::model::encode) fn project_row_state(
     let names = &system.key_names;
     let result = state_envelope(sink, |sink| {
         map(sink, ArrayOrder::MapKeys, |sink| {
-            for (population, objects) in prepared.populations(layout) {
+            for (ordinal, (population, objects)) in prepared.populations(layout).enumerate() {
+                if let Some(graph) = &graph {
+                    let ordinal = u32::try_from(ordinal).map_err(|_| INVALID_ROW)?;
+                    if !projection.read(graph.state.is_listed(ordinal))? {
+                        continue;
+                    }
+                }
                 sink.visit()?;
                 project_state_population(sink, population, names, |sink| {
                     for object in objects {
@@ -84,6 +91,33 @@ pub(in crate::simulation::model::encode) fn project_row_state(
                     }
                     Ok(())
                 })?;
+            }
+            if let Some(graph) = &graph {
+                if graph.state.extents().next().is_some() {
+                    project_extent_map(sink, |sink| {
+                        for extent in graph.state.extents() {
+                            let declaration = graph
+                                .relationships
+                                .get(extent.relationship as usize)
+                                .ok_or(INVALID_ROW)?;
+                            project_extent(sink, declaration, extent.complete, |sink| {
+                                for link in extent.instances() {
+                                    let source = graph
+                                        .references
+                                        .get(link.source as usize)
+                                        .ok_or(INVALID_ROW)?;
+                                    let target = graph
+                                        .references
+                                        .get(link.target as usize)
+                                        .ok_or(INVALID_ROW)?;
+                                    project_link(sink, source, target, link.positions)?;
+                                }
+                                Ok(())
+                            })?;
+                        }
+                        Ok(())
+                    })?;
+                }
             }
             Ok(())
         })

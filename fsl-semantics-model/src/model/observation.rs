@@ -3832,6 +3832,7 @@ mod relationships;
 mod test_support;
 mod tree;
 mod write;
+pub(crate) use relationships::admit_supplied_extents;
 pub use relationships::{DocumentRelationshipExtent, DocumentRelationshipLink, ModelFacts};
 #[cfg(feature = "test-support")]
 pub use test_support::{model_views_for_test, ObservationFixtureRefusal};
@@ -3973,9 +3974,9 @@ pub(crate) fn observation_facts(
 }
 
 pub use write::{
-    write_environment_candidate, write_environment_document, EnvironmentDocument, EnvironmentLabels,
-    EnvironmentModel, EnvironmentObject, EnvironmentPopulation, EnvironmentRelationship,
-    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance,
+    write_environment_candidate, write_environment_document, EnvironmentDocument,
+    EnvironmentLabels, EnvironmentModel, EnvironmentObject, EnvironmentPopulation,
+    EnvironmentRelationship, EnvironmentRelationshipEnd, EnvironmentRelationshipInstance,
 };
 
 #[allow(clippy::too_many_arguments)]

@@ -13,6 +13,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
+use filament_semantic_value::relationship_extent::RelationshipPositions;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
 
@@ -1328,16 +1329,22 @@ pub(super) fn project_semantic<S: ValueSink>(
             })?;
         }
         if !state.extents.is_empty() {
-            entry(
-                sink,
-                |sink| {
-                    tagged(sink, "text", |sink| {
-                        sink.name("value")?;
-                        sink.text("relationships")
-                    })
-                },
-                |sink| project_extents(sink, state),
-            )?;
+            project_extent_map(sink, |sink| {
+                for extent in &state.extents {
+                    project_extent(sink, &extent.relationship, extent.complete, |sink| {
+                        for instance in &extent.instances {
+                            project_link(
+                                sink,
+                                &instance.source,
+                                &instance.target,
+                                instance.positions,
+                            )?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     })
@@ -1384,52 +1391,73 @@ fn project_state_object<S: ValueSink>(
     )
 }
 
-fn project_extents<S: ValueSink>(sink: &mut S, state: &ModelState) -> Result<(), S::Error> {
-    map(sink, ArrayOrder::MapKeys, |sink| {
-        for extent in &state.extents {
-            sink.visit()?;
-            entry(
-                sink,
-                |sink| project_population(sink, &extent.relationship),
-                |sink| {
-                    sink.begin_object()?;
-                    sink.name("complete")?;
-                    sink.scalar(Scalar::Boolean(extent.complete))?;
-                    sink.name("instances")?;
-                    sink.begin_array(ArrayOrder::CanonicalBytes)?;
-                    for instance in &extent.instances {
-                        sink.visit()?;
-                        sink.begin_object()?;
-                        sink.name("source")?;
-                        sink.reference(&instance.source)?;
-                        sink.name("target")?;
-                        sink.reference(&instance.target)?;
-                        if instance.positions.source.is_some()
-                            || instance.positions.target.is_some()
-                        {
-                            sink.name("positions")?;
-                            sink.begin_object()?;
-                            if let Some(position) = instance.positions.source {
-                                sink.name("source")?;
-                                let position = position.to_string();
-                                sink.scalar(Scalar::Text(&position))?;
-                            }
-                            if let Some(position) = instance.positions.target {
-                                sink.name("target")?;
-                                let position = position.to_string();
-                                sink.scalar(Scalar::Text(&position))?;
-                            }
-                            sink.end_object()?;
-                        }
-                        sink.end_object()?;
-                    }
-                    sink.end_array()?;
-                    sink.end_object()
-                },
-            )?;
+fn project_extent_map<S: ValueSink>(
+    sink: &mut S,
+    extents: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    entry(
+        sink,
+        |sink| {
+            tagged(sink, "text", |sink| {
+                sink.name("value")?;
+                sink.text("relationships")
+            })
+        },
+        |sink| map(sink, ArrayOrder::MapKeys, extents),
+    )
+}
+
+fn project_extent<S: ValueSink>(
+    sink: &mut S,
+    declaration: &DeclarationKey,
+    complete: bool,
+    instances: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    entry(
+        sink,
+        |sink| project_population(sink, declaration),
+        |sink| {
+            sink.begin_object()?;
+            sink.name("complete")?;
+            sink.scalar(Scalar::Boolean(complete))?;
+            sink.name("instances")?;
+            sink.begin_array(ArrayOrder::CanonicalBytes)?;
+            instances(sink)?;
+            sink.end_array()?;
+            sink.end_object()
+        },
+    )
+}
+
+fn project_link<S: ValueSink>(
+    sink: &mut S,
+    source: &ObjectReference,
+    target: &ObjectReference,
+    positions: RelationshipPositions,
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    sink.begin_object()?;
+    sink.name("source")?;
+    sink.reference(source)?;
+    sink.name("target")?;
+    sink.reference(target)?;
+    if positions.source.is_some() || positions.target.is_some() {
+        sink.name("positions")?;
+        sink.begin_object()?;
+        if let Some(position) = positions.source {
+            sink.name("source")?;
+            let position = position.to_string();
+            sink.scalar(Scalar::Text(&position))?;
         }
-        Ok(())
-    })
+        if let Some(position) = positions.target {
+            sink.name("target")?;
+            let position = position.to_string();
+            sink.scalar(Scalar::Text(&position))?;
+        }
+        sink.end_object()?;
+    }
+    sink.end_object()
 }
 
 #[implements("FR-120-AC-4")]
