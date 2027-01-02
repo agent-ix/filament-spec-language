@@ -888,7 +888,7 @@ impl Builder<'_, '_, '_, '_> {
                             pending: None,
                             certificate_state: None,
                         };
-                        return Err(self.undefined(None, None, None, at, key, hit));
+                        return Err(self.undefined(None, None, false, at, key, hit));
                     }
                 };
                 let (monitor, accumulator) = self.plan.start(&truths, self.item)?;
@@ -1291,6 +1291,22 @@ impl Builder<'_, '_, '_, '_> {
         Ok(id)
     }
 
+    /// The builder holds one reservation for each boxed path key, even when
+    /// several roles retain independent copies of the same model bytes.
+    fn reserve_path_key(&self, key: &ProbKey) -> Step<()> {
+        self.reserve_key(std::mem::size_of::<ProbKey>().saturating_add(key.model.len()))
+    }
+
+    fn box_path_key(&self, key: ProbKey) -> Step<Box<ProbKey>> {
+        self.reserve_path_key(&key)?;
+        Ok(Box::new(key))
+    }
+
+    fn copy_path_key(&self, key: &ProbKey) -> Step<Box<ProbKey>> {
+        self.reserve_path_key(key)?;
+        Ok(Box::new(key.clone()))
+    }
+
     /// The path to the state `hit` names: the steps to node `parent`, then
     /// `step`. A resolution has no step of its own: `resolved` is the model
     /// state it chose, which the path records on the draw step before it.
@@ -1298,7 +1314,7 @@ impl Builder<'_, '_, '_, '_> {
         &self,
         parent: Option<usize>,
         step: Option<&TraceStep>,
-        resolved: Option<ProbKey>,
+        resolved: bool,
         initial: u32,
         key: ProbKey,
         hit: Hit,
@@ -1313,19 +1329,22 @@ impl Builder<'_, '_, '_, '_> {
         &self,
         parent: Option<usize>,
         step: Option<&TraceStep>,
-        resolved: Option<ProbKey>,
+        resolved: bool,
         initial: u32,
         key: ProbKey,
         hit: Hit,
     ) -> Step<Box<UndefinedPath>> {
         self.poll()?;
-        self.reserve_key(std::mem::size_of::<UndefinedPath>().saturating_add(key.model.len()))?;
+        self.reserve_key(std::mem::size_of::<UndefinedPath>())?;
+        let key = self.box_path_key(key)?;
         let mut steps: Vec<PathStep> = Vec::new();
         if let Some(step) = step {
             self.reserve_key(std::mem::size_of::<PathStep>())?;
             steps.push(PathStep {
                 choice_source: if self.workload.is_none() {
-                    parent.map(|before| Box::new(self.nodes[before].key.clone()))
+                    parent
+                        .map(|before| self.copy_path_key(&self.nodes[before].key))
+                        .transpose()?
                 } else {
                     None
                 },
@@ -1334,29 +1353,28 @@ impl Builder<'_, '_, '_, '_> {
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
                 elapsed: self.item.zero()?,
-                target: Box::new(key.clone()),
+                target: self.copy_path_key(&key)?,
                 resolved: None,
             });
         }
-        let mut chosen = resolved;
+        let mut chosen = resolved.then_some(key.as_ref());
         let mut cursor = parent;
         let mut initial = initial;
         let mut initial_key = None;
         while let Some(at) = cursor {
             self.poll()?;
-            let bytes = self.nodes[at].key.model.len();
-            self.reserve_key(std::mem::size_of::<PathStep>().saturating_add(bytes))?;
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
-                initial_key = Some(self.nodes[at].key.clone());
+                initial_key = Some(&self.nodes[at].key);
                 break;
             };
             match taken {
                 Some(taken) => {
+                    self.reserve_key(std::mem::size_of::<PathStep>())?;
                     let resolution = chosen.take();
                     steps.push(PathStep {
                         choice_source: if self.workload.is_none() {
-                            Some(Box::new(self.nodes[*before].key.clone()))
+                            Some(self.copy_path_key(&self.nodes[*before].key)?)
                         } else {
                             None
                         },
@@ -1365,22 +1383,20 @@ impl Builder<'_, '_, '_, '_> {
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
                         elapsed: self.item.zero()?,
-                        target: Box::new(
-                            resolution
-                                .clone()
-                                .unwrap_or_else(|| self.nodes[at].key.clone()),
-                        ),
-                        resolved: resolution.map(Box::new),
+                        target: self.copy_path_key(resolution.unwrap_or(&self.nodes[at].key))?,
+                        resolved: resolution
+                            .map(|post| self.copy_path_key(post))
+                            .transpose()?,
                     });
                 }
                 // The edge into `at` resolved a draw: `at` is the chosen
                 // post-state.
-                None => chosen = Some(self.nodes[at].key.clone()),
+                None => chosen = Some(&self.nodes[at].key),
             }
             cursor = Some(*before);
         }
         steps.reverse();
-        let initial_key = initial_key.unwrap_or_else(|| key.clone());
+        let initial_key = self.copy_path_key(initial_key.unwrap_or(&key))?;
         let mut probability = self.item.one()?;
         for step in &steps {
             self.poll()?;
@@ -1388,13 +1404,13 @@ impl Builder<'_, '_, '_, '_> {
         }
         Ok(Box::new(UndefinedPath {
             initial,
-            initial_key: Box::new(initial_key),
+            initial_key,
             binding: key.binding.clone(),
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
             probability,
             state_key: hit.state_key,
-            key: Box::new(key),
+            key,
             read: hit.read,
             cause: hit.cause,
         }))
@@ -1436,7 +1452,7 @@ impl Builder<'_, '_, '_, '_> {
                     source.accumulator.clone(),
                     None,
                 );
-                let resolved = step.is_none().then(|| key.clone());
+                let resolved = step.is_none();
                 return Err(self.undefined(
                     Some(at),
                     step,
@@ -1488,7 +1504,7 @@ impl Builder<'_, '_, '_, '_> {
                     state_key: StateKey::from_canonical_bytes(key.model.clone()),
                     model: key.model.clone(),
                 };
-                let resolved = step.is_none().then(|| key.clone());
+                let resolved = step.is_none();
                 return Err(self.undefined(Some(at), step, resolved, source.initial, key, hit));
             }
             Err(error) => return Err(error.into()),
@@ -1527,7 +1543,7 @@ impl Builder<'_, '_, '_, '_> {
             model: node.key.model.clone(),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        self.undefined(Some(at), None, None, node.initial, node.key.clone(), hit)
+        self.undefined(Some(at), None, false, node.initial, node.key.clone(), hit)
     }
 
     /// The number of model steps from an initial state to node `at`: its
@@ -1680,17 +1696,20 @@ impl Builder<'_, '_, '_, '_> {
             model: last_key.model.clone(),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        let mut path =
-            self.try_undefined(Some(root), None, None, node.initial, node.key.clone(), hit)?;
+        let mut path = self.try_undefined(Some(root), None, false, node.initial, last_key, hit)?;
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, &swept[cursor].step) {
             self.poll()?;
-            let target = key_at(cursor)?;
-            self.reserve_key(std::mem::size_of::<PathStep>().saturating_add(target.model.len()))?;
+            self.reserve_key(std::mem::size_of::<PathStep>())?;
+            let target = if cursor == last {
+                self.copy_path_key(&path.key)?
+            } else {
+                self.box_path_key(key_at(cursor)?)?
+            };
             let taken = taken.clone();
             let choice_source = if self.workload.is_none() {
-                Some(Box::new(key_at(parent)?))
+                Some(self.box_path_key(key_at(parent)?)?)
             } else {
                 None
             };
@@ -1701,18 +1720,18 @@ impl Builder<'_, '_, '_, '_> {
                 draw: taken.draw,
                 probability: taken.probability,
                 elapsed: self.item.zero()?,
-                target: Box::new(target),
+                target,
                 resolved: None,
             });
             cursor = parent;
         }
         trail.reverse();
         for step in trail {
+            self.poll()?;
             path.probability = self.item.mul(&path.probability, &step.probability)?;
             path.steps.push(step);
         }
         path.position = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
-        path.key = Box::new(last_key);
         Ok(path)
     }
 

@@ -94,6 +94,21 @@ fn admitted_undefined_tie_keeps_the_first_draw_and_its_mass() {
     );
     assert_eq!(step.probability, path.probability);
     assert_eq!(path.position, 1);
+    assert_ne!(step.target.model, path.initial_key.model);
+    let mut expected = path.initial_key.as_ref().clone();
+    expected.model = step.target.model.clone();
+    assert!(expected
+        .monitor
+        .is_some_and(|monitor| !monitor.is_decided()));
+    assert!(expected.pending.is_none());
+    assert_eq!(path.binding, expected.binding);
+    assert_eq!(*path.key, expected);
+    assert_eq!(step.target, path.key);
+    assert!(step.resolved.is_none());
+    assert_eq!(
+        path.state_key,
+        fsl_eval::simulation::StateKey::from_canonical_bytes(expected.model)
+    );
 }
 
 /// Identity refusal and cancellation precede the undefined read. Neither
@@ -136,7 +151,7 @@ fn admitted_undefined_respects_the_first_identity_denial_and_cancellation() {
 
 /// FR-196-AC-5: a contract fault past the deciding position keeps the
 /// original control. The earlier prefix must not consume a second search.
-#[trace("FR-196-AC-5", "FR-196-AC-21", "FR-203-AC-13")]
+#[trace("FR-196-AC-5", "FR-196-AC-13", "FR-196-AC-21", "FR-203-AC-33")]
 #[test]
 fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
     let mut model = growth_model();
@@ -144,23 +159,27 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
         function remainder using vc(x: Integer): Integer pure { 1 mod x }\n\
         post Grown using vc on M::Server::grow { self.level = pre(self.level) + 1 \
             and remainder(65 - self.level) >= 0 }\n\
-        workload Steady on M { weight Server::grow = 1; }\n\
-        probabilistic Late using ev on M over (s: M::Server) under Steady on origin \
+        probabilistic Late using ev on M over (s: M::Server) under every scheduler on origin \
             { probability >= 0.5 [ eventually[0,65] holds(s.level = 1) ] }"
         .to_owned();
     let world = World::new_with_mode(&model, filament_semantic_value::checking::CheckMode::Kernel);
-    let cancel = Cancel::new();
-    let request = world.request("Late", fsl_replay::ModelCheckLimits::default());
-    let bounds = ItemBounds::new(&request.limits, &cancel);
-    let item = bounds.exec();
-    let built = build_product_with_key_budget(
-        request,
-        IdentityLimits::default(),
-        &item,
-        &cancel,
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    )
-    .expect("a late contract failure retains its original path");
+    let build = |bytes| {
+        let cancel = Cancel::new();
+        let mut request = world.request("Late", fsl_replay::ModelCheckLimits::default());
+        request.limits.document.storage_bytes = bytes;
+        let bounds = ItemBounds::new(&request.limits, &cancel);
+        let item = bounds.exec();
+        let result = build_product_with_key_budget(
+            request,
+            IdentityLimits::default(),
+            &item,
+            &cancel,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        );
+        (result, item.storage().peak_live())
+    };
+    let (built, peak) = build(crate::route::STORAGE_BYTES);
+    let built = built.expect("a late contract failure retains its original path");
     let ProbBuild::Undefined(path) = built else {
         panic!("expected a contract failure beyond the decided root");
     };
@@ -172,6 +191,34 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
         fsl_eval::simulation::StateKey::from_canonical_bytes(path.key.model.clone())
     );
     assert_eq!(path.initial, 0);
+    let mut previous = path.initial_key.as_ref();
+    let decided = path.steps[0].target.monitor;
+    assert!(decided.is_some_and(|monitor| monitor.is_decided()));
+    let mut retained = 0_usize;
+    for step in &path.steps {
+        let source = step.choice_source.as_deref().expect("scheduler source");
+        assert_eq!(source, previous);
+        assert_ne!(step.target.model, previous.model);
+        assert_eq!(step.target.monitor, decided);
+        assert_eq!(step.target.binding, path.binding);
+        assert!(step.target.pending.is_none());
+        assert!(step.resolved.is_none());
+        retained += std::mem::size_of_val(step)
+            + std::mem::size_of_val(source)
+            + source.model.len()
+            + std::mem::size_of_val(step.target.as_ref())
+            + step.target.model.len();
+        previous = &step.target;
+    }
+    assert!(peak >= u64::try_from(retained).unwrap());
+    let bound = peak - 1;
+    let (denied, _) = build(bound);
+    use fsl_analyze::exact_probabilistic::{ProductRefusal, ProductStop};
+    assert!(matches!(
+        denied,
+        Err(BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(record))))
+            if record.cause == StopCause::StorageLimit && record.bound == Some(bound)
+    ));
     assert!(path.steps.iter().all(|step| step
         .action
         .as_ref()
