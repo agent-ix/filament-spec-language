@@ -633,8 +633,11 @@ where
             )
             .into());
         }
-        let discovery = (self.publish)(step, eval)?;
+        // Count the enabled step once it passes the transition limit, even if
+        // state admission rejects its destination. `product_edges` reports
+        // transitions examined by the search, not just retained graph edges.
         self.stats.product_edges += 1;
+        let discovery = (self.publish)(step, eval)?;
         let CheckedStepDiscovery::New(id, finding) = discovery else {
             return Ok(());
         };

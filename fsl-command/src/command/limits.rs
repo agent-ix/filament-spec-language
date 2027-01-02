@@ -954,6 +954,25 @@ mod tests {
         assert_eq!(limits.value, published.value);
     }
 
+    #[trace("FR-1070-AC-7")]
+    #[test]
+    fn native_prepare_code_limit_reaches_analysis_without_becoming_a_replay_limit() {
+        use fsl_analyze::analyze::DeadlineSupply;
+
+        let code = Setting::ModelCheckNativePrepareCodeBytes;
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        assert_eq!(
+            Some(limits.engines.native_prepare_limits().code_bytes),
+            code.default_bound()
+        );
+
+        let mut caller = CommandLimits::analyze();
+        caller.set(code, 37).expect("analyze accepts the code limit");
+        caller.apply_to_analyze(&mut limits);
+        assert_eq!(limits.engines.native_prepare_limits().code_bytes, 37);
+        assert!(!limits.replay_stage_limits().contains_key(code.name()));
+    }
+
     #[trace("FR-255-AC-49")]
     #[test]
     fn spill_ceiling_overrides_only_the_effective_search_option() {

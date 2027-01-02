@@ -712,7 +712,6 @@ impl CompileRefusal {
                 | Setting::ExploreTransitions
                 | Setting::ModelCheckMaxStates
                 | Setting::ModelCheckMaxTransitions
-                | Setting::ModelCheckNativePrepareWorkUnits
                 | Setting::ModelCheckNativePrepareCodeBytes
                 | Setting::ModelCheckMaxAutomatonStates
                 | Setting::ModelCheckWitnessSamples

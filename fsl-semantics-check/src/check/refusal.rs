@@ -3037,7 +3037,6 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ExploreTransitions
             | Setting::ModelCheckMaxStates
             | Setting::ModelCheckMaxTransitions
-            | Setting::ModelCheckNativePrepareWorkUnits
             | Setting::ModelCheckNativePrepareCodeBytes
             | Setting::ModelCheckMaxAutomatonStates
             | Setting::ModelCheckWitnessSamples
