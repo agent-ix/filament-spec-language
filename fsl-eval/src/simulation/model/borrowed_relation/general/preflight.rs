@@ -911,7 +911,7 @@ mod tests {
         let ctx = EvalContext::route_root_with_owner(&bounds, storage);
         let mut verdict = Verdict::True;
         let mut preflight = Preflight::default();
-        let mut distribution = Distribution::Choices(&mut preflight);
+        let mut distribution = Distribution::<NoSink>::Choices(&mut preflight);
         merge_verdict(
             &mut verdict,
             Undecided(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
