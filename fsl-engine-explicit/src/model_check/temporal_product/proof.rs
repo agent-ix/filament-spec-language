@@ -24,7 +24,6 @@ pub(crate) struct LivenessProof<'a> {
     temporal_operand: Vec<bool>,
     counted: bool,
     guarded: bool,
-    history_form: bool,
     keys: &'a BuchiStates,
     acceptance: Vec<(usize, ProofAcceptance)>,
     acceptance_count: usize,
@@ -103,7 +102,6 @@ impl<'a> LivenessProof<'a> {
                 },
             ),
         )?;
-        let mut history_form = false;
         let mut path_count = 0u64;
         while let Some((node, path)) = stack.pop() {
             let path_size = u64::try_from(path.steps.len()).map_err(|_| KeyRefusal::Encoding)?;
@@ -115,12 +113,6 @@ impl<'a> LivenessProof<'a> {
                 return Err(KeyRefusal::Encoding);
             }
             let formula = nodes.get(node.index()).ok_or(KeyRefusal::Unresolved)?;
-            if is_future(formula) {
-                let (lower, upper) = interval(formula)?;
-                history_form |= path.past_depth.is_some()
-                    || (lower != 0 && (upper.is_none() || counted))
-                    || (lower == 0 && upper.is_some() && temporal_operand[node.index()]);
-            }
             let past_depth = if past_operator(formula).is_some() {
                 Some(path.steps.len())
             } else {
@@ -159,7 +151,6 @@ impl<'a> LivenessProof<'a> {
             temporal_operand,
             counted,
             guarded,
-            history_form,
             keys,
             acceptance: Vec::new(),
             acceptance_count: catalog.len(),
@@ -277,7 +268,7 @@ impl<'a> LivenessProof<'a> {
                 )?;
             }
         }
-        if self.history_form {
+        if self.keys.uses_history_form() {
             self.keys.history_key(&HistoryBuchiState {
                 phase,
                 branch,
@@ -516,19 +507,6 @@ fn polarity(positive: bool) -> Polarity {
     } else {
         Polarity::Negative
     }
-}
-
-fn is_future(node: &FormulaNode) -> bool {
-    matches!(
-        node,
-        FormulaNode::Unary {
-            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-            ..
-        } | FormulaNode::Binary {
-            operator: BinaryTemporal::Until | BinaryTemporal::Release,
-            ..
-        }
-    )
 }
 
 fn past_operator(node: &FormulaNode) -> Option<PastOperator> {

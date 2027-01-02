@@ -136,13 +136,20 @@ impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
         position: Option<(S, R)>,
     ) -> Result<Self, StoreError> {
         let mut retained = graph.borrow_mut();
-        let position = position.map(|(state, reconstruction)| {
-            retained.reserve_position(None).map(|reservation| (reservation, state, reconstruction))
-        }).transpose()?;
+        let position = position
+            .map(|(state, reconstruction)| {
+                retained
+                    .reserve_position(None)
+                    .map(|reservation| (reservation, state, reconstruction))
+            })
+            .transpose()?;
         retained.reserve_root_occurrence()?;
         drop(retained);
         Ok(Self {
-            graph, position, edge: None, root: Some((source, transition)),
+            graph,
+            position,
+            edge: None,
+            root: Some((source, transition)),
         })
     }
 
@@ -154,13 +161,20 @@ impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
         position: Option<(S, R)>,
     ) -> Result<Self, StoreError> {
         let mut retained = graph.borrow_mut();
-        let position = position.map(|(state, reconstruction)| {
-            retained.reserve_position(Some(source)).map(|reservation| (reservation, state, reconstruction))
-        }).transpose()?;
+        let position = position
+            .map(|(state, reconstruction)| {
+                retained
+                    .reserve_position(Some(source))
+                    .map(|reservation| (reservation, state, reconstruction))
+            })
+            .transpose()?;
         let edge = retained.reserve_outgoing(source)?;
         drop(retained);
         Ok(Self {
-            graph, position, edge: Some((edge, transition)), root: None,
+            graph,
+            position,
+            edge: Some((edge, transition)),
+            root: None,
         })
     }
 }
@@ -613,7 +627,9 @@ mod tests {
 
         let mut store = ExactStateStore::<Vec<u8>>::new(2);
         store.start_queue(None);
-        let graph = Rc::new(RefCell::new(ProductGraph::<u8, u8, (), ()>::for_discovery(&store)));
+        let graph = Rc::new(RefCell::new(ProductGraph::<u8, u8, (), ()>::for_discovery(
+            &store,
+        )));
         let ordinal = store.begin_root_batch().unwrap();
         let TypedRootDiscovery::New(root, _, _) = store
             .discover_root_branch_prepared_by_fingerprint(
@@ -621,9 +637,17 @@ mod tests {
                 9,
                 |_| Ok::<_, StoreError>(false),
                 |_| unreachable!("the first root is new"),
-                |_, source| Ok(SharedProductPublication::root(Rc::clone(&graph), source, 0, Some((0, ())))?),
+                |_, source| {
+                    Ok(SharedProductPublication::root(
+                        Rc::clone(&graph),
+                        source,
+                        0,
+                        Some((0, ())),
+                    )?)
+                },
                 || Ok(()),
-            ).unwrap()
+            )
+            .unwrap()
         else {
             panic!("root was not published");
         };
@@ -637,11 +661,24 @@ mod tests {
                 step,
                 9,
                 |id| Ok::<_, StoreError>(graph.borrow().state(id).unwrap().state == Some(1)),
-                |_| Ok(SharedProductPublication::step(Rc::clone(&graph), root, transition, None)?),
-                |_, child| {
-                    assert_eq!(transition, 7, "an exact hit at capacity cannot prepare a new state");
+                |_| {
                     Ok(SharedProductPublication::step(
-                        Rc::clone(&graph), root, transition, Some((*child, ())),
+                        Rc::clone(&graph),
+                        root,
+                        transition,
+                        None,
+                    )?)
+                },
+                |_, child| {
+                    assert_eq!(
+                        transition, 7,
+                        "an exact hit at capacity cannot prepare a new state"
+                    );
+                    Ok(SharedProductPublication::step(
+                        Rc::clone(&graph),
+                        root,
+                        transition,
+                        Some((*child, ())),
                     )?)
                 },
                 || {
@@ -654,20 +691,33 @@ mod tests {
             )
         };
         let failed = publish(&mut store, &first, true);
-        assert!(matches!(failed, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write));
+        assert!(
+            matches!(failed, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write)
+        );
         assert_eq!(store.queued_at(1).unwrap(), None);
         let TypedDiscovery::New(target, _) = publish(&mut store, &first, false).unwrap() else {
             panic!("retry must publish the target");
         };
+        let interrupted_hit = publish(&mut store, &second, true);
+        assert!(
+            matches!(interrupted_hit, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write)
+        );
+        assert_eq!(graph.borrow().graph.edges.len(), 1);
         let hit = publish(&mut store, &second, false).unwrap();
         assert!(matches!(hit, TypedDiscovery::Existing(id) if id == target));
-        graph.borrow_mut().close_discovered_position(root, Vec::new()).unwrap();
+        graph
+            .borrow_mut()
+            .close_discovered_position(root, Vec::new())
+            .unwrap();
         store.finish_parent(root).unwrap();
         let mut edges = Vec::new();
-        graph.borrow().visit_outgoing(root, |to, edge| {
-            edges.push((to, *edge));
-            Ok(())
-        }).unwrap();
+        graph
+            .borrow()
+            .visit_outgoing(root, |to, edge| {
+                edges.push((to, *edge));
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(edges, [(target, 7), (target, 8)]);
         let first = store.retained_predecessor(target).unwrap().unwrap();
         assert_eq!(first.parent, root);

@@ -20,7 +20,9 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use fsl_eval::model_subject::{AtomStop, C4MaterializedPosition, ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{
+    AtomStop, C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters,
+};
 use fsl_eval::simulation::model::{
     BorrowedPredicateError, BoundPredicateReader, ModelSimState, ModelSystem, PreparedClauseLetters,
 };
@@ -124,9 +126,14 @@ fn run(
     let model = (node.clause().property_form()
         == Some(filament_semantic_value::fairness::PropertyForm::Liveness)
         && letters.prepared_clause().is_none())
-        .then(|| ModelSystem::new(world.unlimited().simulation, &mut prepare).expect("the fixture model admits"));
+    .then(|| {
+        ModelSystem::new(world.unlimited().simulation, &mut prepare)
+            .expect("the fixture model admits")
+    });
     let checked = model.as_ref().map(|model| {
-        model.clause_letters(node, &prepare).expect("the fixture clause has a C4 reader")
+        model
+            .clause_letters(node, &prepare)
+            .expect("the fixture clause has a C4 reader")
     });
     let letters: &dyn ModelLetters = checked.as_ref().map_or(letters, |letters| letters);
     check_model(
@@ -981,6 +988,7 @@ impl ModelLetters for Interfering<'_> {
 
     fn with_c4_position(
         &self,
+        authority: &C4MaterializedRead<'_>,
         instance: &ModelInstance,
         position: C4MaterializedPosition<'_>,
         ctx: &mut EvalContext<'_>,
@@ -991,7 +999,8 @@ impl ModelLetters for Interfering<'_> {
                 return Err(AtomStop::from(stop).into());
             }
         }
-        self.inner.with_c4_position(instance, position, ctx, visit)
+        self.inner
+            .with_c4_position(authority, instance, position, ctx, visit)
     }
 
     fn c4_stop(&self, error: BorrowedPredicateError) -> AtomStop {
@@ -1018,8 +1027,10 @@ fn a_later_binding_is_not_evaluated_or_cancelled_after_the_first_refutes() {
     let world = config_over(false, WHOLE, DEAD_AT_ZERO, (0, 1));
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let model = ModelSystem::new(world.unlimited().simulation, &mut exec).expect("the fixture model admits");
-    let inner = model.clause_letters(&world.package.checked().temporal_clauses()[0], &exec)
+    let model = ModelSystem::new(world.unlimited().simulation, &mut exec)
+        .expect("the fixture model admits");
+    let inner = model
+        .clause_letters(&world.package.checked().temporal_clauses()[0], &exec)
         .expect("the fixture clause has a C4 reader");
     let later_was_read = std::cell::Cell::new(false);
     let cancel = Cancel::new();

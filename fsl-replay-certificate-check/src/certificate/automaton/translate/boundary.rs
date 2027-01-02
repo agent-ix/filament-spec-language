@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reconstruct before-origin operand assertions from the checked formula.
 
+use fsl_foundation::eval_storage::LeasedVec;
 use std::collections::BTreeMap;
 
 use super::super::formula::{FutureKind, PastKind};
 use super::{
-    invariant, AutomatonError, AutomatonNodeId, Config, Next, Node, PendingInterval, Translator,
-    VirtualRun, Window,
+    invariant, scratch_error, AutomatonError, AutomatonNodeId, Config, Next, Node, PendingInterval,
+    Translator, VirtualRun, Window,
 };
 
 type Owner = (AutomatonNodeId, u64);
@@ -15,10 +16,11 @@ type Debts = BTreeMap<Owner, Next>;
 pub(super) fn virtual_seeds(
     translator: &Translator,
     origin: &Config,
-) -> Result<Vec<Config>, AutomatonError> {
+) -> Result<LeasedVec<Config>, AutomatonError> {
     translator.poll_live()?;
     let boundary = Boundary::new(translator)?;
-    let mut seeds = vec![origin.clone()];
+    let mut seeds = translator.live_rows()?;
+    seeds.push(origin.clone()).map_err(scratch_error)?;
     for &id in &translator.order {
         let Node::Past {
             kind,
@@ -36,26 +38,34 @@ pub(super) fn virtual_seeds(
         let stationary = boundary.steady_before(id)?;
         let mut age = u128::from(upper).min(stationary);
         let mut through = upper;
-        let mut alternatives: Vec<_> = seeds.into_iter().map(|seed| (seed, Vec::new())).collect();
+        let mut alternatives = translator.live_rows()?;
+        for seed in seeds.drain() {
+            alternatives
+                .push((seed, translator.live_rows()?))
+                .map_err(scratch_error)?;
+        }
         while age != 0 {
             translator.poll_live()?;
-            let mut expanded = Vec::new();
+            let mut expanded = translator.live_rows()?;
             let choices = boundary.operands(id, age)?;
             let youngest = u64::try_from(age).map_err(|_| invariant("virtual-sample-age"))?;
-            for (seed, retained) in alternatives {
-                for (guard, witness, debts) in &choices {
-                    translator.reserve_live(&mut expanded, 1)?;
+            for (seed, retained) in alternatives.drain() {
+                for (guard, witness, debts) in choices.as_slice() {
+                    translator.poll_live()?;
                     let mut seed = seed.clone();
                     merge(&mut seed.history, debts);
-                    let mut retained = retained.clone();
-                    translator.reserve_live(&mut retained, 1)?;
-                    retained.push(VirtualRun {
+                    let mut runs = translator.live_rows()?;
+                    for run in retained.as_slice() {
+                        runs.push(*run).map_err(scratch_error)?;
+                    }
+                    runs.push(VirtualRun {
                         youngest,
                         oldest: through,
                         guard: *guard,
                         witness: *witness,
-                    });
-                    expanded.push((seed, retained));
+                    })
+                    .map_err(scratch_error)?;
+                    expanded.push((seed, runs)).map_err(scratch_error)?;
                 }
             }
             alternatives = expanded;
@@ -63,14 +73,11 @@ pub(super) fn virtual_seeds(
             through = youngest - 1;
         }
         let past = translator.past(kind, Window::Closed { lower, upper });
-        seeds = alternatives
-            .into_iter()
-            .map(|(mut seed, mut runs)| {
-                runs.reverse();
-                seed.memory.insert(id, past.seed_closed(&runs));
-                seed
-            })
-            .collect();
+        for (mut seed, mut runs) in alternatives.drain() {
+            runs.as_mut_slice().reverse();
+            seed.memory.insert(id, past.seed_closed(runs.as_slice()));
+            seeds.push(seed).map_err(scratch_error)?;
+        }
     }
     Ok(seeds)
 }
@@ -154,43 +161,47 @@ impl<'a> Boundary<'a> {
         &self,
         recurrence: AutomatonNodeId,
         age: u128,
-    ) -> Result<Vec<(bool, bool, Debts)>, AutomatonError> {
+    ) -> Result<LeasedVec<(bool, bool, Debts)>, AutomatonError> {
         let Node::Past { kind, .. } = self.translator.ir.node(recurrence)? else {
             return Err(invariant("virtual-history-node"));
         };
+        let mut guards = self.sample((recurrence, 0), age)?;
+        let mut readings = self.translator.live_rows()?;
         if kind == PastKind::Once {
-            return Ok(self
-                .sample((recurrence, 0), age)?
-                .into_iter()
-                .map(|(witness, debts)| (true, witness, debts))
-                .collect());
+            for (witness, debts) in guards.drain() {
+                readings
+                    .push((true, witness, debts))
+                    .map_err(scratch_error)?;
+            }
+            return Ok(readings);
         }
-        let guards = self.sample((recurrence, 0), age)?;
         let witnesses = self.sample((recurrence, 1), age)?;
-        let mut readings = Vec::new();
-        for (guard, guard_debts) in guards {
-            for (witness, witness_debts) in &witnesses {
-                self.translator.reserve_live(&mut readings, 1)?;
+        for (guard, guard_debts) in guards.drain() {
+            for (witness, witness_debts) in witnesses.as_slice() {
+                self.translator.poll_live()?;
                 let mut debts = guard_debts.clone();
                 merge(&mut debts, witness_debts);
-                readings.push((guard, *witness, debts));
+                readings
+                    .push((guard, *witness, debts))
+                    .map_err(scratch_error)?;
             }
         }
         Ok(readings)
     }
 
-    fn sample(&self, owner: Owner, age: u128) -> Result<Vec<(bool, Debts)>, AutomatonError> {
+    fn sample(&self, owner: Owner, age: u128) -> Result<LeasedVec<(bool, Debts)>, AutomatonError> {
         let plan = self
             .translator
             .history_samples
             .iter()
             .find(|plan| (plan.recurrence, plan.operand) == owner)
             .ok_or_else(|| invariant("virtual-history-operand-plan"))?;
-        let mut readings = Vec::new();
+        let mut readings = self.translator.live_rows()?;
         for (truth, signed) in [(false, plan.truth.1), (true, plan.truth.0)] {
-            let assertions = self.assertion(owner, signed, age)?;
-            self.translator.reserve_live(&mut readings, assertions.len())?;
-            readings.extend(assertions.into_iter().map(|debts| (truth, debts)));
+            let mut assertions = self.assertion(owner, signed, age)?;
+            for debts in assertions.drain() {
+                readings.push((truth, debts)).map_err(scratch_error)?;
+            }
         }
         Ok(readings)
     }
@@ -200,33 +211,38 @@ impl<'a> Boundary<'a> {
         owner: Owner,
         signed: AutomatonNodeId,
         age: u128,
-    ) -> Result<Vec<Debts>, AutomatonError> {
+    ) -> Result<LeasedVec<Debts>, AutomatonError> {
         self.translator.poll_live()?;
         if age == 0 {
             let next = Next {
                 must: [signed].into(),
                 ..Next::default()
             };
-            return Ok(vec![BTreeMap::from([(owner, next)])]);
+            let mut branches = self.translator.live_rows()?;
+            branches
+                .push(BTreeMap::from([(owner, next)]))
+                .map_err(scratch_error)?;
+            return Ok(branches);
         }
         if let Some(value) = self.booleans[signed.index()] {
-            return Ok(if value {
-                vec![Debts::new()]
-            } else {
-                Vec::new()
-            });
+            let mut branches = self.translator.live_rows()?;
+            if value {
+                branches.push(Debts::new()).map_err(scratch_error)?;
+            }
+            return Ok(branches);
         }
         match self.translator.ir.node(signed)? {
             Node::And(left, right) => {
                 let left = self.assertion(owner, left, age)?;
                 let right = self.assertion(owner, right, age)?;
-                conjoin(self.translator, left, &right)
+                conjoin(self.translator, left.as_slice(), right.as_slice())
             }
             Node::Or(left, right) => {
                 let mut cases = self.assertion(owner, left, age)?;
-                let right = self.assertion(owner, right, age)?;
-                self.translator.reserve_live(&mut cases, right.len())?;
-                cases.extend(right);
+                let mut right = self.assertion(owner, right, age)?;
+                for branch in right.drain() {
+                    cases.push(branch).map_err(scratch_error)?;
+                }
                 Ok(cases)
             }
             Node::Past { .. } => self.past_assertion(signed, age, true),
@@ -246,7 +262,7 @@ impl<'a> Boundary<'a> {
         recurrence: AutomatonNodeId,
         age: u128,
         required: bool,
-    ) -> Result<Vec<Debts>, AutomatonError> {
+    ) -> Result<LeasedVec<Debts>, AutomatonError> {
         let Node::Past { kind, window, .. } = self.translator.ir.node(recurrence)? else {
             return Err(invariant("virtual-past-assertion"));
         };
@@ -259,21 +275,24 @@ impl<'a> Boundary<'a> {
             Window::From { .. } => stationary,
             Window::Closed { upper, .. } => stationary.min(u128::from(upper)),
         };
-        let mut cases = vec![(false, Debts::new())];
+        let mut cases = self.translator.live_rows()?;
+        cases.push((false, Debts::new())).map_err(scratch_error)?;
         loop {
             self.translator.poll_live()?;
             let at = age
                 .checked_add(distance)
                 .ok_or_else(|| invariant("virtual-past-distance"))?;
             let samples = self.operands(recurrence, at)?;
-            let mut extended = Vec::new();
-            for (older, inherited) in cases {
-                for (guard, witness, sampled) in &samples {
-                    self.translator.reserve_live(&mut extended, 1)?;
+            let mut extended = self.translator.live_rows()?;
+            for (older, inherited) in cases.drain() {
+                for (guard, witness, sampled) in samples.as_slice() {
+                    self.translator.poll_live()?;
                     let mut debts = inherited.clone();
                     merge(&mut debts, sampled);
                     let carried = older && (kind == PastKind::Once || *guard);
-                    extended.push((*witness || carried, debts));
+                    extended
+                        .push((*witness || carried, debts))
+                        .map_err(scratch_error)?;
                 }
             }
             cases = extended;
@@ -282,10 +301,13 @@ impl<'a> Boundary<'a> {
             }
             distance -= 1;
         }
-        Ok(cases
-            .into_iter()
-            .filter_map(|(truth, debts)| (truth == required).then_some(debts))
-            .collect())
+        let mut branches = self.translator.live_rows()?;
+        for (truth, debts) in cases.drain() {
+            if truth == required {
+                branches.push(debts).map_err(scratch_error)?;
+            }
+        }
+        Ok(branches)
     }
 
     #[allow(
@@ -301,7 +323,7 @@ impl<'a> Boundary<'a> {
         left: Option<AutomatonNodeId>,
         right: AutomatonNodeId,
         age: u128,
-    ) -> Result<Vec<Debts>, AutomatonError> {
+    ) -> Result<LeasedVec<Debts>, AutomatonError> {
         let node = self.translator.ir.core(signed);
         let mut age = age.min(self.steady_before(signed)?);
         let mut lower = window.lower();
@@ -313,8 +335,9 @@ impl<'a> Boundary<'a> {
         lower -= skip;
         upper = upper.map(|upper| upper - skip);
         age -= u128::from(skip);
-        let mut partial = vec![Debts::new()];
-        let mut settled = Vec::new();
+        let mut partial = self.translator.live_rows()?;
+        partial.push(Debts::new()).map_err(scratch_error)?;
+        let mut settled = self.translator.live_rows()?;
         loop {
             self.translator.poll_live()?;
             if partial.is_empty() {
@@ -323,42 +346,44 @@ impl<'a> Boundary<'a> {
             if lower == 0 {
                 let witness = self.assertion(owner, right, age)?;
                 if kind.is_eventuality() {
-                    let witnessed = conjoin(self.translator, partial.clone(), &witness)?;
-                    self.translator.reserve_live(&mut settled, witnessed.len())?;
-                    settled.extend(witnessed);
+                    let mut witnessed =
+                        conjoin(self.translator, partial.as_slice(), witness.as_slice())?;
+                    for branch in witnessed.drain() {
+                        settled.push(branch).map_err(scratch_error)?;
+                    }
                     if let Some(guard) = left {
-                        partial = conjoin(self.translator, partial, &self.assertion(owner, guard, age)?)?;
+                        let guard = self.assertion(owner, guard, age)?;
+                        partial = conjoin(self.translator, partial.as_slice(), guard.as_slice())?;
                     }
                 } else {
-                    partial = conjoin(self.translator, partial, &witness)?;
+                    partial = conjoin(self.translator, partial.as_slice(), witness.as_slice())?;
                     if let Some(release) = left {
-                        let released = conjoin(
-                            self.translator,
-                            partial.clone(),
-                            &self.assertion(owner, release, age)?,
-                        )?;
-                        self.translator.reserve_live(&mut settled, released.len())?;
-                        settled.extend(released);
+                        let release = self.assertion(owner, release, age)?;
+                        let mut released =
+                            conjoin(self.translator, partial.as_slice(), release.as_slice())?;
+                        for branch in released.drain() {
+                            settled.push(branch).map_err(scratch_error)?;
+                        }
                     }
                 }
             }
             if upper == Some(0) {
                 if !kind.is_eventuality() {
-                    self.translator.reserve_live(&mut settled, partial.len())?;
-                    settled.extend(partial);
+                    for branch in partial.drain() {
+                        settled.push(branch).map_err(scratch_error)?;
+                    }
                 }
                 return Ok(settled);
             }
             if age == 1 {
-                self.translator.reserve_live(&mut settled, partial.len())?;
-                for mut branch in partial {
+                for mut branch in partial.drain() {
                     self.translator.poll_live()?;
                     branch
                         .entry(owner)
                         .or_default()
                         .intervals
                         .insert(PendingInterval { node, lower, upper });
-                    settled.push(branch);
+                    settled.push(branch).map_err(scratch_error)?;
                 }
                 return Ok(settled);
             }
@@ -369,14 +394,18 @@ impl<'a> Boundary<'a> {
     }
 }
 
-fn conjoin(translator: &Translator, left: Vec<Debts>, right: &[Debts]) -> Result<Vec<Debts>, AutomatonError> {
-    let mut branches = Vec::new();
+fn conjoin(
+    translator: &Translator,
+    left: &[Debts],
+    right: &[Debts],
+) -> Result<LeasedVec<Debts>, AutomatonError> {
+    let mut branches = translator.live_rows()?;
     for held in left {
         for extra in right {
-            translator.reserve_live(&mut branches, 1)?;
+            translator.poll_live()?;
             let mut combined = held.clone();
             merge(&mut combined, extra);
-            branches.push(combined);
+            branches.push(combined).map_err(scratch_error)?;
         }
     }
     Ok(branches)

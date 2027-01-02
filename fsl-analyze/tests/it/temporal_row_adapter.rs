@@ -89,6 +89,18 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
     let instance = instances.first().unwrap();
     let initial = system.try_initial(&mut eval).unwrap();
     let initial = initial.first().unwrap();
+    let other = ModelSystem::new(world.subject(&["a"]).simulation, &mut eval).unwrap();
+    let other_initial = other.try_initial(&mut eval).unwrap();
+    let other_position = other
+        .c4_observation(other_initial.first().unwrap())
+        .unwrap();
+    let authority = system.bind_materialized_c4(&prepared).unwrap();
+    let letters = prepared.reader();
+    assert!(letters
+        .with_materialized_position(&authority, instance, other_position, &mut eval, |_| {
+            panic!("a foreign issuer must fail before the C4 read");
+        })
+        .is_err());
     let relation = system
         .borrowed_product_relation(initial, &mut eval)
         .unwrap()

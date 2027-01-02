@@ -25,8 +25,8 @@ use fsl_foundation::bound::ProofBound;
 use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use ix_trace_rs::implements;
 
-use crate::context::EvalContext;
 use crate::automaton::{Atom, Letter};
+use crate::context::EvalContext;
 use crate::simulation::model::{
     BorrowedPredicateError, BoundPredicateReader, ClauseOutcome, ModelSimState,
     ModelSimulationRequest, PreparedClauseLetters,
@@ -70,8 +70,16 @@ pub enum TimedLetter {
 
 /// An authenticated materialized visit issued by the model or protocol producer.
 pub struct C4MaterializedPosition<'a> {
+    pub(crate) issuer: &'a Arc<()>,
     pub(crate) row: Cow<'a, ModelSimState>,
     pub(crate) step: Option<Arc<fsl_semantics::model::object_environment::StepPosition>>,
+}
+
+/// The checked clause preparation admitted to read one producing model checkout.
+pub struct C4MaterializedRead<'a> {
+    pub(crate) issuer: &'a Arc<()>,
+    pub(crate) receiver: &'a Arc<()>,
+    pub(crate) clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
 }
 
 /// Read the single atom demanded by a timed invariant or window position.
@@ -88,16 +96,20 @@ pub fn read_timed_atom(
         initial: false,
         atoms: std::slice::from_ref(&atom),
     };
-    Ok(match letters.read_timed_position(plan, instance, state, ctx)? {
-        TimedLetter::Defined(letter) if letter.bits() == 0 => AtomReading::False,
-        TimedLetter::Defined(letter) if letter.bits() == 1 => AtomReading::True,
-        TimedLetter::Undefined(TimedLetterLocus::Atom(demanded), cause) if demanded == atom => {
-            AtomReading::Undefined(cause)
-        }
-        _ => {
-            return Err(InternalFault::new("model-letters", "timed-single-atom-reading").into());
-        }
-    })
+    Ok(
+        match letters.read_timed_position(plan, instance, state, ctx)? {
+            TimedLetter::Defined(letter) if letter.bits() == 0 => AtomReading::False,
+            TimedLetter::Defined(letter) if letter.bits() == 1 => AtomReading::True,
+            TimedLetter::Undefined(TimedLetterLocus::Atom(demanded), cause) if demanded == atom => {
+                AtomReading::Undefined(cause)
+            }
+            _ => {
+                return Err(
+                    InternalFault::new("model-letters", "timed-single-atom-reading").into(),
+                );
+            }
+        },
+    )
 }
 
 /// FR-125's model subject.
@@ -201,10 +213,12 @@ impl From<Stop> for AtomStop {
                     requested: requested_bytes,
                 })
             }
-            ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => Self::Fault(InternalFault::new(
-                "model-letters",
-                "stopped-outcome-is-a-stop",
-            )),
+            ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => {
+                Self::Fault(InternalFault::new(
+                    "model-letters",
+                    "stopped-outcome-is-a-stop",
+                ))
+            }
         }
     }
 }
@@ -326,6 +340,7 @@ pub trait ModelLetters {
     /// Scope C4 to one materialized observation supplied by the model owner.
     fn with_c4_position(
         &self,
+        _authority: &C4MaterializedRead<'_>,
         _instance: &ModelInstance,
         _position: C4MaterializedPosition<'_>,
         _ctx: &mut EvalContext<'_>,
@@ -334,7 +349,8 @@ pub trait ModelLetters {
         Err(AtomStop::Fault(InternalFault::new(
             "model-letters",
             "materialized-c4-position-reader-disconnected",
-        )).into())
+        ))
+        .into())
     }
 
     /// Carry an original C4 failure through the subject's typed stop channel.

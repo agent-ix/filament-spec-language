@@ -23,9 +23,9 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::state_graph::StatePredicate;
-use filament_checked::model::temporal::{CaptureSite, CheckedTemporalClause};
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{CaptureSite, CheckedTemporalClause};
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Outcome, Stop, Value, ValueType};
@@ -268,7 +268,10 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok(())
     }
 
-    fn check_position_binding(&self, instance: &ModelInstance) -> Result<(), BorrowedPredicateError> {
+    fn check_position_binding(
+        &self,
+        instance: &ModelInstance,
+    ) -> Result<(), BorrowedPredicateError> {
         if !self.overlapping.contains(&&instance.population)
             || !self
                 .system
@@ -449,9 +452,11 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
                     PositionMembers::Packed(members) => {
                         self.bound(members.iter().copied(), instance, ctx)
                     }
-                    PositionMembers::Materialized(rows) => {
-                        self.bound(rows.iter().map(|row| (&row.population, &row.reference)), instance, ctx)
-                    }
+                    PositionMembers::Materialized(rows) => self.bound(
+                        rows.iter().map(|row| (&row.population, &row.reference)),
+                        instance,
+                        ctx,
+                    ),
                 }?;
                 let absent = bound
                     .is_none()
@@ -812,18 +817,51 @@ impl<'a> ModelSystem<'a> {
     /// Lend a C4 observation for a row admitted by this model.
     #[implements("FR-1097-AC-10")]
     pub fn c4_observation<'s>(
-        &self,
+        &'s self,
         state: &'s ModelSimState,
     ) -> Result<C4MaterializedPosition<'s>, BorrowedPredicateError> {
-        self.check_c4_owner(state)?;
-        Ok(C4MaterializedPosition { row: std::borrow::Cow::Borrowed(state), step: None })
+        let issuer = self.check_c4_owner(state)?;
+        Ok(C4MaterializedPosition {
+            issuer,
+            row: std::borrow::Cow::Borrowed(state),
+            step: None,
+        })
     }
 
-    pub(crate) fn check_c4_owner(&self, state: &ModelSimState) -> Result<(), BorrowedPredicateError> {
+    pub(crate) fn check_c4_owner(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<&Arc<()>, BorrowedPredicateError> {
         if !state.admitted_by(&self.observation_owner) {
             return Err(fault("foreign-materialized-c4-row").into());
         }
-        Ok(())
+        Ok(&self.observation_owner)
+    }
+
+    /// Authorize the original checked clause to read this model checkout.
+    #[implements("FR-1097-AC-10")]
+    pub fn bind_materialized_c4<'s>(
+        &'s self,
+        prepared: &'s PreparedClauseLetters<'_, '_>,
+    ) -> Result<crate::model_subject::C4MaterializedRead<'s>, BorrowedPredicateError> {
+        let receiver = prepared.system;
+        let same_source = self
+            .source_package()
+            .zip(receiver.source_package())
+            .is_some_and(|(producer, receiver)| std::ptr::eq(producer, receiver));
+        let same_package = self
+            .input()
+            .admitted_package()
+            .zip(receiver.input().admitted_package())
+            .is_some_and(|(producer, receiver)| std::ptr::eq(producer, receiver));
+        if !std::ptr::eq(self, receiver) && !same_source && !same_package {
+            return Err(fault("foreign-materialized-c4-preparation").into());
+        }
+        Ok(crate::model_subject::C4MaterializedRead {
+            issuer: &self.observation_owner,
+            receiver: &receiver.observation_owner,
+            clause: prepared.clause(),
+        })
     }
 
     /// The [`ModelLetters`] of `node` over this system.
@@ -1361,11 +1399,21 @@ impl ClauseLetters<'_, '_> {
     #[implements("FR-1097-AC-10")]
     pub fn with_materialized_position<T>(
         &self,
+        authority: &crate::model_subject::C4MaterializedRead<'_>,
         instance: &ModelInstance,
         position: C4MaterializedPosition<'_>,
         ctx: &mut EvalContext<'_>,
         visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
     ) -> Result<T, BorrowedPredicateError> {
+        if !Arc::ptr_eq(authority.issuer, position.issuer)
+            || !Arc::ptr_eq(
+                authority.receiver,
+                &self.preparation.system.observation_owner,
+            )
+            || !std::ptr::eq(authority.clause, self.preparation.clause())
+        {
+            return Err(fault("foreign-materialized-c4-observation").into());
+        }
         self.with_position_readings(instance, &position.row, position.step, ctx, visit)
     }
 
@@ -1400,9 +1448,7 @@ impl ClauseLetters<'_, '_> {
             BorrowedPredicateError::Admission(AdmissionFailure::Stopped(stop)) => stop.into(),
             BorrowedPredicateError::Admission(AdmissionFailure::Recorded(stop)) => stop.into(),
             BorrowedPredicateError::Admission(AdmissionFailure::Fault(original)) => original.into(),
-            BorrowedPredicateError::MissingClaim => {
-                fault("timed-letter-requires-consuming-claim")
-            }
+            BorrowedPredicateError::MissingClaim => fault("timed-letter-requires-consuming-claim"),
             BorrowedPredicateError::ProtocolStepRequired => fault("timed-letter-requires-protocol"),
             BorrowedPredicateError::Admission(_)
             | BorrowedPredicateError::CaptureCount { .. }
@@ -2049,7 +2095,10 @@ impl ClauseLetters<'_, '_> {
     ) -> Result<TimedLetter, AtomStop> {
         let mut letter = Letter::default();
         if let Some(guard) = plan.guard {
-            match bound.read_activation().map_err(|error| self.timed_atom_stop(error))? {
+            match bound
+                .read_activation()
+                .map_err(|error| self.timed_atom_stop(error))?
+            {
                 AtomReading::True => letter = letter.with(guard),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
@@ -2063,16 +2112,22 @@ impl ClauseLetters<'_, '_> {
             CaptureSite::Activations => plan.guard.is_none_or(|guard| letter.holds(guard)),
         };
         if capturing {
-            let (reading, _) = bound.read_captures().map_err(|error| self.timed_atom_stop(error))?;
+            let (reading, _) = bound
+                .read_captures()
+                .map_err(|error| self.timed_atom_stop(error))?;
             if let CaptureReading::Undefined { capture, cause } = reading {
-                return Ok(TimedLetter::Undefined(TimedLetterLocus::Capture(capture), cause));
+                return Ok(TimedLetter::Undefined(
+                    TimedLetterLocus::Capture(capture),
+                    cause,
+                ));
             }
         }
         bound.with_uncaptured_atoms(|read| {
             for (index, &atom) in plan.atoms.iter().enumerate() {
                 match read(atom).map_err(|error| self.timed_atom_stop(error))? {
                     PredicateReading::True => {
-                        let slot = Atom::new(index).map_err(|_| fault("timed-letter-atom-range"))?;
+                        let slot =
+                            Atom::new(index).map_err(|_| fault("timed-letter-atom-range"))?;
                         letter = letter.with(slot);
                     }
                     PredicateReading::False => {}
@@ -2083,7 +2138,9 @@ impl ClauseLetters<'_, '_> {
                         let outcome = Arc::into_inner(outcome)
                             .ok_or_else(|| fault("timed-letter-owns-atom-outcome"))?;
                         return Err(match outcome {
-                            ClauseOutcome::FamilyIncomplete(cause) => AtomStop::FamilyIncomplete(cause),
+                            ClauseOutcome::FamilyIncomplete(cause) => {
+                                AtomStop::FamilyIncomplete(cause)
+                            }
                             outcome => AtomStop::Refused(Box::new(outcome)),
                         });
                     }
@@ -2101,12 +2158,13 @@ impl ModelLetters for ClauseLetters<'_, '_> {
 
     fn with_c4_position(
         &self,
+        authority: &crate::model_subject::C4MaterializedRead<'_>,
         instance: &ModelInstance,
         position: C4MaterializedPosition<'_>,
         ctx: &mut EvalContext<'_>,
         visit: &mut dyn FnMut(&mut BoundPredicateReader<'_, '_, '_, '_>),
     ) -> Result<(), BorrowedPredicateError> {
-        self.with_materialized_position(instance, position, ctx, visit)
+        self.with_materialized_position(authority, instance, position, ctx, visit)
     }
 
     fn c4_stop(&self, error: BorrowedPredicateError) -> AtomStop {

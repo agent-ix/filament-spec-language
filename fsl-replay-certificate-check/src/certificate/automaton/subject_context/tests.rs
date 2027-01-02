@@ -372,8 +372,11 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
     };
     let key = keys.history_key(&state).expect("waiting history key");
     let producer = fsl_eval::automaton::BuchiStates::clause(
-        node.clause(), &context(node), SubjectKind::Ordinary,
-    ).expect("the producer's key context");
+        node.clause(),
+        &context(node),
+        SubjectKind::Ordinary,
+    )
+    .expect("the producer's key context");
     assert_eq!(producer.history_key(&state), Ok(key.clone()));
     assert_eq!(
         producer.admit(key.as_bytes()),
@@ -382,20 +385,34 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
     assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
 
     let wrong_owner = altered(&key, |wire| wire[2][3][0][0][0] = serde_json::json!([]));
-    assert_eq!(keys.admit_history(&wrong_owner), Err(KeyRefusal::Unresolved));
+    assert_eq!(
+        keys.admit_history(&wrong_owner),
+        Err(KeyRefusal::Unresolved)
+    );
 
-    let wrong_owner_sign =
-        altered(&key, |wire| wire[2][3][0][0][1] = serde_json::json!("positive"));
-    assert_eq!(keys.admit_history(&wrong_owner_sign), Err(KeyRefusal::Unresolved));
+    let wrong_owner_sign = altered(&key, |wire| {
+        wire[2][3][0][0][1] = serde_json::json!("positive")
+    });
+    assert_eq!(
+        keys.admit_history(&wrong_owner_sign),
+        Err(KeyRefusal::Unresolved)
+    );
 
-    let wrong_acceptance =
-        altered(&key, |wire| wire[2][4][0][1][1] = serde_json::json!("positive"));
-    assert_eq!(keys.admit_history(&wrong_acceptance), Err(KeyRefusal::Unresolved));
+    let wrong_acceptance = altered(&key, |wire| {
+        wire[2][4][0][1][1] = serde_json::json!("positive")
+    });
+    assert_eq!(
+        keys.admit_history(&wrong_acceptance),
+        Err(KeyRefusal::Unresolved)
+    );
 
     let waiting_root_debt = altered(&key, |wire| {
         wire[2][2][0] = serde_json::json!([[[], "negative"]]);
     });
-    assert_eq!(keys.admit_history(&waiting_root_debt), Err(KeyRefusal::Members));
+    assert_eq!(
+        keys.admit_history(&waiting_root_debt),
+        Err(KeyRefusal::Members)
+    );
 }
 
 #[test]
@@ -412,18 +429,33 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
     let node = declaration(&unit);
     let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
         .expect("checker history keys");
-    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker history lowering");
+    let mut strategy =
+        translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker history lowering");
     let start = strategy.initial().expect("origin");
     let false_letter = Letter::default();
     let true_letter = false_letter.with(Atom::new(0).expect("first checked atom"));
-    let after_origin = strategy.successors(start, false_letter).expect("false atom");
-    assert!(!after_origin.is_empty(), "an absent witness can still continue");
+    let after_origin = strategy
+        .successors(start, false_letter)
+        .expect("false atom");
+    assert!(
+        !after_origin.is_empty(),
+        "an absent witness can still continue"
+    );
     for state in after_origin {
-        let facts = strategy.history_state(state, keys.max_key_bytes()).expect("reached history");
-        assert!(!facts.assertions.is_empty(), "the negative sample still owes its dual");
-        keys.history_key(&facts).expect("independently reconstructed key");
+        let facts = strategy
+            .history_state(state, keys.max_key_bytes())
+            .expect("reached history");
         assert!(
-            strategy.successors(state, true_letter).expect("true atom").is_empty(),
+            !facts.assertions.is_empty(),
+            "the negative sample still owes its dual"
+        );
+        keys.history_key(&facts)
+            .expect("independently reconstructed key");
+        assert!(
+            strategy
+                .successors(state, true_letter)
+                .expect("true atom")
+                .is_empty(),
             "the witnessed eventuality contradicts the older negative assertion",
         );
     }
@@ -443,18 +475,30 @@ fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
     let node = declaration(&unit);
     let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
         .expect("checker virtual history keys");
-    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker virtual history lowering");
+    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary)
+        .expect("checker virtual history lowering");
     let start = strategy.initial().expect("virtual history origin");
     let absent = Letter::default();
     let present = absent.with(Atom::new(0).expect("first checked atom"));
-    assert!(strategy.successors(start, present).expect("real witness").is_empty());
-    let pending = strategy.successors(start, absent).expect("delayed real witness");
+    assert!(strategy
+        .successors(start, present)
+        .expect("real witness")
+        .is_empty());
+    let pending = strategy
+        .successors(start, absent)
+        .expect("delayed real witness");
     assert!(!pending.is_empty());
     for state in pending {
-        let facts = strategy.history_state(state, keys.max_key_bytes()).expect("reached virtual history");
+        let facts = strategy
+            .history_state(state, keys.max_key_bytes())
+            .expect("reached virtual history");
         assert!(!facts.assertions.is_empty());
-        keys.history_key(&facts).expect("reached virtual history key");
-        assert!(strategy.successors(state, present).expect("eventual witness").is_empty());
+        keys.history_key(&facts)
+            .expect("reached virtual history key");
+        assert!(strategy
+            .successors(state, present)
+            .expect("eventual witness")
+            .is_empty());
     }
 }
 
@@ -462,6 +506,7 @@ fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
 #[trace("FR-338-AC-7", "FR-126-AC-5")]
 fn checker_bounds_and_cancels_the_virtual_history_frontier() {
     use super::super::translate::translate_live;
+    use filament_exact::{Cancel, StorageBudget, StorageClass};
     use fsl_eval::automaton::AutomatonError;
 
     let unit = fixture(
@@ -470,18 +515,32 @@ fn checker_bounds_and_cancels_the_virtual_history_frontier() {
         "eventually once[1,64] eventually[0,64] holds(c.level = 1)",
     );
     let clause = declaration(&unit).clause();
-    let mut limited = translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    let mut limited =
+        translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    let storage = StorageBudget::new(StorageClass::Builder, 1024);
+    limited.bind_resources(Cancel::new(), storage.clone());
     let initial = limited.initial().expect("the seed is admitted");
-    assert_eq!(limited.demanded_guards(initial), Err(AutomatonError::StateLimit { limit: 32 }));
+    assert!(matches!(
+        limited.demanded_guards(initial),
+        Err(AutomatonError::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 1024,
+            ..
+        })
+    ));
+    assert_eq!(storage.live(), 0);
 
-    let cancel = filament_exact::Cancel::new();
-    let mut interrupted = translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
-    interrupted.bind_cancellation(cancel.clone());
+    let cancel = Cancel::new();
+    let mut interrupted =
+        translate_live(clause, 32, SubjectKind::Ordinary).expect("the formula lowers");
+    interrupted.bind_resources(cancel.clone(), storage);
     let initial = interrupted.initial().expect("the seed is admitted");
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert_eq!(
         interrupted.demanded_guards(initial),
-        Err(AutomatonError::Cancelled(filament_exact::CancelCause::Requested)),
+        Err(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested
+        )),
     );
 }
 
@@ -502,13 +561,18 @@ fn checker_history_keys_retain_multiple_open_shifts_and_the_completed_debt() {
         branch: Configuration {
             obligations: vec![Obligation::Current(occurrence.clone())],
             past: Vec::new(),
-            windows: vec![Window::Shift(occurrence.clone(), 1), Window::Shift(occurrence, 2)],
+            windows: vec![
+                Window::Shift(occurrence.clone(), 1),
+                Window::Shift(occurrence, 2),
+            ],
             acceptance: Vec::new(),
         },
         assertions: Vec::new(),
         acceptance: Vec::new(),
     };
-    let key = keys.history_key(&state).expect("distinct pending and completed shifts");
+    let key = keys
+        .history_key(&state)
+        .expect("distinct pending and completed shifts");
     assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
     let duplicated = altered(&key, |wire| wire[2][2][2][1] = wire[2][2][2][0].clone());
     assert_eq!(keys.admit_history(&duplicated), Err(KeyRefusal::Order));

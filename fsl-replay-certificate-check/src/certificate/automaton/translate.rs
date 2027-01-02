@@ -33,9 +33,9 @@ mod boundary;
 mod history;
 
 use super::letter::CheckerGuard;
+use fsl_eval::automaton::HistoryBuchiState;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
-use fsl_eval::automaton::HistoryBuchiState;
 
 use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
@@ -58,6 +58,15 @@ use crate::certificate::automaton::letter::{Atom, Guard, Letter};
 use crate::certificate::automaton::numbering::Numbering;
 use crate::certificate::automaton::past::{Memory, Outcome, Past, VirtualRun};
 use crate::certificate::automaton::state::StateId;
+use filament_exact::{StorageBudget, StorageClass};
+use fsl_foundation::eval_storage::LeasedVec;
+
+fn scratch_error(stop: filament_exact::Stop) -> AutomatonError {
+    match stop {
+        filament_exact::Stop::Physical(stop) => stop.into(),
+        _ => invariant("tableau-storage-stop"),
+    }
+}
 
 /// How the steps of a behaviour count for interval distance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,8 +123,13 @@ pub(crate) struct PropertyAutomaton {
 }
 
 impl PropertyAutomaton {
-    pub(crate) fn bind_cancellation(&mut self, cancel: filament_exact::Cancel) {
+    pub(crate) fn bind_resources(
+        &mut self,
+        cancel: filament_exact::Cancel,
+        storage: StorageBudget,
+    ) {
         self.translator.cancel = Some(cancel);
+        self.translator.scratch = storage;
     }
 
     /// Export independently reached facts for comparison with an imported
@@ -125,8 +139,13 @@ impl PropertyAutomaton {
         state: StateId,
         max_key_bytes: u64,
     ) -> Result<HistoryBuchiState, AutomatonError> {
-        let config = self.reached.key(state).ok_or(AutomatonError::UnknownState { state })?;
-        self.translator.history_projection.as_ref()
+        let config = self
+            .reached
+            .key(state)
+            .ok_or(AutomatonError::UnknownState { state })?;
+        self.translator
+            .history_projection
+            .as_ref()
             .ok_or_else(|| invariant("mixed-history-state-has-checked-paths"))?
             .reached(&self.translator, config, max_key_bytes)
     }
@@ -337,12 +356,18 @@ impl PropertyAutomaton {
 
     /// Lend the checker-derived guards for a concrete live position's demand.
     /// Computing this row never reads producer predicates or imports edges.
-    pub(crate) fn demanded_guards(&mut self, from: StateId) -> Result<Option<Vec<Guard>>, AutomatonError> {
+    pub(crate) fn demanded_guards(
+        &mut self,
+        from: StateId,
+    ) -> Result<Option<Vec<Guard>>, AutomatonError> {
         if !self.translator.independent_live {
             return Ok(None);
         }
         self.expand(from)?;
-        let row = self.expanded.get(from.0).and_then(Option::as_ref)
+        let row = self
+            .expanded
+            .get(from.0)
+            .and_then(Option::as_ref)
             .ok_or_else(|| invariant("state-expanded"))?;
         Ok(Some(row.iter().map(|(guard, _)| *guard).collect()))
     }
@@ -384,7 +409,8 @@ impl PropertyAutomaton {
             return false;
         };
         if self.translator.independent_live {
-            return std::iter::once(&config.selected).chain(config.history.values())
+            return std::iter::once(&config.selected)
+                .chain(config.history.values())
                 .flat_map(|debt| &debt.intervals)
                 .any(|interval| {
                     (interval.upper.is_some() || interval.lower != 0)
@@ -394,11 +420,10 @@ impl PropertyAutomaton {
                         )
                 });
         }
-        let deadline = config
-            .selected
-            .counters
-            .values()
-            .any(|counter| matches!(counter, Counter::Deadline(counter) if counter.is_pending()));
+        let deadline =
+            config.selected.counters.values().any(
+                |counter| matches!(counter, Counter::Deadline(counter) if counter.is_pending()),
+            );
         deadline
             || config.selected.shifts.keys().any(|core| {
                 matches!(
@@ -584,7 +609,13 @@ fn translate_formula(
         return Err(AutomatonError::ProfileNotTranslated { profile });
     }
     build_translation(
-        lower(formula, false)?, None, profile, activation, selection, counting, max_states,
+        lower(formula, false)?,
+        None,
+        profile,
+        activation,
+        selection,
+        counting,
+        max_states,
     )
 }
 
@@ -595,7 +626,10 @@ pub(crate) fn translate_live(
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let history = super::formula::lower_history(clause.formula())?;
     build_translation(
-        history.formula, Some(history.samples), clause.profile(), clause.activation(),
+        history.formula,
+        Some(history.samples),
+        clause.profile(),
+        clause.activation(),
         Selection::Negation,
         match subject {
             SubjectKind::Ordinary => Counting::Every,
@@ -710,11 +744,14 @@ fn build_translation(
     } else {
         positive_past_occurrences
     };
-    let history_projection = independent_live.then(|| {
-        history::HistoryProjection::prepare(&occurrences, &dual, &past_occurrences)
-    }).transpose()?;
+    let history_projection = independent_live
+        .then(|| history::HistoryProjection::prepare(&occurrences, &dual, &past_occurrences))
+        .transpose()?;
     let nested_intervals = if independent_live {
-        positive_nested_intervals.into_iter().chain(negative_nested_intervals).collect()
+        positive_nested_intervals
+            .into_iter()
+            .chain(negative_nested_intervals)
+            .collect()
     } else if target_is_negative {
         negative_nested_intervals
     } else {
@@ -732,13 +769,22 @@ fn build_translation(
                 Node::Past { .. } | Node::Future { .. } => false,
             };
         }
-        occurrences.iter().chain(&dual).filter_map(|(&id, paths)| {
-            let node = ir.node(id).ok()?;
-            (ir.core(id) == id
-                && Ir::operands(node).into_iter().flatten().all(|operand| boolean[operand.index()])
-                && paths.iter().any(|source| matches!(source.window, Some(Window::Closed { lower: 0, .. }))))
+        occurrences
+            .iter()
+            .chain(&dual)
+            .filter_map(|(&id, paths)| {
+                let node = ir.node(id).ok()?;
+                (ir.core(id) == id
+                    && Ir::operands(node)
+                        .into_iter()
+                        .flatten()
+                        .all(|operand| boolean[operand.index()])
+                    && paths.iter().any(|source| {
+                        matches!(source.window, Some(Window::Closed { lower: 0, .. }))
+                    }))
                 .then_some(id)
-        }).collect()
+            })
+            .collect()
     } else {
         BTreeSet::new()
     };
@@ -774,7 +820,7 @@ fn build_translation(
         independent_live,
         common_intervals,
         constants,
-        max_states,
+        scratch: StorageBudget::new(StorageClass::Builder, u64::MAX),
         cancel: None,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
@@ -866,7 +912,9 @@ impl Next {
     }
 
     fn is_empty(&self) -> bool {
-        self.must.is_empty() && self.counters.is_empty() && self.shifts.is_empty()
+        self.must.is_empty()
+            && self.counters.is_empty()
+            && self.shifts.is_empty()
             && self.intervals.is_empty()
     }
 }
@@ -948,8 +996,14 @@ impl SampleChoice {
                 let (positive, negative) = sample.truth;
                 // A stack visits false before true.
                 for holds in [true, false] {
-                    if choice.truths.get(&positive).is_some_and(|&truth| truth != holds)
-                        || choice.truths.get(&negative).is_some_and(|&truth| truth == holds)
+                    if choice
+                        .truths
+                        .get(&positive)
+                        .is_some_and(|&truth| truth != holds)
+                        || choice
+                            .truths
+                            .get(&negative)
+                            .is_some_and(|&truth| truth == holds)
                     {
                         continue;
                     }
@@ -1018,7 +1072,7 @@ struct Translator {
     independent_live: bool,
     common_intervals: BTreeSet<AutomatonNodeId>,
     constants: Vec<Option<bool>>,
-    max_states: u64,
+    scratch: StorageBudget,
     cancel: Option<filament_exact::Cancel>,
 }
 
@@ -1035,16 +1089,25 @@ fn live_constants(
             Node::Constant(value) => Some(value),
             Node::Atom(_) | Node::Past { .. } => None,
             Node::Not(inner) => value(inner).map(|value: bool| !value),
-            Node::And(left, right) => value(left).zip(value(right)).map(|(left, right)| left && right),
-            Node::Or(left, right) => value(left).zip(value(right)).map(|(left, right)| left || right),
-            Node::Future { kind, window, left, right } => {
-                value(right).filter(|&witness| match kind {
-                    FutureKind::Eventually => !witness || window.lower() == 0 || !counted,
-                    FutureKind::Always => witness || window.lower() == 0 || !counted,
-                    FutureKind::Until | FutureKind::Release => left.and_then(value).is_some()
-                        && (window.lower() == 0 || witness != kind.is_eventuality()),
-                })
-            }
+            Node::And(left, right) => value(left)
+                .zip(value(right))
+                .map(|(left, right)| left && right),
+            Node::Or(left, right) => value(left)
+                .zip(value(right))
+                .map(|(left, right)| left || right),
+            Node::Future {
+                kind,
+                window,
+                left,
+                right,
+            } => value(right).filter(|&witness| match kind {
+                FutureKind::Eventually => !witness || window.lower() == 0 || !counted,
+                FutureKind::Always => witness || window.lower() == 0 || !counted,
+                FutureKind::Until | FutureKind::Release => {
+                    left.and_then(value).is_some()
+                        && (window.lower() == 0 || witness != kind.is_eventuality())
+                }
+            }),
         };
     }
     Ok(constants)
@@ -1061,15 +1124,8 @@ impl Translator {
         Ok(())
     }
 
-    fn reserve_live<T>(&self, rows: &mut Vec<T>, additional: usize) -> Result<(), AutomatonError> {
-        self.poll_live()?;
-        let total = rows.len().saturating_add(additional);
-        if u64::try_from(total).unwrap_or(u64::MAX) > self.max_states {
-            return Err(AutomatonError::StateLimit { limit: self.max_states });
-        }
-        rows.try_reserve(additional).map_err(|_| AutomatonError::Allocation {
-            requested: total.saturating_mul(std::mem::size_of::<T>()),
-        })
+    fn live_rows<T>(&self) -> Result<LeasedVec<T>, AutomatonError> {
+        LeasedVec::on_budget(&self.scratch).map_err(scratch_error)
     }
 
     fn past(&self, kind: super::formula::PastKind, window: Window) -> Past {
@@ -1174,7 +1230,8 @@ impl Translator {
             if Some(*node) == self.activation_root || Some(*node) == self.synthetic_root {
                 continue;
             }
-            let occurrences = aliases.get(node)
+            let occurrences = aliases
+                .get(node)
                 .ok_or_else(|| invariant("state-obligation-has-source-occurrence"))?;
             branch.obligations.extend(
                 occurrences
@@ -1184,7 +1241,8 @@ impl Translator {
         }
 
         for (node, counter) in &debts.counters {
-            let occurrences = aliases.get(node)
+            let occurrences = aliases
+                .get(node)
                 .ok_or_else(|| invariant("state-window-has-source-occurrence"))?;
             match counter {
                 Counter::Deadline(counter) if counter.is_pending() => {
@@ -1218,7 +1276,8 @@ impl Translator {
         }
 
         for (node, remaining) in &debts.shifts {
-            let occurrences = aliases.get(node)
+            let occurrences = aliases
+                .get(node)
                 .ok_or_else(|| invariant("state-shift-has-source-occurrence"))?;
             for offset in remaining {
                 for occurrence in occurrences {
@@ -1251,7 +1310,8 @@ impl Translator {
             if Some(interval.node) == self.activation_root {
                 continue;
             }
-            let occurrences = aliases.get(&interval.node)
+            let occurrences = aliases
+                .get(&interval.node)
                 .ok_or_else(|| invariant("state-interval-has-source-occurrence"))?;
             let Node::Future { kind, .. } = self.ir.node(interval.node)? else {
                 return Err(invariant("state-interval-names-future-operator"));
@@ -1359,8 +1419,17 @@ impl Translator {
                         }
                         Window::Closed { upper, .. } => {
                             let seeded = if self.independent_live {
-                                let run = VirtualRun { youngest: 1, oldest: upper, guard, witness };
-                                let runs = if upper == 0 { &[][..] } else { std::slice::from_ref(&run) };
+                                let run = VirtualRun {
+                                    youngest: 1,
+                                    oldest: upper,
+                                    guard,
+                                    witness,
+                                };
+                                let runs = if upper == 0 {
+                                    &[][..]
+                                } else {
+                                    std::slice::from_ref(&run)
+                                };
                                 past.seed_closed(runs)
                             } else {
                                 past.stationary(guard, witness)
@@ -1377,7 +1446,10 @@ impl Translator {
             }
         }
         Ok(Config {
-            selected: Next { must: BTreeSet::from([root]), ..Next::default() },
+            selected: Next {
+                must: BTreeSet::from([root]),
+                ..Next::default()
+            },
             memory,
             history: BTreeMap::new(),
             before_origin: self.independent_live,
@@ -1419,23 +1491,29 @@ impl Translator {
         if !self.independent_live {
             return self.expand_sample(config, counted, SampleChoice::default());
         }
-        let samples: Vec<_> = self.history_samples.iter()
-            .filter(|plan| self.ir.has_future(plan.truth.0)).collect();
-        let seeds = if config.before_origin {
+        let samples: Vec<_> = self
+            .history_samples
+            .iter()
+            .filter(|plan| self.ir.has_future(plan.truth.0))
+            .collect();
+        let mut seeds = if config.before_origin {
             boundary::virtual_seeds(self, config)?
         } else {
-            vec![config.clone()]
+            let mut seeds = self.live_rows()?;
+            seeds.push(config.clone()).map_err(scratch_error)?;
+            seeds
         };
-        let mut transitions = Vec::new();
-        for seed in seeds {
+        let mut transitions = self.live_rows()?;
+        for seed in seeds.drain() {
             for sample in SampleChoice::enumerate(&samples) {
                 self.poll_live()?;
                 let row = self.expand_sample(&seed, counted, sample)?;
-                self.reserve_live(&mut transitions, row.len())?;
-                transitions.extend(row);
+                for transition in row {
+                    transitions.push(transition).map_err(scratch_error)?;
+                }
             }
         }
-        Ok(transitions)
+        Ok(transitions.into_vec())
     }
 
     /// Reconstruct a completed historical reading and check each of its
@@ -1518,7 +1596,8 @@ impl Translator {
         for id in &self.order {
             if self.ir.has_future(*id) {
                 if let Some(&value) = samples.get(id) {
-                    truths.conditions[id.index()] = if value { Dnf::always() } else { Dnf::never() };
+                    truths.conditions[id.index()] =
+                        if value { Dnf::always() } else { Dnf::never() };
                 }
                 continue;
             }
@@ -1656,7 +1735,9 @@ impl Translator {
         }
         let mut normalized = BTreeSet::<PendingInterval>::new();
         for interval in std::mem::take(&mut next.intervals) {
-            if normalized.last().is_some_and(|previous| previous.node == interval.node)
+            if normalized
+                .last()
+                .is_some_and(|previous| previous.node == interval.node)
                 && self.common_intervals.contains(&interval.node)
             {
                 let Node::Future { kind, .. } = self.ir.node(interval.node)? else {
@@ -1718,7 +1799,11 @@ impl Translator {
             return Ok(Progress::Continue(vec![branch]));
         }
         if let Some(constant) = self.constants.get(id.index()).copied().flatten() {
-            return Ok(Progress::Continue(if constant { vec![branch] } else { Vec::new() }));
+            return Ok(Progress::Continue(if constant {
+                vec![branch]
+            } else {
+                Vec::new()
+            }));
         }
         if !self.ir.has_future(id) {
             let branches = truths
@@ -1794,7 +1879,10 @@ impl Translator {
         mut branch: Branch,
         interval: PendingInterval,
     ) -> Result<Progress, AutomatonError> {
-        let Node::Future { kind, left, right, .. } = self.ir.node(interval.node)? else {
+        let Node::Future {
+            kind, left, right, ..
+        } = self.ir.node(interval.node)?
+        else {
             return Err(invariant("state-interval-names-future-operator"));
         };
         if !branch.visited_intervals.insert(interval) {

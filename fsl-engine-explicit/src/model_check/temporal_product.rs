@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Progress a TL product lane from authenticated C4 observations.
 
-use filament_exact::{Cancel, Value};
 use super::row_discovery::{
     CompositeRowKey, DiscoveryError, ParentPublisher, ProductDiscoveryStore, ProductRootPublisher,
 };
+use filament_exact::{Cancel, Value};
 use fsl_engine_kernel::model_check::graph::{ProductGraph, SharedProductPublication};
 use fsl_engine_kernel::model_check::product::{ProductState, RowProductIdentity};
 use fsl_engine_kernel::model_check::runtime_contract::{
-    CheckedStepDiscovery, ProductEdgeSink, ProductPositionSink, StoreError,
-    StoreProductStateId,
+    CheckedStepDiscovery, ProductEdgeSink, ProductPositionSink, StoreError, StoreProductStateId,
 };
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{
+    C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters,
+};
 use fsl_eval::simulation::model::{
     BorrowedPredicateReader, BorrowedRelation, ModelRowId, PreparedClauseLetters,
 };
@@ -22,18 +23,19 @@ use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
 use tl_mltl::discrete::{
-    ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext,
-    TemporalBindingIdentity, TemporalCancellation, TemporalClosure, TemporalError, TemporalLimits,
-    TemporalLiveState, TemporalLiveTransition, TemporalLiveness, TemporalMark, TemporalProgram,
-    TemporalReadError, TemporalState, TemporalTransition, TemporalVisit,
+    ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext, TemporalBindingIdentity,
+    TemporalCancellation, TemporalClosure, TemporalError, TemporalLimits, TemporalLiveState,
+    TemporalLiveTransition, TemporalLiveness, TemporalMark, TemporalProgram, TemporalReadError,
+    TemporalState, TemporalTransition, TemporalVisit,
 };
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
-mod row_adapter;
 pub(crate) mod proof;
+mod row_adapter;
 pub use row_adapter::{
-    reserve_temporal_storage, TemporalLoopAuthority, TemporalPositionAtoms, TemporalPositionProgress,
-    TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
+    reserve_temporal_storage, TemporalLoopAuthority, TemporalPositionAtoms,
+    TemporalPositionProgress, TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter,
+    TemporalRowError,
 };
 
 /// One binding of the checked property to a model instance.
@@ -127,7 +129,8 @@ pub struct TemporalProductEdge {
 pub struct TemporalProductBranches(Vec<TemporalTransition>);
 
 type TemporalPosition<P> = ProductState<[ModelRowId; 1], P>;
-pub(crate) type TemporalProductGraph<P> = ProductGraph<TemporalPosition<P>, TemporalProductEdge, (), ()>;
+pub(crate) type TemporalProductGraph<P> =
+    ProductGraph<TemporalPosition<P>, TemporalProductEdge, (), ()>;
 pub(crate) type SharedTemporalProductGraph<P> = Rc<RefCell<TemporalProductGraph<P>>>;
 
 /// C5 capability pairing one C2 parent ID with the publisher issued for that
@@ -215,7 +218,10 @@ where
                 .map_err(TemporalProductError::from)
         },
         move |_id, row, source, _root, miss_edge, _ctx| {
-            let state = ProductState { model: [row], property: miss_state };
+            let state = ProductState {
+                model: [row],
+                property: miss_state,
+            };
             SharedProductPublication::root(miss_graph, source, miss_edge, Some((state, ())))
                 .map_err(TemporalProductError::from)
         },
@@ -259,13 +265,26 @@ where
                     move |id| temporal_equals_retained(&equality_graph, id, &equality_state),
                     ctx,
                     move |_id, _row| {
-                        SharedProductPublication::step(existing_graph, parent_id, existing_edge, None)
-                            .map_err(TemporalProductError::from)
+                        SharedProductPublication::step(
+                            existing_graph,
+                            parent_id,
+                            existing_edge,
+                            None,
+                        )
+                        .map_err(TemporalProductError::from)
                     },
                     move |_id, row, _step, _ctx| {
-                        let state = ProductState { model: [row], property: miss_state };
-                        SharedProductPublication::step(miss_graph, parent_id, miss_edge, Some((state, ())))
-                            .map_err(TemporalProductError::from)
+                        let state = ProductState {
+                            model: [row],
+                            property: miss_state,
+                        };
+                        SharedProductPublication::step(
+                            miss_graph,
+                            parent_id,
+                            miss_edge,
+                            Some((state, ())),
+                        )
+                        .map_err(TemporalProductError::from)
                     },
                 )?;
             }
@@ -314,7 +333,10 @@ where
                 .map_err(TemporalProductError::from)
         },
         move |_id, row, _ctx| {
-            let state = ProductState { model: [row], property: miss_state };
+            let state = ProductState {
+                model: [row],
+                property: miss_state,
+            };
             SharedProductPublication::step(miss_graph, parent_id, miss_edge, Some((state, ())))
                 .map_err(TemporalProductError::from)
         },
@@ -410,13 +432,22 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         }
     }
 
-    pub(crate) fn for_liveness(self) -> Result<LiveTemporalProduct<'a, 's, 'm>, TemporalProductError> {
-        let plan = self.adapter.program().prepare_liveness(
-            !self.binding.negated,
-            self.binding.identity,
-            self.binding.context,
-        ).map_err(TemporalProductError::Temporal)?;
-        Ok(LiveTemporalProduct { product: self, plan })
+    pub(crate) fn for_liveness(
+        self,
+    ) -> Result<LiveTemporalProduct<'a, 's, 'm>, TemporalProductError> {
+        let plan = self
+            .adapter
+            .program()
+            .prepare_liveness(
+                !self.binding.negated,
+                self.binding.identity,
+                self.binding.context,
+            )
+            .map_err(TemporalProductError::Temporal)?;
+        Ok(LiveTemporalProduct {
+            product: self,
+            plan,
+        })
     }
 
     /// Process a progressed visit using a reader scoped to the producer's
@@ -524,8 +555,15 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         cancel: &Cancel,
         authority: &mut TemporalLoopAuthority<'_>,
     ) -> Result<TemporalProductBranches, TemporalProductError> {
-        self.visit(Some(state), &visit, context, &mut reader, cancel, Some(authority))
-            .map(TemporalProductBranches)
+        self.visit(
+            Some(state),
+            &visit,
+            context,
+            &mut reader,
+            cancel,
+            Some(authority),
+        )
+        .map(TemporalProductBranches)
     }
 }
 
@@ -547,10 +585,18 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         read: TemporalPositionRead<'_>,
         eval: &mut EvalContext<'_>,
     ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
-        let context = relation.product_child_observation(parent, step)
+        let context = relation
+            .product_child_observation(parent, step)
             .map_err(|error| TemporalRowError::Observation(error.into()))?;
         let cancel = eval.bounds().cancel().clone();
-        self.visit(Some(previous), visit, &context, relation.predicate_reader(eval), read, &cancel)
+        self.visit(
+            Some(previous),
+            visit,
+            &context,
+            relation.predicate_reader(eval),
+            read,
+            &cancel,
+        )
     }
 
     /// Progress before publication and return the complete reached TL state
@@ -565,15 +611,18 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         read: TemporalPositionRead<'_>,
         cancel: &Cancel,
     ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
-        self.product.adapter.progress_position(
-            &mut reader,
-            self.product.binding.instance,
-            context,
-            read,
-            visit.position,
-            None,
-            |program, atoms| self.advance(program, atoms, previous, visit, cancel),
-        ).map_err(progress_failure)
+        self.product
+            .adapter
+            .progress_position(
+                &mut reader,
+                self.product.binding.instance,
+                context,
+                read,
+                visit.position,
+                None,
+                |program, atoms| self.advance(program, atoms, previous, visit, cancel),
+            )
+            .map_err(progress_failure)
     }
 
     /// Progress a liveness visit over the original materialized observation.
@@ -581,6 +630,7 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
     pub(crate) fn visit_materialized(
         &self,
         letters: &dyn ModelLetters,
+        authority: &C4MaterializedRead<'_>,
         observation: C4MaterializedPosition<'_>,
         previous: Option<&TemporalLiveState>,
         visit: &TemporalProductVisit<'_>,
@@ -588,10 +638,19 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         eval: &mut EvalContext<'_>,
     ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
         let cancel = eval.bounds().cancel().clone();
-        self.product.adapter.progress_materialized(
-            letters, self.product.binding.instance, observation, read, visit.position, eval,
-            |program, atoms| self.advance(program, atoms, previous, visit, &cancel),
-        ).map_err(progress_failure)
+        self.product
+            .adapter
+            .progress_materialized(
+                letters,
+                authority,
+                self.product.binding.instance,
+                observation,
+                read,
+                visit.position,
+                eval,
+                |program, atoms| self.advance(program, atoms, previous, visit, &cancel),
+            )
+            .map_err(progress_failure)
     }
 
     fn advance(
@@ -612,10 +671,19 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         let cancel = CallerCancel(cancel);
         match previous {
             Some(state) => program.advance_live(
-                &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
+                &self.plan,
+                state,
+                observation,
+                atoms,
+                self.product.binding.limits,
+                &cancel,
             ),
             None => program.initial_live(
-                &self.plan, observation, atoms, self.product.binding.limits, &cancel,
+                &self.plan,
+                observation,
+                atoms,
+                self.product.binding.limits,
+                &cancel,
             ),
         }
     }

@@ -120,15 +120,16 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity}
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::SubjectKind;
-use tl_mltl::discrete::{TemporalClosure, TemporalLiveState, TemporalLiveTransition};
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
-use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters, ProtocolSubject};
+use fsl_eval::model_subject::{
+    C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters, ProtocolSubject,
+};
 use fsl_eval::simulation::model::BorrowedPredicateError;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
-    ModelSystem, PredicateReading,
+    ModelSystem, PredicateReading, PreparedClauseLetters,
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
@@ -162,6 +163,7 @@ use fsl_replay_base::model_check::outcome::{
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use tl_mltl::discrete::{TemporalClosure, TemporalLiveState, TemporalLiveTransition};
 
 use ix_trace_rs::implements;
 
@@ -181,15 +183,15 @@ use super::graph::{
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
-use super::temporal_product::{
-    LiveTemporalProduct, TemporalPositionProgress, TemporalPositionRead, TemporalProduct,
-    TemporalProductBinding, TemporalProductError, TemporalProductVisit, TemporalRowError,
-};
 use super::quotient::{
     Analysis as QuotientAnalysis, Analyzer, Quotient, QuotientConstraint, QuotientEdge,
     QuotientStateId, QuotientStateIds, QuotientStop,
 };
 use super::reduce;
+use super::temporal_product::{
+    LiveTemporalProduct, TemporalPositionProgress, TemporalPositionRead, TemporalProduct,
+    TemporalProductBinding, TemporalProductError, TemporalProductVisit, TemporalRowError,
+};
 use crate::model_check::refusal::LivenessRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -786,6 +788,11 @@ fn model_state_retained_bytes(
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
+    fn bind_c4_reader<'a>(
+        &'a self,
+        prepared: &'a PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'a>, BorrowedPredicateError>;
+
     /// Lend the observation of the actual transition target. The transition
     /// is absent at roots and synthetic stutters.
     fn with_c4_observation<R>(
@@ -940,6 +947,13 @@ fn retained<'l, S: LiveSubject>(
 
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
+
+    fn bind_c4_reader<'r>(
+        &'r self,
+        prepared: &'r PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'r>, BorrowedPredicateError> {
+        self.bind_materialized_c4(prepared)
+    }
 
     fn with_c4_observation<R>(
         &self,
@@ -1206,6 +1220,13 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    fn bind_c4_reader<'r>(
+        &'r self,
+        prepared: &'r PreparedClauseLetters<'_, '_>,
+    ) -> Result<C4MaterializedRead<'r>, BorrowedPredicateError> {
+        self.model().bind_materialized_c4(prepared)
+    }
 
     fn with_c4_observation<R>(
         &self,
@@ -2074,6 +2095,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     probe: Option<&'r super::probe::ModelCheckProbe>,
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
+    c4_read: C4MaterializedRead<'r>,
     atoms: Vec<EvaluatorFormulaNodeId>,
     /// Protocol-anchor reads derived from the checked source atoms, or
     /// unknown when an atom form has no supported anchor derivation.
@@ -2122,7 +2144,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         previous: Option<&tl_mltl::discrete::TemporalLiveState>,
         visit: &TemporalProductVisit<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TemporalPositionProgress<tl_mltl::discrete::TemporalLiveTransition>, TemporalProductError> {
+    ) -> Result<
+        TemporalPositionProgress<tl_mltl::discrete::TemporalLiveTransition>,
+        TemporalProductError,
+    > {
         let read = TemporalPositionRead::Liveness {
             guard: self.guarded,
             initialize_captures: match self.captured {
@@ -2132,9 +2157,19 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             },
             captures: None,
         };
-        self.system.with_c4_observation(state, transition, |observation| {
-            self.temporal.visit_materialized(self.letters, observation, previous, visit, read, ctx)
-        }).map_err(TemporalRowError::Observation)?
+        self.system
+            .with_c4_observation(state, transition, |observation| {
+                self.temporal.visit_materialized(
+                    self.letters,
+                    &self.c4_read,
+                    observation,
+                    previous,
+                    visit,
+                    read,
+                    ctx,
+                )
+            })
+            .map_err(TemporalRowError::Observation)?
     }
 
     fn live_properties(
@@ -2149,32 +2184,50 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let position = u64::try_from(position)
             .map_err(|_| self.record(Halt::Refusal(fault("temporal-visit-position"))))?;
         let visit = TemporalProductVisit {
-            position, counted_edge: counted,
+            position,
+            counted_edge: counted,
             active: previous.is_none() || self.each,
             closure: TemporalClosure::Open,
         };
         let progress = match self.read_live_position(state, transition, previous, &visit, ctx) {
             Ok(progress) => progress,
             Err(TemporalProductError::Read(TemporalRowError::NonBoolean {
-                atom, reading: PredicateReading::Undefined { cause, .. },
+                atom,
+                reading: PredicateReading::Undefined { cause, .. },
             })) => {
                 return Ok(vec![Property::Undefined {
-                    locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
+                    locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
+                        atom.index(),
+                    )),
                     cause,
                 }]);
             }
             Err(error) => return Err(self.temporal_failure(error, ctx)),
         };
         if let Some(AtomReading::Undefined(cause)) = progress.activation {
-            return Ok(vec![Property::Undefined { locus: UndefinedLocus::Activation, cause }]);
+            return Ok(vec![Property::Undefined {
+                locus: UndefinedLocus::Activation,
+                cause,
+            }]);
         }
         if let Some((CaptureReading::Undefined { capture, cause }, _)) = progress.captures {
-            return Ok(vec![Property::Undefined { locus: UndefinedLocus::Capture(capture), cause }]);
+            return Ok(vec![Property::Undefined {
+                locus: UndefinedLocus::Capture(capture),
+                cause,
+            }]);
         }
-        Ok(progress.transitions.into_iter().map(|transition| Property::After(Arc::new(transition.state))).collect())
+        Ok(progress
+            .transitions
+            .into_iter()
+            .map(|transition| Property::After(Arc::new(transition.state)))
+            .collect())
     }
 
-    fn temporal_failure(&self, error: TemporalProductError, ctx: &EvalContext<'_>) -> ExpansionFailure {
+    fn temporal_failure(
+        &self,
+        error: TemporalProductError,
+        ctx: &EvalContext<'_>,
+    ) -> ExpansionFailure {
         use fsl_eval::model_subject::AtomStop;
         use tl_mltl::discrete::TemporalError;
 
@@ -2185,28 +2238,39 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 | TemporalRowError::Captures(error)
                 | TemporalRowError::Read { source: error, .. },
             ) => self.atom_stop(self.letters.c4_stop(error), ctx),
-            TemporalProductError::Read(TemporalRowError::NonBoolean {
-                reading: PredicateReading::Refused(outcome), ..
-            } | TemporalRowError::Incomplete { outcome, .. }) => {
-                match Arc::try_unwrap(outcome) {
-                    Ok(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause)) => {
-                        self.atom_stop(AtomStop::FamilyIncomplete(cause), ctx)
-                    }
-                    Ok(outcome) => self.atom_stop(AtomStop::Refused(Box::new(outcome)), ctx),
-                    Err(_) => self.record(Halt::Refusal(fault("owned-temporal-outcome"))),
+            TemporalProductError::Read(
+                TemporalRowError::NonBoolean {
+                    reading: PredicateReading::Refused(outcome),
+                    ..
                 }
-            }
+                | TemporalRowError::Incomplete { outcome, .. },
+            ) => match Arc::try_unwrap(outcome) {
+                Ok(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause)) => {
+                    self.atom_stop(AtomStop::FamilyIncomplete(cause), ctx)
+                }
+                Ok(outcome) => self.atom_stop(AtomStop::Refused(Box::new(outcome)), ctx),
+                Err(_) => self.record(Halt::Refusal(fault("owned-temporal-outcome"))),
+            },
             TemporalProductError::Read(TemporalRowError::Stopped(stop)) => {
                 self.atom_stop(stop.into(), ctx)
             }
-            TemporalProductError::Temporal(TemporalError::Cancelled) => ctx.bounds().cancel().cause()
+            TemporalProductError::Temporal(TemporalError::Cancelled) => ctx
+                .bounds()
+                .cancel()
+                .cause()
                 .map(|cause| self.record(Halt::Cancelled(cause)))
-                .unwrap_or_else(|| self.record(Halt::Refusal(fault("temporal-cancellation-cause")))),
+                .unwrap_or_else(|| {
+                    self.record(Halt::Refusal(fault("temporal-cancellation-cause")))
+                }),
             TemporalProductError::Temporal(TemporalError::StateLimit) => {
                 self.record(Halt::Automaton(self.max_automaton_states))
             }
-            TemporalProductError::Temporal(TemporalError::Allocation | TemporalError::PastMemoryLimit)
-            | TemporalProductError::Read(TemporalRowError::Allocation(_)) => self.record(Halt::ResourceExhausted),
+            TemporalProductError::Temporal(
+                TemporalError::Allocation | TemporalError::PastMemoryLimit,
+            )
+            | TemporalProductError::Read(TemporalRowError::Allocation(_)) => {
+                self.record(Halt::ResourceExhausted)
+            }
             _ => self.record(Halt::Refusal(fault("temporal-product-progression"))),
         }
     }
@@ -2235,9 +2299,12 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let new_remainder = match &state.property {
             Property::After(temporal) if !remainders.contains(temporal) => {
                 if widen(remainders.len()) >= self.max_automaton_states {
-                    return Err(self.record(Halt::Automaton(self.max_automaton_states)).catalog_code());
+                    return Err(self
+                        .record(Halt::Automaton(self.max_automaton_states))
+                        .catalog_code());
                 }
-                remainders.try_reserve(1)
+                remainders
+                    .try_reserve(1)
                     .map_err(|_| self.record(Halt::ResourceExhausted).catalog_code())?;
                 Some(temporal)
             }
@@ -2253,7 +2320,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     .saturating_add(size_of_val(view.correlations));
                 for (_, memory) in view.history {
                     if let LivePastMemory::Window { bands, .. } = memory {
-                        bytes = bytes.saturating_add(bands.capacity().saturating_mul(size_of::<HistoryBand>()));
+                        bytes = bytes.saturating_add(
+                            bands.capacity().saturating_mul(size_of::<HistoryBand>()),
+                        );
                     }
                 }
                 bytes
@@ -2481,11 +2550,17 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let mut read = |bound: &mut BoundPredicateReader<'_, '_, '_, '_>| {
             let mut check = || {
                 let active = if self.guarded {
-                    match bound.read_activation().map_err(TemporalRowError::Activation)? {
+                    match bound
+                        .read_activation()
+                        .map_err(TemporalRowError::Activation)?
+                    {
                         AtomReading::True => true,
                         AtomReading::False => false,
                         AtomReading::Undefined(cause) => {
-                            return Ok(Reading::Undefined { locus: UndefinedLocus::Activation, cause });
+                            return Ok(Reading::Undefined {
+                                locus: UndefinedLocus::Activation,
+                                cause,
+                            });
                         }
                     }
                 } else {
@@ -2497,9 +2572,13 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     CaptureSite::Activations => active,
                 };
                 if capturing {
-                    let (captures, _) = bound.read_captures().map_err(TemporalRowError::Captures)?;
+                    let (captures, _) =
+                        bound.read_captures().map_err(TemporalRowError::Captures)?;
                     if let CaptureReading::Undefined { capture, cause } = captures {
-                        return Ok(Reading::Undefined { locus: UndefinedLocus::Capture(capture), cause });
+                        return Ok(Reading::Undefined {
+                            locus: UndefinedLocus::Capture(capture),
+                            cause,
+                        });
                     }
                 }
                 bound.with_uncaptured_atoms(|atom_reader| {
@@ -2514,7 +2593,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                             PredicateReading::True | PredicateReading::False => {}
                             PredicateReading::Undefined { cause, .. } => {
                                 return Ok(Reading::Undefined {
-                                    locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
+                                    locus: UndefinedLocus::Atom(
+                                        SourceFormulaNodeId::from_arena_index(atom.index()),
+                                    ),
                                     cause,
                                 });
                             }
@@ -2528,9 +2609,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             };
             reading = Some(check());
         };
-        let observed = self.system.with_c4_observation(state, transition, |observation| {
-            self.letters.with_c4_position(self.binding, observation, ctx, &mut read)
-        }).map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
+        let observed = self
+            .system
+            .with_c4_observation(state, transition, |observation| {
+                self.letters.with_c4_position(
+                    &self.c4_read,
+                    self.binding,
+                    observation,
+                    ctx,
+                    &mut read,
+                )
+            })
+            .map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
         observed.map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
         reading
             .ok_or_else(|| self.record(Halt::Refusal(fault("missing-materialized-reading"))))?
@@ -2607,7 +2697,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             let properties = self.live_properties(&model, None, None, 0, true, ctx)?;
             if properties.is_empty() {
-                initial.payloads.push((source, roots::Root::Dead(model.clone())));
+                initial
+                    .payloads
+                    .push((source, roots::Root::Dead(model.clone())));
             }
             for property in properties {
                 let state = LState {
@@ -2620,9 +2712,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 };
                 initial.payloads.push((source, roots::Root::Product(state)));
             }
-            source = source.checked_add(1).ok_or_else(|| {
-                self.record(Halt::Refusal(fault("temporal-root-ordinal")))
-            })?;
+            source = source
+                .checked_add(1)
+                .ok_or_else(|| self.record(Halt::Refusal(fault("temporal-root-ordinal"))))?;
         }
         Ok(false)
     }
@@ -2797,11 +2889,20 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => None,
             };
             let properties = self.live_properties(
-                &model, model_transition, Some(before), state.depth.saturating_add(1), counted, ctx,
+                &model,
+                model_transition,
+                Some(before),
+                state.depth.saturating_add(1),
+                counted,
+                ctx,
             )?;
             if properties.is_empty() {
                 self.dead.borrow_mut().push(DeadRoot {
-                    via: Some((state.model_key.clone(), Arc::clone(before), transition.clone())),
+                    via: Some((
+                        state.model_key.clone(),
+                        Arc::clone(before),
+                        transition.clone(),
+                    )),
                     model: model.clone(),
                     depth: state.depth.saturating_add(1),
                 });
@@ -2968,14 +3069,19 @@ impl<S: LiveSubject> RetainedTypedIdentity<Self> for LassoSystem<'_, S> {
         options: super::FingerprintOptions,
     ) -> Result<(), filament_canonical::Error> {
         state.digest = Some(fingerprint::digest(
-            options, &state.model_key, &state.property, self.identity.input_bytes,
+            options,
+            &state.model_key,
+            &state.property,
+            self.identity.input_bytes,
         )?);
         Ok(())
     }
 
     fn fingerprint(&self, state: &LState<S::State>) -> u64 {
         if let Some(digest) = state.digest {
-            let prefix = digest.first_chunk::<8>().expect("a digest holds its index prefix");
+            let prefix = digest
+                .first_chunk::<8>()
+                .expect("a digest holds its index prefix");
             return u64::from_be_bytes(*prefix);
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2986,15 +3092,20 @@ impl<S: LiveSubject> RetainedTypedIdentity<Self> for LassoSystem<'_, S> {
         hasher.finish()
     }
 
-    fn matches(&self, state: &LState<S::State>, retained: &LStateReconstruction<S::Reconstruction>) -> bool {
+    fn matches(
+        &self,
+        state: &LState<S::State>,
+        retained: &LStateReconstruction<S::Reconstruction>,
+    ) -> bool {
         if state.digest.is_some() || retained.digest.is_some() {
             return state.digest == retained.digest;
         }
-        state.model_key == retained.model_key && match (&state.property, &retained.property) {
-            (Property::After(left), Property::After(right)) => left == right,
-            (Property::Undefined { .. }, Property::Undefined { .. }) => true,
-            _ => false,
-        }
+        state.model_key == retained.model_key
+            && match (&state.property, &retained.property) {
+                (Property::After(left), Property::After(right)) => left == right,
+                (Property::Undefined { .. }, Property::Undefined { .. }) => true,
+                _ => false,
+            }
     }
 
     fn frontier_model(&self, retained: &LStateReconstruction<S::Reconstruction>) -> StateKey {
@@ -3531,17 +3642,22 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         binding: &'r Binding,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<LiveTemporalProduct<'r, 'r, 'r>, TemporalProductError> {
+    ) -> Result<(LiveTemporalProduct<'r, 'r, 'r>, C4MaterializedRead<'r>), TemporalProductError>
+    {
         use filament_checked::model::temporal::Activation;
         use tl_mltl::discrete::{
             DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
-            TemporalActivationMode, TemporalBindingContext, TemporalBindingIdentity, TemporalLimits,
+            TemporalActivationMode, TemporalBindingContext, TemporalBindingIdentity,
+            TemporalLimits,
         };
         use tl_syntax::formula::discrete::{
             DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity,
         };
 
-        let ordinal = self.bindings.iter().position(|candidate| std::ptr::eq(candidate, binding))
+        let ordinal = self
+            .bindings
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, binding))
             .and_then(|ordinal| u64::try_from(ordinal).ok())
             .ok_or(TemporalRowError::Index)?;
         let activation = match self.clause.activation() {
@@ -3559,7 +3675,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     cutoff: None,
                     active: true,
                 },
-                distance: if S::COUNTED_STEPS { DistanceMode::Counted } else { DistanceMode::Position },
+                distance: if S::COUNTED_STEPS {
+                    DistanceMode::Counted
+                } else {
+                    DistanceMode::Position
+                },
                 activation,
             },
             limits: TemporalLimits {
@@ -3570,14 +3690,22 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             },
             negated: true,
         };
-        if let Some(template) = self.temporal_template.get() {
-            return template.with_binding(binding).for_liveness();
-        }
         let prepared = self.letters.prepared_clause().ok_or_else(|| {
-            TemporalRowError::Observation(fsl_eval::model_subject::AtomStop::Fault(
-                InternalFault::new("liveness", "missing-checked-c4-preparation"),
-            ).into())
+            TemporalRowError::Observation(
+                fsl_eval::model_subject::AtomStop::Fault(InternalFault::new(
+                    "liveness",
+                    "missing-checked-c4-preparation",
+                ))
+                .into(),
+            )
         })?;
+        let c4_read = self
+            .system
+            .bind_c4_reader(prepared)
+            .map_err(TemporalRowError::Observation)?;
+        if let Some(template) = self.temporal_template.get() {
+            return Ok((template.with_binding(binding).for_liveness()?, c4_read));
+        }
         let template = TemporalProduct::prepare(
             prepared,
             ExecutionRegistryIdentity::new(0),
@@ -3594,7 +3722,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             binding,
             ctx,
         )?;
-        self.temporal_template.get_or_init(|| template).with_binding(binding).for_liveness()
+        let product = self
+            .temporal_template
+            .get_or_init(|| template)
+            .with_binding(binding)
+            .for_liveness()?;
+        Ok((product, c4_read))
     }
 
     /// Fairness set retained with counterexamples and consumed by any
@@ -4252,7 +4385,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
-        let temporal = match self.prepare_live_product(binding, ctx) {
+        let (temporal, c4_read) = match self.prepare_live_product(binding, ctx) {
             Ok(product) => product,
             Err(TemporalProductError::Read(TemporalRowError::Stopped(stop))) => {
                 let record = exec::record(ctx, stop).map_err(stopped_refusal)?;
@@ -4266,11 +4399,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             Err(_) => return Err(fault("en1-temporal-preparation")),
         };
-        let atoms: Vec<_> = self.clause.formula().nodes().iter().enumerate()
+        let atoms: Vec<_> = self
+            .clause
+            .formula()
+            .nodes()
+            .iter()
+            .enumerate()
             .filter_map(|(index, node)| {
                 matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
                     .then_some(EvaluatorFormulaNodeId::from_arena_index(index))
-            }).collect();
+            })
+            .collect();
         let source_atoms: Vec<_> = atoms
             .iter()
             .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
@@ -4287,13 +4426,20 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             probe: self.request.probe,
             letters: self.letters,
             binding: &binding.instance,
+            c4_read,
             atoms,
             anchor_reads,
             temporal,
             max_automaton_states: self.request.limits.max_automaton_states,
             remainders: RefCell::new(HashSet::new()),
-            guarded: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { guarded: true }),
-            each: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { .. }),
+            guarded: matches!(
+                self.clause.activation(),
+                filament_checked::model::temporal::Activation::Each { guarded: true }
+            ),
+            each: matches!(
+                self.clause.activation(),
+                filament_checked::model::temporal::Activation::Each { .. }
+            ),
             expansions: Rc::clone(&self.expansions),
             retained: self.retained,
             successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
@@ -4331,12 +4477,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             | Outcome::Cancelled { stats, .. }
             | Outcome::Stopped { stats, .. } => stats.transitions,
         };
-        let automaton_states = widen(exploration.graph.states().iter().filter_map(|state| {
-            match &state.reconstruction.property {
-                Property::After(at) => Some(at),
-                Property::Undefined { .. } => None,
-            }
-        }).collect::<HashSet<_>>().len());
+        let automaton_states = widen(
+            exploration
+                .graph
+                .states()
+                .iter()
+                .filter_map(|state| match &state.reconstruction.property {
+                    Property::After(at) => Some(at),
+                    Property::Undefined { .. } => None,
+                })
+                .collect::<HashSet<_>>()
+                .len(),
+        );
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
         for state in exploration.graph.states() {
             if state
@@ -4680,11 +4832,19 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 Some(reading) => reading.clone(),
                 None => {
                     let entry = &roots[node.root];
-                    let transition = entry.via.as_ref().and_then(|(_, _, transition)| match transition {
-                        ProductTransition::Model(step) => Some(step),
-                        ProductTransition::TerminalStutter | ProductTransition::StutterClosure => None,
-                    });
-                    match run.product.reading_at(&model, transition, entry.via.is_none(), ctx) {
+                    let transition =
+                        entry
+                            .via
+                            .as_ref()
+                            .and_then(|(_, _, transition)| match transition {
+                                ProductTransition::Model(step) => Some(step),
+                                ProductTransition::TerminalStutter
+                                | ProductTransition::StutterClosure => None,
+                            });
+                    match run
+                        .product
+                        .reading_at(&model, transition, entry.via.is_none(), ctx)
+                    {
                         Ok(reading) => reading,
                         Err(_) => {
                             stop(&mut phase, ctx)?;
@@ -4834,7 +4994,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         return Ok(phase);
                     }
                     *states_left -= 1;
-                    let reading = match run.product.reading_at(&next, Some(&transition), false, ctx) {
+                    let reading = match run.product.reading_at(&next, Some(&transition), false, ctx)
+                    {
                         Ok(reading) => reading,
                         Err(_) => {
                             stop(&mut phase, ctx)?;

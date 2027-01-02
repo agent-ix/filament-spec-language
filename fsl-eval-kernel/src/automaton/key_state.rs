@@ -21,7 +21,9 @@ use filament_semantic_value::bound::TemporalUpper;
 use ix_trace_rs::implements;
 
 use super::key::{ascending, canonical, decimal, decimal_wide, exactly, KeyRefusal, SubjectKind};
-use super::key_history_buchi::{HistoryAssertion, HistoryAssertionOwner, HistoryDebt, HistoryMembership};
+use super::key_history_buchi::{
+    HistoryAssertion, HistoryAssertionOwner, HistoryDebt, HistoryMembership,
+};
 use crate::Enc;
 
 /// The most operand paths a formula shape indexes: a shared checked node at
@@ -531,9 +533,24 @@ enum PastClass {
 }
 
 impl FormulaShape {
+    pub(super) fn needs_history_form(&self, subject: SubjectKind) -> bool {
+        self.nodes.iter().any(|(path, node)| {
+            node.is_future()
+                && (self.nearest_past(path).is_some()
+                    || node.interval.is_some_and(|bounds| {
+                        (bounds.lower != 0
+                            && (bounds.upper.is_none() || subject == SubjectKind::Protocol))
+                            || (bounds.lower == 0
+                                && bounds.upper.is_some()
+                                && node.temporal_operand)
+                    }))
+        })
+    }
+
     fn nearest_past(&self, path: &[u64]) -> Option<usize> {
         (0..path.len()).rev().find(|&end| {
-            self.get(&path[..end]).is_some_and(|node| matches!(node.op, Some(Op::Past(_))))
+            self.get(&path[..end])
+                .is_some_and(|node| matches!(node.op, Some(Op::Past(_))))
         })
     }
 
@@ -556,7 +573,8 @@ impl FormulaShape {
             return false;
         }
         self.get(&future.path).is_some_and(|node| {
-            node.is_future() && (!acceptance || node.least_fixed_point(future.polarity) == Some(true))
+            node.is_future()
+                && (!acceptance || node.least_fixed_point(future.polarity) == Some(true))
         })
     }
 
@@ -962,7 +980,9 @@ impl Reader<'_> {
         let configuration = Configuration {
             obligations: set(obligations, self.max_bytes, |entry| self.obligation(entry))?,
             past: set(past, self.max_bytes, |entry| self.past(entry))?,
-            windows: set(windows, self.max_bytes, |entry| self.window(entry, extended))?,
+            windows: set(windows, self.max_bytes, |entry| {
+                self.window(entry, extended)
+            })?,
             acceptance: set(acceptance, self.max_bytes, |entry| self.accepted(entry))?,
         };
         self.coherent(&configuration, extended, buchi)?;
@@ -972,7 +992,12 @@ impl Reader<'_> {
     /// The cross-member rules of one configuration: one window per signed
     /// occurrence, no interval debt stored in both obligations and windows,
     /// and past memory for exactly the formula's past occurrences.
-    fn coherent(&self, configuration: &Configuration, extended: bool, buchi: bool) -> Result<(), KeyRefusal> {
+    fn coherent(
+        &self,
+        configuration: &Configuration,
+        extended: bool,
+        buchi: bool,
+    ) -> Result<(), KeyRefusal> {
         let mut windowed: Vec<&Occurrence> = Vec::new();
         for window in &configuration.windows {
             if extended && matches!(window, Window::Shift(..)) {
@@ -1036,7 +1061,12 @@ impl Reader<'_> {
     /// A branch belongs to a least-fixed-point occurrence's acceptance set
     /// exactly when that occurrence is not carried from this position.
     #[implements("FR-338-AC-23")]
-    fn membership(&self, configuration: &Configuration, extended: bool, buchi: bool) -> Result<(), KeyRefusal> {
+    fn membership(
+        &self,
+        configuration: &Configuration,
+        extended: bool,
+        buchi: bool,
+    ) -> Result<(), KeyRefusal> {
         for (path, node) in &self.shape.nodes {
             if !self.has_acceptance(node) || (extended && self.shape.nearest_past(path).is_some()) {
                 continue;
@@ -1069,33 +1099,50 @@ impl Reader<'_> {
         Ok(())
     }
 
-    pub(super) fn history_assertions(&self, node: NodeRef<'_>) -> Result<Vec<HistoryAssertion>, KeyRefusal> {
+    pub(super) fn history_assertions(
+        &self,
+        node: NodeRef<'_>,
+    ) -> Result<Vec<HistoryAssertion>, KeyRefusal> {
         set(node, self.max_bytes, |entry| {
             let [owner, debt] = exactly(members(entry)?.into_iter()).ok_or(KeyRefusal::Members)?;
             let owner = self.history_owner(owner)?;
             let fields = members(debt)?;
             let debt = if fields.get(2).is_some_and(|tag| {
-                matches!(tag.node(), Node::String("deadline" | "extent" | "offsets" | "shift"))
+                matches!(
+                    tag.node(),
+                    Node::String("deadline" | "extent" | "offsets" | "shift")
+                )
             }) {
                 HistoryDebt::Window(self.window(debt, true)?)
             } else {
                 HistoryDebt::Obligation(self.obligation(debt)?)
             };
-            if !self.shape.permits_history_fact(&owner.past, owner.operand, debt.occurrence(), false) {
+            if !self.shape.permits_history_fact(
+                &owner.past,
+                owner.operand,
+                debt.occurrence(),
+                false,
+            ) {
                 return Err(KeyRefusal::Unresolved);
             }
             Ok(HistoryAssertion { owner, debt })
         })
     }
 
-    pub(super) fn history_membership(&self, node: NodeRef<'_>) -> Result<Vec<HistoryMembership>, KeyRefusal> {
+    pub(super) fn history_membership(
+        &self,
+        node: NodeRef<'_>,
+    ) -> Result<Vec<HistoryMembership>, KeyRefusal> {
         set(node, self.max_bytes, |entry| {
-            let [owner, member] = exactly(members(entry)?.into_iter()).ok_or(KeyRefusal::Members)?;
+            let [owner, member] =
+                exactly(members(entry)?.into_iter()).ok_or(KeyRefusal::Members)?;
             let owner = self.history_owner(owner)?;
             let [path, sign] = exactly(members(member)?.into_iter()).ok_or(KeyRefusal::Members)?;
             let (occurrence, shaped) = self.occurrence(path, sign)?;
             if !self.has_acceptance(shaped)
-                || !self.shape.permits_history_fact(&owner.past, owner.operand, &occurrence, true)
+                || !self
+                    .shape
+                    .permits_history_fact(&owner.past, owner.operand, &occurrence, true)
             {
                 return Err(KeyRefusal::Unresolved);
             }
@@ -1104,7 +1151,8 @@ impl Reader<'_> {
     }
 
     fn history_owner(&self, owner: NodeRef<'_>) -> Result<HistoryAssertionOwner, KeyRefusal> {
-        let [path, sign, operand] = exactly(members(owner)?.into_iter()).ok_or(KeyRefusal::Members)?;
+        let [path, sign, operand] =
+            exactly(members(owner)?.into_iter()).ok_or(KeyRefusal::Members)?;
         let (past, shaped) = self.occurrence(path, sign)?;
         let operand = decimal(string(operand)?)?;
         if !matches!(shaped.op, Some(Op::Past(_))) || operand > 1 {
@@ -1194,7 +1242,11 @@ impl Reader<'_> {
             return Err(KeyRefusal::Unresolved);
         };
         let eventual = node.least_fixed_point(occurrence.polarity);
-        let nested = if extended { node.temporal_operand } else { node.nested_interval };
+        let nested = if extended {
+            node.temporal_operand
+        } else {
+            node.nested_interval
+        };
         let common = checked.lower == 0 && !nested;
         match (kind, checked.upper) {
             ("deadline" | "extent", Some(upper)) => {

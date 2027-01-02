@@ -25,10 +25,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::{
-    closure_shape, invariant_atom, is_safety_translated,
-    AutomatonError, BoundedTranslation, BuchiStates, ContextBinding, NotTranslated,
-    SafetyStates, SafetyTranslation, StateContext, SubjectKind,
-    TranslationRefusal, MAX_ATOMS,
+    closure_shape, invariant_atom, is_safety_translated, AutomatonError, BoundedTranslation,
+    BuchiStates, ContextBinding, NotTranslated, SafetyStates, SafetyTranslation, StateContext,
+    SubjectKind, TranslationRefusal, MAX_ATOMS,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
@@ -236,7 +235,14 @@ impl Translation {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
             Self::Monitored(states) => states.admit(octets).map(|_| ()),
             Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
-            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
+            Self::Liveness(translation) => {
+                let (_, state) = translation.keys.admit(octets)?;
+                let history = matches!(state, fsl_eval::automaton::BuchiState::History(_));
+                if history != translation.keys.uses_history_form() {
+                    return Err(fsl_eval::automaton::KeyRefusal::Members);
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -386,9 +392,7 @@ impl ModelCheckItem<'_> {
         self.build_instances(
             provide,
             context,
-            Some(Tp4 {
-                subject_kind,
-            }),
+            Some(Tp4 { subject_kind }),
             limits.identity,
         )
     }

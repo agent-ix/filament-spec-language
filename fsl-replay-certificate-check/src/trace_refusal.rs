@@ -494,6 +494,8 @@ impl ModelTraceRefusal {
             Self::NotSimulated(refusal) => not_simulated_code(refusal),
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::Allocation { .. })
+            | Self::Automaton(fsl_eval::automaton::AutomatonError::WorkspaceLimit { .. })
+            | Self::Automaton(fsl_eval::automaton::AutomatonError::Capacity { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 Code::ResourceExhausted
             }
@@ -660,12 +662,16 @@ mod identity_tests {
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         assert_eq!(refusal.cause(), Some("input-bytes-exceeded"));
         assert!(
-            refusal.to_string().starts_with("stage_limit_exceeded/input-bytes-exceeded:"),
+            refusal
+                .to_string()
+                .starts_with("stage_limit_exceeded/input-bytes-exceeded:"),
             "{refusal}"
         );
         assert_eq!(refusal.native_allocation_requested(), None);
-        let InconclusiveCause::ReplayRefusedAtLimit { code, limit: carried } =
-            InconclusiveCause::from(&refusal)
+        let InconclusiveCause::ReplayRefusedAtLimit {
+            code,
+            limit: carried,
+        } = InconclusiveCause::from(&refusal)
         else {
             panic!("the limit reaches the reporting boundary");
         };
@@ -688,7 +694,9 @@ mod identity_tests {
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert!(
-            refusal.to_string().starts_with("invalid_runtime_input/invalid-value:"),
+            refusal
+                .to_string()
+                .starts_with("invalid_runtime_input/invalid-value:"),
             "{refusal}"
         );
         assert_eq!(refusal.native_allocation_requested(), None);

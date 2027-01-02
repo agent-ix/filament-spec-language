@@ -112,7 +112,8 @@ For FR-338's `history-buchi/v1` alternative, that order includes the
 independently derived signed history acceptance identities. Each identity
 includes the checked past owner, operand index and signed least future
 occurrence. The checker derives membership from the reconstructed branch,
-including carried assertions introduced while waiting. FR-338's activation
+including carried assertions introduced while waiting and any discharge
+recomputed at a position that also carries a new obligation. FR-338's activation
 membership still depends on phase. A certificate cannot supply a different
 catalog or reorder its indices.
 

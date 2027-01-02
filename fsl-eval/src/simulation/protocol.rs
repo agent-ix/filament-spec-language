@@ -77,7 +77,9 @@ use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
-use crate::model_subject::{AtomStop, C4MaterializedPosition, CapacityBinding, ModelInstance, ProtocolSubject};
+use crate::model_subject::{
+    AtomStop, C4MaterializedPosition, CapacityBinding, ModelInstance, ProtocolSubject,
+};
 use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::footprint::Location;
@@ -87,8 +89,8 @@ use crate::simulation::model::encode::{
 };
 use crate::simulation::model::{
     verdict, BorrowedPredicateError, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome,
-    FootprintError, ModelEvaluator,
-    ModelFinding, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
+    FootprintError, ModelEvaluator, ModelFinding, ModelSimState, ModelSystem, Observed,
+    TerminalClass, BROKEN,
 };
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
@@ -426,7 +428,8 @@ impl From<ExpansionFailure> for ProtocolRefusal {
             ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            failure @ (ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_)) => {
+            failure @ (ExpansionFailure::Fault(_)
+            | ExpansionFailure::NativePredicateProvider(_)) => {
                 Self::CatalogFault(failure.catalog_code())
             }
         }
@@ -1075,31 +1078,18 @@ fn value_retained_bytes(
     value.map_or(Ok(0), |value| value.checked_retained_bytes(bounds))
 }
 
-fn bound_retained_bytes(
-    bound: &Bound,
-    bounds: &filament_exact::Bounds,
-) -> Result<usize, Stop> {
-    Ok(
-        std::mem::size_of::<Bound>().saturating_add(value_retained_bytes(
-            bound.value.as_deref(),
-            bounds,
-        )?),
-    )
+fn bound_retained_bytes(bound: &Bound, bounds: &filament_exact::Bounds) -> Result<usize, Stop> {
+    Ok(std::mem::size_of::<Bound>()
+        .saturating_add(value_retained_bytes(bound.value.as_deref(), bounds)?))
 }
 
 impl Thread {
-    fn retained_bytes(
-        &self,
-        bounds: &filament_exact::Bounds,
-    ) -> Result<usize, Stop> {
+    fn retained_bytes(&self, bounds: &filament_exact::Bounds) -> Result<usize, Stop> {
         let mut read_bytes = 0usize;
         if let Some(pending) = &self.pending_access {
             for read in pending.reads.values() {
                 read_bytes = read_bytes
-                    .saturating_add(value_retained_bytes(
-                        read.value.as_deref(),
-                        bounds,
-                    )?)
+                    .saturating_add(value_retained_bytes(read.value.as_deref(), bounds)?)
                     .saturating_add(read.key.as_ref().map_or(0, String::capacity));
             }
         }
@@ -2493,24 +2483,27 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// one C4 observation. A root or terminal stutter has no transition.
     #[implements("FR-1097-AC-10", "FSpec-FR-828-AC-3")]
     pub fn c4_observation<'state>(
-        &self,
+        &'state self,
         state: &'state ProtocolState<M>,
         transition: Option<&ProtocolTransition>,
     ) -> Result<C4MaterializedPosition<'state>, BorrowedPredicateError> {
-        self.model.check_c4_owner(&state.model)?;
+        let issuer = self.model.check_c4_owner(&state.model)?;
         let step = if let Some(transition) = transition {
             match (&transition.c4_visit, &state.c4_visit) {
                 (Some(step), Some(row)) if Arc::ptr_eq(step, row) => Some(Arc::clone(row)),
                 _ => {
                     return Err(AtomStop::Fault(InternalFault::new(
-                        "protocol-c4", "foreign-materialized-successor",
-                    )).into());
+                        "protocol-c4",
+                        "foreign-materialized-successor",
+                    ))
+                    .into());
                 }
             }
         } else {
             self.step_position(None).map(Arc::new)
         };
         Ok(C4MaterializedPosition {
+            issuer,
             row: self.atom_state(state),
             step,
         })
@@ -2523,7 +2516,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         state: &ProtocolState<M>,
         identity: IdentityLimits,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Bounded<ProtocolTransition, ProtocolState<M>>, crate::simulation::model::ModelKeyExpansionError> {
+    ) -> Result<
+        Bounded<ProtocolTransition, ProtocolState<M>>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
         self.model.check_c4_owner(&state.model).map_err(|_| {
             crate::simulation::model::ModelKeyExpansionError::Expansion(
                 ProtocolRefusal::fault("foreign-materialized-protocol-parent").into(),
@@ -2531,10 +2527,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         })?;
         let (mut expansion, cut) = self.successors_bounded_with_identity(state, identity, ctx)?;
         for (transition, child) in &mut expansion.successors {
-            let step = self.step_position(Some(transition))
-                .ok_or_else(|| crate::simulation::model::ModelKeyExpansionError::Expansion(
+            let step = self.step_position(Some(transition)).ok_or_else(|| {
+                crate::simulation::model::ModelKeyExpansionError::Expansion(
                     ProtocolRefusal::fault("materialized-protocol-step-position").into(),
-                ))?;
+                )
+            })?;
             let observation = Arc::new(step);
             transition.c4_visit = Some(Arc::clone(&observation));
             child.c4_visit = Some(observation);

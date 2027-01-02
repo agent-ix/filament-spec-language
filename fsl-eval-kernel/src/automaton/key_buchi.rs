@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-338's three Büchi state alternatives (ADR-018 LA-2, §12): `["buchi",
+//! FR-338's Büchi state alternatives (ADR-018 LA-2, §12): `["buchi",
 //! branch]` for an `on origin` TP-4 clause, `["guarded-buchi", phase,
 //! branch]` for a TP-4 clause whose `on each` activation has a `when`
 //! condition, and `["each-buchi", phase, branch]` for an unguarded `on each`
-//! TP-4 clause (activation `"each"`).
+//! TP-4 clause (activation `"each"`). The extended form carries source-owned
+//! history assertions and reached acceptance.
 //!
 //! A branch is one elementary configuration of the negated formula, with the
 //! generalized Büchi membership of its acceptance sets. It is not a
@@ -21,8 +22,8 @@ use super::key::{
     admit_envelope, canonical_state_key, exactly, AutomatonStateKey, ContextActivation, KeyRefusal,
     NotTranslated, StateContext, SubjectKind, TranslationRefusal,
 };
-use super::key_state::{normal, Configuration, FormulaShape, Polarity, Reader};
 use super::key_history_buchi::HistoryBuchiState;
+use super::key_state::{normal, Configuration, FormulaShape, Polarity, Reader};
 use crate::Enc;
 
 /// The phase of a guarded TP-4 state.
@@ -90,6 +91,7 @@ pub struct BuchiStates {
     shape: FormulaShape,
     form: BuchiForm,
     subject: SubjectKind,
+    history_form: bool,
 }
 
 impl BuchiStates {
@@ -145,6 +147,7 @@ impl BuchiStates {
             return Err(not_translated());
         }
         let shape = FormulaShape::of(formula, Polarity::Negative).ok_or_else(not_translated)?;
+        let history_form = shape.needs_history_form(subject);
         let max_bytes = identity.input_bytes;
         let (context, context_octets) = context
             .encoded(max_bytes)
@@ -160,12 +163,18 @@ impl BuchiStates {
             shape,
             form,
             subject,
+            history_form,
         })
     }
 
     /// The maximum canonical state-key byte length for this context.
     pub fn max_key_bytes(&self) -> u64 {
         self.max_bytes
+    }
+
+    /// Whether the checked remainder uses FR-338's extended state form.
+    pub const fn uses_history_form(&self) -> bool {
+        self.history_form
     }
 
     /// The canonical key of `state`.
@@ -203,7 +212,7 @@ impl BuchiStates {
     /// Encode a reached configuration with explicit history assertions.
     #[implements("FR-338-AC-7")]
     pub fn history_key(&self, state: &HistoryBuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
-        if (self.form == BuchiForm::Origin) != state.phase.is_none() {
+        if !self.history_form || (self.form == BuchiForm::Origin) != state.phase.is_none() {
             return Err(KeyRefusal::Members);
         }
         if state.phase == Some(BuchiPhase::Waiting)
@@ -213,14 +222,20 @@ impl BuchiStates {
         }
         for assertion in &state.assertions {
             if !self.shape.permits_history_fact(
-                &assertion.owner.past, assertion.owner.operand, assertion.debt.occurrence(), false,
+                &assertion.owner.past,
+                assertion.owner.operand,
+                assertion.debt.occurrence(),
+                false,
             ) {
                 return Err(KeyRefusal::Unresolved);
             }
         }
         for entry in &state.acceptance {
             if !self.shape.permits_history_fact(
-                &entry.owner.past, entry.owner.operand, &entry.occurrence, true,
+                &entry.owner.past,
+                entry.owner.operand,
+                &entry.occurrence,
+                true,
             ) {
                 return Err(KeyRefusal::Unresolved);
             }
@@ -265,11 +280,19 @@ impl BuchiStates {
         };
         match tag {
             "history-buchi/v1" => {
-                let [phase, branch, assertions, acceptance] = exactly(items).ok_or(KeyRefusal::Members)?;
+                if !self.history_form {
+                    return Err(KeyRefusal::Members);
+                }
+                let [phase, branch, assertions, acceptance] =
+                    exactly(items).ok_or(KeyRefusal::Members)?;
                 let phase = match phase.node() {
                     Node::String("origin") if self.form == BuchiForm::Origin => None,
-                    Node::String("waiting") if self.form != BuchiForm::Origin => Some(BuchiPhase::Waiting),
-                    Node::String("active") if self.form != BuchiForm::Origin => Some(BuchiPhase::Active),
+                    Node::String("waiting") if self.form != BuchiForm::Origin => {
+                        Some(BuchiPhase::Waiting)
+                    }
+                    Node::String("active") if self.form != BuchiForm::Origin => {
+                        Some(BuchiPhase::Active)
+                    }
                     _ => return Err(KeyRefusal::Members),
                 };
                 let branch = reader.buchi_configuration(branch, true)?;
@@ -287,7 +310,9 @@ impl BuchiStates {
             }
             "buchi" if self.form == BuchiForm::Origin => {
                 let [branch] = exactly(items).ok_or(KeyRefusal::Members)?;
-                Ok(BuchiState::Elementary(reader.buchi_configuration(branch, false)?))
+                Ok(BuchiState::Elementary(
+                    reader.buchi_configuration(branch, false)?,
+                ))
             }
             "guarded-buchi" | "each-buchi" if tag == self.form.tag() => {
                 let [phase, branch] = exactly(items).ok_or(KeyRefusal::Members)?;

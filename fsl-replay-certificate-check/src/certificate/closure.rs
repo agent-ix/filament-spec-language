@@ -110,7 +110,7 @@ use crate::certificate::check::{
     admission_halt, admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll,
     stopped, widen, Budgets, Checker, Halt, Step,
 };
-use crate::certificate::exact_ops::{growth, LentRoute, Settle as _};
+use crate::certificate::exact_ops::{growth, LentRoute, Route as _, Settle as _};
 use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
@@ -1473,7 +1473,9 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         };
         let binding = binding.ok_or_else(|| fault("tp4-clause-binding"))?;
         let cancel = self.exec.read(|ctx| ctx.bounds().cancel().clone());
-        translation.automaton.bind_cancellation(cancel);
+        translation
+            .automaton
+            .bind_resources(cancel, self.exec.storage().clone());
         let start = translation
             .automaton
             .initial()
@@ -1518,7 +1520,11 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         while let Some(pending) = queue.pop_front() {
             self.poll()?;
             let (expansion, cut) = self.expand(&pending.state, &pending.at)?;
-            if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
+            if expansion
+                .findings
+                .iter()
+                .any(ModelFinding::leaves_successors_undecided)
+            {
                 return Err(Self::reject(CertificateRule::BadState, pending.at));
             }
             if let Some(recording) = &mut self.recording {
@@ -1979,11 +1985,14 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 letter = letter.with(uncounted);
             }
         }
-        let mut known = when.into_iter().chain(uncounted)
+        let mut known = when
+            .into_iter()
+            .chain(uncounted)
             .fold(0u64, |mask, atom| mask | (1 << atom.index()));
         let mut guards = match &mut source {
             LetterSource::Monitor(_) => None,
-            LetterSource::Liveness(automaton, from) => automaton.demanded_guards(*from)
+            LetterSource::Liveness(automaton, from) => automaton
+                .demanded_guards(*from)
                 .map_err(|error| self.automaton_error(error))?,
         };
         for (index, atom) in source.automaton().atoms().iter().enumerate() {
@@ -1992,7 +2001,10 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 let yes = letter.bits();
                 let no = known & !yes;
                 guards.retain(|guard| guard.required & no == 0 && guard.forbidden & yes == 0);
-                if guards.iter().all(|guard| (guard.required | guard.forbidden) & bit == 0) {
+                if guards
+                    .iter()
+                    .all(|guard| (guard.required | guard.forbidden) & bit == 0)
+                {
                     continue;
                 }
             }
@@ -2025,7 +2037,10 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             return Ok((*index, None));
         }
         let (at, accepting) = self.liveness_position(
-            translation, state_key.clone(), automaton, self.recording.is_some(),
+            translation,
+            state_key.clone(),
+            automaton,
+            self.recording.is_some(),
         )?;
         if self.reached >= self.limits.limits.max_states {
             return Err(stopped(
@@ -2038,11 +2053,9 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             return Err(Self::reject(missing, at));
         }
         let index = match &mut self.recording {
-            Some(recording) => {
-                recording
-                    .reach(&at, &accepting)
-                    .ok_or_else(|| fault("tp4-instances-share-acceptance-sets"))?
-            }
+            Some(recording) => recording
+                .reach(&at, &accepting)
+                .ok_or_else(|| fault("tp4-instances-share-acceptance-sets"))?,
             None => 0,
         };
         visited.insert((state_key, automaton), index);
@@ -2063,7 +2076,8 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         state_key: StateKey,
         state: StateId,
     ) -> Step<ProductStateRef> {
-        self.liveness_position(translation, state_key, state, false).map(|(key, _)| key)
+        self.liveness_position(translation, state_key, state, false)
+            .map(|(key, _)| key)
     }
 
     fn liveness_position(
@@ -2075,13 +2089,17 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
     ) -> Step<(ProductStateRef, Vec<bool>)> {
         fn key_error(error: fsl_eval::automaton::AutomatonError) -> Halt {
             match error {
-                fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => ClosureRefusal::Encoding.into(),
+                fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
+                    ClosureRefusal::Encoding.into()
+                }
                 _ => fault("tp4-state-key-bridge").into(),
             }
         }
         let keys = &translation.keys;
         let automaton = &translation.automaton;
-        let facts = automaton.history_state(state, keys.max_key_bytes()).map_err(key_error)?;
+        let facts = automaton
+            .history_state(state, keys.max_key_bytes())
+            .map_err(key_error)?;
         let accepting = if record {
             keys.live_membership(&facts)
         } else {
@@ -2092,14 +2110,12 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
     }
 
     fn automaton_error(&self, error: fsl_eval::automaton::AutomatonError) -> Halt {
+        if let Some(stop) = error.physical() {
+            return Halt::Kernel(filament_exact::Stop::Physical(stop));
+        }
         match error {
             fsl_eval::automaton::AutomatonError::StateLimit { limit } => {
                 stopped(ModelCheckLimit::MaxAutomatonStates, limit)
-            }
-            fsl_eval::automaton::AutomatonError::Allocation { requested } => {
-                Halt::Kernel(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::Allocation { requested_bytes: requested },
-                ))
             }
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
@@ -2681,7 +2697,11 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         if cut.instances {
             self.instance_limited.insert(at.model_state.clone());
         }
-        if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
+        if expansion
+            .findings
+            .iter()
+            .any(ModelFinding::leaves_successors_undecided)
+        {
             return Err(Self::reject(CertificateRule::BadState, at.clone()));
         }
         Ok((expansion, cut))

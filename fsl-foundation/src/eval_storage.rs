@@ -117,11 +117,21 @@ impl<T> LeasedVec<T> {
     ///
     /// Never for an empty list; the signature carries the owner's stop.
     pub fn new(owner: &StorageOwner) -> Result<Self, Stop> {
+        Self::on_budget(owner.budget())
+    }
+
+    /// An empty list reserving against the caller's existing byte budget.
+    pub fn on_budget(budget: &StorageBudget) -> Result<Self, Stop> {
         Ok(Self {
             items: Vec::new(),
-            owner: owner.budget().clone(),
-            lease: owner.budget().reserve(0)?,
+            owner: budget.clone(),
+            lease: budget.reserve(0)?,
         })
+    }
+
+    /// Remove every item without releasing the list's backing storage.
+    pub fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.items.drain(..)
     }
 
     /// Bytes this list holds on its owner.

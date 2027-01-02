@@ -8,7 +8,9 @@ use filament_checked::model::temporal::{
 use filament_exact::{Stop, Value};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::{AtomStop, C4MaterializedPosition, ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{
+    AtomStop, C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters,
+};
 use fsl_eval::simulation::model::{
     BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
     ClauseOutcome, PredicateReading, PreparedClauseLetters,
@@ -180,7 +182,11 @@ impl TemporalAtoms for TemporalPositionAtoms<'_, '_, '_> {
         let atom = usize::try_from(key.slot.value())
             .map(FormulaNodeId::from_arena_index)
             .map_err(|_| TemporalRowError::Demand(key))?;
-        if self.atoms.binary_search_by_key(&atom, |(atom, _)| *atom).is_err() {
+        if self
+            .atoms
+            .binary_search_by_key(&atom, |(atom, _)| *atom)
+            .is_err()
+        {
             return Err(TemporalRowError::Demand(key));
         }
         let reader = self.reader.as_mut().ok_or(TemporalRowError::Demand(key))?;
@@ -199,7 +205,10 @@ impl TemporalAtoms for TemporalPositionAtoms<'_, '_, '_> {
 impl TemporalPullLoopAdmission for TemporalPositionAtoms<'_, '_, '_> {
     fn admits(&mut self, scope: &TemporalPullLoopScope<'_>) -> bool {
         scope.closing_position() == self.position
-            && self.authorize_loop.as_mut().is_some_and(|authorize| authorize(scope))
+            && self
+                .authorize_loop
+                .as_mut()
+                .is_some_and(|authorize| authorize(scope))
     }
 }
 
@@ -296,7 +305,11 @@ impl TemporalRowPlan {
             .bounds()
             .poll()
             .map_err(TemporalRowError::Stopped)?;
-        Ok(Self { program, activation: clause.activation(), atoms })
+        Ok(Self {
+            program,
+            activation: clause.activation(),
+            atoms,
+        })
     }
 }
 
@@ -312,8 +325,12 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         limits: PreparationLimits,
         eval: &mut EvalContext<'_>,
     ) -> Result<Self, TemporalRowError> {
-        let plan = TemporalRowPlan::prepare(prepared.clause(), extent, registry, identity, limits, eval)?;
-        Ok(Self { prepared, plan: std::sync::Arc::new(plan) })
+        let plan =
+            TemporalRowPlan::prepare(prepared.clause(), extent, registry, identity, limits, eval)?;
+        Ok(Self {
+            prepared,
+            plan: std::sync::Arc::new(plan),
+        })
     }
 
     /// The compiled property for ordered TL initial and successor transitions.
@@ -401,7 +418,8 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                 &mut result.activation,
                 &mut result.captures,
                 |reader, eligible| {
-                    self.plan.progress(reader, eligible, position, authorize_loop, progress)
+                    self.plan
+                        .progress(reader, eligible, position, authorize_loop, progress)
                 },
             )?
             .unwrap_or_default();
@@ -413,6 +431,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
     pub(super) fn progress_materialized<T>(
         &self,
         letters: &dyn ModelLetters,
+        authority: &C4MaterializedRead<'_>,
         instance: &ModelInstance,
         observation: C4MaterializedPosition<'_>,
         read: TemporalPositionRead<'_>,
@@ -423,7 +442,8 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
             &mut TemporalPositionAtoms<'_, '_, '_>,
         ) -> Result<Vec<T>, TemporalReadError<TemporalRowError>>,
     ) -> Result<TemporalPositionProgress<T>, TemporalRowError> {
-        let original = letters.prepared_clause()
+        let original = letters
+            .prepared_clause()
             .is_some_and(|prepared| std::ptr::addr_eq(prepared, self.prepared));
         if !original {
             return Err(materialized_fault("foreign-temporal-preparation"));
@@ -435,16 +455,24 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         };
         let mut progress = Some(progress);
         let mut outcome = None;
-        letters.with_c4_position(instance, observation, eval, &mut |bound| {
-            let Some(progress) = progress.take() else {
-                outcome = Some(Err(materialized_fault("reused-temporal-position-loan")));
-                return;
-            };
-            outcome = Some(self.plan.with_bound_position_atoms(
-                bound, read, &mut result.activation, &mut result.captures,
-                |reader, eligible| self.plan.progress(reader, eligible, position, None, progress),
-            ));
-        }).map_err(TemporalRowError::Observation)?;
+        letters
+            .with_c4_position(authority, instance, observation, eval, &mut |bound| {
+                let Some(progress) = progress.take() else {
+                    outcome = Some(Err(materialized_fault("reused-temporal-position-loan")));
+                    return;
+                };
+                outcome = Some(self.plan.with_bound_position_atoms(
+                    bound,
+                    read,
+                    &mut result.activation,
+                    &mut result.captures,
+                    |reader, eligible| {
+                        self.plan
+                            .progress(reader, eligible, position, None, progress)
+                    },
+                ));
+            })
+            .map_err(TemporalRowError::Observation)?;
         result.transitions = outcome
             .ok_or_else(|| materialized_fault("missing-temporal-position-loan"))??
             .unwrap_or_default();
@@ -459,7 +487,10 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         read: TemporalPositionRead<'_>,
         activation_reading: &mut Option<AtomReading>,
         capture_reading: &mut Option<(CaptureReading, Vec<Value>)>,
-        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>, Option<bool>) -> Result<T, TemporalRowError>,
+        use_atoms: impl FnOnce(
+            Option<&mut BoundAtomReader<'_>>,
+            Option<bool>,
+        ) -> Result<T, TemporalRowError>,
     ) -> Result<Option<T>, TemporalRowError> {
         if self.plan.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
             reader
@@ -470,7 +501,11 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         reader
             .with_position(self.prepared, instance, context, |bound| {
                 self.plan.with_bound_position_atoms(
-                    bound, read, activation_reading, capture_reading, use_atoms,
+                    bound,
+                    read,
+                    activation_reading,
+                    capture_reading,
+                    use_atoms,
                 )
             })
             .map_err(TemporalRowError::Observation)?
@@ -512,9 +547,13 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
 }
 
 fn materialized_fault(invariant: &'static str) -> TemporalRowError {
-    TemporalRowError::Observation(AtomStop::Fault(
-        filament_semantic_value::catalog::InternalFault::new("temporal-product", invariant),
-    ).into())
+    TemporalRowError::Observation(
+        AtomStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "temporal-product",
+            invariant,
+        ))
+        .into(),
+    )
 }
 
 impl TemporalRowPlan {
@@ -547,7 +586,10 @@ impl TemporalRowPlan {
         read: TemporalPositionRead<'_>,
         activation_reading: &mut Option<AtomReading>,
         capture_reading: &mut Option<(CaptureReading, Vec<Value>)>,
-        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>, Option<bool>) -> Result<T, TemporalRowError>,
+        use_atoms: impl FnOnce(
+            Option<&mut BoundAtomReader<'_>>,
+            Option<bool>,
+        ) -> Result<T, TemporalRowError>,
     ) -> Result<Option<T>, TemporalRowError> {
         let (captures, eligible) = match read {
             TemporalPositionRead::Activation => {
@@ -570,9 +612,15 @@ impl TemporalRowPlan {
                 (Some(values.as_slice()), Some(true))
             }
             TemporalPositionRead::Progress { captures } => (Some(captures), None),
-            TemporalPositionRead::Liveness { guard, initialize_captures, captures } => {
+            TemporalPositionRead::Liveness {
+                guard,
+                initialize_captures,
+                captures,
+            } => {
                 let eligible = if guard {
-                    let activation = bound.read_activation().map_err(TemporalRowError::Activation)?;
+                    let activation = bound
+                        .read_activation()
+                        .map_err(TemporalRowError::Activation)?;
                     let eligible = activation == AtomReading::True;
                     let defined = !matches!(activation, AtomReading::Undefined(_));
                     *activation_reading = Some(activation);
@@ -602,7 +650,6 @@ impl TemporalRowPlan {
             None => bound.with_uncaptured_atoms(use_atoms),
         }
     }
-
 }
 
 struct PreparationHost<'eval, 'bounds> {
@@ -648,7 +695,11 @@ impl ExecutionHost for PreparationHost<'_, '_> {
         Ok(false)
     }
 
-    fn read_atom(&mut self, _position: u64, _slot: AtomSlotIdentity) -> Result<AtomCell, HostStop<()>> {
+    fn read_atom(
+        &mut self,
+        _position: u64,
+        _slot: AtomSlotIdentity,
+    ) -> Result<AtomCell, HostStop<()>> {
         Err(HostStop::ReadFailure(()))
     }
 }

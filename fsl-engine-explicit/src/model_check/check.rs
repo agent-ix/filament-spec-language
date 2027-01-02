@@ -1322,12 +1322,11 @@ fn bind_exact_run<'a>(
 ) -> ModelCheckRun<'a> {
     let eligible = run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked();
     if eligible && run.binding.is_none() {
-        run.binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
-            RunSettlementBinding {
+        run.binding =
+            ModelCheckRequest::check_item(&request.item, None).map(|claim| RunSettlementBinding {
                 claim,
                 selected_witness: false,
-            }
-        });
+            });
     }
     run.settlement_subject = Some(if eligible && run.binding.is_some() {
         RunSettlementSubject::Bound(request.subject)
@@ -5642,9 +5641,12 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
-            AutomatonError::Allocation { requested } => stopped_refusal(Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { requested_bytes: requested },
-            )).into(),
+            AutomatonError::Allocation { .. }
+            | AutomatonError::WorkspaceLimit { .. }
+            | AutomatonError::Capacity { .. } => error.physical().map_or_else(
+                || fault("automaton-physical-stop").into(),
+                |stop| stopped_refusal(Stop::Physical(stop)).into(),
+            ),
             AutomatonError::Cancelled(source) => Finish::Stopped(cancelled_stop(source)).into(),
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
