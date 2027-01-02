@@ -528,13 +528,6 @@ impl CheckedRowBuffer {
         }
     }
 
-    /// Drop the payload directory together with its contents before releasing
-    /// the producer's candidate budget.
-    pub(super) fn discard_candidate_payloads(&mut self) {
-        self.row = RowBuffer::new();
-        self.graph_lease = None;
-    }
-
     /// Replace the row under the existing owner. The writer clears ordinary
     /// partial output and this buffer clears any charged output on failure.
     pub(super) fn write<E>(
@@ -1289,8 +1282,7 @@ pub enum ExpansionEvent<'a> {
 /// Semantic result summary for one parent expansion.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExpansionSummary {
-    /// Live receiver, operation and argument bindings visited by the cursor.
-    /// A binding has one position even when its checked frame spans many rows.
+    /// Number of live receiver, operation and argument bindings visited.
     #[cfg(feature = "engine-probe")]
     pub binding_positions: u64,
     /// Number of admitted candidate occurrences.
@@ -1305,40 +1297,6 @@ pub struct ExpansionSummary {
 pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
-
-    /// Replace the resident reservation for this producer's scratch. The
-    /// coordinator keeps a single lease across parents for the same workspace.
-    /// A refusal leaves the old capacity and its custody intact.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn resize_producer(
-        &mut self,
-        _usage: fsl_foundation::native_execution_limits::ResidentUsage,
-    ) -> Result<(), ExpansionFailure> {
-        Ok(())
-    }
-
-    /// Free capacity on the coordinator's ledger for sizing a bounded page.
-    /// Growth still requires admission through `resize_producer`.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn producer_room(&self) -> Option<fsl_foundation::native_execution_limits::ResidentUsage> {
-        None
-    }
-
-    /// Lend the observer and a separate reservation on its producer's ledger.
-    /// A demanded transition label keeps its reservation until observation
-    /// returns. The reservation begins empty.
-    fn with_label_reservation<R>(
-        &mut self,
-        visit: impl FnOnce(
-            &mut Self,
-            Option<fsl_foundation::native_execution_limits::ResidentLease<'_>>,
-        ) -> R,
-    ) -> R
-    where
-        Self: Sized,
-    {
-        visit(self, None)
-    }
 
     /// Whether the consumer uses individual ordinary disabled positions.
     /// A false answer permits a proved range of disabled positions to be

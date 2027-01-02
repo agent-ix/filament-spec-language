@@ -240,7 +240,6 @@ impl<'a> GraphComponent<'a> {
         removed_references: &[u32],
         bounds: &Bounds,
         builder: &StorageBudget,
-        mut admit_output: impl FnMut(usize) -> Result<(), RowLayoutError>,
     ) -> Result<(Vec<u8>, StorageLease), RowLayoutError> {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         for &reference in removed_references {
@@ -250,7 +249,6 @@ impl<'a> GraphComponent<'a> {
             }
         }
         let capacity = total_bytes(self.presence.len(), self.records.len())?;
-        admit_output(capacity)?;
         let lease = reserve_bytes(builder, capacity)?;
         let mut output = reserved(capacity)?;
         output.push(VERSION);
@@ -293,7 +291,6 @@ pub(super) fn encode(
     reference_ordinal: impl Fn(&ObjectReference) -> Option<u32>,
     bounds: &Bounds,
     builder: &StorageBudget,
-    admit: &mut impl FnMut(usize, usize) -> Result<(), RowLayoutError>,
 ) -> Result<(Vec<u8>, StorageLease), RowLayoutError> {
     bounds.poll().map_err(RowLayoutError::stopped)?;
     let count = checked_count(extents.len())?;
@@ -307,8 +304,6 @@ pub(super) fn encode(
         staged_bytes = sum_bytes(staged_bytes, array_bytes::<GraphLink>(links)?)?;
         wire_bytes = sum_bytes(wire_bytes, array_bytes::<[u8; LINK_BYTES]>(links)?)?;
     }
-    let capacity = total_bytes(present.len(), wire_bytes)?;
-    admit(capacity, staged_bytes)?;
     let _staged = reserve_bytes(builder, staged_bytes)?;
     let mut records = reserved(extents.len())?;
     for extent in extents {
@@ -334,6 +329,7 @@ pub(super) fn encode(
     if records.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(error(Code::DuplicateTarget));
     }
+    let capacity = total_bytes(present.len(), wire_bytes)?;
     let lease = reserve_bytes(builder, capacity)?;
     let mut output = reserved(capacity)?;
     output.push(VERSION);
@@ -445,9 +441,6 @@ mod tests {
         EffectiveId, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, PhysicalStop, Stop,
         StorageClass, UniverseId,
     };
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimitsV1, ResidentUsage,
-    };
 
     #[test]
     #[ix_trace_rs::trace("FR-1097-AC-4", "FR-1097-AC-7", "FR-1097-AC-9")]
@@ -480,7 +473,6 @@ mod tests {
                 |_| None,
                 &bounds,
                 builder,
-                &mut |_, _| Ok(()),
             )
         };
         let encoded_bytes = total_bytes(1, EXTENT_HEADER_BYTES).unwrap() as u64;
@@ -493,45 +485,15 @@ mod tests {
         assert_eq!(exact.live(), encoded_bytes);
 
         let component = GraphComponent::read(&bytes, 1, 1, 0, &bounds).unwrap();
-        let denied = StorageBudget::new(StorageClass::Builder, encoded_bytes);
-        let native = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-            candidate_tile_bytes: encoded_bytes - 1,
-            ..NativeExecutionLimitsV1::default()
-        });
-        let mut candidate = native.reserve(ResidentUsage::default()).unwrap();
-        let mut admitted_bytes = None;
-        let denied_update = component.update(&[0], &[], &bounds, &denied, |bytes| {
-            assert_eq!(denied.live(), 0);
-            admitted_bytes = Some(bytes);
-            candidate
-                .resize(ResidentUsage {
-                    candidate_tile_bytes: bytes as u128,
-                    ..ResidentUsage::default()
-                })
-                .map_err(|_| error(Code::Stopped))
-        });
-        assert_eq!(admitted_bytes, Some(encoded_bytes as usize));
-        let Err(refusal) = denied_update else {
-            panic!("candidate graph payload must be admitted before allocation");
-        };
-        assert_eq!(refusal.code, Code::Stopped);
-        assert_eq!(denied.live(), 0);
-        assert_eq!(
-            candidate.available().candidate_tile_bytes,
-            u128::from(encoded_bytes - 1)
-        );
-
         let short_update = StorageBudget::new(StorageClass::Builder, encoded_bytes - 1);
         assert_builder_stop(
             component
-                .update(&[0], &[], &bounds, &short_update, |_| Ok(()))
+                .update(&[0], &[], &bounds, &short_update)
                 .unwrap_err(),
         );
         assert_eq!(short_update.live(), 0);
         let exact_update = StorageBudget::new(StorageClass::Builder, encoded_bytes);
-        let (edited, edited_lease) = component
-            .update(&[0], &[], &bounds, &exact_update, |_| Ok(()))
-            .unwrap();
+        let (edited, edited_lease) = component.update(&[0], &[], &bounds, &exact_update).unwrap();
         assert_eq!(exact_update.live(), encoded_bytes);
         assert!(GraphComponent::read(&edited, 1, 1, 0, &bounds)
             .unwrap()
@@ -626,7 +588,6 @@ mod tests {
                 },
                 &bounds,
                 &builder,
-                &mut |_, _| Ok(()),
             )
             .unwrap()
         };
@@ -646,9 +607,7 @@ mod tests {
         assert_eq!(decoded[1].instances[0].positions, extreme);
         assert_eq!(decoded[1].instances[1].positions, plain);
 
-        let (edited, _edited_payload) = component
-            .update(&[0], &[0], &bounds, &builder, |_| Ok(()))
-            .unwrap();
+        let (edited, _edited_payload) = component.update(&[0], &[0], &bounds, &builder).unwrap();
         let component = GraphComponent::read(&edited, 2, 2, 2, &bounds).unwrap();
         assert!(component.is_listed(0).unwrap());
         let mut extents = component.extents();

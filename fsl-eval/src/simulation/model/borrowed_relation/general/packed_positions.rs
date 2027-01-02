@@ -534,10 +534,8 @@ fn leaves_full_domain(clause: &NativeClause) -> bool {
             Expr::Or(left, right) => {
                 return reads_post(clause, left, 0) && reads_post(clause, right, 0);
             }
-            // Neither shape can orient a post field. Arithmetic and checked
-            // coercions are opaque to the defined-prefix walk, even when
-            // the coercion just widens a literal in a parent guard. Retain
-            // the full rank space and let the provider decide the guard.
+            // An arithmetic expression or checked coercion in a parent guard
+            // cannot orient a field target. Keep the checked full rank space.
             Expr::Equal(left, right) => {
                 let coerced = |operand: usize| {
                     matches!(
@@ -747,7 +745,6 @@ mod tests {
             root: [u8; 8],
             actions: Vec<(usize, NativeScalarAction)>,
             invoked: Arc<Mutex<Vec<u32>>>,
-            fail_second: bool,
         }
 
         impl NativeScalarPlan for FaultingPlan {
@@ -784,7 +781,7 @@ mod tests {
                 post: &mut [u8],
             ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
                 self.invoked.lock().unwrap().push(index);
-                if index == 0 || !self.fail_second {
+                if index == 0 {
                     post.copy_from_slice(parent);
                     return Ok(NativeScalarPositionOutcome::Enabled);
                 }
@@ -794,9 +791,6 @@ mod tests {
 
         struct StopSink {
             provider_failed: bool,
-            paged: bool,
-            preflight: bool,
-            observed: usize,
         }
         impl SuccessorSink for StopSink {
             type Error = ExpansionFailure;
@@ -804,26 +798,14 @@ mod tests {
                 false
             }
             fn preflight_complete(&mut self, _: &mut EvalContext<'_>) -> Result<(), Self::Error> {
-                assert!(self.paged, "the private provider scan faulted");
-                assert!(!self.preflight);
-                self.preflight = true;
-                Ok(())
-            }
-            fn producer_room(&self) -> Option<ResidentUsage> {
-                self.paged.then_some(ResidentUsage {
-                    staged_output_slots: 1,
-                    staged_output_bytes: 8 + std::mem::size_of::<(u128, u128)>() as u128,
-                    ..ResidentUsage::default()
-                })
+                panic!("the private provider scan faulted")
             }
             fn observe(
                 &mut self,
                 _: ExpansionEvent<'_>,
                 _: &mut EvalContext<'_>,
             ) -> Result<(), Self::Error> {
-                assert!(self.preflight, "the first row must stay private");
-                self.observed += 1;
-                Ok(())
+                panic!("the first row must stay private")
             }
             fn native_provider_failure(
                 &mut self,
@@ -896,20 +878,8 @@ mod tests {
             let invoked = Arc::new(Mutex::new(Vec::new()));
             let plan = Box::new(FaultingPlan {
                 root,
-                actions: actions
-                    .iter()
-                    .map(|(operation, label)| {
-                        (
-                            *operation,
-                            NativeScalarAction {
-                                key: label.key.clone(),
-                                transition: label.transition.clone(),
-                            },
-                        )
-                    })
-                    .collect(),
+                actions,
                 invoked: Arc::clone(&invoked),
-                fail_second: true,
             });
             let positions = relation
                 .general
@@ -919,9 +889,6 @@ mod tests {
             relation.general.install_packed_positions(positions);
             let mut sink = StopSink {
                 provider_failed: false,
-                paged: false,
-                preflight: false,
-                observed: 0,
             };
             let result = relation
                 .root()
@@ -942,52 +909,6 @@ mod tests {
             assert!(!relation.scalar_specialized());
             assert_eq!(*invoked.lock().unwrap(), [0, 1]);
             assert!(relation.completed_delivery().is_none());
-            let entered = relation
-                .entered_delivery()
-                .expect("the failed parent entered C3");
-            assert!(entered.staged);
-            assert!(!entered.direct);
-
-            invoked.lock().unwrap().clear();
-            let positions = relation
-                .general
-                .bind_packed_positions(
-                    Box::new(FaultingPlan {
-                        root,
-                        actions,
-                        invoked: Arc::clone(&invoked),
-                        fail_second: false,
-                    }),
-                    &ir,
-                    system,
-                    &relation.layout,
-                    eval,
-                )
-                .unwrap()
-                .expect("fixed positions with one output slot");
-            relation.general.install_packed_positions(positions);
-            let mut sink = StopSink {
-                provider_failed: false,
-                paged: true,
-                preflight: false,
-                observed: 0,
-            };
-            relation
-                .root()
-                .with_row_view(|row| {
-                    let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-                    relation.expand(
-                        row,
-                        &context,
-                        eval,
-                        &mut ExpansionScratch::new(&mut []),
-                        &mut sink,
-                    )
-                })
-                .unwrap()
-                .unwrap();
-            assert_eq!(sink.observed, 2);
-            assert_eq!(*invoked.lock().unwrap(), [0, 1]);
         });
     }
 
@@ -1097,9 +1018,6 @@ mod tests {
                 "otherClause",
                 "move",
                 "convertMove",
-                "guarded",
-                "opposite",
-                "postGuard",
                 "fixedOnly",
             ]
             .into_iter()
@@ -1110,7 +1028,7 @@ mod tests {
                     _ => Vec::new(),
                 },
                 modifies: match name {
-                    "move" | "convertMove" | "guarded" | "opposite" | "postGuard" => vec!["x"],
+                    "move" | "convertMove" => vec!["x"],
                     "fixedOnly" => vec!["fixed"],
                     _ => vec!["x", "y"],
                 },
@@ -1124,15 +1042,6 @@ mod tests {
                  post Two using v on M::Jugs::otherClause {{ self.x = 0 }}
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
                  post Move using v on M::Jugs::move {{ self.x = destination }}
-                 post Guarded using v on M::Jugs::guarded {{
-                    pre(self.x) = 2 and (pre(self.y) = 3 or pre(self.y) = 4) and self.x = 1
-                 }}
-                 post Opposite using v on M::Jugs::opposite {{
-                    pre(self.y) = 0 and self.x = 2
-                 }}
-                 post PostGuard using v on M::Jugs::postGuard {{
-                    self.x = 1 and (self.y = 0 or self.y = 3)
-                 }}
                  post ConvertMove using v on M::Jugs::convertMove {{
                     convert<Integer>(self.x) = convert<Integer>(destination)
                  }}"
@@ -1184,7 +1093,7 @@ mod tests {
                 });
                 let frame = direct_frame(operation, &writes, !operation.postconditions.is_empty());
                 match name {
-                    "pour" | "move" | "guarded" | "opposite" | "fixedOnly" => {
+                    "pour" | "move" | "fixedOnly" => {
                         let frame = frame.unwrap_or_else(|| {
                             let expressions: Vec<_> = operation
                                 .postconditions
@@ -1198,7 +1107,6 @@ mod tests {
                             (frame.width, frame.full_domain),
                             match name {
                                 "pour" => (24, true),
-                                "guarded" | "opposite" => (4, true),
                                 "fixedOnly" => {
                                     assert_eq!(writes[0].native.bit_width, 0);
                                     (1, true)
@@ -1223,9 +1131,7 @@ mod tests {
                             ),
                         );
                     }
-                    "priorTarget" | "otherClause" | "postGuard" => {
-                        assert!(frame.is_none(), "{name}")
-                    }
+                    "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
                     "convertMove" => {
                         let [clause] = operation.postconditions.as_slice() else {
                             panic!("expected one authored conversion clause");
@@ -1263,7 +1169,7 @@ mod tests {
                         if let Some((&name, (frame, position))) = self.frames.get_key_value(name) {
                             let row = step.post_state().bytes();
                             let rank = position.direct_rank(*frame, row).unwrap();
-                            assert_eq!(step.choice(), NativeRank::Present(rank), "{name}");
+                            assert_eq!(step.choice(), NativeRank::Present(rank));
                             *self.visits.entry(name).or_default() += 1;
                         }
                     }
@@ -1292,7 +1198,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 sink.visits,
-                BTreeMap::from([("fixedOnly", 1), ("guarded", 1), ("move", 3), ("pour", 1)])
+                BTreeMap::from([("fixedOnly", 1), ("move", 3), ("pour", 1)])
             );
         });
     }

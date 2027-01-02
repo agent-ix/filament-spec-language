@@ -9,11 +9,10 @@ use std::{
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::node::{CheckedLiteral, NodeKind};
-use filament_exact::{FieldValue, ObjectReference, StorageLease, Value, ValueType};
+use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowObject, ValueRef};
-use fsl_foundation::native_execution_limits::ResidentUsage;
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -53,8 +52,6 @@ use super::NativeIrExportError;
 mod order;
 mod packed_positions;
 mod preflight;
-mod producer_capacity;
-use producer_capacity::{output_pressure, StageCapacity};
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -79,19 +76,30 @@ pub(in crate::simulation) struct FrameArmWorkspace {
 /// Reusable ordered custody for a finding-free fixed-stride parent.
 #[derive(Default)]
 pub(in crate::simulation) struct FixedStageWorkspace {
-    rows: Scratch<u8>,
-    occurrences: Scratch<(u128, u128)>,
-    owner: Option<filament_exact::StorageLease>,
-    page_capacity: usize,
-    stride: usize,
+    rows: Vec<u8>,
+    occurrences: Vec<(u128, u128)>,
 }
 
 impl std::fmt::Debug for FixedStageWorkspace {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FixedStageWorkspace")
-            .field("has_storage_owner", &self.owner.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+impl FixedStageWorkspace {
+    fn prepare(&mut self, stride: usize, positions: usize) -> Result<(), ExpansionFailure> {
+        let bytes = positions.checked_mul(stride).ok_or_else(allocation::<u8>)?;
+        self.occurrences.clear();
+        self.occurrences
+            .try_reserve(positions)
+            .map_err(|_| allocation::<(u128, u128)>())?;
+        self.rows
+            .try_reserve(bytes.saturating_sub(self.rows.len()))
+            .map_err(|_| ExpansionFailure::allocation(bytes))?;
+        self.rows.resize(bytes, 0);
+        Ok(())
     }
 }
 
@@ -106,12 +114,11 @@ impl std::fmt::Debug for FrameArmWorkspace {
 }
 
 impl FrameArmWorkspace {
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-9")]
     fn prepare(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         eval: &EvalContext<'_>,
-        mut admit: impl FnMut(u128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         if !relation.general.has_frame_arms || relation.root_limits != *eval.bounds().limits() {
             if self.owner.is_some() {
@@ -142,7 +149,7 @@ impl FrameArmWorkspace {
                 .iter()
                 .filter_map(|action| action.alternatives.as_ref())
             {
-                self.inner.reserve(arms, eval, &mut admit)?;
+                self.inner.reserve(arms, eval)?;
             }
             self.relation = Some(relation.binding);
         }
@@ -506,6 +513,11 @@ impl<'s> PreparedApplication<'s> {
             }
         };
         if let PreparedAction::Interpreted { kernel, decline } = &implementation {
+            if let Some(ty) = application.declaration.result() {
+                if system.value_domain(ty, references, ctx)?.is_none() {
+                    return decline_action(decline);
+                }
+            }
             // The interpreter still needs an exact row domain for every write
             // or a checked defining assignment that supplies its value.
             for candidate in references {
@@ -779,99 +791,6 @@ fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, Expansio
     Ok(values)
 }
 
-fn step_array<T>(capacity: usize) -> Result<Vec<T>, ExpansionFailure> {
-    let mut array = Vec::new();
-    array.try_reserve_exact(capacity).map_err(|_| {
-        ExpansionFailure::allocation(capacity.saturating_mul(std::mem::size_of::<T>()))
-    })?;
-    Ok(array)
-}
-
-fn with_step_loans<'a, S: SuccessorSink>(
-    layout: &'a PackedLayout,
-    types: &TypeEnvironment,
-    action: &ActionBinding<'_>,
-    rank: u128,
-    exact_arguments: &'a [(String, Value)],
-    exact_result: Option<&'a Value>,
-    effects: impl Iterator<Item = RowUpdate<'a>>,
-    effect_count: usize,
-    base: ResidentUsage,
-    eval: &mut EvalContext<'_>,
-    sink: &mut S,
-    publish: impl FnOnce(
-        &[ValueRef<'_>],
-        Option<ValueRef<'_>>,
-        &[NativeRank],
-        &[RowUpdate<'_>],
-        &mut EvalContext<'_>,
-        &mut S,
-    ) -> Result<(), S::Error>,
-) -> Result<(), S::Error> {
-    let array_bytes = exact_arguments
-        .len()
-        .saturating_mul(std::mem::size_of::<ValueLoan<'_>>() + std::mem::size_of::<ValueRef<'_>>())
-        .saturating_add(
-            action
-                .radices
-                .len()
-                .saturating_mul(std::mem::size_of::<NativeRank>()),
-        )
-        .saturating_add(effect_count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()));
-    let reserve = |sink: &mut S, bytes: usize| {
-        let mut usage = base;
-        usage.merge_workspace_bytes += bytes as u128;
-        sink.resize_producer(usage)
-    };
-    let published = (|| {
-        reserve(sink, array_bytes)?;
-        let mut loans = step_array(exact_arguments.len())?;
-        let mut held = array_bytes;
-        for (_, value) in exact_arguments {
-            let loan = ValueLoan::new(layout, types, value, eval, &mut |bytes| {
-                reserve(sink, held.saturating_add(bytes))
-            })?;
-            held = held.saturating_add(loan.retained_identity_bytes());
-            loans.push(loan);
-        }
-        let result = exact_result
-            .map(|value| {
-                ValueLoan::new(layout, types, value, eval, &mut |bytes| {
-                    reserve(sink, held.saturating_add(bytes))
-                })
-            })
-            .transpose()?;
-        held = held.saturating_add(
-            result
-                .as_ref()
-                .map_or(0, ValueLoan::retained_identity_bytes),
-        );
-        reserve(sink, held)?;
-        let mut arguments = step_array(loans.len())?;
-        arguments.extend(loans.iter().map(ValueLoan::view));
-        let ranks = action.ranks(rank);
-        let mut updates = step_array(effect_count)?;
-        for effect in effects {
-            if updates.len() == effect_count {
-                return Err(stop(BROKEN).into());
-            }
-            updates.push(effect);
-        }
-        publish(
-            &arguments,
-            result.as_ref().map(ValueLoan::view),
-            &ranks,
-            &updates,
-            eval,
-            sink,
-        )
-    })();
-    let released = sink.resize_producer(base);
-    published?;
-    released?;
-    Ok(())
-}
-
 impl ActionBinding<'_> {
     fn can_report_findings(&self) -> bool {
         let clauses = &self.application.clauses;
@@ -881,39 +800,13 @@ impl ActionBinding<'_> {
             || !clauses.ensures.is_empty()
     }
 
-    fn argument_shell_bytes(&self) -> usize {
-        let parameters = self.application.declaration.parameters();
-        parameters.iter().fold(
-            parameters
-                .len()
-                .saturating_mul(std::mem::size_of::<(String, Value)>()),
-            |bytes, (name, _)| bytes.saturating_add(name.len()),
-        )
-    }
-
     fn arguments_at(
         &self,
         binding: u128,
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
-        self.arguments_at_admitted(binding, ctx, None)
-    }
-
-    fn arguments_at_admitted(
-        &self,
-        binding: u128,
-        ctx: &EvalContext<'_>,
-        mut admit: Option<&mut dyn FnMut(usize) -> Result<(), ExpansionFailure>>,
-    ) -> Result<Vec<(String, Value)>, ExpansionFailure> {
-        let mut bytes = self.argument_shell_bytes();
-        if let Some(admit) = &mut admit {
-            admit(bytes)?;
-        }
         let mut rank = binding - self.bindings.start;
         let mut arguments = Vec::new();
-        arguments
-            .try_reserve_exact(self.arguments.len())
-            .map_err(|_| ExpansionFailure::allocation(bytes))?;
         for (((name, _), domain), radix) in self
             .application
             .declaration
@@ -928,10 +821,6 @@ impl ActionBinding<'_> {
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
             rank /= radix;
-            if let Some(admit) = &mut admit {
-                bytes = bytes.saturating_add(preflight::value_payload(&value, ctx)?);
-                admit(bytes)?;
-            }
             arguments.push((name.clone(), value));
         }
         arguments.reverse();
@@ -961,32 +850,6 @@ struct ActionLabel<'a, 'm> {
     arguments: &'a [(String, Value)],
 }
 
-enum RejectionReading {
-    Owned(ClauseOutcome),
-    Shared(Arc<ClauseOutcome>),
-}
-
-impl RejectionReading {
-    fn retained_bytes(&self) -> usize {
-        let outcome = match self {
-            Self::Owned(outcome) => outcome,
-            Self::Shared(outcome) => outcome.as_ref(),
-        };
-        super::super::retained::arc_allocation(outcome)
-    }
-
-    fn into_shared(self) -> Arc<ClauseOutcome> {
-        match self {
-            Self::Owned(outcome) => Arc::new(outcome),
-            Self::Shared(outcome) => outcome,
-        }
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct LabelCapacityRefusal(ExpansionFailure);
-
 impl ActionLabel<'_, '_> {
     fn transition(&self, ctx: &EvalContext<'_>) -> Result<ModelTransition, ModelKeyExpansionError> {
         let receiver = super::super::encode::bounded::reference_text(
@@ -1013,270 +876,12 @@ impl ActionLabel<'_, '_> {
         let key = self.system.shared_transition_key(&transition)?;
         Ok(NativeScalarAction { key, transition })
     }
-
-    fn funded_transition(
-        &self,
-        eval: &EvalContext<'_>,
-        capacity: &mut StageCapacity<'_>,
-    ) -> Result<ModelTransition, ExpansionFailure> {
-        use super::super::encode::bounded;
-        use filament_semantic_value::identity_limits::IdentityLimits;
-
-        let base = capacity.usage.merge_workspace_bytes;
-        let operation = &self.action.application.text;
-        let allocation = operation.len().saturating_add(
-            self.arguments
-                .len()
-                .saturating_mul(std::mem::size_of::<String>()),
-        );
-        capacity.reserve_merge(allocation as u128)?;
-        let operation = operation.clone();
-        let mut arguments: Vec<String> = step_array(self.arguments.len())?;
-        let mut live = operation.capacity().saturating_add(
-            arguments
-                .capacity()
-                .saturating_mul(std::mem::size_of::<String>()),
-        );
-        let receiver = fund_label_projection(capacity, |fund| {
-            bounded::funded_reference_text(
-                &self.action.receiver,
-                self.system.identity_limits(),
-                eval,
-                fund,
-            )
-        })?;
-        live = live.saturating_add(receiver.capacity());
-        capacity.set_merge(base + live as u128)?;
-        for (_, value) in self.arguments {
-            let text = fund_label_projection(capacity, |fund| {
-                bounded::funded_value_text(
-                    value,
-                    self.system.typing(),
-                    IdentityLimits::default().with_input_bytes(frames::text_limit_bytes()),
-                    eval,
-                    fund,
-                )
-            })?;
-            live = live.saturating_add(text.capacity());
-            arguments.push(text);
-            capacity.set_merge(base + live as u128)?;
-        }
-        use filament_canonical::{ReservationRequest, WorkKind};
-
-        let mut encoding = false;
-        let mut comparing = false;
-        let validation_base = base + live as u128;
-        let transition = ModelTransition::new_with_admission(
-            operation,
-            Some(receiver),
-            arguments,
-            frames::text_limits(),
-            &mut |request| {
-                match request {
-                    ReservationRequest::Work {
-                        kind: WorkKind::DocumentVisit,
-                        ..
-                    } => {
-                        encoding = true;
-                    }
-                    ReservationRequest::Work {
-                        kind: WorkKind::InputScan,
-                        ..
-                    } if encoding => {
-                        // In text validation the reader scans first, then the
-                        // encoder visits the document. Input scans resume only
-                        // for the allocation-free canonical comparison.
-                        comparing = true;
-                    }
-                    ReservationRequest::Capacity { bytes } => {
-                        if comparing {
-                            // A new growth after comparison belongs to the next
-                            // text. The previous document and wire are gone.
-                            capacity
-                                .set_merge(validation_base)
-                                .map_err(LabelCapacityRefusal)?;
-                            comparing = false;
-                            encoding = false;
-                        }
-                        capacity
-                            .reserve_merge(bytes as u128)
-                            .map_err(LabelCapacityRefusal)?;
-                    }
-                    _ => {}
-                }
-                Ok(())
-            },
-        )
-        .map_err(|failure| label_funding_error(failure, self.system.identity_limits()))?;
-        capacity.set_merge(base + transition.retained_bytes() as u128)?;
-        Ok(transition)
-    }
-
-    fn funded_key(
-        &self,
-        transition: &ModelTransition,
-        capacity: &mut StageCapacity<'_>,
-    ) -> Result<Arc<[u8]>, ExpansionFailure> {
-        let base = capacity.usage.merge_workspace_bytes;
-        let limits = self.system.identity_limits();
-        let bytes = transition
-            .canonical_bytes_with_funding(
-                filament_canonical::Limits::new(limits.input_bytes),
-                &mut |bytes| {
-                    capacity
-                        .reserve_merge(bytes as u128)
-                        .map_err(LabelCapacityRefusal)
-                },
-            )
-            .map_err(|failure| label_funding_error(failure, limits))?;
-        let retained = super::super::retained::arc_allocation(bytes.as_slice()) as u128;
-        capacity.set_merge(base + bytes.capacity() as u128 + retained)?;
-        let key = Arc::from(bytes);
-        capacity.set_merge(base + retained)?;
-        Ok(key)
-    }
-
-    fn funded_identity(
-        &self,
-        eval: &EvalContext<'_>,
-        capacity: &mut StageCapacity<'_>,
-    ) -> Result<Arc<[u8]>, ExpansionFailure> {
-        let base = capacity.usage.merge_workspace_bytes;
-        let transition = self.funded_transition(eval, capacity)?;
-        let key = self.funded_key(&transition, capacity)?;
-        drop(transition);
-        capacity.set_merge(base + super::super::retained::arc_allocation(key.as_ref()) as u128)?;
-        Ok(key)
-    }
-}
-
-fn fund_label_projection<T>(
-    capacity: &mut StageCapacity<'_>,
-    project: impl FnOnce(&dyn Fn(usize) -> Result<(), ModelKeyError>) -> Result<T, ModelKeyError>,
-) -> Result<T, ExpansionFailure> {
-    fund_key_projection(capacity, project, |error| {
-        super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
-    })
-}
-
-fn fund_key_projection<T, E>(
-    capacity: &mut StageCapacity<'_>,
-    project: impl FnOnce(&dyn Fn(usize) -> Result<(), ModelKeyError>) -> Result<T, E>,
-    map_error: impl FnOnce(E) -> ExpansionFailure,
-) -> Result<T, ExpansionFailure> {
-    let capacity = std::cell::RefCell::new(capacity);
-    let refusal = std::cell::RefCell::new(None);
-    let result = project(&|bytes| {
-        capacity
-            .borrow_mut()
-            .reserve_merge(bytes as u128)
-            .map_err(|failure| {
-                *refusal.borrow_mut() = Some(failure);
-                ModelKeyError::Unsupported("canonical projection workspace")
-            })
-    });
-    if let Some(failure) = refusal.into_inner() {
-        return Err(failure);
-    }
-    result.map_err(map_error)
-}
-
-fn label_funding_error(
-    failure: filament_semantic_value::model_transition::TransitionFundingRefusal<
-        LabelCapacityRefusal,
-    >,
-    limits: filament_semantic_value::identity_limits::IdentityLimits,
-) -> ExpansionFailure {
-    use filament_semantic_value::{
-        model_transition::TransitionFundingRefusal, semantic_node::IdentityRefusal,
-    };
-    let error = match failure {
-        TransitionFundingRefusal::Caller(failure) => return failure.0,
-        TransitionFundingRefusal::Invalid(error) => ModelKeyError::Transition(error),
-        TransitionFundingRefusal::Identity(IdentityRefusal::InputBytes { required, .. }) => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::IdentityInputBytes,
-                    limits.input_bytes,
-                    u128::from(required),
-                ),
-            ))
-        }
-        TransitionFundingRefusal::Identity(IdentityRefusal::Allocation { requested }) => {
-            return ExpansionFailure::allocation(requested);
-        }
-        TransitionFundingRefusal::Identity(error) => ModelKeyError::TransitionIdentity(error),
-    };
-    super::canonical::expansion_failure(ModelKeyExpansionError::from(error).into())
 }
 
 impl TransitionLabel for ActionLabel<'_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
         Ok(self.resolve(ctx)?.key)
     }
-}
-
-struct FundedActionLabel<'a, 'm, 'budget> {
-    label: &'a ActionLabel<'a, 'm>,
-    key: std::cell::OnceCell<Arc<[u8]>>,
-    lease:
-        std::cell::RefCell<Option<fsl_foundation::native_execution_limits::ResidentLease<'budget>>>,
-}
-
-impl TransitionLabel for FundedActionLabel<'_, '_, '_> {
-    fn encode(&self, eval: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        if let Some(key) = self.key.get() {
-            return Ok(key.clone());
-        }
-        let mut lease = self.lease.borrow_mut();
-        let Some(lease) = lease.as_mut() else {
-            return self.label.encode(eval);
-        };
-        let mut usage = ResidentUsage::default();
-        let key = self.label.funded_identity(
-            eval,
-            &mut StageCapacity {
-                usage: &mut usage,
-                resize: &mut |next| {
-                    lease
-                        .resize(next)
-                        .map_err(|record| ExpansionFailure::Stopped(*record))
-                },
-            },
-        );
-        let key = match key {
-            Ok(key) => key,
-            Err(failure) => {
-                lease
-                    .resize(ResidentUsage::default())
-                    .map_err(|record| ExpansionFailure::Stopped(*record))?;
-                return Err(failure.into());
-            }
-        };
-        Ok(self.key.get_or_init(|| key).clone())
-    }
-}
-
-fn with_funded_label<S: SuccessorSink>(
-    label: &ActionLabel<'_, '_>,
-    base: ResidentUsage,
-    eval: &mut EvalContext<'_>,
-    sink: &mut S,
-    publish: impl FnOnce(
-        &dyn TransitionLabel,
-        ResidentUsage,
-        &mut EvalContext<'_>,
-        &mut S,
-    ) -> Result<(), S::Error>,
-) -> Result<(), S::Error> {
-    sink.with_label_reservation(|sink, lease| {
-        let label = FundedActionLabel {
-            label,
-            lease: std::cell::RefCell::new(lease),
-            key: std::cell::OnceCell::new(),
-        };
-        publish(&label, base, eval, sink)
-    })
 }
 
 fn action_label<'a, 'm>(
@@ -1376,15 +981,10 @@ impl BorrowedRelation<'_, '_> {
                 .as_ref()
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
-            if scratch.frame_arms.owner.is_some() {
-                scratch.frame_arms = FrameArmWorkspace::default();
-                scratch.successor = CheckedRowBuffer::new();
-                sink.resize_producer(scratch.fixed_stage.retained_usage())?;
-            }
             if plan.plan.fixed_root().is_some() {
                 record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
-                stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
+                stage.prepare(parent.bytes().len(), order.len())?;
                 return self.traverse_general(
                     parent,
                     context,
@@ -1399,78 +999,23 @@ impl BorrowedRelation<'_, '_> {
                 );
             } else {
                 record_action_flags(&self.action_execution, ENTERED_DIRECT);
-                let retained = scratch.fixed_stage.retained_usage();
-                let mut usage = retained;
-                usage.candidate_tile_rows += 1;
-                usage.candidate_tile_bytes += std::mem::size_of::<u64>() as u128;
-                sink.resize_producer(usage)?;
-                let result = sink.preflight_complete(eval).and_then(|()| {
-                    self.traverse_general(
-                        parent,
+                sink.preflight_complete(eval)?;
+                return self.traverse_general(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    Distribution::Direct {
+                        sink,
                         context,
-                        eval,
-                        scratch,
-                        Distribution::Direct {
-                            sink,
-                            context,
-                            staged: false,
-                        },
-                        &mut owner,
-                    )
-                });
-                let released = sink.resize_producer(retained);
-                let summary = result?;
-                released?;
-                return Ok(summary);
+                        staged: false,
+                    },
+                    &mut owner,
+                );
             }
         }
         record_action_flags(&self.action_execution, ENTERED_STAGED);
-        if scratch.fixed_stage.owner.is_some() {
-            scratch.fixed_stage = FixedStageWorkspace::default();
-        }
-        let mut usage = ResidentUsage {
-            candidate_tile_rows: 1,
-            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
-            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
-            ..ResidentUsage::default()
-        };
-        sink.resize_producer(usage)?;
-        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
-            usage.merge_workspace_bytes = bytes;
-            sink.resize_producer(usage)
-        });
-        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
-        let reconciled = sink.resize_producer(usage);
-        prepared?;
-        reconciled?;
-        let result = self.expand_staged(
-            parent,
-            context,
-            eval,
-            scratch,
-            sink,
-            observes_disabled,
-            &mut owner,
-            usage,
-        );
-        let released = sink.resize_producer(usage);
-        let summary = result?;
-        released?;
-        Ok(summary)
-    }
-
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn expand_staged<S: SuccessorSink>(
-        &self,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch<'_>,
-        sink: &mut S,
-        observes_disabled: bool,
-        owner: &mut ParentCursor,
-        mut usage: ResidentUsage,
-    ) -> Result<ExpansionSummary, S::Error> {
+        scratch.frame_arms.prepare(self, eval)?;
         let mut order = order::CheckedOrder::default();
         let finding_bearing = self.general.can_report_findings;
         let mut findings = preflight::Preflight::default();
@@ -1487,10 +1032,7 @@ impl BorrowedRelation<'_, '_> {
             &self.general,
             self.predicates.has_compiled_preconditions(),
             eval,
-            &mut usage,
-            sink,
         )?;
-        let base_usage = usage;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         let stage_limit = free / 2;
         if !finding_bearing {
@@ -1512,10 +1054,8 @@ impl BorrowedRelation<'_, '_> {
                     overflowed: &mut overflowed,
                     stage_limit,
                     stage_retained: &mut stage_retained,
-                    stage_usage: &mut usage,
-                    base_usage,
                 },
-                owner,
+                &mut owner,
             );
             match result {
                 Ok(summary) => break summary,
@@ -1527,27 +1067,12 @@ impl BorrowedRelation<'_, '_> {
                     rejections = preflight::RejectionWindow::default();
                     overflowed = true;
                     stage_retained = 0;
-                    usage = base_usage;
-                    sink.resize_producer(usage)?;
                     owner.charged_prefix = owner.candidates.used();
                 }
                 Err(StageStop::Local(failure)) => return Err(failure.into()),
                 Err(StageStop::Provider(failure)) => return Err(failure),
             }
         };
-        if !overflowed
-            && order.holds_runs()
-            && sink
-                .producer_room()
-                .is_some_and(|room| room.staged_output_slots == 0 || room.staged_output_bytes == 0)
-        {
-            order = order::CheckedOrder::default();
-            findings = preflight::Preflight::default();
-            rejections = preflight::RejectionWindow::default();
-            usage = base_usage;
-            sink.resize_producer(usage)?;
-            overflowed = true;
-        }
         if overflowed {
             use reselection::Phase;
             let phases = [
@@ -1557,36 +1082,24 @@ impl BorrowedRelation<'_, '_> {
             ];
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
-                if matches!(owner.result_policy, ResultPolicy::AllResults) {
+                if matches!(result_policy, ResultPolicy::AllResults) {
                     projection.distinguish_results();
                 }
                 loop {
                     let mut scan = |projection: &mut reselection::Reselection,
-                                    eval: &mut EvalContext<'_>,
-                                    sink: &mut S| {
-                        let mut usage = projection.resident_usage(base_usage);
-                        sink.resize_producer(usage)?;
-                        let expanded = {
-                            let mut capacity = StageCapacity {
-                                usage: &mut usage,
-                                resize: &mut |usage| sink.resize_producer(usage),
-                            };
-                            self.traverse_general(
-                                parent,
-                                context,
-                                eval,
-                                scratch,
-                                Distribution::<NoSink>::Reselect {
-                                    packed: &packed,
-                                    projection,
-                                    observes_disabled,
-                                    capacity: &mut capacity,
-                                },
-                                owner,
-                            )
-                        };
-                        projection.delivery_usage = usage;
-                        expanded
+                                    eval: &mut EvalContext<'_>| {
+                        self.traverse_general(
+                            parent,
+                            context,
+                            eval,
+                            scratch,
+                            Distribution::<NoSink>::Reselect {
+                                packed: &packed,
+                                projection,
+                                observes_disabled,
+                            },
+                            &mut owner,
+                        )
                     };
                     if projection.rank_only() {
                         summary.finding |=
@@ -1594,7 +1107,7 @@ impl BorrowedRelation<'_, '_> {
                         break;
                     }
                     projection.start_page(eval);
-                    match scan(&mut projection, eval, sink) {
+                    match scan(&mut projection, eval) {
                         Ok(_) => {}
                         Err(failure)
                             if reselection::builder_pressure(&failure)
@@ -1605,7 +1118,7 @@ impl BorrowedRelation<'_, '_> {
                         Err(failure) => return Err(failure.into()),
                     }
                     if projection.begin_target() {
-                        match scan(&mut projection, eval, sink) {
+                        match scan(&mut projection, eval) {
                             Ok(_) => {}
                             Err(failure)
                                 if reselection::builder_pressure(&failure)
@@ -1631,20 +1144,12 @@ impl BorrowedRelation<'_, '_> {
             }
         } else {
             drop(packed);
-            usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
             if finding_bearing {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            let published = order.publish(
-                self,
-                parent,
-                context,
-                &mut scratch.successor,
-                eval,
-                sink,
-                usage,
-            );
+            let published =
+                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
             scratch.successor.clear_graph_component();
             published?;
         }
@@ -1663,26 +1168,8 @@ impl BorrowedRelation<'_, '_> {
         ordinal: u128,
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        self.validate_general_parent(parent, context)?;
-        if scratch.fixed_stage.owner.is_some() {
-            scratch.fixed_stage = FixedStageWorkspace::default();
-        }
-        let mut usage = ResidentUsage {
-            candidate_tile_rows: 1,
-            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
-            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
-            ..ResidentUsage::default()
-        };
-        sink.resize_producer(usage)?;
-        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
-            usage.merge_workspace_bytes = bytes;
-            sink.resize_producer(usage)
-        });
-        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
-        let reconciled = sink.resize_producer(usage);
-        prepared?;
-        reconciled?;
         sink.preflight_complete(eval)?;
+        self.prepare_general_workspace(parent, context, eval, scratch)?;
         let mut owner = ParentCursor::new(self, context, ResultPolicy::FirstResult)?;
         let summary = self.traverse_general(
             parent,
@@ -1693,7 +1180,6 @@ impl BorrowedRelation<'_, '_> {
                 sink,
                 context,
                 ordinal,
-                usage: &mut usage,
             },
             &mut owner,
         )?;
@@ -1711,7 +1197,7 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
     ) -> Result<(), ExpansionFailure> {
         self.validate_general_parent(parent, context)?;
-        scratch.frame_arms.prepare(self, eval, |_| Ok(()))
+        scratch.frame_arms.prepare(self, eval)
     }
 
     fn validate_general_parent(
@@ -1771,8 +1257,6 @@ impl BorrowedRelation<'_, '_> {
             summary: ExpansionSummary::default(),
             distribution,
             stride: prepared.frame_stride,
-            candidate_payload_bytes: 0,
-            candidate_scratch_bytes: 0,
             execution: ActionObservation {
                 reported: &self.action_execution,
                 entered: 0,
@@ -1869,7 +1353,7 @@ impl BorrowedRelation<'_, '_> {
                     continue;
                 }
                 let revisited = traversal.charged_prefix != 0;
-                traversal.charge_binding(eval)?;
+                traversal.count_binding(eval)?;
                 let multiple_results = matches!(traversal.result_policy, ResultPolicy::AllResults)
                     && action.application.declaration.result().is_some();
                 let invocation = Invocation {
@@ -1883,10 +1367,8 @@ impl BorrowedRelation<'_, '_> {
                 };
                 let invoked =
                     traversal.invocation(invocation, packed, &members, out, frame_arms, eval);
-                let released = traversal.release_candidate_payloads(out);
                 out.clear_graph_component();
                 invoked?;
-                released?;
                 if traversal.distribution.finished_target() {
                     return Ok(traversal.summary);
                 }
@@ -2101,91 +1583,20 @@ enum Distribution<'a, S> {
         overflowed: &'a mut bool,
         stage_limit: u64,
         stage_retained: &'a mut u64,
-        stage_usage: &'a mut ResidentUsage,
-        base_usage: ResidentUsage,
     },
     Reselect {
         packed: &'a reselection::PackedCustody,
         projection: &'a mut reselection::Reselection,
         observes_disabled: bool,
-        capacity: &'a mut StageCapacity<'a>,
     },
     Selected {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
         ordinal: u128,
-        usage: &'a mut ResidentUsage,
     },
 }
 
-impl<S: SuccessorSink> Distribution<'_, S> {
-    fn merge_workspace_bytes(&self) -> u128 {
-        match self {
-            Self::Stage {
-                stage_usage: usage, ..
-            }
-            | Self::Selected { usage, .. } => usage.merge_workspace_bytes,
-            Self::Reselect { capacity, .. } => capacity.usage.merge_workspace_bytes,
-            Self::Choices(_) | Self::Direct { .. } => 0,
-        }
-    }
-
-    fn resize_merge_workspace(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
-        match self {
-            Self::Stage {
-                stage_usage: usage,
-                sink,
-                ..
-            }
-            | Self::Selected { usage, sink, .. } => {
-                let mut next = **usage;
-                next.merge_workspace_bytes = bytes;
-                sink.resize_producer(next)?;
-                **usage = next;
-                Ok(())
-            }
-            Self::Reselect { capacity, .. } => capacity.set_merge(bytes),
-            Self::Choices(_) | Self::Direct { .. } => Ok(()),
-        }
-    }
-
-    fn resize_candidate(
-        &mut self,
-        fixed_bytes: usize,
-        payload_bytes: u128,
-        prior_scratch: u128,
-        scratch: u128,
-    ) -> Result<(), ExpansionFailure> {
-        let candidate_bytes = fixed_bytes as u128 + payload_bytes;
-        match self {
-            Self::Stage {
-                sink, stage_usage, ..
-            } => {
-                let mut next = **stage_usage;
-                next.candidate_tile_bytes = candidate_bytes;
-                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
-                sink.resize_producer(next)?;
-                **stage_usage = next;
-                Ok(())
-            }
-            Self::Reselect { capacity, .. } => {
-                let mut next = *capacity.usage;
-                next.candidate_tile_bytes = candidate_bytes;
-                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
-                capacity.restore(next)
-            }
-            Self::Selected { sink, usage, .. } => {
-                let mut next = **usage;
-                next.candidate_tile_bytes = candidate_bytes;
-                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
-                sink.resize_producer(next)?;
-                **usage = next;
-                Ok(())
-            }
-            Self::Choices(_) | Self::Direct { .. } => Ok(()),
-        }
-    }
-
+impl<S> Distribution<'_, S> {
     fn has_packed_custody(&self) -> bool {
         match self {
             Self::Stage { packed, .. } => packed.enabled(),
@@ -2238,31 +1649,8 @@ impl<S: SuccessorSink> Distribution<'_, S> {
         matches!(self, Self::Stage { overflowed, .. } if **overflowed)
     }
 
-    fn validate_staged_post(
-        &mut self,
-        relation: &BorrowedRelation<'_, '_>,
-        row: RowRef<'_>,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let Self::Stage {
-            stage_usage, sink, ..
-        } = self
-        else {
-            return Err(stop(BROKEN));
-        };
-        funded_validate_post(
-            relation,
-            row,
-            &mut StageCapacity {
-                usage: stage_usage,
-                resize: &mut |next| sink.resize_producer(next),
-            },
-            eval,
-        )
-    }
-
     fn absorb_bulk_pressure(&mut self, failure: ExpansionFailure) -> Result<(), ExpansionFailure> {
-        if !reselection::builder_pressure(&failure) && !output_pressure(&failure) {
+        if !reselection::builder_pressure(&failure) {
             return Err(failure);
         }
         if !matches!(self, Self::Stage { .. }) {
@@ -2301,9 +1689,6 @@ impl<S: SuccessorSink> Distribution<'_, S> {
             rejected,
             overflowed,
             stage_retained,
-            stage_usage,
-            base_usage,
-            sink,
             ..
         } = self
         {
@@ -2314,13 +1699,6 @@ impl<S: SuccessorSink> Distribution<'_, S> {
             **rejected = preflight::RejectionWindow::default();
             **stage_retained = 0;
             **overflowed = true;
-            let candidate_tile_bytes = stage_usage.candidate_tile_bytes;
-            **stage_usage = ResidentUsage {
-                candidate_tile_bytes,
-                ..*base_usage
-            };
-            // Lowering this lease only returns storage to the coordinator.
-            let _ = sink.resize_producer(**stage_usage);
         }
     }
 
@@ -2414,10 +1792,6 @@ impl<S: SuccessorSink> SuccessorSink for StageSink<'_, S> {
         StageStop::Provider(self.0.native_provider_failure(stop))
     }
 
-    fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-        self.0.resize_producer(usage)
-    }
-
     fn observe(
         &mut self,
         _: ExpansionEvent<'_>,
@@ -2440,8 +1814,6 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     summary: ExpansionSummary,
     distribution: Distribution<'output, S>,
     stride: u128,
-    candidate_payload_bytes: u128,
-    candidate_scratch_bytes: u128,
     execution: ActionObservation<'a>,
 }
 
@@ -2533,7 +1905,6 @@ impl BorrowedRelation<'_, '_> {
         (observed & PACKED_STAGED != 0, observed & PACKED_DIRECT != 0)
     }
 }
-
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     fn direct_position(
@@ -2547,7 +1918,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let mut bytes = [0_u8; 8];
         let Some((choice, tail)) =
-            self.check_prepared_position(plan, position, binding, &mut bytes, true, eval)?
+            self.check_prepared_position(plan, position, binding, &mut bytes, eval)?
         else {
             return Ok(());
         };
@@ -2567,54 +1938,25 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let stride = self.parent.bytes().len();
-        let mut preflight_pending = true;
-        // The prepared order is canonical and this route has no parent
-        // findings. Completed pages are an eligible publication prefix.
         for &binding in order {
             let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
             let offset = stage.occurrences.len() * stride;
-            let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
+            let post = &mut stage.rows[offset..offset + stride];
             if let Some((choice, tail)) =
-                self.check_prepared_position(plan, position, binding, post, true, eval)?
+                self.check_prepared_position(plan, position, binding, post, eval)?
             {
+                stage.occurrences.push((binding, choice));
                 self.charge_attempt_range(tail, eval)?;
-                if stage.page_capacity == 0 {
-                    self.finish_fixed_preflight(&mut preflight_pending, eval)?;
-                    let action = self.relation.general.action_at(binding)?;
-                    self.emit_prepared_position(
-                        plan, position, action, binding, choice, post, builder, eval,
-                    )?;
-                } else {
-                    stage.occurrences.push((binding, choice), eval)?;
-                    if stage.occurrences.len() == stage.page_capacity {
-                        self.finish_fixed_preflight(&mut preflight_pending, eval)?;
-                        self.publish_fixed_page(plan, stage, builder, eval)?;
-                        stage.occurrences.clear();
-                    }
-                }
             }
         }
-        self.finish_fixed_preflight(&mut preflight_pending, eval)?;
-        self.publish_fixed_page(plan, stage, builder, eval)?;
-        stage.occurrences.clear();
-        Ok(())
+        let Distribution::Direct { sink, .. } = &mut self.distribution else {
+            return Err(stop(BROKEN).into());
+        };
+        sink.preflight_complete(eval)?;
+        self.publish_fixed(plan, stage, builder, eval)
     }
 
-    fn finish_fixed_preflight(
-        &mut self,
-        pending: &mut bool,
-        eval: &mut EvalContext<'_>,
-    ) -> Result<(), S::Error> {
-        if std::mem::take(pending) {
-            let Distribution::Direct { sink, .. } = &mut self.distribution else {
-                return Err(stop(BROKEN).into());
-            };
-            sink.preflight_complete(eval)?;
-        }
-        Ok(())
-    }
-
-    fn publish_fixed_page(
+    fn publish_fixed(
         &mut self,
         plan: &PackedPositions<'_>,
         stage: &FixedStageWorkspace,
@@ -2637,50 +1979,38 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         Ok(())
     }
 
-    // The charge after a successful candidate remains a separate operation:
-    // the direct visitor can stop at the loan, while staged publication first
-    // completes the parent.
+    // Apply the candidate bound to the ordered prefix. The direct visitor
+    // can stop at the loan, while staged delivery first completes the parent.
     fn check_prepared_position(
         &mut self,
         plan: &PackedPositions<'_>,
         position: &packed_positions::Position<'_>,
         binding: u128,
         bytes: &mut [u8],
-        charge: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<(u128, u128)>, S::Error> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let start = binding * self.stride;
         let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
-        if charge {
-            self.charge_binding(eval)?;
-        } else {
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        }
+        self.count_binding(eval)?;
         let outcome = self.execute_packed_position(plan, position, bytes, start)?;
         if let Some(probe) = self.relation.system.input().native_probe() {
             probe.borrowed_operation(true);
         }
         let choice = match outcome {
             NativeScalarPositionOutcome::PreconditionFalse => {
-                if charge {
-                    self.summary.candidates += 1;
-                }
+                self.summary.candidates += 1;
                 return Ok(None);
             }
             NativeScalarPositionOutcome::PostconditionFalse => {
-                if charge {
-                    self.charge_attempt_range(frame.width, eval)?;
-                }
+                self.charge_attempt_range(frame.width, eval)?;
                 return Ok(None);
             }
             NativeScalarPositionOutcome::Enabled => position
                 .direct_rank(frame, bytes)
                 .ok_or_else(|| self.provider_failure(start, malformed))?,
         };
-        if charge {
-            self.charge_attempt_range(choice + 1, eval)?;
-        }
+        self.charge_attempt_range(choice + 1, eval)?;
         if matches!(self.distribution, Distribution::Direct { staged: true, .. }) {
             self.relation
                 .layout
@@ -2771,10 +2101,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         Ok(())
     }
 
-    // A packed position and an interpreted invocation have the same binding
-    // identity. Candidate metering also covers each result and frame rank.
-    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
-    fn charge_binding(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+    fn count_binding(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
         self.charge_attempt(eval)?;
         #[cfg(feature = "engine-probe")]
         if !self.distribution.reselecting() {
@@ -2831,25 +2158,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             self.parent_id,
             self.visit,
             NativeRowOrdinal(ordinal),
-        )
-    }
-
-    fn release_candidate_payloads(
-        &mut self,
-        out: &mut CheckedRowBuffer,
-    ) -> Result<(), ExpansionFailure> {
-        if self.candidate_payload_bytes == 0 && self.candidate_scratch_bytes == 0 {
-            return Ok(());
-        }
-        if self.candidate_payload_bytes != 0 {
-            out.discard_candidate_payloads();
-        }
-        self.candidate_payload_bytes = 0;
-        self.distribution.resize_candidate(
-            self.relation.layout.row_schema().byte_len(),
-            0,
-            std::mem::take(&mut self.candidate_scratch_bytes),
-            0,
         )
     }
 
@@ -3035,22 +2343,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     && frame.width() <= u128::from(self.candidates.limit() - self.candidates.used())
                     && !self.distribution.owner_overflowed()
                 {
-                    if let Distribution::Stage {
-                        order,
-                        stage_usage,
-                        sink,
-                        ..
-                    } = &mut self.distribution
-                    {
-                        let mut capacity = StageCapacity {
-                            usage: stage_usage,
-                            resize: &mut |usage| sink.resize_producer(usage),
-                        };
+                    if let Distribution::Stage { order, .. } = &mut self.distribution {
                         match order.stage_unconditional(
                             self.relation,
                             &invocation,
                             &mut frame,
-                            &mut capacity,
                             eval,
                         ) {
                             Ok(Some(width)) => {
@@ -3199,7 +2496,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     } else if effects.len() == 0 {
                         self.parent
                     } else {
-                        self.release_candidate_payloads(out)?;
                         checked_write_sequence(
                             layout,
                             self.parent,
@@ -3207,17 +2503,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             effects.len(),
                             out,
                             eval,
-                            |bytes, scratch| {
-                                self.distribution.resize_candidate(
-                                    layout.row_schema().byte_len(),
-                                    bytes as u128,
-                                    self.candidate_scratch_bytes,
-                                    scratch as u128,
-                                )?;
-                                self.candidate_payload_bytes = bytes as u128;
-                                self.candidate_scratch_bytes = scratch as u128;
-                                Ok(())
-                            },
                         )?;
                         out.try_row(layout.row_schema()).map_err(|_| stop(BROKEN))?
                     };
@@ -3400,15 +2685,17 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         triomphe::Arc::try_new(step).map_err(|_| allocation::<StagedStep>())?;
                     preflight.event(preflight::Event::Enabled(step), eval)?;
                 }
-                Distribution::Stage {
-                    order,
-                    stage_usage,
-                    sink,
-                    ..
-                } => {
+                Distribution::Stage { order, .. } => {
+                    if transition.is_none() {
+                        *transition =
+                            Some(action_label(system, invocation).encode(eval).map_err(
+                                |error| super::canonical::expansion_failure(error.into()),
+                            )?);
+                    }
                     if overflowed {
-                        self.distribution
-                            .validate_staged_post(self.relation, post, eval)?;
+                        self.relation
+                            .validate_canonical_key(post, eval)
+                            .map_err(super::canonical::expansion_failure)?;
                         self.summary.enabled = true;
                         if !multiple_results {
                             return Ok(());
@@ -3417,51 +2704,32 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         continue;
                     }
                     let before = eval.builder().live();
-                    let mut capacity = StageCapacity {
-                        usage: stage_usage,
-                        resize: &mut |usage| sink.resize_producer(usage),
-                    };
-                    let staged = capacity.with_transient_merge(|capacity| {
-                        let key = match transition {
-                            Some(key) => key.clone(),
-                            None => {
-                                action_label(system, invocation).funded_identity(eval, capacity)?
-                            }
-                        };
-                        order.stage(
-                            self.relation,
-                            invocation,
-                            frame,
-                            frame_base,
-                            occurrence,
-                            choice,
-                            self.parent,
-                            post,
-                            key.clone(),
-                            results,
-                            rank,
-                            selected_result,
-                            effects,
-                            observations.origins.as_ref(),
-                            capacity,
-                            eval,
-                        )?;
-                        *transition = Some(key);
-                        Ok(())
-                    });
+                    let staged = order.stage(
+                        self.relation,
+                        invocation,
+                        frame,
+                        frame_base,
+                        occurrence,
+                        choice,
+                        self.parent,
+                        post,
+                        transition.as_ref().ok_or_else(|| stop(BROKEN))?.clone(),
+                        results,
+                        rank,
+                        selected_result,
+                        effects,
+                        observations.origins.as_ref(),
+                        eval,
+                    );
                     if let Err(failure) = staged {
-                        *transition = None;
                         self.distribution.absorb_bulk_pressure(failure)?;
-                        self.distribution
-                            .validate_staged_post(self.relation, post, eval)?;
+                        self.relation
+                            .validate_canonical_key(post, eval)
+                            .map_err(super::canonical::expansion_failure)?;
                     }
                     self.distribution.record_stage_growth(before, eval);
                 }
-                Distribution::Reselect {
-                    projection,
-                    capacity,
-                    ..
-                } => {
+                Distribution::Reselect { projection, .. } => {
                     if projection.phase == reselection::Phase::Successors {
                         projection.successor(
                             self.relation,
@@ -3471,31 +2739,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             self.parent,
                             post,
                             &action_label(system, invocation),
-                            transition.as_ref(),
+                            transition,
                             selected_result,
                             effects,
                             observations.origins.as_ref(),
-                            capacity,
                             eval,
                         )?;
                     }
                 }
-                Distribution::Selected {
-                    sink,
-                    context,
-                    usage,
-                    ..
-                } => {
+                Distribution::Selected { sink, context, .. } => {
                     let action_label = action_label(system, invocation);
-                    funded_validate_post(
-                        self.relation,
-                        post,
-                        &mut StageCapacity {
-                            usage,
-                            resize: &mut |next| sink.resize_producer(next),
-                        },
-                        eval,
-                    )?;
+                    self.relation
+                        .validate_canonical_key(post, eval)
+                        .map_err(super::canonical::expansion_failure)?;
                     let unchanged = layout
                         .equivalent_rows(self.parent, layout, post)
                         .map_err(read_failure)?;
@@ -3515,7 +2771,6 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         system.types,
                         &action_label,
                         unchanged,
-                        **usage,
                         eval,
                         *sink,
                     )?;
@@ -3538,7 +2793,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     fn reject(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<RejectionReading>,
+        reason: Option<Arc<ClauseOutcome>>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         if reason.is_none() && !self.distribution.observes_disabled() {
@@ -3551,31 +2806,20 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             | Distribution::Selected { .. }
             | Distribution::Direct { .. } => Ok(()),
             Distribution::Stage {
-                rejected: window,
-                stage_usage,
-                sink,
-                ..
+                rejected: window, ..
             } => {
                 if !overflowed {
                     let before = eval.builder().live();
-                    let mut capacity = StageCapacity {
-                        usage: stage_usage,
-                        resize: &mut |usage| sink.resize_producer(usage),
-                    };
-                    if let Err(failure) = window.stage(occurrence, reason, &mut capacity, eval) {
+                    if let Err(failure) = window.stage(occurrence, reason, eval) {
                         self.distribution.absorb_bulk_pressure(failure)?;
                     }
                     self.distribution.record_stage_growth(before, eval);
                 }
                 Ok(())
             }
-            Distribution::Reselect {
-                projection,
-                capacity,
-                ..
-            } => {
+            Distribution::Reselect { projection, .. } => {
                 if projection.phase == reselection::Phase::Rejections {
-                    projection.reject(occurrence, reason, capacity, eval)?;
+                    projection.reject(occurrence, reason, eval)?;
                 }
                 Ok(())
             }
@@ -3617,11 +2861,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         packed_post: &mut [u8],
         ordinal: u128,
     ) -> Result<NativeScalarPositionOutcome, S::Error> {
-        // A traversal holds one immutable plan. Test its executor kind only
-        // on first dispatch, including a call that returns a provider fault.
-        if self.execution.entered & (PACKED_DIRECT | PACKED_STAGED) == 0
-            && plan.plan.fixed_root().is_none()
-        {
+        if plan.plan.fixed_root().is_none() {
             self.execution.entered |= SCALAR_SPECIALIZED;
         }
         self.execution.entered |= super::compiled_rows::COMPILED
@@ -3657,101 +2897,27 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
         candidate: Option<RowRef<'_>>,
-        partials: PartialFindings,
-        eval: &EvalContext<'_>,
-    ) -> Result<Option<RejectionReading>, ExpansionFailure> {
-        let result =
-            self.stage_findings(invocation, occurrence, candidate, partials.readings, eval);
-        let released = self
-            .distribution
-            .resize_merge_workspace(partials.merge_base);
-        let rejected = result?;
-        released?;
-        Ok(rejected)
-    }
-
-    fn stage_findings(
-        &mut self,
-        invocation: &Invocation<'_>,
-        occurrence: ActionOccurrence,
-        candidate: Option<RowRef<'_>>,
         mut partials: Scratch<(String, ClauseOutcome)>,
         eval: &EvalContext<'_>,
-    ) -> Result<Option<RejectionReading>, ExpansionFailure> {
-        let overflowed = self.distribution.owner_overflowed();
-        if let Distribution::Stage {
-            findings: Some(preflight),
-            stage_usage,
-            sink,
-            ..
-        } = &mut self.distribution
-        {
-            let before = eval.builder().live();
-            let mut capacity = StageCapacity {
-                usage: stage_usage,
-                resize: &mut |usage| sink.resize_producer(usage),
-            };
-            let result = capacity.with_transient_merge(|capacity| {
-                if overflowed {
-                    return Ok(None);
-                }
-                let label = action_label(self.relation.system, invocation);
-                let transition = label.funded_transition(eval, capacity)?;
-                let key = label.funded_key(&transition, capacity)?;
-                let action = NativeScalarAction { key, transition };
-                let (candidate, _candidate_lease) =
-                    funded_finding_key(self.relation, candidate, capacity, eval)?;
-                let mut rejected = None;
-                for (clause, reason) in partials.drain() {
-                    let outcome = capacity.with_transient_merge(|capacity| {
-                        capacity.reserve_merge(
-                            super::super::retained::arc_allocation(&reason) as u128
-                        )?;
-                        let outcome = Arc::new(reason);
-                        preflight.finding_shared(
-                            occurrence.disabled(),
-                            &action,
-                            candidate.as_ref(),
-                            clause,
-                            outcome.clone(),
-                            Some(capacity),
-                            eval,
-                        )?;
-                        Ok(outcome)
-                    })?;
-                    rejected.get_or_insert(RejectionReading::Shared(outcome));
-                }
-                Ok(rejected)
-            });
-            let rejected = match result {
-                Ok(rejected) => rejected,
-                Err(failure) => {
-                    self.distribution.absorb_bulk_pressure(failure)?;
-                    None
-                }
-            };
-            self.distribution.record_stage_growth(before, eval);
-            return Ok(rejected.filter(|_| !self.distribution.owner_overflowed()));
-        }
+    ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
         match &self.distribution {
-            Distribution::Choices(_) => {}
+            Distribution::Choices(_)
+            | Distribution::Stage {
+                findings: Some(_), ..
+            } => {}
             Distribution::Stage { findings: None, .. }
             | Distribution::Reselect {
                 projection:
                     reselection::Reselection {
-                        phase: reselection::Phase::Rejections,
+                        phase: reselection::Phase::Rejections | reselection::Phase::Successors,
                         ..
                     },
                 ..
             } => {
-                return Ok(partials
-                    .drain()
-                    .next()
-                    .map(|(_, reason)| RejectionReading::Owned(reason)));
+                return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));
             }
-            Distribution::Reselect { projection, .. }
-                if projection.phase != reselection::Phase::Successors => {}
-            _ => return Ok(None),
+            Distribution::Reselect { .. } => {}
+            Distribution::Selected { .. } | Distribution::Direct { .. } => return Ok(None),
         }
         let action_label = action_label(self.relation.system, invocation);
         let label = (!self.distribution.reselecting())
@@ -3767,7 +2933,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 .map_err(super::canonical::expansion_failure)?
                 .map(crate::simulation::StateKey::from_canonical_bytes)
         };
+        let mut rejected = None;
         for (clause, reason) in partials.drain() {
+            let outcome = Arc::new(reason);
+            let overflowed = self.distribution.owner_overflowed();
             match &mut self.distribution {
                 Distribution::Choices(preflight) => {
                     preflight.finding_shared(
@@ -3775,109 +2944,47 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         label.as_ref().ok_or_else(|| stop(BROKEN))?,
                         state_key.as_ref(),
                         clause,
-                        Arc::new(reason),
-                        None,
+                        outcome.clone(),
                         eval,
                     )?;
                 }
-                Distribution::Reselect {
-                    projection,
-                    capacity,
+                Distribution::Stage {
+                    findings: Some(preflight),
                     ..
-                } => {
-                    capacity.with_transient_merge(|capacity| {
-                        capacity.reserve_merge(
-                            super::super::retained::arc_allocation(&reason) as u128
-                        )?;
-                        projection.finding(
-                            self.relation,
-                            occurrence.disabled(),
-                            &action_label,
-                            candidate,
-                            clause,
-                            Arc::new(reason),
-                            capacity,
-                            eval,
-                        )
-                    })?;
+                } if !overflowed => {
+                    let before = eval.builder().live();
+                    if let Err(failure) = preflight.finding_shared(
+                        occurrence.disabled(),
+                        label.as_ref().ok_or_else(|| stop(BROKEN))?,
+                        state_key.as_ref(),
+                        clause,
+                        outcome.clone(),
+                        eval,
+                    ) {
+                        self.distribution.absorb_bulk_pressure(failure)?;
+                    }
+                    self.distribution.record_stage_growth(before, eval);
+                }
+                Distribution::Reselect { projection, .. } => {
+                    projection.finding(
+                        self.relation,
+                        occurrence.disabled(),
+                        &action_label,
+                        candidate,
+                        clause,
+                        outcome.clone(),
+                        eval,
+                    )?;
                 }
                 _ => {}
             }
+            rejected.get_or_insert(outcome);
             if self.distribution.finished_target() {
                 break;
             }
         }
-        Ok(None)
+        Ok(rejected)
     }
-}
-
-fn funded_finding_key(
-    relation: &BorrowedRelation<'_, '_>,
-    candidate: Option<RowRef<'_>>,
-    capacity: &mut StageCapacity<'_>,
-    eval: &EvalContext<'_>,
-) -> Result<(Option<crate::simulation::StateKey>, Option<StorageLease>), ExpansionFailure> {
-    let Some(row) = candidate else {
-        return Ok((None, None));
-    };
-    let (bytes, mut lease) = funded_post_key(relation, row, capacity, eval)?;
-    let control = reselection::state_key_control_bytes();
-    capacity.reserve_merge(control as u128)?;
-    lease.resize(
-        lease
-            .bytes()
-            .saturating_add(filament_exact::length_amount(control)),
-    )?;
-    Ok((
-        Some(crate::simulation::StateKey::from_owned_canonical_bytes(
-            bytes,
-        )),
-        Some(lease),
-    ))
-}
-
-fn funded_post_key(
-    relation: &BorrowedRelation<'_, '_>,
-    row: RowRef<'_>,
-    capacity: &mut StageCapacity<'_>,
-    eval: &EvalContext<'_>,
-) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-    let base = capacity.usage.merge_workspace_bytes;
-    let (bytes, lease) = fund_key_projection(
-        capacity,
-        |fund| {
-            super::super::encode::bounded::funded_row_key_bytes(
-                relation.system,
-                &relation.layout,
-                &relation.canonical_key,
-                row,
-                eval,
-                fund,
-            )
-        },
-        super::canonical::expansion_failure,
-    )?;
-    capacity.set_merge(base + bytes.capacity() as u128)?;
-    Ok((bytes, lease))
-}
-
-fn funded_validate_post(
-    relation: &BorrowedRelation<'_, '_>,
-    row: RowRef<'_>,
-    capacity: &mut StageCapacity<'_>,
-    eval: &EvalContext<'_>,
-) -> Result<(), ExpansionFailure> {
-    capacity.with_transient_merge(|capacity| {
-        fund_key_projection(
-            capacity,
-            |fund| {
-                relation
-                    .write_canonical_key_fragment(row, eval, 0, &mut [], fund)
-                    .map(|_| ())
-            },
-            super::canonical::expansion_failure,
-        )
-    })
 }
 
 fn surviving_references_are_live(
@@ -3934,41 +3041,10 @@ fn surviving_references_are_live(
 enum Verdict {
     True,
     False,
-    Partial(PartialFindings),
+    Partial(Scratch<(String, ClauseOutcome)>),
 }
 
-struct PartialFindings {
-    readings: Scratch<(String, ClauseOutcome)>,
-    merge_base: u128,
-    name_bytes: u128,
-}
-
-fn evaluate<S: SuccessorSink>(
-    relation: &BorrowedRelation<'_, '_>,
-    invocation: &Invocation<'_>,
-    observations: &RowObservations<'_>,
-    pre: bool,
-    result: Option<&Value>,
-    distribution: &mut Distribution<'_, S>,
-    eval: &mut EvalContext<'_>,
-) -> Result<Verdict, ExpansionFailure> {
-    let merge_base = distribution.merge_workspace_bytes();
-    let evaluated = evaluate_clauses(
-        relation,
-        invocation,
-        observations,
-        pre,
-        result,
-        distribution,
-        eval,
-    );
-    if evaluated.is_err() {
-        distribution.resize_merge_workspace(merge_base)?;
-    }
-    evaluated
-}
-
-fn evaluate_clauses<S: SuccessorSink>(
+fn evaluate<S>(
     relation: &BorrowedRelation<'_, '_>,
     invocation: &Invocation<'_>,
     observations: &RowObservations<'_>,
@@ -4042,13 +3118,7 @@ fn evaluate_clauses<S: SuccessorSink>(
                 contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref())
             }
         };
-        merge_verdict(
-            &mut verdict,
-            next,
-            format_args!("{}", entries[index].name),
-            distribution,
-            eval,
-        )?;
+        merge_verdict(&mut verdict, next, || entries[index].name.clone(), eval)?;
         if pre && !matches!(verdict, Verdict::True) {
             return Ok(verdict);
         }
@@ -4065,8 +3135,7 @@ fn evaluate_clauses<S: SuccessorSink>(
         merge_verdict(
             &mut verdict,
             contracts::verdict(value.outcome, value.location.as_ref()),
-            format_args!("{}", BorrowedOperationClauseName(clause)),
-            distribution,
+            || contracts::operation_clause_name(clause),
             eval,
         )?;
         if pre && !matches!(verdict, Verdict::True) {
@@ -4076,87 +3145,31 @@ fn evaluate_clauses<S: SuccessorSink>(
     Ok(verdict)
 }
 
-fn merge_verdict<S: SuccessorSink>(
+fn merge_verdict(
     outcome: &mut Verdict,
     next: contracts::ClauseEvaluationVerdict,
-    name: std::fmt::Arguments<'_>,
-    distribution: &mut Distribution<'_, S>,
+    name: impl FnOnce() -> String,
     ctx: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     use contracts::ClauseEvaluationVerdict::{False, True, Undecided};
     match next {
         True => {}
-        False => {
-            if let Verdict::Partial(partials) = std::mem::replace(outcome, Verdict::False) {
-                let merge_base = partials.merge_base;
-                drop(partials);
-                distribution.resize_merge_workspace(merge_base)?;
-            }
-        }
+        False => *outcome = Verdict::False,
         Undecided(ClauseOutcome::KernelStopped(stop)) => return Err(stop.into()),
         Undecided(ClauseOutcome::Allocation { requested, .. }) => {
             return Err(ExpansionFailure::allocation(requested))
         }
         Undecided(reason) => {
             if matches!(outcome, Verdict::True) {
-                *outcome = Verdict::Partial(PartialFindings {
-                    readings: Scratch::default(),
-                    merge_base: distribution.merge_workspace_bytes(),
-                    name_bytes: 0,
-                });
+                *outcome = Verdict::Partial(Scratch::default());
             }
             if let Verdict::Partial(partials) = outcome {
-                let mut length = FindingNameLength(0);
-                std::fmt::write(&mut length, name).map_err(|_| stop(BROKEN))?;
-                let live = partials.merge_base + partials.name_bytes + length.0 as u128;
-                let previous = u128::from(partials.readings.retained_bytes());
-                let needed = partials.readings.len().saturating_add(1);
-                partials.readings.reserve_admitted(needed, ctx, |bytes| {
-                    distribution.resize_merge_workspace(live + previous + u128::from(bytes))
-                })?;
-                distribution.resize_merge_workspace(
-                    live + u128::from(partials.readings.retained_bytes()),
-                )?;
-                let mut text = String::new();
-                text.try_reserve_exact(length.0)
-                    .map_err(|_| ExpansionFailure::allocation(length.0))?;
-                std::fmt::write(&mut text, name).map_err(|_| stop(BROKEN))?;
-                partials.name_bytes += text.capacity() as u128;
-                partials.readings.push((text, reason), ctx)?;
+                partials.reserve(partials.len().saturating_add(1), ctx)?;
+                partials.push((name(), reason), ctx)?;
             }
         }
     }
     Ok(())
-}
-
-struct FindingNameLength(usize);
-
-impl std::fmt::Write for FindingNameLength {
-    fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        self.0 = self.0.checked_add(text.len()).ok_or(std::fmt::Error)?;
-        Ok(())
-    }
-}
-
-struct BorrowedOperationClauseName<'a>(OperationClause<'a>);
-
-impl std::fmt::Display for BorrowedOperationClauseName<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use filament_semantic_value::location::OperationClauseKind;
-
-        let clause = self.0;
-        let member = match clause.kind() {
-            OperationClauseKind::Requires => "pre",
-            OperationClauseKind::Ensures => "post",
-        };
-        // Keep the original diagnostic spelling without making the owned path.
-        write!(
-            formatter,
-            "{:?} MemberPath {{ root: Operation, segments: [Name({member:?}), Index({})] }}",
-            clause.operation(),
-            clause.position(),
-        )
-    }
 }
 
 fn observe_rejection<S: SuccessorSink>(
@@ -4625,61 +3638,57 @@ impl StepLoan<'_> {
         context: &ObservationContext<'_>,
         layout: &PackedLayout,
         types: &TypeEnvironment,
-        label: &ActionLabel<'_, '_>,
+        label: &dyn TransitionLabel,
         unchanged: bool,
-        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let action = self.invocation.action;
         let exact_arguments = self.invocation.arguments;
+        let loans = try_collect(
+            exact_arguments
+                .iter()
+                .map(|(_, value)| ValueLoan::new(layout, types, value, eval)),
+        )?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+        let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
+        let result = self
+            .result
+            .map(|value| ValueLoan::new(layout, types, value, eval))
+            .transpose()?;
+        let ranks = action.ranks(self.invocation.rank);
+        let effects = try_collect(self.effects.updates())?;
         let post_state = layout.canonical_row_view(self.post).map_err(read_failure)?;
-        with_funded_label(label, usage, eval, sink, |label, usage, eval, sink| {
-            with_step_loans(
-                layout,
-                types,
-                action,
-                self.invocation.rank,
-                exact_arguments,
-                self.result,
-                self.effects.updates(),
-                self.effects.len(),
-                usage,
-                eval,
-                sink,
-                |arguments, result, ranks, effects, eval, sink| {
-                    let step = StepRef {
-                        parent,
-                        post_state,
-                        operation: &action.application.key,
-                        receiver: Some(&action.receiver),
-                        arguments,
-                        exact_arguments,
-                        argument_ranks: ranks,
-                        occurrence: self.occurrence,
-                        choice: NativeRank::Present(self.choice),
-                        result,
-                        exact_result: self.result,
-                        effects: StepEffects::Bound(effects),
-                        prepared: None,
-                        parent_origins: context.parent_origins,
-                        origins: self.origins,
-                        authenticated_origins: context.origin_custody.is_authenticated(),
-                        history: context.history,
-                        clocks: context.clocks,
-                        label,
-                    };
-                    sink.observe(
-                        if unchanged {
-                            ExpansionEvent::EnabledSelfLoop(step)
-                        } else {
-                            ExpansionEvent::Enabled(step)
-                        },
-                        eval,
-                    )
-                },
-            )
-        })
+        let step = StepRef {
+            parent,
+            post_state,
+            operation: &action.application.key,
+            receiver: Some(&action.receiver),
+            arguments: &arguments,
+            exact_arguments,
+            argument_ranks: &ranks,
+            occurrence: self.occurrence,
+            choice: NativeRank::Present(self.choice),
+            result: result.as_ref().map(ValueLoan::view),
+            exact_result: self.result,
+            effects: StepEffects::Bound(&effects),
+            prepared: None,
+            parent_origins: context.parent_origins,
+            origins: self.origins,
+            authenticated_origins: context.origin_custody.is_authenticated(),
+            history: context.history,
+            clocks: context.clocks,
+            label,
+        };
+        sink.observe(
+            if unchanged {
+                ExpansionEvent::EnabledSelfLoop(step)
+            } else {
+                ExpansionEvent::Enabled(step)
+            },
+            eval,
+        )
     }
 }
 
@@ -4693,44 +3702,13 @@ enum ValueLoan<'a> {
 }
 
 impl<'a> ValueLoan<'a> {
-    fn encode_identity(
-        admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>,
-        encode: impl FnOnce(
-            &mut super::super::packed::PayloadGrowth<'_, '_>,
-        ) -> Result<Vec<u8>, super::super::packed::PackedLayoutEncodeError>,
-    ) -> Result<Vec<u8>, ExpansionFailure> {
-        let mut refusal = None;
-        let encoded = encode(&mut super::super::packed::PayloadGrowth::new(
-            &mut |bytes| {
-                admit(bytes).map_err(|failure| {
-                    refusal = Some(failure);
-                    crate::simulation::runtime_contract::RowLayoutError::new(
-                        crate::simulation::runtime_contract::RowLayoutErrorCode::Stopped,
-                    )
-                })
-            },
-        ));
-        if let Some(failure) = refusal {
-            return Err(failure);
-        }
-        encoded.map_err(read_failure)
-    }
-
     #[implements("FR-1070-AC-13", "FR-1097-AC-9")]
     fn new(
         layout: &'a PackedLayout,
         types: &TypeEnvironment,
         value: &'a Value,
         eval: &EvalContext<'_>,
-        admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>,
     ) -> Result<Self, ExpansionFailure> {
-        let node =
-            |key: &filament_exact::NodeKey,
-             admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>| {
-                Self::encode_identity(admit, |growth| {
-                    PackedLayout::node_identity_bytes_admitted(key, eval.bounds(), growth)
-                })
-            };
         let view = match value {
             Value::Boolean(value) => ValueRef::Bool(*value),
             Value::Integer(value) => ValueRef::BoundedInteger {
@@ -4739,7 +3717,8 @@ impl<'a> ValueLoan<'a> {
             },
             Value::Enum(value) => {
                 return Ok(Self::Enumeration(
-                    node(value.variant().owner(), admit)?,
+                    PackedLayout::node_identity_bytes(value.variant().owner(), eval.bounds())
+                        .map_err(read_failure)?,
                     value.rank(),
                 ))
             }
@@ -4751,13 +3730,8 @@ impl<'a> ValueLoan<'a> {
                 return Ok(Self::Reference(
                     layout,
                     reference,
-                    Self::encode_identity(admit, |growth| {
-                        PackedLayout::reference_identity_bytes_admitted(
-                            reference,
-                            eval.bounds(),
-                            growth,
-                        )
-                    })?,
+                    PackedLayout::reference_identity_bytes(reference, eval.bounds())
+                        .map_err(read_failure)?,
                 ))
             }
             Value::Option(option) => ValueRef::Optional {
@@ -4771,7 +3745,9 @@ impl<'a> ValueLoan<'a> {
                     .composites()
                     .find(|declaration| declaration.key() == *value.declaration())
                     .ok_or_else(|| stop(BROKEN))?;
-                let identity = node(value.declaration(), admit)?;
+                let identity =
+                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
+                        .map_err(read_failure)?;
                 return match declaration.shape() {
                     CompositeShape::Record(_) => Ok(Self::Record(identity)),
                     CompositeShape::Tuple(_) => Ok(Self::Tuple(identity)),
@@ -4791,7 +3767,8 @@ impl<'a> ValueLoan<'a> {
                     .position(|member| member.identifier() == value.member().identifier())
                     .ok_or_else(|| stop(BROKEN))?;
                 return Ok(Self::Union(
-                    node(value.declaration(), admit)?,
+                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
+                        .map_err(read_failure)?,
                     ordinal as u128,
                 ));
             }
@@ -4805,17 +3782,6 @@ impl<'a> ValueLoan<'a> {
             _ => return Err(stop(BROKEN)),
         };
         Ok(Self::Borrowed(view))
-    }
-
-    fn retained_identity_bytes(&self) -> usize {
-        match self {
-            Self::Borrowed(_) => 0,
-            Self::Enumeration(bytes, _)
-            | Self::Reference(_, _, bytes)
-            | Self::Record(bytes)
-            | Self::Tuple(bytes)
-            | Self::Union(bytes, _) => bytes.capacity(),
-        }
     }
 
     fn view(&self) -> ValueRef<'_> {

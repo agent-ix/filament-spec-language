@@ -30,13 +30,8 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval_kernel::model_rows::ModelRowError;
-use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::evidence::EvidenceMode;
-use fsl_foundation::native_execution_limits::{
-    NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-    ResidentUsage,
-};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::counterexample::{
@@ -69,14 +64,12 @@ use super::{
     UndecidedCause,
 };
 
-struct Successors<'a, 'budget, Publish> {
+struct Successors<'a, Publish> {
     publish: Publish,
     parent: PendingState,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     selected: &'a mut Option<PendingFinding>,
-    budget: &'budget NativeExecutionBudget,
-    producer_lease: &'a mut ResidentLease<'budget>,
     preflight_done: bool,
 }
 
@@ -89,17 +82,6 @@ struct PendingState {
 struct PendingFinding {
     end: PendingState,
     finding: DiscoveryFinding,
-}
-
-fn pinned_parent_bytes(row: RowRef<'_>) -> Option<u128> {
-    let mut bytes = row.bytes().len() as u128;
-    if row.payload_count() == 0 {
-        return Some(bytes);
-    }
-    for ordinal in 0..row.payload_count() {
-        bytes = bytes.checked_add(row.payload_at(ordinal).ok()?.len() as u128)?;
-    }
-    Some(bytes)
 }
 
 enum DiscoveryFinding {
@@ -258,7 +240,6 @@ impl<'s> SearchRoots<'s> {
     fn publish(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
-        budget: &NativeExecutionBudget,
         ctx: &mut EvalContext<'_>,
         mut publish: impl for<'loan> FnMut(
             AdmittedRoot<'loan>,
@@ -266,14 +247,9 @@ impl<'s> SearchRoots<'s> {
         ) -> Result<usize, DiscoveryFailure>,
     ) -> Result<(), DiscoveryFailure> {
         let mut admit = |initial: &ModelSimState, ctx: &mut EvalContext<'_>| {
-            let mut lease = budget
-                .reserve(ResidentUsage::default())
-                .map_err(|stop| DiscoveryFailure::from(ExpansionFailure::Stopped(*stop)))?;
             // Keep publisher failures separate from failures issuing the C3 loan.
             let distinct =
-                relation.with_funded_root(initial, Some(&mut lease), ctx, |root, ctx| {
-                    Ok(publish(root, ctx))
-                })??;
+                relation.with_admitted_root(initial, ctx, |root, ctx| Ok(publish(root, ctx)))??;
             self.discovered.set(distinct);
             Ok::<_, DiscoveryFailure>(())
         };
@@ -573,7 +549,7 @@ fn expansion_error(error: RowKeyExpansionError) -> Result<ExpansionFailure, Mode
     }
 }
 
-impl<Publish> SuccessorSink for Successors<'_, '_, Publish>
+impl<Publish> SuccessorSink for Successors<'_, Publish>
 where
     Publish: for<'step, 'eval> FnMut(
         StepRef<'step>,
@@ -587,27 +563,6 @@ where
 
     fn observes_disabled(&self) -> bool {
         false
-    }
-
-    fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-        self.producer_lease
-            .resize(usage)
-            .map_err(|stop| ExpansionFailure::Stopped(*stop))
-    }
-
-    fn producer_room(&self) -> Option<ResidentUsage> {
-        Some(self.producer_lease.available())
-    }
-
-    fn with_label_reservation<R>(
-        &mut self,
-        visit: impl FnOnce(&mut Self, Option<ResidentLease<'_>>) -> R,
-    ) -> R {
-        let lease = self
-            .budget
-            .reserve(ResidentUsage::default())
-            .expect("an empty native reservation always fits its limits");
-        visit(self, Some(lease))
     }
 
     fn native_provider_failure(&mut self, error: NativeExpansionProviderStop) -> Self::Error {
@@ -705,9 +660,7 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     roots: Option<SearchRoots<'run>>,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
-    budget: &'run NativeExecutionBudget,
     scratch: ExpansionScratch<'run>,
-    producer_lease: ResidentLease<'run>,
     selected: Option<PendingFinding>,
     stats: RunStats,
     exit: DiscoveryExit,
@@ -738,7 +691,7 @@ impl<
             store: &mut *self.store,
             selected: None,
         };
-        let admission = roots.publish(self.relation, self.budget, ctx, |root, ctx| {
+        let admission = roots.publish(self.relation, ctx, |root, ctx| {
             publisher.observe(root, ctx)?;
             Ok(publisher.store.store().backend_len())
         });
@@ -802,15 +755,6 @@ impl<
         let expansion = self
             .store
             .with_parent(id, |row, context, publisher| {
-                let row_bytes = pinned_parent_bytes(row).unwrap_or(u128::MAX);
-                let _parent = self
-                    .budget
-                    .reserve(ResidentUsage {
-                        candidate_tile_bytes: row_bytes,
-                        parent_task_descriptors: 1,
-                        ..ResidentUsage::default()
-                    })
-                    .map_err(|stop| DiscoveryFailure::from(ExpansionFailure::Stopped(*stop)))?;
                 #[cfg(feature = "test-support")]
                 fsl_eval::simulation::model::record_product_boundary(
                     fsl_eval::simulation::model::ProductRouteBoundary::BorrowedParent(index),
@@ -835,8 +779,6 @@ impl<
                     limits: self.limits,
                     stats: &mut self.stats,
                     selected: &mut self.selected,
-                    budget: self.budget,
-                    producer_lease: &mut self.producer_lease,
                     preflight_done: false,
                 };
                 self.relation
@@ -879,10 +821,7 @@ impl<
 
 impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
     fn stop(&mut self, stop: StopRecord) {
-        if self.selected.is_none()
-            || fsl_foundation::stop_record::is_interruption(&stop)
-            || NativeExecutionLimit::from_stop(&stop).is_some()
-        {
+        if self.selected.is_none() || fsl_foundation::stop_record::is_interruption(&stop) {
             self.exit = DiscoveryExit::Stopped(stop);
         }
     }
@@ -922,7 +861,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
     roots: SearchRoots<'_>,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
-    budget: &'_ NativeExecutionBudget,
     #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DiscoveryRun, ModelCheckRefusal> {
@@ -933,10 +871,6 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
         roots: Some(roots),
         limits,
         max_depth,
-        budget,
-        producer_lease: budget
-            .reserve(ResidentUsage::default())
-            .expect("an empty native reservation always fits its limits"),
         scratch: ExpansionScratch::new(&mut []),
         selected: None,
         stats: RunStats::default(),
@@ -1005,7 +939,6 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     limits: ModelCheckLimits,
     evidence: EvidenceMode,
     native_meter: &mut PreparationMeter<'_>,
-    native_execution_limits: NativeExecutionLimitsV1,
     retained: &Budget,
     mut accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1032,7 +965,6 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
                 Setting::AnalysisRetainedBytes
             )),
             native_meter,
-            native_execution_limits,
             accounting.as_deref_mut(),
             request.fingerprint.is_none()
                 && evidence.is_checked()
@@ -1185,7 +1117,6 @@ fn decide_borrowed_invariant<'a>(
     spill: Option<u64>,
     retained_limit: u64,
     native_meter: &mut PreparationMeter<'_>,
-    native_execution_limits: NativeExecutionLimitsV1,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     independent_evidence: bool,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1204,7 +1135,6 @@ fn decide_borrowed_invariant<'a>(
             Ok(())
         });
     }
-    let execution_budget = NativeExecutionBudget::new(native_execution_limits);
     let discovered = Cell::new(0);
     let roots = match SearchRoots::open(system, limits, &discovered, ctx) {
         Ok(Some(roots)) => roots,
@@ -1328,8 +1258,7 @@ fn decide_borrowed_invariant<'a>(
             spill,
         )
         .with_retained_limit(retained_limit)
-        .with_fingerprint(fingerprint)
-        .with_native_budget(&execution_budget);
+        .with_fingerprint(fingerprint);
         settle_rows(
             system,
             &relation,
@@ -1337,7 +1266,6 @@ fn decide_borrowed_invariant<'a>(
             roots,
             limits.limits,
             max_depth,
-            &execution_budget,
             claim,
             instances,
             fingerprint,
@@ -1351,8 +1279,7 @@ fn decide_borrowed_invariant<'a>(
     } else {
         let adapter = ProductDiscoveryStore::new(&relation, limits.limits.max_states)
             .with_retained_limit(retained_limit)
-            .with_fingerprint(fingerprint)
-            .with_native_budget(&execution_budget);
+            .with_fingerprint(fingerprint);
         settle_rows(
             system,
             &relation,
@@ -1360,7 +1287,6 @@ fn decide_borrowed_invariant<'a>(
             roots,
             limits.limits,
             max_depth,
-            &execution_budget,
             claim,
             instances,
             fingerprint,
@@ -1435,7 +1361,6 @@ fn settle_rows<
     roots: SearchRoots<'_>,
     limits: ExplorationLimits,
     max_depth: Option<usize>,
-    budget: &NativeExecutionBudget,
     claim: CheckItem<'a>,
     instances: &[Instance],
     fingerprint: Option<FingerprintOptions>,
@@ -1452,7 +1377,6 @@ fn settle_rows<
         roots,
         limits,
         max_depth,
-        budget,
         #[cfg(feature = "engine-probe")]
         storage,
         ctx,

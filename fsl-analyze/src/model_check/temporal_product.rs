@@ -892,8 +892,6 @@ mod tests {
                         max_atom_slots: 0,
                         max_work: 64,
                     },
-                    max_work: 64,
-                    max_plan_bytes: 4096,
                 },
                 TemporalProductBinding {
                     instance: &instance,
@@ -1139,8 +1137,6 @@ mod tests {
                     max_atom_slots: 1,
                     max_work: 64,
                 },
-                max_work: 64,
-                max_plan_bytes: 4096,
             },
             TemporalProductBinding {
                 instance: &instance,

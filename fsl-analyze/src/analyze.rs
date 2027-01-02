@@ -1058,8 +1058,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 60] = {
-    let mut settings = [Setting::IdentityInputBytes; 60];
+pub const ENGINE_SETTINGS: [Setting; 54] = {
+    let mut settings = [Setting::IdentityInputBytes; 54];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1106,12 +1106,6 @@ pub const ENGINE_SETTINGS: [Setting; 60] = {
         Setting::StatisticalMaxCycleSteps,
         Setting::StatisticalMaxSampleSteps,
         Setting::CertificateCheckMaxRank,
-        Setting::ModelCheckNativeExecutionCandidateTileRows,
-        Setting::ModelCheckNativeExecutionCandidateTileBytes,
-        Setting::ModelCheckNativeExecutionStagedOutputSlots,
-        Setting::ModelCheckNativeExecutionStagedOutputBytes,
-        Setting::ModelCheckNativeExecutionMergeWorkspaceBytes,
-        Setting::ModelCheckNativeExecutionParentTaskDescriptors,
     ]);
     settings
 };
@@ -1149,34 +1143,6 @@ impl EngineBounds {
     #[implements("FR-255-AC-82")]
     pub fn packing_workspace_bytes(&self) -> Option<u64> {
         self.get(Setting::AnalysisPackingWorkspaceBytes)
-    }
-
-    /// The published native execution defaults at the analysis boundary.
-    ///
-    /// An explicit override requires a search that enforces these capacities.
-    #[must_use]
-    #[implements("FR-255-AC-83")]
-    pub fn native_execution_limits(
-        &self,
-    ) -> fsl_foundation::native_execution_limits::NativeExecutionLimitsV1 {
-        use fsl_foundation::native_execution_limits::{
-            NativeExecutionLimit as Resource, NativeExecutionLimitsV1,
-        };
-
-        let mut limits = NativeExecutionLimitsV1::default();
-        for resource in Resource::ALL {
-            if let Some(bound) = self.get(resource.setting()) {
-                match resource {
-                    Resource::CandidateTileRows => limits.candidate_tile_rows = bound,
-                    Resource::CandidateTileBytes => limits.candidate_tile_bytes = bound,
-                    Resource::StagedOutputSlots => limits.staged_output_slots = bound,
-                    Resource::StagedOutputBytes => limits.staged_output_bytes = bound,
-                    Resource::MergeWorkspaceBytes => limits.merge_workspace_bytes = bound,
-                    Resource::ParentTaskDescriptors => limits.parent_task_descriptors = bound,
-                }
-            }
-        }
-        limits
     }
 
     /// The caller's admitted solver bounds over the existing FR-315 defaults.

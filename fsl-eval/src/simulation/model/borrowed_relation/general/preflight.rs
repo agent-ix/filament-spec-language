@@ -31,21 +31,19 @@ impl RejectionWindow {
     pub(super) fn stage(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<RejectionReading>,
-        capacity: &mut StageCapacity<'_>,
+        reason: Option<Arc<ClauseOutcome>>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
-        capacity.add(0, bytes as u128)?;
-        let lease = reason.as_ref().map(|_| reserve(bytes, eval)).transpose()?;
-        capacity.push(
-            &mut self.events,
+        let lease = reason
+            .as_deref()
+            .map(|reason| reserve(retained::arc_allocation(reason), eval))
+            .transpose()?;
+        self.events.push(
             StagedRejection {
                 occurrence,
-                reason: reason.map(RejectionReading::into_shared),
+                reason,
                 _lease: lease,
             },
-            true,
             eval,
         )
     }
@@ -86,44 +84,17 @@ impl Preflight {
         candidate: Option<&crate::simulation::StateKey>,
         clause: String,
         outcome: Arc<ClauseOutcome>,
-        capacity: Option<&mut StageCapacity<'_>>,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let candidate_bytes = candidate.map_or(0, |candidate| {
-            let wire = candidate.as_bytes();
-            wire.len()
-                .saturating_add(if capacity.is_some() {
-                    wire.len()
-                } else {
-                    retained::arc_allocation(wire)
-                })
-                .saturating_add(reselection::state_key_control_bytes())
-        });
         let bytes = std::mem::size_of::<StagedFinding>()
-            .saturating_add(label.transition.retained_bytes())
             .saturating_add(label.key.len())
-            .saturating_add(candidate_bytes)
-            .saturating_add(clause.capacity().saturating_add(clause.len()))
+            .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
+            .saturating_add(clause.len().saturating_mul(2))
             .saturating_add(retained::arc_allocation(outcome.as_ref()));
-        let old = self.findings.capacity();
-        let replacement = u128::from(old == self.findings.len()) * (old as u128);
-        let mut capacity = capacity;
-        if let Some(capacity) = &mut capacity {
-            capacity.add(
-                1 + replacement,
-                bytes as u128 + replacement * std::mem::size_of::<StagedFinding>() as u128,
-            )?;
-        }
         let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
-        if let Some(capacity) = capacity.filter(|_| replacement != 0) {
-            let mut usage = *capacity.usage;
-            usage.staged_output_slots -= replacement;
-            usage.staged_output_bytes -= replacement * std::mem::size_of::<StagedFinding>() as u128;
-            capacity.restore(usage)?;
-        }
         // The published finding and the rejection share this original
         // outcome through the existing retained-refusal API.
         let finding = ModelFinding::ContractUndetermined {
@@ -267,17 +238,14 @@ pub(super) enum Effect {
     Remove(DeclarationKey, ObjectReference),
 }
 
-pub(super) fn value_payload(
-    value: &Value,
-    eval: &EvalContext<'_>,
-) -> Result<usize, ExpansionFailure> {
+fn value_payload(value: &Value, eval: &EvalContext<'_>) -> Result<usize, ExpansionFailure> {
     let bytes = value
         .checked_retained_bytes(eval.bounds())
         .map_err(ExpansionFailure::from_stop)?;
     Ok(bytes.saturating_sub(std::mem::size_of::<Value>()))
 }
 
-pub(super) fn declaration_payload(key: &DeclarationKey) -> usize {
+fn declaration_payload(key: &DeclarationKey) -> usize {
     key.package.len().saturating_add(key.node.len())
 }
 
@@ -338,8 +306,6 @@ impl StagedStep {
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         effects: impl Iterator<Item = Result<Effect, ExpansionFailure>>,
         effect_count: usize,
-        effect_identity_bytes: usize,
-        mut admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let row_bytes = if unchanged {
@@ -349,27 +315,10 @@ impl StagedStep {
                 .ok_or_else(|| allocation::<RetainedRow>())?
         };
         let bytes = std::mem::size_of::<Self>()
-            .saturating_add(std::mem::size_of::<std::sync::atomic::AtomicUsize>())
             .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
-            .saturating_add(effect_identity_bytes)
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
             .saturating_add(row_bytes);
-        let bytes = arguments.iter().try_fold(bytes, |total, (name, value)| {
-            Ok::<_, ExpansionFailure>(
-                total
-                    .saturating_add(name.capacity())
-                    .saturating_add(value_payload(value, eval)?),
-            )
-        })?;
-        let mut bytes = bytes.saturating_add(
-            result
-                .as_ref()
-                .map(|value| value_payload(value, eval))
-                .transpose()?
-                .unwrap_or(0),
-        );
-        admit(bytes)?;
-        let mut _lease = reserve(bytes, eval)?;
+        let _lease = reserve(bytes, eval)?;
         let post = if unchanged {
             None
         } else {
@@ -383,16 +332,7 @@ impl StagedStep {
             .try_reserve_exact(effect_count)
             .map_err(|_| allocation::<Effect>())?;
         for effect in effects {
-            let effect = effect?;
-            if let Effect::Field(_, _, _, FieldValue::Present(value)) = &effect {
-                let payload = value_payload(value, eval)?;
-                if payload != 0 {
-                    bytes = bytes.saturating_add(payload);
-                    admit(bytes)?;
-                    _lease.resize(filament_exact::length_amount(bytes))?;
-                }
-            }
-            copied.push(effect);
+            copied.push(effect?);
         }
         Ok(Self {
             occurrence,
@@ -545,7 +485,6 @@ impl StagedStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -555,9 +494,7 @@ impl StagedStep {
             action,
             arguments: &staged.arguments,
         };
-        with_funded_label(&label, usage, eval, sink, |label, usage, eval, sink| {
-            Self::publish_labeled(staged, relation, parent, context, label, usage, eval, sink)
-        })
+        Self::publish_labeled(staged, relation, parent, context, &label, eval, sink)
     }
 
     pub(super) fn publish_labeled<S: SuccessorSink>(
@@ -566,7 +503,6 @@ impl StagedStep {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         label: &dyn TransitionLabel,
-        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -581,62 +517,54 @@ impl StagedStep {
             .unwrap_or(parent);
         let layout = &*relation.layout;
         let post_state = layout.canonical_row_view(post).map_err(read_failure)?;
-        with_step_loans(
-            layout,
-            relation.system.types,
-            action,
-            step.binding,
-            &step.arguments,
-            step.result.as_ref(),
-            step.effects.iter().map(Effect::view),
-            step.effects.len(),
-            usage,
-            eval,
-            sink,
-            |arguments, result, ranks, effects, eval, sink| {
-                let loan = StepRef {
-                    parent,
-                    post_state,
-                    operation: &action.application.key,
-                    receiver: Some(&action.receiver),
-                    arguments,
-                    exact_arguments: &step.arguments,
-                    argument_ranks: ranks,
-                    occurrence: step.occurrence,
-                    choice: NativeRank::Present(step.choice),
-                    result,
-                    exact_result: step.result.as_ref(),
-                    effects: StepEffects::Bound(effects),
-                    prepared: Some(staged),
-                    parent_origins: context.parent_origins,
-                    origins: step.origins.as_ref(),
-                    authenticated_origins: context.origin_custody.is_authenticated(),
-                    history: context.history,
-                    clocks: context.clocks,
-                    label,
-                };
-                sink.observe(
-                    if step.unchanged {
-                        ExpansionEvent::EnabledSelfLoop(loan)
-                    } else {
-                        ExpansionEvent::Enabled(loan)
-                    },
-                    eval,
-                )
+        let loans = try_collect(
+            step.arguments
+                .iter()
+                .map(|(_, value)| ValueLoan::new(layout, relation.system.types, value, eval)),
+        )?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+        let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
+        let result = step
+            .result
+            .as_ref()
+            .map(|result| ValueLoan::new(layout, relation.system.types, result, eval))
+            .transpose()?;
+        let ranks = action.ranks(step.binding);
+        let effects = try_collect(step.effects.iter().map(Effect::view))?;
+        let loan = StepRef {
+            parent,
+            post_state,
+            operation: &action.application.key,
+            receiver: Some(&action.receiver),
+            arguments: &arguments,
+            exact_arguments: &step.arguments,
+            argument_ranks: &ranks,
+            occurrence: step.occurrence,
+            choice: NativeRank::Present(step.choice),
+            result: result.as_ref().map(ValueLoan::view),
+            exact_result: step.result.as_ref(),
+            effects: StepEffects::Bound(&effects),
+            prepared: Some(staged),
+            parent_origins: context.parent_origins,
+            origins: step.origins.as_ref(),
+            authenticated_origins: context.origin_custody.is_authenticated(),
+            history: context.history,
+            clocks: context.clocks,
+            label,
+        };
+        sink.observe(
+            if step.unchanged {
+                ExpansionEvent::EnabledSelfLoop(loan)
+            } else {
+                ExpansionEvent::Enabled(loan)
             },
+            eval,
         )
     }
 }
 
 impl StagedStep {
-    pub(in crate::simulation::model) fn resident_usage(&self) -> ResidentUsage {
-        ResidentUsage {
-            staged_output_slots: 1,
-            staged_output_bytes: u128::from(self._lease.bytes()),
-            ..ResidentUsage::default()
-        }
-    }
-
     pub(in crate::simulation::model) fn same_selection(
         &self,
         occurrence: ActionOccurrence,
@@ -910,13 +838,10 @@ mod tests {
         let storage = StorageBudget::new(StorageClass::Builder, bytes);
         let ctx = EvalContext::route_root_with_owner(&bounds, storage);
         let mut verdict = Verdict::True;
-        let mut preflight = Preflight::default();
-        let mut distribution = Distribution::<NoSink>::Choices(&mut preflight);
         merge_verdict(
             &mut verdict,
             Undecided(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
-            format_args!("undefined"),
-            &mut distribution,
+            String::new,
             &ctx,
         )
         .unwrap();
@@ -924,24 +849,17 @@ mod tests {
             panic!("the original typed reason must still be owned");
         };
         assert!(matches!(
-            &partials.readings.first().unwrap().1,
+            &partials[0].1,
             ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)
         ));
 
-        merge_verdict(
-            &mut verdict,
-            False,
-            format_args!(""),
-            &mut distribution,
-            &ctx,
-        )
-        .unwrap();
+        merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
         assert!(matches!(verdict, Verdict::False));
         assert!(ctx.builder().reserve(bytes).is_ok());
     }
 
     #[test]
-    #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
+    #[trace("FR-101-AC-1", "FR-1097-AC-9", "FR-126-AC-26")]
     fn compiled_and_interpreted_successors_share_the_bounded_ordered_window() {
         use filament_exact::{StorageBudget, StorageClass};
 

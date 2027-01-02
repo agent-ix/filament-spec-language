@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{DecimalText, Integer, NodeKey, StorageLease, Value, VariantId};
+use filament_exact::{DecimalText, Integer, NodeKey, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval_kernel::row_view::RowRef;
@@ -17,7 +17,7 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
 
-use super::super::key_budget::{KeyAdmission, KeyBounds, KeyRoute};
+use super::super::key_budget::{KeyAdmission, KeyRoute};
 use super::super::ModelKeyError;
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::{Enc, Typing};
@@ -34,7 +34,6 @@ struct Scope<'a> {
     admission: KeyAdmission<'a>,
     identity: IdentityLimits,
     refused: RefCell<Option<ModelKeyError>>,
-    fund: Option<&'a dyn Fn(usize) -> Result<(), ModelKeyError>>,
 }
 
 impl<'a> Scope<'a> {
@@ -47,7 +46,6 @@ impl<'a> Scope<'a> {
             admission,
             identity,
             refused: RefCell::new(None),
-            fund: None,
         }
     }
 
@@ -55,41 +53,9 @@ impl<'a> Scope<'a> {
         self.admission.poll()
     }
 
-    fn fund(&self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.fund.map_or(Ok(()), |fund| fund(bytes))
-    }
-
     /// Grow collection buffers amortized across the projection.
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
-        self.reserve_with(values, extra, |_| Ok(()))
-    }
-
-    fn reserve_with<T>(
-        &self,
-        values: &mut Vec<T>,
-        extra: usize,
-        provision: impl FnOnce(usize) -> Result<(), ModelKeyError>,
-    ) -> Result<(), ModelKeyError> {
-        if self.fund.is_some() {
-            let needed = values
-                .len()
-                .checked_add(extra)
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            if needed <= values.capacity() {
-                return Ok(());
-            }
-            let target = needed.max(values.capacity().saturating_mul(2)).max(4);
-            // The projection already holds a charge for the old backing.
-            let requested = target
-                .checked_mul(std::mem::size_of::<T>())
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            self.fund(requested)?;
-            provision(requested)?;
-            return values
-                .try_reserve_exact(target - values.len())
-                .map_err(|_| EncodingRefusal::Allocation { requested }.into());
-        }
         if values.try_reserve(extra).is_ok() {
             return Ok(());
         }
@@ -158,27 +124,18 @@ impl<'a> Scope<'a> {
         ordered: bool,
         encode: impl FnOnce(&mut Writer<'_, S>) -> Result<(), Error>,
     ) -> Result<(), ModelKeyError> {
-        struct Funding<'s, 'a>(&'s Scope<'a>);
-        impl filament_canonical::Reservation for Funding<'_, '_> {
+        struct Unmetered;
+        impl filament_canonical::Reservation for Unmetered {
             fn reserve(
                 &mut self,
-                bytes: usize,
+                _bytes: usize,
             ) -> Result<(), filament_canonical::ReservationDenied> {
-                self.0.fund(bytes).map_err(|error| {
-                    self.0.refuse(error);
-                    filament_canonical::ReservationDenied
-                })
+                Ok(())
             }
         }
-        let mut reservation = Funding(self);
+        let mut reservation = Unmetered;
         let mut writer = if ordered {
             Writer::in_order_with_reservation(
-                output,
-                Limits::new(self.identity.input_bytes),
-                &mut reservation,
-            )
-        } else if self.fund.is_some() {
-            Writer::with_reservation(
                 output,
                 Limits::new(self.identity.input_bytes),
                 &mut reservation,
@@ -193,14 +150,6 @@ impl<'a> Scope<'a> {
     /// The canonical decimal spelling of `value`, which must leave room for
     /// `offset` bytes already produced under the identity ceiling.
     fn decimal(&self, value: &Integer, offset: usize) -> Result<DecimalText, ModelKeyError> {
-        if self.fund.is_some() {
-            // The conversion keeps decimal u32 chunks beside the output.
-            let digits = usize::try_from(value.magnitude_bits().div_ceil(3))
-                .unwrap_or(usize::MAX)
-                .saturating_add(2);
-            let chunks = digits.div_ceil(9).saturating_mul(2).max(4);
-            self.fund(digits.saturating_add(chunks.saturating_mul(4)))?;
-        }
         let text = value.to_decimal_text(self.admission.bounds(), self.admission.storage())?;
         let actual = u128::try_from(text.len())
             .ok()
@@ -240,7 +189,20 @@ impl<'a> Scope<'a> {
             scope: self,
             bytes: 0,
         };
-        self.canonical_to(&mut count, false, |writer| writer.string(source))?;
+        let mut writer = Writer::new(&mut count, Limits::new(self.identity.input_bytes));
+        let result = writer
+            .string(source)
+            .and_then(|()| writer.finish().map(|_| ()));
+        self.poll()?;
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        result.map_err(|error| match error {
+            Error::Limit(_) | Error::Allocation { .. } => {
+                ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+            }
+            _ => ModelKeyError::Unsupported("canonical string measurement"),
+        })?;
         Ok(count.bytes)
     }
 
@@ -304,37 +266,6 @@ impl<'a> Scope<'a> {
 struct Output<'s, 'a> {
     scope: &'s Scope<'a>,
     bytes: Vec<u8>,
-}
-
-struct LeasedOutput<'s, 'a> {
-    output: Output<'s, 'a>,
-    lease: StorageLease,
-}
-
-impl Sink for LeasedOutput<'_, '_> {
-    fn write_bytes(&mut self, input: &[u8]) -> Result<(), Error> {
-        let Output { scope, bytes } = &mut self.output;
-        let mut write = || -> Result<(), ModelKeyError> {
-            scope.bytes(
-                bytes
-                    .len()
-                    .checked_add(input.len())
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
-            scope.poll()?;
-            let old = self.lease.bytes();
-            scope.reserve_with(bytes, input.len(), |new| {
-                self.lease
-                    .resize(old.saturating_add(filament_exact::length_amount(new)))?;
-                Ok(())
-            })?;
-            self.lease
-                .resize(filament_exact::length_amount(bytes.capacity()))?;
-            bytes.extend_from_slice(input);
-            Ok(())
-        };
-        write().map_err(|error| scope.refuse(error))
-    }
 }
 impl Sink for Output<'_, '_> {
     #[implements("FR-120-AC-42")]
@@ -494,13 +425,6 @@ pub(super) struct Bounded<'s, 'a> {
     produced: usize,
 }
 impl<'s, 'a> Bounded<'s, 'a> {
-    pub(in crate::simulation::model::encode) fn fund_bytes(
-        &self,
-        bytes: usize,
-    ) -> Result<(), ModelKeyError> {
-        self.scope.fund(bytes)
-    }
-
     fn new(scope: &'s Scope<'a>) -> Self {
         Self {
             scope,
@@ -532,11 +456,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.nodes.push(node);
         self.push(identity)
     }
-    fn ordering_node(
-        &self,
-        order: ArrayOrder,
-        node: usize,
-    ) -> Result<Option<usize>, ModelKeyError> {
+    fn ordering_node(&self, order: ArrayOrder, node: usize) -> Result<Option<usize>, ModelKeyError> {
         match order {
             ArrayOrder::Retained => Ok(None),
             ArrayOrder::CanonicalBytes => Ok(Some(node)),
@@ -690,10 +610,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.text(&text)
     }
 
-    pub(in crate::simulation::model::encode) fn formatted(
-        &mut self,
-        source: impl std::fmt::Display,
-    ) -> Result<(), ModelKeyError> {
+    fn formatted(&mut self, source: impl std::fmt::Display) -> Result<(), ModelKeyError> {
         use std::fmt::Write;
         struct Count<'s, 'a> {
             scope: &'s Scope<'a>,
@@ -790,7 +707,6 @@ impl StructuralSink for Bounded<'_, '_> {
         self.scope.poll()?;
         let mut text = String::new();
         if !source.is_empty() {
-            self.scope.fund(source.len())?;
             text.try_reserve_exact(source.len())
                 .map_err(|_| EncodingRefusal::Allocation {
                     requested: source.len(),
@@ -1384,58 +1300,11 @@ fn projected_text<'k>(
     project: impl FnOnce(&mut Bounded<'_, '_>) -> Result<(), ModelKeyError>,
 ) -> Result<String, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
-    project_text_in(&scope, project)
-}
-
-fn project_text_in(
-    scope: &Scope<'_>,
-    project: impl FnOnce(&mut Bounded<'_, '_>) -> Result<(), ModelKeyError>,
-) -> Result<String, ModelKeyError> {
-    let mut sink = Bounded::new(scope);
+    let mut sink = Bounded::new(&scope);
     project(&mut sink)?;
     scope.poll()?;
     let bytes = sink.finish_bytes()?;
     String::from_utf8(bytes).map_err(|_| ModelKeyError::Unsupported("canonical identity UTF-8"))
-}
-
-pub(in crate::simulation::model) fn funded_reference_text<'a>(
-    value: &filament_exact::ObjectReference,
-    identity: IdentityLimits,
-    ctx: &'a crate::context::EvalContext<'_>,
-    fund: &'a dyn Fn(usize) -> Result<(), ModelKeyError>,
-) -> Result<String, ModelKeyError> {
-    let owner = KeyBounds::new(ctx.bounds(), ctx.builder());
-    let mut scope = Scope::admitted(identity, &owner);
-    scope.fund = Some(fund);
-    project_text_in(&scope, |sink| projection::project_reference(sink, value))
-}
-
-pub(in crate::simulation::model) fn funded_value_text<'a>(
-    value: &Value,
-    typing: Typing<'_>,
-    identity: IdentityLimits,
-    ctx: &'a crate::context::EvalContext<'_>,
-    fund: &'a dyn Fn(usize) -> Result<(), ModelKeyError>,
-) -> Result<String, ModelKeyError> {
-    let owner = KeyBounds::new(ctx.bounds(), ctx.builder());
-    let mut scope = Scope::admitted(identity, &owner);
-    scope.fund = Some(fund);
-    project_text_in(&scope, |sink| {
-        projection::project_value(sink, value, typing, None, false)
-    })
-}
-
-pub(in crate::simulation::model) fn write_funded_transition_key<'a, S: Sink + ?Sized>(
-    transition: &filament_semantic_value::model_transition::ModelTransition,
-    identity: IdentityLimits,
-    ctx: &'a crate::context::EvalContext<'_>,
-    fund: &'a dyn Fn(usize) -> Result<(), ModelKeyError>,
-    output: &mut S,
-) -> Result<(), ModelKeyError> {
-    let owner = KeyBounds::new(ctx.bounds(), ctx.builder());
-    let mut scope = Scope::admitted(identity, &owner);
-    scope.fund = Some(fund);
-    scope.canonical_to(output, false, |writer| transition.encode_into(writer))
 }
 
 /// Write the existing semantic projection into the caller's admitted writer.
@@ -1561,56 +1430,6 @@ pub(in crate::simulation::model) fn row_key_bytes(
     })
 }
 
-pub(in crate::simulation::model) fn funded_row_key_bytes(
-    system: &super::super::ModelSystem<'_>,
-    layout: &super::super::PackedLayout,
-    prepared: &super::super::packed::PreparedRowKey,
-    row: RowRef<'_>,
-    ctx: &crate::context::EvalContext<'_>,
-    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
-) -> Result<(Vec<u8>, StorageLease), super::super::RowKeyExpansionError> {
-    with_funded_row_key(system, layout, prepared, row, ctx, fund, |sink| {
-        let mut output = LeasedOutput {
-            output: Output {
-                scope: sink.scope,
-                bytes: Vec::new(),
-            },
-            lease: ctx.builder().reserve(0)?,
-        };
-        finish_row_key(sink, &mut output)?;
-        Ok((output.output.bytes, output.lease))
-    })
-}
-
-pub(in crate::simulation::model) fn write_funded_row_key<S: Sink + ?Sized>(
-    system: &super::super::ModelSystem<'_>,
-    layout: &super::super::PackedLayout,
-    prepared: &super::super::packed::PreparedRowKey,
-    row: RowRef<'_>,
-    ctx: &crate::context::EvalContext<'_>,
-    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
-    output: &mut S,
-) -> Result<(), super::super::RowKeyExpansionError> {
-    with_funded_row_key(system, layout, prepared, row, ctx, fund, |sink| {
-        finish_row_key(sink, output)
-    })
-}
-
-fn with_funded_row_key<T>(
-    system: &super::super::ModelSystem<'_>,
-    layout: &super::super::PackedLayout,
-    prepared: &super::super::packed::PreparedRowKey,
-    row: RowRef<'_>,
-    ctx: &crate::context::EvalContext<'_>,
-    fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
-    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
-) -> Result<T, super::super::RowKeyExpansionError> {
-    let owner = KeyBounds::new(ctx.bounds(), ctx.builder());
-    let mut scope = Scope::admitted(system.identity_limits(), &owner);
-    scope.fund = Some(fund);
-    project_row_key(&scope, system, layout, prepared, row, ctx, finish)
-}
-
 /// Write the canonical row key into bounded borrowed-comparison chunks.
 pub(in crate::simulation::model) fn row_key_fragments(
     system: &super::super::ModelSystem<'_>,
@@ -1646,20 +1465,19 @@ impl KeyChunks<'_, '_> {
         while !bytes.is_empty() {
             self.scope.poll()?;
             if self.parts.last().is_none_or(|part| part.len() == 4096) {
-                self.parts
-                    .try_reserve(1)
-                    .map_err(|_| EncodingRefusal::Allocation {
+                self.parts.try_reserve(1).map_err(|_| {
+                    EncodingRefusal::Allocation {
                         requested: (self.parts.len() + 1)
                             .saturating_mul(std::mem::size_of::<Vec<u8>>()),
-                    })?;
+                    }
+                })?;
                 self.parts.push(Vec::new());
             }
             let part = self.parts.last_mut().ok_or(ModelKeyError::SizeOverflow)?;
             let count = bytes.len().min(4096 - part.len());
-            part.try_reserve(count)
-                .map_err(|_| EncodingRefusal::Allocation {
-                    requested: part.len().saturating_add(count),
-                })?;
+            part.try_reserve(count).map_err(|_| EncodingRefusal::Allocation {
+                requested: part.len().saturating_add(count),
+            })?;
             part.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
         }
@@ -1694,19 +1512,7 @@ fn with_row_key<T>(
     finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
 ) -> Result<T, super::super::RowKeyExpansionError> {
     let scope = Scope::admitted(system.identity_limits(), ctx);
-    project_row_key(&scope, system, layout, prepared, row, ctx, finish)
-}
-
-fn project_row_key<T>(
-    scope: &Scope<'_>,
-    system: &super::super::ModelSystem<'_>,
-    layout: &super::super::PackedLayout,
-    prepared: &super::super::packed::PreparedRowKey,
-    row: RowRef<'_>,
-    ctx: &crate::context::EvalContext<'_>,
-    finish: impl FnOnce(&Bounded<'_, '_>) -> Result<T, ModelKeyError>,
-) -> Result<T, super::super::RowKeyExpansionError> {
-    let mut sink = Bounded::new(scope);
+    let mut sink = Bounded::new(&scope);
     scope.poll()?;
     projection::project_row_state(&mut sink, system, layout, prepared, row, ctx)?;
     scope.poll()?;

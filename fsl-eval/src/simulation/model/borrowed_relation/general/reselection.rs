@@ -91,7 +91,6 @@ impl Ord for Selected {
 
 pub(super) struct Reselection {
     pub(super) phase: Phase,
-    pub(super) delivery_usage: ResidentUsage,
     after: Option<(Key, StorageLease, Option<StorageLease>)>,
     selected: BinaryHeap<Selected>,
     backing: Option<StorageLease>,
@@ -115,7 +114,6 @@ impl Reselection {
     pub(super) fn new(phase: Phase) -> Self {
         Self {
             phase,
-            delivery_usage: ResidentUsage::default(),
             after: None,
             selected: BinaryHeap::new(),
             backing: None,
@@ -144,17 +142,6 @@ impl Reselection {
         self.source_finding = 0;
         self.source_successor = 0;
         self.capture_pressure = false;
-    }
-
-    pub(super) fn resident_usage(&self, mut base: ResidentUsage) -> ResidentUsage {
-        base.staged_output_slots += self.selected.capacity() as u128;
-        base.staged_output_bytes += u128::from(selected_slots_bytes(self.selected.capacity()));
-        base.staged_output_bytes += u128::from(self.weight);
-        if let Some((_, key, post)) = &self.after {
-            base.merge_workspace_bytes +=
-                u128::from(key.bytes()) + u128::from(post.as_ref().map_or(0, StorageLease::bytes));
-        }
-        base
     }
 
     pub(super) fn downshift(&mut self) -> bool {
@@ -227,7 +214,6 @@ impl Reselection {
         label: Option<&ActionLabel<'_, '_>>,
         post: Option<RowRef<'_>>,
         clause: Option<&str>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<bool, ExpansionFailure> {
         match self.rank_request {
@@ -251,37 +237,25 @@ impl Reselection {
                 match component {
                     rank::Component::Transition => {
                         if let Some(label) = label {
-                            fragment.length = Some(capacity.with_transient_merge(|capacity| {
-                                let transition = label.funded_transition(eval, capacity)?;
-                                fund_label_projection(capacity, |fund| {
-                                    relation.write_transition_key_fragment(
-                                        &transition,
-                                        eval,
-                                        offset,
-                                        &mut fragment.bytes,
-                                        fund,
-                                    )
-                                })
-                            })?);
+                            let transition = label.transition(eval).map_err(|error| {
+                                super::super::canonical::expansion_failure(error.into())
+                            })?;
+                            fragment.length = Some(relation.write_transition_key_fragment(
+                                &transition,
+                                eval,
+                                offset,
+                                &mut fragment.bytes,
+                            )?);
                         }
                     }
                     rank::Component::Post => {
                         if let Some(row) = post {
-                            fragment.length = Some(capacity.with_transient_merge(|capacity| {
-                                fund_key_projection(
-                                    capacity,
-                                    |fund| {
-                                        relation.write_canonical_key_fragment(
-                                            row,
-                                            eval,
-                                            offset,
-                                            &mut fragment.bytes,
-                                            fund,
-                                        )
-                                    },
-                                    super::super::canonical::expansion_failure,
-                                )
-                            })?);
+                            fragment.length = Some(relation.write_canonical_key_fragment(
+                                row,
+                                eval,
+                                offset,
+                                &mut fragment.bytes,
+                            )?);
                         }
                     }
                     rank::Component::Clause => {
@@ -308,21 +282,16 @@ impl Reselection {
         &mut self,
         bytes: usize,
         charge_event: bool,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let mut item = self.selected.peek_mut().ok_or_else(|| stop(BROKEN))?;
         if matches!(item.event, Event::KeyOnly) {
-            capacity.add(0, bytes as u128)?;
             item._event_lease = charge_event
                 .then(|| eval.builder().reserve(filament_exact::length_amount(bytes)))
                 .transpose()
                 .map_err(ExpansionFailure::from_stop)?;
             item.event = capture(&item.key)?;
-            self.weight = self
-                .weight
-                .saturating_add(filament_exact::length_amount(bytes));
         }
         Ok(())
     }
@@ -330,25 +299,21 @@ impl Reselection {
     fn reserve_slots(
         &mut self,
         slots: usize,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let previous = self.backing.as_ref().map_or(0, StorageLease::bytes);
-        let old_slots = self.selected.capacity() as u128;
-        let prior = *capacity.usage;
-        capacity.add(slots as u128, u128::from(selected_slots_bytes(slots)))?;
         let peak = previous.saturating_add(selected_slots_bytes(slots));
-        let admission = match &mut self.backing {
-            Some(backing) => backing.resize(peak),
-            slot @ None => eval.builder().reserve(peak).map(|lease| {
-                slot.insert(lease);
-            }),
+        let backing = match &mut self.backing {
+            Some(backing) => {
+                backing.resize(peak).map_err(ExpansionFailure::from_stop)?;
+                backing
+            }
+            slot @ None => slot.insert(
+                eval.builder()
+                    .reserve(peak)
+                    .map_err(ExpansionFailure::from_stop)?,
+            ),
         };
-        if let Err(stop) = admission {
-            capacity.restore(prior)?;
-            return Err(ExpansionFailure::from_stop(stop));
-        }
-        let backing = self.backing.as_mut().ok_or_else(|| stop(BROKEN))?;
         if self
             .selected
             .try_reserve_exact(slots - self.selected.len())
@@ -361,11 +326,7 @@ impl Reselection {
         }
         backing
             .resize(selected_slots_bytes(self.selected.capacity()))
-            .map_err(ExpansionFailure::from_stop)?;
-        let mut settled = prior;
-        settled.staged_output_slots += self.selected.capacity() as u128 - old_slots;
-        settled.staged_output_bytes += u128::from(backing.bytes() - previous);
-        capacity.restore(settled)
+            .map_err(ExpansionFailure::from_stop)
     }
 
     fn fit(
@@ -373,25 +334,18 @@ impl Reselection {
         key: &Key,
         bytes: u64,
         pending: u64,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<bool, ExpansionFailure> {
         loop {
             if self.selected.is_empty() {
                 // The first remaining event may use a lone slot and more
                 // than the usual page allowance.
-                let mut settled = *capacity.usage;
-                settled.staged_output_slots -= self.selected.capacity() as u128;
-                settled.staged_output_bytes -=
-                    u128::from(selected_slots_bytes(self.selected.capacity()));
                 self.selected = BinaryHeap::new();
                 self.backing = None;
-                capacity.restore(settled)?;
-                if let Err(failure) = self.reserve_slots(1, capacity, eval) {
+                if let Err(failure) = self.reserve_slots(1, eval) {
                     self.capture_pressure = builder_pressure(&failure);
                     return Err(failure);
                 }
-                capacity.add(0, u128::from(bytes))?;
                 return Ok(true);
             }
             let len = self.selected.len();
@@ -402,23 +356,14 @@ impl Reselection {
                 && payload.saturating_add(selected_slots_bytes(slots.max(len + 1))) <= self.capacity
                 && pending <= free()
             {
-                let room = if len < slots {
-                    true
-                } else {
-                    match self.reserve_slots(len + 1, capacity, eval) {
-                        Ok(()) => pending <= free(),
-                        Err(failure) if builder_pressure(&failure) || output_pressure(&failure) => {
-                            false
-                        }
-                        Err(failure) => return Err(failure),
-                    }
-                };
-                if room {
-                    match capacity.add(0, u128::from(bytes)) {
-                        Ok(()) => return Ok(true),
-                        Err(failure) if output_pressure(&failure) => {}
-                        Err(failure) => return Err(failure),
-                    }
+                if len < slots {
+                    return Ok(true);
+                }
+                match self.reserve_slots(len + 1, eval) {
+                    Ok(()) if pending <= free() => return Ok(true),
+                    Ok(()) => {}
+                    Err(failure) if builder_pressure(&failure) => {}
+                    Err(failure) => return Err(failure),
                 }
             }
             self.more = true;
@@ -427,10 +372,6 @@ impl Reselection {
             }
             let removed = self.selected.pop().ok_or_else(|| stop(BROKEN))?;
             self.weight -= removed.weight;
-            let mut settled = *capacity.usage;
-            settled.staged_output_bytes -= u128::from(removed.weight);
-            drop(removed);
-            capacity.restore(settled)?;
         }
     }
 
@@ -438,10 +379,9 @@ impl Reselection {
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         row: RowRef<'_>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-        funded_post_key(relation, row, capacity, eval).map_err(|failure| {
+        relation.leased_canonical_key(row, eval).map_err(|failure| {
             self.capture_pressure = builder_pressure(&failure);
             failure
         })
@@ -453,32 +393,6 @@ impl Reselection {
         event_bytes: usize,
         charge_event: bool,
         post_lease: Option<StorageLease>,
-        capacity: &mut StageCapacity<'_>,
-        eval: &EvalContext<'_>,
-        capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
-        let merge_bytes = post_lease.as_ref().map_or(0, StorageLease::bytes);
-        let result = self.offer_inner(
-            key,
-            event_bytes,
-            charge_event,
-            post_lease,
-            capacity,
-            eval,
-            capture,
-        );
-        let released = capacity.release_merge(u128::from(merge_bytes));
-        result?;
-        released
-    }
-
-    fn offer_inner(
-        &mut self,
-        key: Key,
-        event_bytes: usize,
-        charge_event: bool,
-        post_lease: Option<StorageLease>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -500,7 +414,7 @@ impl Reselection {
         };
         let pending = key_bytes.saturating_add(event_bytes);
         let weight = pending.saturating_add(post_lease.as_ref().map_or(0, StorageLease::bytes));
-        if !self.fit(&key, weight, pending, capacity, eval)? {
+        if !self.fit(&key, weight, pending, eval)? {
             return Ok(());
         }
         let key_lease = eval.builder().reserve(key_bytes).map_err(|stop| {
@@ -548,11 +462,10 @@ impl Reselection {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         label: &ActionLabel<'_, '_>,
-        transition: Option<&Arc<[u8]>>,
+        transition: &mut Option<Arc<[u8]>>,
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = if self.distinguish_results {
@@ -562,15 +475,7 @@ impl Reselection {
         } else {
             occurrence.ordinal().0
         };
-        if self.read_rank(
-            source,
-            relation,
-            Some(label),
-            Some(post),
-            None,
-            capacity,
-            eval,
-        )? {
+        if self.read_rank(source, relation, Some(label), Some(post), None, eval)? {
             return Ok(());
         }
         let target = self.target_matches(source);
@@ -609,29 +514,29 @@ impl Reselection {
             ))
         };
         if self.rank_request.is_some() {
-            capacity.add(1, bytes as u128)?;
             self.rank_reply = Some(rank::Reply::Captured(capture()?, None));
             return Ok(());
         }
         if target == Some(true) {
-            return self.capture_target(bytes, false, capacity, eval, |_| capture());
+            return self.capture_target(bytes, false, eval, |_| capture());
         }
-        capacity.with_transient_merge(|capacity| {
-            let transition = match transition {
+        let transition =
+            match transition {
                 Some(transition) => transition.clone(),
-                None => label.funded_identity(eval, capacity)?,
+                slot @ None => slot
+                    .insert(label.encode(eval).map_err(|error| {
+                        super::super::canonical::expansion_failure(error.into())
+                    })?)
+                    .clone(),
             };
-            let (post_key, post_lease) = self.post_key(relation, post, capacity, eval)?;
-            let key = Key {
-                transition: Some(transition),
-                post: Some(post_key),
-                clause: None,
-                source,
-            };
-            self.offer(key, bytes, false, Some(post_lease), capacity, eval, |_| {
-                capture()
-            })
-        })
+        let (post_key, post_lease) = self.post_key(relation, post, eval)?;
+        let key = Key {
+            transition: Some(transition),
+            post: Some(post_key),
+            clause: None,
+            source,
+        };
+        self.offer(key, bytes, false, Some(post_lease), eval, |_| capture())
     }
 
     pub(super) fn finding(
@@ -642,7 +547,6 @@ impl Reselection {
         candidate: Option<RowRef<'_>>,
         clause: String,
         reason: Arc<ClauseOutcome>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = self.source_finding;
@@ -653,7 +557,6 @@ impl Reselection {
             Some(label),
             candidate,
             Some(&clause),
-            capacity,
             eval,
         )? {
             return Ok(());
@@ -662,106 +565,50 @@ impl Reselection {
         if target == Some(false) {
             return Ok(());
         }
-        capacity.with_transient_merge(|capacity| {
-            let transition = label.funded_transition(eval, capacity)?;
-            let (post, post_lease) = match candidate.filter(|_| target.is_none()) {
-                Some(row) => {
-                    let (bytes, lease) = self.post_key(relation, row, capacity, eval)?;
-                    (Some(bytes), Some(lease))
-                }
-                None => (None, None),
-            };
-            let candidate_bytes = match target {
-                Some(true) => self
-                    .selected
-                    .peek()
-                    .and_then(|item| item.key.post.as_deref()),
-                _ => post.as_deref(),
-            };
-            let bytes = transition
-                .retained_bytes()
-                .saturating_add(super::super::super::retained::arc_allocation(
-                    reason.as_ref(),
-                ))
-                .saturating_add(clause.capacity());
-            if self.rank_request.is_some() {
-                let merge_bytes = post_lease.as_ref().map_or(0, StorageLease::bytes);
-                capacity.add(
-                    1,
-                    bytes as u128
-                        + post_lease
-                            .as_ref()
-                            .map_or(0, |lease| u128::from(lease.bytes()))
-                        + u128::from(post_lease.is_some()) * state_key_control_bytes() as u128,
-                )?;
-                let lease = match post_lease {
-                    Some(mut lease) => {
-                        let owned = bytes.saturating_add(state_key_control_bytes());
-                        lease
-                            .resize(
-                                lease
-                                    .bytes()
-                                    .saturating_add(filament_exact::length_amount(owned)),
-                            )
-                            .map_err(ExpansionFailure::from_stop)?;
-                        lease
-                    }
-                    None => eval
-                        .builder()
-                        .reserve(filament_exact::length_amount(bytes))
-                        .map_err(ExpansionFailure::from_stop)?,
-                };
-                let candidate = post.map(crate::simulation::StateKey::from_owned_canonical_bytes);
-                self.rank_reply = Some(rank::Reply::Captured(
-                    Event::Finding {
-                        occurrence,
-                        finding: ModelFinding::ContractUndetermined {
-                            transition,
-                            candidate,
-                            clause,
-                            evaluation: super::super::super::SharedClauseOutcome::from_reading(
-                                reason,
-                            ),
-                        },
-                    },
-                    Some(lease),
-                ));
-                capacity.release_merge(u128::from(merge_bytes))?;
-                return Ok(());
+        let transition = label
+            .transition(eval)
+            .map_err(|error| super::super::canonical::expansion_failure(error.into()))?;
+        let (post, post_lease) = match candidate.filter(|_| target.is_none()) {
+            Some(row) => {
+                let (bytes, lease) = self.post_key(relation, row, eval)?;
+                (Some(bytes), Some(lease))
             }
-            let bytes = bytes.saturating_add(candidate_bytes.map_or(0, state_key_bytes));
-            let transition_key = if self.rank_request.is_none() && target.is_none() {
-                Some(label.funded_key(&transition, capacity)?)
-            } else {
-                None
-            };
-            capacity.reserve_merge(clause.len() as u128)?;
-            let key = Key {
-                transition: transition_key,
-                post,
-                clause: Some(clause.clone()),
-                source,
-            };
-            let capture = |key: &Key| {
-                let candidate = key
-                    .post
-                    .as_ref()
-                    .map(|post| {
-                        let _copy = eval
-                            .builder()
-                            .reserve(filament_exact::length_amount(post.len()))
-                            .map_err(ExpansionFailure::from_stop)?;
-                        let mut copied = Vec::new();
-                        copied
-                            .try_reserve_exact(post.len())
-                            .map_err(|_| allocation::<u8>())?;
-                        copied.extend_from_slice(post);
-                        Ok::<_, ExpansionFailure>(
-                            crate::simulation::StateKey::from_owned_canonical_bytes(copied),
+            None => (None, None),
+        };
+        let candidate_bytes = match target {
+            Some(true) => self
+                .selected
+                .peek()
+                .and_then(|item| item.key.post.as_deref()),
+            _ => post.as_deref(),
+        };
+        let bytes = transition
+            .retained_bytes()
+            .saturating_add(super::super::super::retained::arc_allocation(
+                reason.as_ref(),
+            ))
+            .saturating_add(clause.capacity());
+        if self.rank_request.is_some() {
+            let lease = match post_lease {
+                Some(mut lease) => {
+                    let owned = bytes.saturating_add(state_key_control_bytes());
+                    lease
+                        .resize(
+                            lease
+                                .bytes()
+                                .saturating_add(filament_exact::length_amount(owned)),
                         )
-                    })
-                    .transpose()?;
-                Ok(Event::Finding {
+                        .map_err(ExpansionFailure::from_stop)?;
+                    lease
+                }
+                None => eval
+                    .builder()
+                    .reserve(filament_exact::length_amount(bytes))
+                    .map_err(ExpansionFailure::from_stop)?,
+            };
+            let candidate = post.map(crate::simulation::StateKey::from_owned_canonical_bytes);
+            self.rank_reply = Some(rank::Reply::Captured(
+                Event::Finding {
                     occurrence,
                     finding: ModelFinding::ContractUndetermined {
                         transition,
@@ -769,20 +616,71 @@ impl Reselection {
                         clause,
                         evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
                     },
+                },
+                Some(lease),
+            ));
+            return Ok(());
+        }
+        let bytes = bytes.saturating_add(candidate_bytes.map_or(0, state_key_bytes));
+        let transition_key = if self.rank_request.is_none() && target.is_none() {
+            Some(
+                label
+                    .system
+                    .shared_transition_key(&transition)
+                    .map_err(|error| {
+                        super::super::canonical::expansion_failure(
+                            ModelKeyExpansionError::from(error).into(),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        let key = Key {
+            transition: transition_key,
+            post,
+            clause: Some(clause.clone()),
+            source,
+        };
+        let capture = |key: &Key| {
+            let candidate = key
+                .post
+                .as_ref()
+                .map(|post| {
+                    let _copy = eval
+                        .builder()
+                        .reserve(filament_exact::length_amount(post.len()))
+                        .map_err(ExpansionFailure::from_stop)?;
+                    let mut copied = Vec::new();
+                    copied
+                        .try_reserve_exact(post.len())
+                        .map_err(|_| allocation::<u8>())?;
+                    copied.extend_from_slice(post);
+                    Ok::<_, ExpansionFailure>(crate::simulation::StateKey::from_canonical_bytes(
+                        copied,
+                    ))
                 })
-            };
-            if target == Some(true) {
-                return self.capture_target(bytes, true, capacity, eval, capture);
-            }
-            self.offer(key, bytes, true, post_lease, capacity, eval, capture)
-        })
+                .transpose()?;
+            Ok(Event::Finding {
+                occurrence,
+                finding: ModelFinding::ContractUndetermined {
+                    transition,
+                    candidate,
+                    clause,
+                    evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
+                },
+            })
+        };
+        if target == Some(true) {
+            return self.capture_target(bytes, true, eval, capture);
+        }
+        self.offer(key, bytes, true, post_lease, eval, capture)
     }
 
     pub(super) fn reject(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<RejectionReading>,
-        capacity: &mut StageCapacity<'_>,
+        reason: Option<Arc<ClauseOutcome>>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = occurrence.ordinal().0;
@@ -795,18 +693,17 @@ impl Reselection {
             }
             Some(rank::Request::Capture { source: selected }) => {
                 if source == selected {
-                    let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
-                    capacity.add(1, bytes as u128)?;
                     let lease = reason
                         .as_ref()
-                        .map(|_| eval.builder().reserve(filament_exact::length_amount(bytes)))
+                        .map(|value| {
+                            eval.builder().reserve(filament_exact::length_amount(
+                                super::super::super::retained::arc_allocation(value.as_ref()),
+                            ))
+                        })
                         .transpose()
                         .map_err(ExpansionFailure::from_stop)?;
                     self.rank_reply = Some(rank::Reply::Captured(
-                        Event::Rejection {
-                            occurrence,
-                            reason: reason.map(RejectionReading::into_shared),
-                        },
+                        Event::Rejection { occurrence, reason },
                         lease,
                     ));
                 }
@@ -821,17 +718,14 @@ impl Reselection {
             clause: None,
             source,
         };
-        let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
-        let capture = |_: &Key| {
-            Ok(Event::Rejection {
-                occurrence,
-                reason: reason.map(RejectionReading::into_shared),
-            })
-        };
+        let bytes = reason.as_ref().map_or(0, |reason| {
+            super::super::super::retained::arc_allocation(reason.as_ref())
+        });
+        let capture = |_: &Key| Ok(Event::Rejection { occurrence, reason });
         match self.target_matches(key.source) {
             Some(false) => Ok(()),
-            Some(true) => self.capture_target(bytes, true, capacity, eval, capture),
-            None => self.offer(key, bytes, true, None, capacity, eval, capture),
+            Some(true) => self.capture_target(bytes, true, eval, capture),
+            None => self.offer(key, bytes, true, None, eval, capture),
         }
     }
 
@@ -852,13 +746,11 @@ impl Reselection {
                 relation,
                 parent,
                 context,
-                self.delivery_usage,
                 eval,
                 sink,
             )?;
             self.after = Some((item.key, item.key_lease, item.post_lease));
         }
-        self.weight = 0;
         self.backing = None;
         self.target = false;
         Ok((self.more, finding))
@@ -874,37 +766,22 @@ impl Reselection {
         mut scan: impl FnMut(
             &mut Self,
             &mut EvalContext<'_>,
-            &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure>,
     ) -> Result<bool, S::Error> {
         let mut finding = false;
         loop {
             let Some(source) = rank::choose(self.phase, self.rank_watermark, |request| {
-                self.scan_rank(request, eval, |projection, eval| {
-                    scan(projection, eval, sink)
-                })
+                self.scan_rank(request, eval, &mut scan)
             })?
             else {
                 return Ok(finding);
             };
-            let Some(rank::Reply::Captured(event, _lease)) = self.scan_rank(
-                rank::Request::Capture { source },
-                eval,
-                |projection, eval| scan(projection, eval, sink),
-            )?
+            let Some(rank::Reply::Captured(event, _lease)) =
+                self.scan_rank(rank::Request::Capture { source }, eval, &mut scan)?
             else {
                 return Err(stop(BROKEN).into());
             };
-            finding |= publish_event(
-                &event,
-                None,
-                relation,
-                parent,
-                context,
-                self.delivery_usage,
-                eval,
-                sink,
-            )?;
+            finding |= publish_event(&event, None, relation, parent, context, eval, sink)?;
             self.rank_watermark = Some(source);
         }
     }
@@ -913,7 +790,10 @@ impl Reselection {
         &mut self,
         request: rank::Request,
         eval: &mut EvalContext<'_>,
-        scan: impl FnOnce(&mut Self, &mut EvalContext<'_>) -> Result<ExpansionSummary, ExpansionFailure>,
+        scan: &mut impl FnMut(
+            &mut Self,
+            &mut EvalContext<'_>,
+        ) -> Result<ExpansionSummary, ExpansionFailure>,
     ) -> Result<Option<rank::Reply>, ExpansionFailure> {
         self.rank_request = Some(request);
         self.source_finding = 0;
@@ -930,7 +810,6 @@ fn publish_event<S: SuccessorSink>(
     relation: &BorrowedRelation<'_, '_>,
     parent: RowRef<'_>,
     context: &ObservationContext<'_>,
-    usage: ResidentUsage,
     eval: &mut EvalContext<'_>,
     sink: &mut S,
 ) -> Result<bool, S::Error> {
@@ -954,10 +833,10 @@ fn publish_event<S: SuccessorSink>(
             observe_rejection(*occurrence, reason.as_deref(), eval, sink)?;
         }
         Event::Successor(step) => match key {
-            Some(key) => StagedStep::publish_labeled(
-                step, relation, parent, context, key, usage, eval, sink,
-            )?,
-            None => StagedStep::publish(step, relation, parent, context, usage, eval, sink)?,
+            Some(key) => {
+                StagedStep::publish_labeled(step, relation, parent, context, key, eval, sink)?
+            }
+            None => StagedStep::publish(step, relation, parent, context, eval, sink)?,
         },
     }
     Ok(false)
@@ -968,10 +847,10 @@ fn selected_slots_bytes(slots: usize) -> u64 {
 }
 
 fn state_key_bytes(bytes: &[u8]) -> usize {
-    state_key_control_bytes().saturating_add(bytes.len())
+    state_key_control_bytes().saturating_add(super::super::super::retained::arc_allocation(bytes))
 }
 
-pub(super) fn state_key_control_bytes() -> usize {
+fn state_key_control_bytes() -> usize {
     let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
     header
         .extend(crate::simulation::StateKey::storage_layout())
@@ -1002,35 +881,15 @@ impl PackedCustody {
         actions: &PreparedActions<'_>,
         fund_pre: bool,
         eval: &EvalContext<'_>,
-        usage: &mut ResidentUsage,
-        sink: &mut impl SuccessorSink,
     ) -> Result<Self, ExpansionFailure> {
-        // Retain provider outcomes through every ordered projection so the
-        // projection never calls a provider a second time.
         let mut custody = Self::default();
-        let base = usage.merge_workspace_bytes;
         if let Some(plan) =
             plan.filter(|plan| custody_fits::<Option<PackedOutcome>>(plan.supported_count(), eval))
         {
-            custody
-                .outcomes
-                .reserve_admitted(plan.supported_count(), eval, |requested| {
-                    usage.merge_workspace_bytes = base + u128::from(requested);
-                    sink.resize_producer(*usage)
-                })
-                .or_else(|failure| {
-                    if builder_pressure(&failure) {
-                        Ok(())
-                    } else {
-                        Err(failure)
-                    }
-                })?;
-            usage.merge_workspace_bytes = base + u128::from(custody.outcomes.retained_bytes());
-            sink.resize_producer(*usage)?;
-            if custody.outcomes.retained_bytes() > 0 {
-                custody
-                    .outcomes
-                    .resize(plan.supported_count(), None, eval)?;
+            if let Err(failure) = custody.outcomes.resize(plan.supported_count(), None, eval) {
+                if !builder_pressure(&failure) {
+                    return Err(failure);
+                }
             }
         }
         let count = fund_pre
@@ -1041,11 +900,7 @@ impl PackedCustody {
             })
             .flatten();
         if let Some(count) = count.filter(|&count| custody_fits::<PreOutcome>(count, eval)) {
-            let retained = usage.merge_workspace_bytes;
-            match custody.pre.reserve_admitted(count, eval, |requested| {
-                usage.merge_workspace_bytes = retained + u128::from(requested);
-                sink.resize_producer(*usage)
-            }) {
+            match custody.pre.reserve(count, eval) {
                 Ok(()) => {
                     for action in &actions.actions {
                         for &clause in &action.application.clauses.pre {
@@ -1064,10 +919,6 @@ impl PackedCustody {
                 Err(failure) => return Err(failure),
             }
         }
-        usage.merge_workspace_bytes = base
-            + u128::from(custody.outcomes.retained_bytes())
-            + u128::from(custody.pre.retained_bytes());
-        sink.resize_producer(*usage)?;
         Ok(custody)
     }
 
@@ -1127,57 +978,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn native_pressure_keeps_the_first_reselection_slot() {
-        use fsl_foundation::native_execution_limits::{
-            NativeExecutionBudget, NativeExecutionLimitsV1,
-        };
-        crate::simulation::test_route::with_ctx(|eval| {
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                staged_output_slots: 1,
-                staged_output_bytes: selected_slots_bytes(1),
-                ..NativeExecutionLimitsV1::default()
-            });
-            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
-            let mut admitted = ResidentUsage::default();
-            let mut resize = |usage| {
-                lease
-                    .resize(usage)
-                    .map_err(|stop| ExpansionFailure::Stopped(*stop))
-            };
-            let mut capacity = StageCapacity {
-                usage: &mut admitted,
-                resize: &mut resize,
-            };
-            let mut projection = Reselection::new(Phase::Rejections);
-            projection.start_page(eval);
-            for source in [3, 2, 4] {
-                projection
-                    .reject(
-                        ActionOccurrence::general(
-                            1,
-                            NativeParentOrdinal(0),
-                            1,
-                            NativeRowOrdinal(source),
-                        ),
-                        None,
-                        &mut capacity,
-                        eval,
-                    )
-                    .unwrap();
-            }
-            assert!(projection.more);
-            assert_eq!(projection.selected.peek().unwrap().key.source, 2);
-            assert_eq!(capacity.usage.staged_output_slots, 1);
-            assert_eq!(
-                capacity.usage.staged_output_bytes,
-                u128::from(selected_slots_bytes(1))
-            );
-        });
-    }
-
-    #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn bounded_page_reclaims_slots_only_for_an_earlier_wide_event() {
         let slot = selected_slots_bytes(1);
         let bounds = crate::simulation::test_route::bounds();
@@ -1186,13 +987,7 @@ mod tests {
         let _scratch = eval.builder().reserve(2 * slot).unwrap();
         let mut projection = Reselection::new(Phase::Rejections);
         projection.start_page(&eval);
-        let mut usage = ResidentUsage::default();
-        let mut resize = |_| Ok(());
-        let mut capacity = StageCapacity {
-            usage: &mut usage,
-            resize: &mut resize,
-        };
-        let mut offer = |projection: &mut Reselection, source, bytes| {
+        let offer = |projection: &mut Reselection, source, bytes| {
             projection
                 .offer(
                     Key {
@@ -1204,7 +999,6 @@ mod tests {
                     bytes,
                     true,
                     None,
-                    &mut capacity,
                     &eval,
                     |_| {
                         Ok(Event::Rejection {
@@ -1234,21 +1028,16 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn first_slot_pressure_with_a_wide_key_can_continue_by_rank() {
         let slot = selected_slots_bytes(1);
         let bounds = crate::simulation::test_route::bounds();
         let storage = StorageBudget::new(StorageClass::Builder, 2 * slot);
         let eval = EvalContext::route_root_with_owner(&bounds, storage);
         let mut projection = Reselection::new(Phase::Successors);
-        let mut capacity = StageCapacity {
-            usage: &mut ResidentUsage::default(),
-            resize: &mut |_| Ok(()),
-        };
         for _ in 0..2 {
             projection.start_page(&eval);
             let key = eval.builder().reserve(2 * slot - slot / 2).unwrap();
-            capacity.reserve_merge(u128::from(key.bytes())).unwrap();
             let failure = projection
                 .offer(
                     Key {
@@ -1260,7 +1049,6 @@ mod tests {
                     0,
                     false,
                     Some(key),
-                    &mut capacity,
                     &eval,
                     |_| panic!("the first slot cannot fit alongside the provisional key"),
                 )

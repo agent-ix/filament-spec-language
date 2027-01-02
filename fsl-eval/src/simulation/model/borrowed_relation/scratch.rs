@@ -31,31 +31,6 @@ impl<T> Deref for Scratch<T> {
 }
 
 impl<T> Scratch<T> {
-    /// Allocate a replacement under an already admitted resident peak.
-    /// The old buffer keeps its builder lease until the replacement succeeds.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    pub(super) fn with_exact_capacity(
-        capacity: usize,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionFailure> {
-        if capacity == 0 {
-            return Ok(Self::default());
-        }
-        let requested = storage_bytes::<T>(capacity)?;
-        let lease = ctx
-            .builder()
-            .reserve(requested)
-            .map_err(ExpansionFailure::from_stop)?;
-        let mut values = Vec::new();
-        values
-            .try_reserve_exact(capacity)
-            .map_err(|_| ExpansionFailure::allocation(requested as usize))?;
-        Ok(Self {
-            values,
-            lease: Some(lease),
-        })
-    }
-
     pub(super) fn retained_bytes(&self) -> u64 {
         self.lease.as_ref().map_or(0, StorageLease::bytes)
     }
@@ -111,24 +86,12 @@ impl<T> Scratch<T> {
         needed: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        self.reserve_admitted(needed, ctx, |_| Ok(()))
-    }
-
-    /// Admit the complete replacement while the previous vector is still live.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    pub(super) fn reserve_admitted(
-        &mut self,
-        needed: usize,
-        ctx: &EvalContext<'_>,
-        admit: impl FnOnce(u64) -> Result<(), ExpansionFailure>,
-    ) -> Result<(), ExpansionFailure> {
         let capacity = self.values.capacity();
         if needed <= capacity {
             return Ok(());
         }
         let capacity = capacity.saturating_mul(2).max(needed).max(4);
         let requested = storage_bytes::<T>(capacity)?;
-        admit(requested)?;
         let previous = self.lease.as_ref().map_or(0, StorageLease::bytes);
         let peak = previous.checked_add(requested).ok_or_else(size_failure)?;
         let lease = match &mut self.lease {

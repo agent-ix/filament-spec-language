@@ -3,16 +3,14 @@
 
 use std::cell::RefCell;
 
-use filament_exact::{IntegerArithmetic, LimitKind, ValueType};
+use filament_exact::{Decimal, IntegerArithmetic, ValueType};
 use fsl_eval_kernel::row_view::{RowField, RowRef, ValueChild, ValueRef, ValueSelector};
 
 use super::super::bounded::Bounded;
 use super::*;
 use crate::context::EvalContext;
 use crate::simulation::model::{
-    integer_arithmetic,
-    packed::{canonical_integer_spelling, PreparedRowKey},
-    ModelSystem, PackedLayout,
+    integer_arithmetic, packed::PreparedRowKey, ModelSystem, PackedLayout,
 };
 use crate::simulation::runtime_contract::{RowLayout, RowLayoutError, RowLayoutErrorCode};
 
@@ -190,42 +188,9 @@ impl RowProjection<'_, '_> {
         )
     }
 
-    fn spelling<'a>(
-        &self,
-        sink: &Bounded<'_, '_>,
-        bytes: &'a [u8],
-    ) -> Result<&'a str, ModelKeyError> {
-        let spelling = std::str::from_utf8(bytes).map_err(|_| INVALID_ROW)?;
-        if !canonical_integer_spelling(spelling) {
-            return Err(INVALID_ROW);
-        }
-        let bounds = self.ctx.bounds();
-        bounds.check(
-            LimitKind::TextInputBytes,
-            filament_exact::length_amount(spelling.len()),
-        )?;
-        bounds.check(LimitKind::ValueOccurrences, 1)?;
-        let digits = spelling.strip_prefix('-').unwrap_or(spelling).len();
-        let digits = filament_exact::length_amount(digits);
-        bounds.check(LimitKind::DecimalDigits, digits)?;
-        let lower_bits = digits.saturating_sub(1).saturating_mul(3);
-        bounds.check(LimitKind::IntegerBits, lower_bits)?;
-        if let Ok(value) = spelling.parse::<i128>() {
-            bounds.check(
-                LimitKind::IntegerBits,
-                u64::from(u128::BITS - value.unsigned_abs().leading_zeros()),
-            )?;
-        } else {
-            // 10^n < 2^(10n/3). Only a wide value whose upper bound
-            // crosses the caller's limit needs Exact's limb calculation.
-            let upper_bits = digits.saturating_mul(10).div_ceil(3);
-            if upper_bits > bounds.limits().integer_bits {
-                let bytes = upper_bits.div_ceil(64).saturating_mul(8);
-                sink.fund_bytes(usize::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-                Integer::parse_canonical(spelling, bounds)?;
-            }
-        }
-        Ok(spelling)
+    fn integer(&self, bytes: &[u8]) -> Result<Integer, ModelKeyError> {
+        let decimal = std::str::from_utf8(bytes).map_err(|_| INVALID_ROW)?;
+        Ok(Integer::parse_canonical(decimal, self.ctx.bounds())?)
     }
 
     fn value(
@@ -241,59 +206,22 @@ impl RowProjection<'_, '_> {
         let scalar = match value {
             ValueRef::Absent | ValueRef::Null => return sink.scalar(Scalar::Null),
             ValueRef::Bool(value) => Value::Boolean(value),
-            ValueRef::BoundedInteger { lower, offset } => {
-                let bits = lower.magnitude_bits();
-                if bits > 126 {
-                    let bits = usize::try_from(bits).map_err(|_| ModelKeyError::SizeOverflow)?;
-                    sink.fund_bytes((bits / 32).saturating_add(4).saturating_mul(4))?;
-                }
-                Value::Integer(integer_arithmetic(
-                    IntegerArithmetic::Add(lower, &Integer::from(offset)),
-                    self.ctx,
-                )?)
-            }
-            ValueRef::Unsigned(value) => {
-                let bounds = self.ctx.bounds();
-                let digits = u64::from(value.checked_ilog10().unwrap_or(0) + 1);
-                bounds.check(LimitKind::TextInputBytes, digits)?;
-                bounds.check(LimitKind::ValueOccurrences, 1)?;
-                bounds.check(LimitKind::DecimalDigits, digits)?;
-                bounds.check(
-                    LimitKind::IntegerBits,
-                    u64::from(u128::BITS - value.leading_zeros()),
-                )?;
-                return tagged(sink, "integer", |sink| {
-                    sink.name("value")?;
-                    sink.formatted(value)
-                });
-            }
-            ValueRef::Integer(bytes) => {
-                let spelling = self.spelling(sink, bytes)?;
-                return scalar_member(sink, "integer", "value", Scalar::Text(spelling));
-            }
+            ValueRef::BoundedInteger { lower, offset } => Value::Integer(integer_arithmetic(
+                IntegerArithmetic::Add(lower, &Integer::from(offset)),
+                self.ctx,
+            )?),
+            ValueRef::Unsigned(value) => Value::Integer(Integer::parse_canonical(
+                &value.to_string(),
+                self.ctx.bounds(),
+            )?),
+            ValueRef::Integer(bytes) => Value::Integer(self.integer(bytes)?),
             ValueRef::Binary32Bits(bits) => Value::Float(filament_exact::IeeeValue::binary32(bits)),
             ValueRef::Binary64Bits(bits) => Value::Float(filament_exact::IeeeValue::binary64(bits)),
-            ValueRef::Decimal { coefficient, scale } => {
-                let mut coefficient = self.spelling(sink, coefficient)?;
-                let mut scale = scale;
-                if normalize_decimal {
-                    if coefficient == "0" {
-                        scale = 0;
-                    } else {
-                        while scale > 0 && coefficient.ends_with('0') {
-                            self.ctx.bounds().poll()?;
-                            coefficient = &coefficient[..coefficient.len() - 1];
-                            scale -= 1;
-                        }
-                    }
-                }
-                return tagged(sink, "decimal", |sink| {
-                    sink.name("coefficient")?;
-                    sink.scalar(Scalar::Text(coefficient))?;
-                    sink.name("scale")?;
-                    sink.scalar(Scalar::Scale(scale))
-                });
-            }
+            ValueRef::Decimal { coefficient, scale } => Value::Decimal(Decimal::from_coefficient(
+                self.integer(coefficient)?,
+                scale,
+                self.ctx.bounds(),
+            )?),
             ValueRef::Rational {
                 numerator,
                 denominator,
@@ -439,11 +367,9 @@ impl RowProjection<'_, '_> {
     ) -> Result<(), ModelKeyError> {
         tagged(sink, "rational", |sink| {
             sink.name("numerator")?;
-            let numerator = self.spelling(sink, numerator)?;
-            sink.scalar(Scalar::Text(numerator))?;
+            sink.scalar(Scalar::Integer(&self.integer(numerator)?))?;
             sink.name("denominator")?;
-            let denominator = self.spelling(sink, denominator)?;
-            sink.scalar(Scalar::Text(denominator))?;
+            sink.scalar(Scalar::Integer(&self.integer(denominator)?))?;
             if let Some(unit) = unit {
                 sink.name("unit")?;
                 sink.scalar(Scalar::UnitText(unit))?;

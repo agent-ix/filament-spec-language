@@ -60,13 +60,11 @@ impl FixedDomain {
 
 pub(super) fn reserve_selected(
     domain: &Domain,
-    capacity: &mut StageCapacity<'_>,
     eval: &EvalContext<'_>,
 ) -> Result<Option<StorageLease>, ExpansionFailure> {
     let Some(bytes) = footprint(domain, 0) else {
         return Ok(None);
     };
-    capacity.add(0, bytes as u128)?;
     eval.builder()
         .reserve(bytes as u64)
         .map(Some)

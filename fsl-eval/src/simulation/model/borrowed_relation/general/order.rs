@@ -131,7 +131,6 @@ impl MembershipRun {
         values: &mut Scratch<FieldValue>,
         out: &'a mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
-        admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
     ) -> Result<RowRef<'a>, ExpansionFailure> {
         if self.membership.is_empty() && self.fields.is_empty() {
             return Ok(parent);
@@ -144,7 +143,6 @@ impl MembershipRun {
             values,
             out,
             eval,
-            admit_payload,
         )?;
         out.try_row(relation.layout.row_schema())
             .map_err(|_| stop(BROKEN))
@@ -167,13 +165,12 @@ impl Group {
         &mut self,
         layout: &PackedLayout,
         frame: &Frame<'_>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         if self.fields.is_some() {
             return Ok(());
         }
-        self.fields = Some(bind_fields(layout, frame, capacity, eval)?);
+        self.fields = Some(bind_fields(layout, frame, eval)?);
         Ok(())
     }
 }
@@ -181,7 +178,6 @@ impl Group {
 fn bind_fields(
     layout: &PackedLayout,
     frame: &Frame<'_>,
-    capacity: &mut StageCapacity<'_>,
     eval: &EvalContext<'_>,
 ) -> Result<Scratch<Field>, ExpansionFailure> {
     let mut fields = Scratch::default();
@@ -192,51 +188,20 @@ fn bind_fields(
             .field_id(population, object, declaration)
             .map_err(read_failure)?;
         let handle = layout.field(id).map_err(read_failure)?;
-        capacity.add(
-            0,
-            preflight::declaration_payload(population)
-                .saturating_add(preflight::declaration_payload(declaration)) as u128,
-        )?;
-        capacity.push(
-            &mut fields,
+        fields.push(
             Field {
                 population: population.clone(),
                 object: object.clone(),
                 declaration: declaration.clone(),
                 handle,
             },
-            false,
             eval,
         )?;
     }
     Ok(fields)
 }
 
-fn replays_inline(
-    action: &ActionBinding<'_>,
-    layout: &PackedLayout,
-    frame: &Frame<'_>,
-) -> Result<bool, ExpansionFailure> {
-    if !action.arguments.iter().all(frame::replays_inline) {
-        return Ok(false);
-    }
-    for dimension in frame.dimensions.iter() {
-        let (population, object) = dimension.member;
-        let id = layout
-            .field_id(population, object, &dimension.field.key)
-            .map_err(read_failure)?;
-        if !layout.field_replays_inline(id) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 impl CheckedOrder {
-    pub(super) fn holds_runs(&self) -> bool {
-        self.groups.iter().any(|group| !group.runs.is_empty())
-    }
-
     // A structural proof for an unconditional scalar frame. This
     // descriptor can regenerate checked row/key projections without an
     // evaluator, while the parent cursor retains its original attempt charge.
@@ -245,7 +210,6 @@ impl CheckedOrder {
         relation: &BorrowedRelation<'_, '_>,
         invocation: &Invocation<'_>,
         frame: &mut Frame<'_>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<u64>, ExpansionFailure> {
         // This proof postpones the row-key demand until the first page.
@@ -255,7 +219,6 @@ impl CheckedOrder {
             || relation.general.can_report_findings
             || relation.layout.has_reference_fields()
             || invocation.action.application.declaration.result().is_some()
-            || !replays_inline(invocation.action, &relation.layout, frame)?
         {
             return Ok(None);
         }
@@ -265,17 +228,16 @@ impl CheckedOrder {
         if width == 0 {
             return Ok(None);
         }
-        let Some(mut checked) = CheckedFrame::bind(frame, false, capacity, eval)? else {
+        let Some(mut checked) = CheckedFrame::bind(frame, false, eval)? else {
             return Ok(None);
         };
-        let group = capacity.with_transient_merge(|capacity| {
-            let transition =
-                action_label(relation.system, invocation).funded_identity(eval, capacity)?;
-            self.group(invocation.rank, transition, capacity, eval)
-        })?;
+        let transition = action_label(relation.system, invocation)
+            .encode(eval)
+            .map_err(|failure| super::super::canonical::expansion_failure(failure.into()))?;
+        let group = self.group(invocation.rank, transition, eval)?;
         let group = &mut self.groups.as_mut_slice()[group as usize];
-        let fields = bind_fields(&relation.layout, frame, capacity, eval)?;
-        capacity.reserve(&mut group.runs, 1, true, eval)?;
+        let fields = bind_fields(&relation.layout, frame, eval)?;
+        group.runs.reserve(1, eval)?;
         checked.take_domains(frame)?;
         checked.accept_all(width);
         group.runs.push(
@@ -335,22 +297,19 @@ impl CheckedOrder {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-        capacity: &mut StageCapacity<'_>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let group = self.group(invocation.rank, transition, capacity, eval)?;
+        let group = self.group(invocation.rank, transition, eval)?;
         let layout = &*relation.layout;
         let effect = invocation.action.application.declaration.effect();
         let fixed_membership = effect.creates.is_empty()
             && effect.deletes.is_empty()
             && effect.deletes_arguments.is_empty()
             && !effect.deletes_receiver;
-        let replays_inline = replays_inline(invocation.action, layout, frame)?;
         if let Some(choice) = choice
             .checked_sub(base)
             .and_then(|choice| u64::try_from(choice).ok())
             .filter(|_| occurrence.result_rank() == NativeRank::Absent)
-            .filter(|_| replays_inline && CheckedResults::replays_without_copy(result.as_ref()))
         {
             let group = &mut self.groups.as_mut_slice()[group as usize];
             if group.checked_base != Some(base) {
@@ -359,8 +318,8 @@ impl CheckedOrder {
                     invocation.action.application.declaration.result(),
                     Some(ValueType::Boolean)
                 );
-                if let Some(checked) = CheckedFrame::bind(frame, boolean_result, capacity, eval)? {
-                    let fields = bind_fields(layout, frame, capacity, eval)?;
+                if let Some(checked) = CheckedFrame::bind(frame, boolean_result, eval)? {
+                    let fields = bind_fields(layout, frame, eval)?;
                     let mut membership = Scratch::default();
                     for ((population, object), create) in effects
                         .removed
@@ -368,20 +327,16 @@ impl CheckedOrder {
                         .map(|member| (member, false))
                         .chain(effects.created.iter().map(|member| (member, true)))
                     {
-                        capacity.add(0, preflight::declaration_payload(population) as u128)?;
-                        capacity.push(
-                            &mut membership,
+                        membership.push(
                             MembershipEdit {
                                 population: (*population).clone(),
                                 object: (*object).clone(),
                                 create,
                             },
-                            false,
                             eval,
                         )?;
                     }
-                    capacity.push(
-                        &mut group.runs,
+                    group.runs.push(
                         MembershipRun {
                             base,
                             membership,
@@ -391,7 +346,6 @@ impl CheckedOrder {
                             origins: origins.cloned(),
                             deferred_key_validation: false,
                         },
-                        true,
                         eval,
                     )?;
                 }
@@ -402,24 +356,19 @@ impl CheckedOrder {
                 .last_mut()
                 .filter(|run| run.base == base)
             {
-                funded_validate_post(relation, post, capacity, eval)?;
-                let result =
-                    run.results
-                        .accept(result_space, result_rank, result, capacity, eval)?;
-                return run.frame.accept(choice, result, capacity, eval);
+                relation
+                    .validate_canonical_key(post, eval)
+                    .map_err(super::super::canonical::expansion_failure)?;
+                let result = run.results.accept(result_space, result_rank, result)?;
+                return run.frame.accept(choice, result, eval);
             }
         }
-        let (key, lease) = capacity.with_transient_merge(|capacity| {
-            let (key, lease) = funded_post_key(relation, post, capacity, eval)?;
-            capacity.add(0, u128::from(lease.bytes()))?;
-            Ok((key, lease))
-        })?;
-        let key = self.store_key(key, Some(lease), capacity, eval)?;
-        let needed = self.entries.len() + 1;
-        capacity.reserve(&mut self.entries, needed, true, eval)?;
+        let key = relation
+            .canonical_key_bytes(post, eval)
+            .map_err(super::super::canonical::expansion_failure)?;
+        let key = self.store_key(key, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
             fixed_membership
-                && replays_inline
                 && origins.is_none()
                 && !layout.has_reference_fields()
                 && result.is_none()
@@ -428,17 +377,15 @@ impl CheckedOrder {
         });
         let saved = if let Some(choice) = choice_word {
             let group = &mut self.groups.as_mut_slice()[group as usize];
-            group.bind_fields(layout, frame, capacity, eval)?;
+            group.bind_fields(layout, frame, eval)?;
             let mut bytes = [0; 8];
             bytes[..post.bytes().len()].copy_from_slice(post.bytes());
             let saved = saved_index(self.compact.len())?;
-            capacity.push(
-                &mut self.compact,
+            self.compact.push(
                 CompactStep {
                     choice,
                     post: bytes,
                 },
-                false,
                 eval,
             )?;
             saved | COMPACT_BIT
@@ -446,34 +393,13 @@ impl CheckedOrder {
             let unchanged = layout
                 .equivalent_rows(parent, layout, post)
                 .map_err(read_failure)?;
-            let bytes = StagedStep::capture_bytes(
-                invocation,
-                parent,
-                post,
-                &effects,
-                result.as_ref(),
-                origins,
-                eval,
-            )?;
-            capacity.add(0, bytes as u128)?;
             let step = StagedStep::capture(
-                invocation,
-                occurrence,
-                choice,
-                parent,
-                post,
-                unchanged,
-                result,
-                effects,
-                origins,
-                Some(bytes),
-                eval,
+                invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
+                None, eval,
             )?;
             let saved = saved_index(self.retained.len())?;
-            capacity.push(
-                &mut self.retained,
+            self.retained.push(
                 Some(TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?),
-                false,
                 eval,
             )?;
             saved
@@ -494,7 +420,6 @@ impl CheckedOrder {
         &mut self,
         binding: u128,
         transition: Arc<[u8]>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<u32, ExpansionFailure> {
         if let Some(last) = self.groups.last() {
@@ -506,16 +431,11 @@ impl CheckedOrder {
             }
         }
         let group = index(self.groups.len())?;
-        capacity.add(
-            0,
-            super::super::super::retained::arc_allocation(transition.as_ref()) as u128,
-        )?;
         let _key_lease = eval
             .builder()
             .reserve(transition.len() as u64)
             .map_err(ExpansionFailure::from_stop)?;
-        capacity.push(
-            &mut self.groups,
+        self.groups.push(
             Group {
                 binding,
                 transition,
@@ -524,7 +444,6 @@ impl CheckedOrder {
                 checked_base: None,
                 _key_lease,
             },
-            false,
             eval,
         )?;
         Ok(group)
@@ -535,21 +454,14 @@ impl CheckedOrder {
     fn store_key(
         &mut self,
         key: Vec<u8>,
-        lease: Option<StorageLease>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<KeySlice, ExpansionFailure> {
         let Some((anchor, _)) = self.anchor.as_ref() else {
             let prefix = index(key.len())?;
-            let lease = match lease {
-                Some(lease) => lease,
-                None => {
-                    capacity.add(0, key.capacity() as u128)?;
-                    eval.builder()
-                        .reserve(key.capacity() as u64)
-                        .map_err(ExpansionFailure::from_stop)?
-                }
-            };
+            let lease = eval
+                .builder()
+                .reserve(key.capacity() as u64)
+                .map_err(ExpansionFailure::from_stop)?;
             self.anchor = Some((key, lease));
             return Ok(KeySlice {
                 prefix,
@@ -567,16 +479,10 @@ impl CheckedOrder {
             .count();
         let start = index(self.key_bytes.len())?;
         let differing = &key[prefix..key.len() - suffix];
-        let needed = self.key_bytes.len().saturating_add(differing.len());
-        capacity.reserve(&mut self.key_bytes, needed, false, eval)?;
+        self.key_bytes
+            .reserve(self.key_bytes.len().saturating_add(differing.len()), eval)?;
         for &byte in differing {
             self.key_bytes.push(byte, eval)?;
-        }
-        if let Some(lease) = lease {
-            let bytes = lease.bytes();
-            drop(lease);
-            drop(key);
-            capacity.release(0, u128::from(bytes))?;
         }
         Ok(KeySlice {
             prefix: index(prefix)?,
@@ -594,7 +500,6 @@ impl CheckedOrder {
         out: &mut CheckedRowBuffer,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
-        mut usage: ResidentUsage,
     ) -> Result<(), S::Error> {
         let anchor = self
             .anchor
@@ -614,17 +519,11 @@ impl CheckedOrder {
                 .then_with(|| left.source.cmp(&right.source))
         });
         let mut group_order = Scratch::default();
-        let prior = usage.merge_workspace_bytes;
-        group_order.reserve_admitted(groups.len(), eval, |bytes| {
-            usage.merge_workspace_bytes = prior + u128::from(bytes);
-            sink.resize_producer(usage)
-        })?;
         group_order.replace(0..groups.len(), eval)?;
         group_order
             .as_mut_slice()
             .sort_unstable_by(|&a, &b| groups[a].transition.cmp(&groups[b].transition));
         let mut delivery = Delivery {
-            usage,
             groups,
             compact: &self.compact,
             retained: self.retained.as_mut_slice(),
@@ -647,13 +546,10 @@ impl CheckedOrder {
                 .iter()
                 .any(|&group| !groups[group].runs.is_empty())
             {
-                let result = delivery.publish_pages(same_label, entries, out, eval, sink);
-                let released = sink.resize_producer(usage);
-                result?;
-                released?;
+                delivery.publish_pages(same_label, entries, out, eval, sink)?;
             } else {
                 for entry in entries {
-                    delivery.publish_saved(entry, usage, eval, sink)?;
+                    delivery.publish_saved(entry, eval, sink)?;
                 }
             }
         }
@@ -679,170 +575,14 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
-    fn generated_replay_admits_field_workspace_before_builder_growth() {
-        use fsl_foundation::native_execution_limits::{
-            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-        };
-
-        struct Sink<'a>(ResidentLease<'a>);
-        impl SuccessorSink for Sink<'_> {
-            type Error = ExpansionFailure;
-
-            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-                self.0
-                    .resize(usage)
-                    .map_err(|stop| ExpansionFailure::Stopped(*stop))
-            }
-
-            fn observe(
-                &mut self,
-                _: ExpansionEvent<'_>,
-                _: &mut EvalContext<'_>,
-            ) -> Result<(), Self::Error> {
-                panic!("reserving replay scratch must not deliver a position")
-            }
-        }
-
-        crate::simulation::test_route::with_ctx(|eval| {
-            let base = ResidentUsage {
-                merge_workspace_bytes: 8,
-                ..ResidentUsage::default()
-            };
-            let fields = 4;
-            let bytes = fields * std::mem::size_of::<FieldValue>();
-            for (limit, admitted) in [(8 + bytes - 1, false), (8 + bytes, true)] {
-                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                    merge_workspace_bytes: limit as u64,
-                    ..NativeExecutionLimitsV1::default()
-                });
-                let mut sink = Sink(budget.reserve(base).unwrap());
-                let before = eval.builder().live();
-                let result = replay_field_workspace(fields, base, eval, &mut sink);
-                if admitted {
-                    let (values, usage) = result.unwrap();
-                    assert_eq!(values.retained_bytes(), bytes as u64);
-                    assert_eq!(usage.merge_workspace_bytes, limit as u128);
-                    drop(values);
-                } else {
-                    let Err(ExpansionFailure::Stopped(record)) = result else {
-                        panic!("expected the merge workspace limit");
-                    };
-                    assert_eq!(
-                        NativeExecutionLimit::from_stop(&record),
-                        Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                    );
-                    assert_eq!(
-                        sink.0.available().merge_workspace_bytes,
-                        (limit - 8) as u128
-                    );
-                }
-                assert_eq!(eval.builder().live(), before);
-            }
-        });
-    }
-
-    #[test]
-    #[trace("TC-1169", "FR-1070-AC-14", "FR-1097-AC-9")]
-    fn checked_page_keeps_the_boundary_key_while_admitting_the_next_slot() {
-        use fsl_foundation::native_execution_limits::{
-            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-        };
-        struct PageOwner<'a>(ResidentLease<'a>);
-
-        impl SuccessorSink for PageOwner<'_> {
-            type Error = ExpansionFailure;
-            fn producer_room(&self) -> Option<ResidentUsage> {
-                Some(self.0.available())
-            }
-            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-                self.0
-                    .resize(usage)
-                    .map_err(|record| ExpansionFailure::Stopped(*record))
-            }
-            fn observe(
-                &mut self,
-                _: ExpansionEvent<'_>,
-                _: &mut EvalContext<'_>,
-            ) -> Result<(), ExpansionFailure> {
-                panic!("ordering cannot publish before the page is admitted")
-            }
-        }
-        crate::simulation::test_route::with_ctx(|eval| {
-            let item = std::mem::size_of::<PageItem>() as u64;
-            for workspace in [item * 2, item * 2 + 1] {
-                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                    staged_output_slots: 1,
-                    staged_output_bytes: 1,
-                    merge_workspace_bytes: workspace,
-                    ..NativeExecutionLimitsV1::default()
-                });
-                let mut owner = PageOwner(budget.reserve(ResidentUsage::default()).unwrap());
-                let base = ResidentUsage::default();
-                let mut page = CheckedPage::new(eval, base, None, &mut owner).unwrap();
-                assert_eq!(page.slots, 1);
-                for key in [3_u8, 1, 2] {
-                    page.offer(
-                        vec![key],
-                        u128::from(key),
-                        PageStep::Stored(0),
-                        None,
-                        eval,
-                        &mut owner,
-                    )
-                    .unwrap();
-                }
-                assert!(page.more);
-                assert_eq!(owner.0.available().staged_output_bytes, 0);
-                let boundary = page.items.pop().unwrap();
-                assert_eq!(boundary.key, [1]);
-                drop(page);
-                let next = CheckedPage::new(eval, base, Some(&boundary), &mut owner);
-                if workspace == item * 2 {
-                    let Err(ExpansionFailure::Stopped(record)) = next else {
-                        panic!("the previous key still occupies one byte");
-                    };
-                    assert_eq!(
-                        NativeExecutionLimit::from_stop(&record),
-                        Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                    );
-                } else {
-                    let mut page = next.unwrap();
-                    for key in [3_u8, 1, 2] {
-                        page.offer(
-                            vec![key],
-                            u128::from(key),
-                            PageStep::Stored(0),
-                            Some(&boundary),
-                            eval,
-                            &mut owner,
-                        )
-                        .unwrap();
-                    }
-                    assert_eq!(page.items.pop().unwrap().key, [2]);
-                    assert_eq!(owner.0.available().merge_workspace_bytes, 0);
-                }
-            }
-        });
-    }
-
-    #[test]
     #[trace("FR-101-AC-1", "FR-1097-AC-9")]
     fn compressed_keys_preserve_unsigned_order_and_prefix_ties() {
         crate::simulation::test_route::with_ctx(|ctx| {
             let mut order = CheckedOrder::default();
-            let mut capacity = StageCapacity {
-                usage: &mut ResidentUsage::default(),
-                resize: &mut |_| Ok(()),
-            };
             let keys: [&[u8]; 5] = [b"aabbzz", b"aab", b"\xffzz", b"aabczz", b"aabbzz"];
             let slices: Vec<_> = keys
                 .iter()
-                .map(|key| {
-                    order
-                        .store_key(key.to_vec(), None, &mut capacity, ctx)
-                        .unwrap()
-                })
+                .map(|key| order.store_key(key.to_vec(), ctx).unwrap())
                 .collect();
             let anchor = &order.anchor.as_ref().unwrap().0;
             for (left, expected) in slices.iter().zip(keys) {
@@ -868,7 +608,6 @@ impl CompactStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
-        admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let post = relation
@@ -889,7 +628,6 @@ impl CompactStep {
             parent,
             post,
             context,
-            admit,
             eval,
         )
     }
@@ -905,7 +643,6 @@ impl Group {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         context: &ObservationContext<'_>,
-        mut admit: impl FnMut(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
@@ -917,7 +654,7 @@ impl Group {
         let occurrence =
             ActionOccurrence::general(binding, parent_id, visit, NativeRowOrdinal(ordinal));
         let action = relation.general.action_at(self.binding)?;
-        let arguments = action.arguments_at_admitted(self.binding, eval, Some(&mut admit))?;
+        let arguments = action.arguments_at(self.binding, eval)?;
         let unchanged = relation
             .layout
             .equivalent_rows(parent, &relation.layout, post)
@@ -944,17 +681,6 @@ impl Group {
             .len()
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
-        let declaration = preflight::declaration_payload;
-        // A cloned ObjectReference shares its three identity allocations;
-        // the handles themselves are charged in the Effect vector.
-        let effect_identity_bytes = projection
-            .membership
-            .iter()
-            .map(|member| declaration(&member.population))
-            .chain(projection.fields.iter().map(|write| {
-                declaration(&write.population).saturating_add(declaration(&write.declaration))
-            }))
-            .fold(0usize, usize::saturating_add);
         let step = StagedStep::capture_projected(
             occurrence,
             self.binding,
@@ -966,8 +692,6 @@ impl Group {
             projection.origins,
             effects,
             count,
-            effect_identity_bytes,
-            admit,
             eval,
         )?;
         TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())
@@ -975,7 +699,6 @@ impl Group {
 }
 
 struct Delivery<'a, 'row, 's, 'm> {
-    usage: ResidentUsage,
     groups: &'a [Group],
     compact: &'a [CompactStep],
     retained: &'a mut [Option<TicketArc<StagedStep>>],
@@ -1009,21 +732,17 @@ impl Delivery<'_, '_, '_, '_> {
     fn publish_saved<S: SuccessorSink>(
         &mut self,
         entry: &Entry,
-        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let group = &self.groups[entry.group as usize];
-        let reconstructed = entry.saved & COMPACT_BIT != 0;
-        let mut live = usage;
-        let step = if reconstructed {
+        let step = if entry.saved & COMPACT_BIT != 0 {
             self.compact[(entry.saved & !COMPACT_BIT) as usize].reopen(
                 group,
                 self.relation,
                 self.parent,
                 self.context,
-                |bytes| admit_reconstructed(&mut live, usage.staged_output_bytes, bytes, sink),
                 eval,
             )?
         } else {
@@ -1031,28 +750,18 @@ impl Delivery<'_, '_, '_, '_> {
                 .take()
                 .ok_or_else(|| stop(BROKEN))?
         };
-        let result = StagedStep::publish_labeled(
+        StagedStep::publish_labeled(
             &step,
             self.relation,
             self.parent,
             self.context,
             group,
-            live,
             eval,
             sink,
-        );
-        drop(step);
-        if reconstructed {
-            let released = sink.resize_producer(usage);
-            result?;
-            released?;
-            Ok(())
-        } else {
-            result
-        }
+        )
     }
 
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-9")]
     fn publish_pages<S: SuccessorSink>(
         &mut self,
         same_label: &[usize],
@@ -1062,13 +771,7 @@ impl Delivery<'_, '_, '_, '_> {
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let mut boundary = None;
-        let fields = same_label
-            .iter()
-            .flat_map(|&group| &self.groups[group].runs[..])
-            .map(|run| run.fields.len())
-            .max()
-            .unwrap_or(0);
-        let (mut values, usage) = replay_field_workspace(fields, self.usage, eval, sink)?;
+        let mut values = Scratch::default();
         if stored.is_empty()
             && same_label.iter().all(|&group| {
                 self.groups[group]
@@ -1099,73 +802,41 @@ impl Delivery<'_, '_, '_, '_> {
                 if let Some(step) = only {
                     // The semantic pass validated this row's key. A singleton
                     // label group has no post-key or occurrence tie to order.
-                    return self.publish_generated(step, &mut values, out, usage, eval, sink);
+                    return self.publish_generated(step, &mut values, out, eval, sink);
                 }
                 return Ok(());
             }
         }
         loop {
-            let mut page = CheckedPage::new(eval, usage, boundary.as_ref(), sink)?;
+            let mut page = CheckedPage::new(eval)?;
             for &group_index in same_label {
                 let group = &self.groups[group_index];
                 for (run_index, run) in group.runs.iter().enumerate() {
                     for (choice, result) in run.frame.accepted() {
                         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                        let base = page.usage;
-                        let offered = (|| {
-                            let row = run.row(
+                        let row =
+                            run.row(choice, self.relation, self.parent, &mut values, out, eval)?;
+                        let key = self
+                            .relation
+                            .canonical_key_bytes(row, eval)
+                            .map_err(super::super::canonical::expansion_failure)?;
+                        let absolute = run
+                            .base
+                            .checked_add(u128::from(choice))
+                            .ok_or_else(|| stop(BROKEN))?;
+                        let ordinal = self.ordinal(group, absolute)?;
+                        page.offer(
+                            key,
+                            ordinal,
+                            PageStep::Generated {
+                                group: group_index,
+                                run: run_index,
                                 choice,
-                                self.relation,
-                                self.parent,
-                                &mut values,
-                                out,
-                                eval,
-                                |bytes, scratch| {
-                                    page.resize_candidate(
-                                        base.candidate_tile_bytes + bytes as u128,
-                                        base.merge_workspace_bytes + scratch as u128,
-                                        sink,
-                                    )
-                                },
-                            )?;
-                            let (key, _scratch) = funded_post_key(
-                                self.relation,
-                                row,
-                                &mut StageCapacity {
-                                    usage: &mut page.live_usage(),
-                                    resize: &mut |next| sink.resize_producer(next),
-                                },
-                                eval,
-                            )?;
-                            let absolute = run
-                                .base
-                                .checked_add(u128::from(choice))
-                                .ok_or_else(|| stop(BROKEN))?;
-                            let ordinal = self.ordinal(group, absolute)?;
-                            page.offer(
-                                key,
-                                ordinal,
-                                PageStep::Generated {
-                                    group: group_index,
-                                    run: run_index,
-                                    choice,
-                                    result,
-                                },
-                                boundary.as_ref(),
-                                eval,
-                                sink,
-                            )
-                        })();
-                        if page.usage.candidate_tile_bytes != base.candidate_tile_bytes {
-                            out.discard_candidate_payloads();
-                        }
-                        let released = page.resize_candidate(
-                            base.candidate_tile_bytes,
-                            base.merge_workspace_bytes,
-                            sink,
-                        );
-                        offered?;
-                        released?;
+                                result,
+                            },
+                            boundary.as_ref(),
+                            eval,
+                        )?;
                     }
                 }
             }
@@ -1174,38 +845,15 @@ impl Delivery<'_, '_, '_, '_> {
                 let Some(ordinal) = self.saved_ordinal(entry)? else {
                     continue;
                 };
-                let len = usize::try_from(
-                    u64::from(entry.key.prefix)
-                        + u64::from(entry.key.suffix)
-                        + u64::from(entry.key.end - entry.key.start),
-                )
-                .map_err(|_| allocation::<u8>())?;
-                let offered = (|| {
-                    let mut usage = page.live_usage();
-                    usage.merge_workspace_bytes += len as u128;
-                    sink.resize_producer(usage)?;
-                    let _scratch = eval
-                        .builder()
-                        .reserve(len as u64)
-                        .map_err(ExpansionFailure::from_stop)?;
-                    let mut key = Vec::new();
-                    key.try_reserve_exact(len)
-                        .map_err(|_| ExpansionFailure::allocation(len))?;
-                    key.extend(entry.key.bytes(self.anchor, self.bytes));
-                    page.offer(
-                        key,
-                        ordinal,
-                        PageStep::Stored(index),
-                        boundary.as_ref(),
-                        eval,
-                        sink,
-                    )
-                })();
-                let released = sink.resize_producer(page.live_usage());
-                offered?;
-                released?;
+                let key = try_collect(entry.key.bytes(self.anchor, self.bytes))?;
+                page.offer(
+                    key,
+                    ordinal,
+                    PageStep::Stored(index),
+                    boundary.as_ref(),
+                    eval,
+                )?;
             }
-            let page_usage = page.live_usage();
             let mut items = page.items.into_sorted_vec().into_iter();
             let Some(last) = items.next_back() else {
                 return Ok(());
@@ -1213,12 +861,8 @@ impl Delivery<'_, '_, '_, '_> {
             for item in items.chain(std::iter::once(last)) {
                 eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 match item.step {
-                    PageStep::Stored(index) => {
-                        self.publish_saved(&stored[index], page_usage, eval, sink)?
-                    }
-                    step => {
-                        self.publish_generated(step, &mut values, out, page_usage, eval, sink)?
-                    }
+                    PageStep::Stored(index) => self.publish_saved(&stored[index], eval, sink)?,
+                    step => self.publish_generated(step, &mut values, out, eval, sink)?,
                 }
                 boundary = Some(item);
             }
@@ -1233,7 +877,6 @@ impl Delivery<'_, '_, '_, '_> {
         step: PageStep,
         values: &mut Scratch<FieldValue>,
         out: &mut CheckedRowBuffer,
-        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -1249,89 +892,33 @@ impl Delivery<'_, '_, '_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let group = &self.groups[group];
         let run = &group.runs[run];
-        let mut live = usage;
-        let published = (|| {
-            let post = run.row(
-                choice,
-                self.relation,
-                self.parent,
-                values,
-                out,
-                eval,
-                |bytes, scratch| {
-                    let mut next = live;
-                    next.candidate_tile_bytes = usage.candidate_tile_bytes + bytes as u128;
-                    next.merge_workspace_bytes = usage.merge_workspace_bytes + scratch as u128;
-                    sink.resize_producer(next)?;
-                    live = next;
-                    Ok(())
-                },
-            )?;
-            let absolute = run
-                .base
-                .checked_add(u128::from(choice))
-                .ok_or_else(|| stop(BROKEN))?;
-            let action = self.relation.general.action_at(group.binding)?;
-            let result = run.results.value(result, action, eval)?;
-            let step = group.reopen(
-                absolute,
-                result,
-                run.projection(),
-                self.relation,
-                self.parent,
-                post,
-                self.context,
-                |bytes| admit_reconstructed(&mut live, usage.staged_output_bytes, bytes, sink),
-                eval,
-            )?;
-            StagedStep::publish_labeled(
-                &step,
-                self.relation,
-                self.parent,
-                self.context,
-                group,
-                live,
-                eval,
-                sink,
-            )
-        })();
-        if live.candidate_tile_bytes != usage.candidate_tile_bytes {
-            out.discard_candidate_payloads();
-        }
-        let released = sink.resize_producer(usage);
-        published?;
-        released?;
-        Ok(())
+        let post = run.row(choice, self.relation, self.parent, values, out, eval)?;
+        let absolute = run
+            .base
+            .checked_add(u128::from(choice))
+            .ok_or_else(|| stop(BROKEN))?;
+        let action = self.relation.general.action_at(group.binding)?;
+        let result = run.results.value(result, action, eval)?;
+        let step = group.reopen(
+            absolute,
+            result,
+            run.projection(),
+            self.relation,
+            self.parent,
+            post,
+            self.context,
+            eval,
+        )?;
+        StagedStep::publish_labeled(
+            &step,
+            self.relation,
+            self.parent,
+            self.context,
+            group,
+            eval,
+            sink,
+        )
     }
-}
-
-fn admit_reconstructed(
-    usage: &mut ResidentUsage,
-    staged: u128,
-    bytes: usize,
-    sink: &mut impl SuccessorSink,
-) -> Result<(), ExpansionFailure> {
-    let mut next = *usage;
-    next.staged_output_bytes = staged + bytes as u128;
-    sink.resize_producer(next)?;
-    *usage = next;
-    Ok(())
-}
-
-fn replay_field_workspace(
-    fields: usize,
-    base: ResidentUsage,
-    eval: &EvalContext<'_>,
-    sink: &mut impl SuccessorSink,
-) -> Result<(Scratch<FieldValue>, ResidentUsage), ExpansionFailure> {
-    let mut values = Scratch::default();
-    let mut usage = base;
-    values.reserve_admitted(fields, eval, |bytes| {
-        usage.merge_workspace_bytes += u128::from(bytes);
-        sink.resize_producer(usage)
-    })?;
-    usage.merge_workspace_bytes = base.merge_workspace_bytes + u128::from(values.retained_bytes());
-    Ok((values, usage))
 }
 
 #[derive(Clone, Copy)]
@@ -1376,7 +963,6 @@ impl PartialEq for PageItem {
 impl Eq for PageItem {}
 
 struct CheckedPage {
-    usage: ResidentUsage,
     items: BinaryHeap<PageItem>,
     slots: usize,
     key_bytes: u64,
@@ -1386,53 +972,12 @@ struct CheckedPage {
 }
 
 impl CheckedPage {
-    fn resize_candidate(
-        &mut self,
-        bytes: u128,
-        merge: u128,
-        sink: &mut impl SuccessorSink,
-    ) -> Result<(), ExpansionFailure> {
-        let mut usage = self.live_usage();
-        usage.candidate_tile_bytes = bytes;
-        usage.merge_workspace_bytes = merge;
-        sink.resize_producer(usage)?;
-        self.usage.candidate_tile_bytes = bytes;
-        self.usage.merge_workspace_bytes = merge;
-        Ok(())
-    }
-
-    fn live_usage(&self) -> ResidentUsage {
-        let mut usage = self.usage;
-        usage.staged_output_bytes += u128::from(self.key_bytes);
-        usage
-    }
-
-    fn new(
-        eval: &EvalContext<'_>,
-        mut usage: ResidentUsage,
-        boundary: Option<&PageItem>,
-        sink: &mut impl SuccessorSink,
-    ) -> Result<Self, ExpansionFailure> {
+    fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         // Leave the other half available for row construction and key encoding.
         let budget = free / 2;
         let slot = std::mem::size_of::<PageItem>() as u64;
-        // The previous heap is gone. Only the final item and its owned
-        // key survive while the next bounded page is constructed.
-        if let Some(last) = boundary {
-            usage.merge_workspace_bytes += u128::from(slot) + last.key.capacity() as u128;
-        }
-        sink.resize_producer(usage)?;
-        let mut slots = (budget / slot).clamp(1, WINDOW_EDGES as u64) as usize;
-        if let Some(room) = sink.producer_room() {
-            let fitting = room
-                .staged_output_slots
-                .min(room.merge_workspace_bytes / u128::from(slot));
-            slots = slots.min(usize::try_from(fitting).unwrap_or(usize::MAX).max(1));
-        }
-        usage.staged_output_slots += slots as u128;
-        usage.merge_workspace_bytes += slots as u128 * u128::from(slot);
-        sink.resize_producer(usage)?;
+        let slots = (budget / slot).clamp(1, WINDOW_EDGES as u64) as usize;
         let backing = eval
             .builder()
             .reserve(slots as u64 * slot)
@@ -1442,7 +987,6 @@ impl CheckedPage {
             .try_reserve_exact(slots)
             .map_err(|_| allocation::<PageItem>())?;
         Ok(Self {
-            usage,
             items,
             slots,
             key_bytes: 0,
@@ -1459,7 +1003,6 @@ impl CheckedPage {
         step: PageStep,
         boundary: Option<&PageItem>,
         eval: &EvalContext<'_>,
-        sink: &mut impl SuccessorSink,
     ) -> Result<(), ExpansionFailure> {
         let order = (key.as_slice(), ordinal);
         if boundary.is_some_and(|item| order <= item.order()) {
@@ -1469,11 +1012,8 @@ impl CheckedPage {
             return Ok(());
         }
         let bytes = key.capacity() as u64;
-        let free = sink.producer_room().map(|room| room.staged_output_bytes);
-        let key_limit = free.map_or(u128::MAX, |bytes| bytes + u128::from(self.key_bytes));
         while !self.items.is_empty()
             && (self.items.len() == self.slots
-                || u128::from(self.key_bytes) + u128::from(bytes) > key_limit
                 || self
                     .backing
                     .bytes()
@@ -1488,9 +1028,6 @@ impl CheckedPage {
             let evicted = self.items.pop().ok_or_else(|| stop(BROKEN))?;
             self.key_bytes -= evicted.lease.bytes();
         }
-        let mut current = self.usage;
-        current.staged_output_bytes += u128::from(self.key_bytes) + u128::from(bytes);
-        sink.resize_producer(current)?;
         let lease = eval
             .builder()
             .reserve(bytes)

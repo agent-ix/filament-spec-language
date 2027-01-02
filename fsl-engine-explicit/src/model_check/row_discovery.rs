@@ -23,7 +23,6 @@ use fsl_eval_kernel::model_rows::{
     ModelRowSourceWitness, SchemaRows,
 };
 use fsl_eval_kernel::row_view::{RowRef, RowSchema, SegmentSlice, ValueRef};
-use fsl_foundation::native_execution_limits::NativeExecutionBudget;
 use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 use ix_trace_rs::implements;
 use std::collections::HashMap;
@@ -498,7 +497,6 @@ pub struct ProductDiscoveryStore<
     producer: &'relation BorrowedRelation<'system, 'model>,
     origin_publisher: Option<RetainedOriginPublisher>,
     fingerprint: Option<FingerprintMembership>,
-    native_budget: Option<&'relation NativeExecutionBudget>,
 }
 
 impl<'relation, 'system, 'model> ProductDiscoveryStore<'relation, 'system, 'model> {
@@ -532,7 +530,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             producer,
             origin_publisher,
             fingerprint: None,
-            native_budget: None,
         }
     }
 
@@ -564,12 +561,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
         self
     }
 
-    /// Bind the request's native admission ledger to root and fingerprint probes.
-    pub(crate) fn with_native_budget(mut self, budget: &'relation NativeExecutionBudget) -> Self {
-        self.native_budget = Some(budget);
-        self
-    }
-
     /// Count completed fingerprint inputs, including hits and admission refusals.
     pub(crate) fn fingerprint_key_inputs(&self) -> u64 {
         self.fingerprint
@@ -598,7 +589,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
             &self.store,
             self.producer,
             row,
-            self.native_budget,
             ctx,
         )?;
         let mut callback_error = None;
@@ -751,7 +741,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             producer: relation,
             origin_publisher,
             fingerprint,
-            native_budget,
         } = self;
         let result = rows
             .with_pinned_row(row_id, |arena, parent_row| {
@@ -778,7 +767,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     producer: relation,
                     origin_publisher,
                     fingerprint,
-                    native_budget: *native_budget,
                     parent,
                     parent_row,
                     parent_context: context,
@@ -850,7 +838,6 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     allowance: &'p mut Option<RetainedAllowance>,
     origin_publisher: &'p mut Option<RetainedOriginPublisher>,
     fingerprint: &'p mut Option<FingerprintMembership>,
-    native_budget: Option<&'p NativeExecutionBudget>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     parent: StoreProductStateId,
@@ -927,7 +914,6 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             self.store,
             self.producer,
             candidate_row,
-            self.native_budget,
             ctx,
         )?;
         let mut callback_error = None;
@@ -1268,7 +1254,6 @@ mod tests {
                 producer: &relation,
                 origin_publisher: relation.graph_origin_publisher(),
                 fingerprint: None,
-                native_budget: None,
             }
             .with_fingerprint(fingerprint);
             let mut root_misses = 0;

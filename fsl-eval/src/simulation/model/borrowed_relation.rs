@@ -32,8 +32,8 @@ use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BoundChoice, CheckedRowBuffer, ChoiceGroupEvent,
     ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, OriginCustody,
-    RetainedObservation, RetainedOriginPublisher, RetainedRowOrigins, RowLayoutError,
-    RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink, TransitionLabel,
+    RetainedObservation, RetainedOriginPublisher, RetainedRowOrigins, RowLayoutErrorCode,
+    RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
@@ -671,15 +671,8 @@ impl BorrowedRelation<'_, '_> {
             if !prepared.same_selection(choice.occurrence, eval) {
                 return Err(stop(BROKEN).into());
             }
-            let usage = prepared.resident_usage();
-            sink.resize_producer(usage)?;
-            let published = sink.preflight_complete(eval).and_then(|()| {
-                StagedStep::publish(&prepared, self, row, context, usage, eval, sink)
-            });
-            drop(prepared);
-            let released = sink.resize_producer(Default::default());
-            published?;
-            released?;
+            sink.preflight_complete(eval)?;
+            StagedStep::publish(&prepared, self, row, context, eval, sink)?;
             return Ok(ExpansionSummary {
                 #[cfg(feature = "engine-probe")]
                 binding_positions: 1,
@@ -735,36 +728,20 @@ fn checked_write_sequence<'a>(
     effect_count: usize,
     out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
-    mut admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
 ) -> Result<(), ExpansionFailure> {
-    let mut refusal = None;
-    let written = layout.apply_update_sequence(
-        parent,
-        effects,
-        effect_count,
-        out,
-        eval,
-        &mut |bytes, scratch| {
-            admit_payload(bytes, scratch).map_err(|failure| {
-                refusal = Some(failure);
-                RowLayoutError::new(RowLayoutErrorCode::Stopped)
-            })
-        },
-    );
-    if let Some(failure) = refusal {
-        return Err(failure);
-    }
-    written.map_err(|error| match error.code {
-        RowLayoutErrorCode::Stopped => error
-            .stop
-            .map(ExpansionFailure::from_stop)
-            .unwrap_or_else(|| stop(BROKEN)),
-        RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
-        _ => eval
-            .bounds()
-            .poll()
-            .err()
-            .map(ExpansionFailure::from_stop)
-            .unwrap_or_else(|| stop(BROKEN)),
-    })
+    layout
+        .apply_update_sequence(parent, effects, effect_count, out, eval)
+        .map_err(|error| match error.code {
+            RowLayoutErrorCode::Stopped => error
+                .stop
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
+            RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
+            _ => eval
+                .bounds()
+                .poll()
+                .err()
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
+        })
 }

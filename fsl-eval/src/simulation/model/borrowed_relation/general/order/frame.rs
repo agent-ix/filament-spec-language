@@ -48,42 +48,24 @@ enum CheckedDomain {
     },
 }
 
-pub(super) fn replays_inline(domain: &Domain) -> bool {
-    match domain {
-        Domain::Boolean | Domain::Binary64 => true,
-        Domain::Int { lower, len } => lower.to_i128().is_some_and(|lower| {
-            u64::try_from(len.saturating_sub(1))
-                .ok()
-                .is_some_and(|offset| lower.checked_add(i128::from(offset)).is_some())
-        }),
-        Domain::Listed(values) => values
-            .iter()
-            .all(|value| ScalarResult::bind(Some(value)).is_some()),
-        _ => false,
-    }
-}
-
 impl CheckedDomain {
     fn bind(
         domain: &lowering::FrameDomain<'_>,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
-        if !replays_inline(domain) {
-            return Ok(None);
-        }
         if let lowering::FrameDomain::Fixed(FixedDomain::Shared(owner)) = domain {
             return Ok(Some(Self::Shared(owner.clone())));
         }
         let captured = match &**domain {
             Domain::Boolean => Self::Scalar(Domain::Boolean),
             Domain::Binary64 => Self::Scalar(Domain::Binary64),
+            Domain::Text(text) => Self::Scalar(Domain::Text(*text)),
             Domain::Int { lower, len } if lower.to_i128().is_some() => Self::Scalar(Domain::Int {
                 lower: Integer::from(lower.to_i128().ok_or_else(|| stop(BROKEN))?),
                 len: *len,
             }),
             value if matches!(domain, lowering::FrameDomain::Selected(_)) => {
-                let Some(lease) = reserve_selected(value, capacity, eval)? else {
+                let Some(lease) = reserve_selected(value, eval)? else {
                     return Ok(None);
                 };
                 Self::Selected {
@@ -97,7 +79,7 @@ impl CheckedDomain {
                     let Some(value) = ScalarResult::bind(Some(value)) else {
                         return Ok(None);
                     };
-                    capacity.push(&mut scalars, value, false, eval)?;
+                    scalars.push(value, eval)?;
                 }
                 Self::Listed(scalars)
             }
@@ -158,26 +140,11 @@ impl CheckedFrame {
     pub(super) fn bind(
         frame: &Frame<'_>,
         boolean_result: bool,
-        capacity: &mut StageCapacity<'_>,
-        eval: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionFailure> {
-        let prior = *capacity.usage;
-        let bound = Self::bind_inner(frame, boolean_result, capacity, eval)?;
-        if bound.is_none() {
-            capacity.restore(prior)?;
-        }
-        Ok(bound)
-    }
-
-    fn bind_inner(
-        frame: &Frame<'_>,
-        boolean_result: bool,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<Option<Self>, ExpansionFailure> {
         let mut dimensions = Scratch::default();
         for (dimension, &radix) in frame.dimensions.iter().zip(frame.radices.iter()) {
-            let Some(values) = CheckedDomain::bind(&dimension.values, capacity, eval)? else {
+            let Some(values) = CheckedDomain::bind(&dimension.values, eval)? else {
                 return Ok(None);
             };
             let allowed = match &dimension.allowed {
@@ -188,20 +155,17 @@ impl CheckedFrame {
                 },
                 frames::Allowed::Listed(indices) => {
                     let mut ranks = Scratch::default();
-                    capacity.reserve(&mut ranks, indices.len(), false, eval)?;
                     ranks.replace(indices.iter().copied(), eval)?;
                     CheckedRanks::Listed(ranks)
                 }
             };
-            capacity.push(
-                &mut dimensions,
+            dimensions.push(
                 CheckedDimension {
                     values,
                     allowed,
                     optional: dimension.field.optional,
                     radix,
                 },
-                false,
                 eval,
             )?;
         }
@@ -248,7 +212,6 @@ impl CheckedFrame {
         &mut self,
         rank: u64,
         result: ResultChoice,
-        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let block = rank / 64;
@@ -263,12 +226,7 @@ impl CheckedFrame {
             previous.bits |= bit;
             false
         } else {
-            capacity.push(
-                &mut self.choices,
-                ChoiceBits { block, bits: bit },
-                false,
-                eval,
-            )?;
+            self.choices.push(ChoiceBits { block, bits: bit }, eval)?;
             true
         };
         if let Some(masks) = &mut self.boolean_results {
@@ -277,7 +235,7 @@ impl CheckedFrame {
             };
             let truth = if value { bit } else { 0 };
             if new_block {
-                capacity.push(masks, truth, false, eval)?;
+                masks.push(truth, eval)?;
             } else {
                 *masks
                     .as_mut_slice()
@@ -291,13 +249,11 @@ impl CheckedFrame {
             .last()
             .map_or(ResultChoice::UNIT, |change| change.result);
         if previous != result {
-            capacity.push(
-                &mut self.result_changes,
+            self.result_changes.push(
                 ResultChange {
                     accepted_index: self.accepted_count,
                     result,
                 },
-                false,
                 eval,
             )?;
         }
@@ -352,7 +308,6 @@ impl CheckedFrame {
         values: &mut Scratch<FieldValue>,
         out: &mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
-        admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         values.clear();
         let mut rank = u128::from(choice);
@@ -406,17 +361,7 @@ impl CheckedFrame {
             .len()
             .checked_add(projection.fields.len())
             .ok_or_else(|| stop(BROKEN))?;
-        let written = checked_write_sequence(
-            &relation.layout,
-            parent,
-            updates,
-            count,
-            out,
-            eval,
-            admit_payload,
-        );
-        values.clear();
-        written
+        checked_write_sequence(&relation.layout, parent, updates, count, out, eval)
     }
 }
 
@@ -425,28 +370,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ix_trace_rs::trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
-    fn wider_values_decline_generated_replay_before_admission() {
-        crate::simulation::test_route::with_ctx(|eval| {
-            let text = Value::string(&"x".repeat(4096), eval.bounds(), eval.builder()).unwrap();
-            assert!(!CheckedResults::replays_without_copy(Some(&text)));
-            let domain = lowering::FrameDomain::Selected(Domain::Listed(vec![text]));
-            let mut usage = ResidentUsage::default();
-            let mut capacity = StageCapacity {
-                usage: &mut usage,
-                resize: &mut |_| panic!("a variable value cannot request a generated replay frame"),
-            };
-            let before = eval.builder().live();
-            assert!(CheckedDomain::bind(&domain, &mut capacity, eval)
-                .unwrap()
-                .is_none());
-            assert_eq!(eval.builder().live(), before);
-            assert_eq!(usage, ResidentUsage::default());
-        });
-    }
-
-    #[test]
-    #[ix_trace_rs::trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[ix_trace_rs::trace("FR-1097-AC-9")]
     fn alternating_boolean_choices_fit_two_kibibytes_of_descriptor_storage() {
         let bounds = crate::simulation::test_route::bounds();
         let storage =
@@ -457,13 +381,7 @@ mod tests {
             radices: Scratch::default(),
             references: Scratch::default(),
         };
-        let mut capacity = StageCapacity {
-            usage: &mut ResidentUsage::default(),
-            resize: &mut |_| Ok(()),
-        };
-        let mut checked = CheckedFrame::bind(&frame, true, &mut capacity, &eval)
-            .unwrap()
-            .unwrap();
+        let mut checked = CheckedFrame::bind(&frame, true, &eval).unwrap().unwrap();
         // Holes make the original candidate rank differ from the accepted
         // index. Both false and true must survive across the block boundaries.
         let expected = (0..2049).map(|index| {
@@ -474,7 +392,7 @@ mod tests {
             )
         });
         for (rank, result) in expected.clone() {
-            checked.accept(rank, result, &mut capacity, &eval).unwrap();
+            checked.accept(rank, result, &eval).unwrap();
         }
         assert!(checked.result_changes.is_empty());
         assert!(checked.accepted().eq(expected));

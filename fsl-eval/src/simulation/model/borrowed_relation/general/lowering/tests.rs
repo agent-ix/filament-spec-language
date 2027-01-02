@@ -486,9 +486,6 @@ fn integer_frame_fixture(bound: i64, post: &str) -> World {
 #[test]
 #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
 fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choice() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimitsV1, ResidentLease,
-    };
     let package = "test/lowered-edge-order";
     let digit = format!("ix://{package}/Digit");
     let fixture = World::new(&Model {
@@ -518,70 +515,6 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
         capture: RecordingSink<'a, 's, 'm>,
         context: &'a ObservationContext<'a>,
         replayed: bool,
-    }
-
-    struct SelectedBudget<'a> {
-        budget: &'a NativeExecutionBudget,
-        lease: ResidentLease<'a>,
-        prepared: bool,
-        seen: bool,
-        label: Option<Arc<[u8]>>,
-        peak_merge: u64,
-    }
-
-    impl SuccessorSink for SelectedBudget<'_> {
-        type Error = ExpansionFailure;
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-            self.peak_merge = self
-                .peak_merge
-                .max(u64::try_from(usage.merge_workspace_bytes).unwrap());
-            self.lease
-                .resize(usage)
-                .map_err(|record| ExpansionFailure::Stopped(*record))
-        }
-
-        fn with_label_reservation<R>(
-            &mut self,
-            visit: impl FnOnce(&mut Self, Option<ResidentLease<'_>>) -> R,
-        ) -> R {
-            let lease = self.budget.reserve(ResidentUsage::default()).unwrap();
-            visit(self, Some(lease))
-        }
-
-        fn observe(
-            &mut self,
-            event: ExpansionEvent<'_>,
-            eval: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            let ExpansionEvent::Enabled(step) = event else {
-                panic!("expected a selected write");
-            };
-            assert_ne!(step.post_state().bytes(), step.parent.bytes());
-            let available = self.lease.available();
-            if let Some(label) = &self.label {
-                let encoded = step.encode_transition(eval).unwrap();
-                let after_label = self.lease.available();
-                assert_eq!(&encoded, label);
-                assert!(Arc::ptr_eq(
-                    &encoded,
-                    &step.encode_transition(eval).unwrap()
-                ));
-                assert!(
-                    after_label.merge_workspace_bytes
-                        <= available.merge_workspace_bytes - label.len() as u128
-                );
-            }
-            if self.prepared {
-                assert_eq!(available.staged_output_slots, 0);
-                assert_eq!(available.staged_output_bytes, 0);
-            } else {
-                assert_eq!(available.candidate_tile_rows, 0);
-                assert_eq!(available.candidate_tile_bytes, 0);
-            }
-            self.seen = true;
-            Ok(())
-        }
     }
 
     impl SuccessorSink for ReplayCheck<'_, '_, '_> {
@@ -648,43 +581,6 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                 selected.events.as_slice(),
                 &self.capture.events[self.capture.events.len() - 1..]
             );
-            let retained = step.prepared.unwrap().resident_usage();
-            let label = step.encode_transition(eval).unwrap();
-            for prepared in [false, true] {
-                let mut workspace = 1024 * 1024;
-                for demand in [true, false] {
-                    let limits = NativeExecutionLimitsV1 {
-                        candidate_tile_rows: 1,
-                        candidate_tile_bytes: step.post_state().bytes().len() as u64,
-                        staged_output_slots: 1,
-                        staged_output_bytes: retained.staged_output_bytes as u64,
-                        merge_workspace_bytes: workspace,
-                        ..NativeExecutionLimitsV1::default()
-                    };
-                    let budget = NativeExecutionBudget::new(limits);
-                    let mut sink = SelectedBudget {
-                        budget: &budget,
-                        lease: budget.reserve(ResidentUsage::default()).unwrap(),
-                        prepared,
-                        seen: false,
-                        label: demand.then(|| label.clone()),
-                        peak_merge: 0,
-                    };
-                    let mut choice = step.bound_choice();
-                    if !prepared {
-                        choice.prepared = None;
-                    }
-                    let summary = relation.execute_choice(
-                        choice,
-                        self.context,
-                        eval,
-                        &mut scratch,
-                        &mut sink,
-                    )?;
-                    assert!(summary.enabled && sink.seen);
-                    workspace = sink.peak_merge;
-                }
-            }
             self.replayed = true;
             Ok(())
         }
@@ -775,66 +671,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-fn candidate_refusal_precedes_exact_workspace_and_publication() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-        ResidentUsage,
-    };
-    struct Denied<'a>(ResidentLease<'a>);
-    impl SuccessorSink for Denied<'_> {
-        type Error = ExpansionFailure;
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-            self.0
-                .resize(usage)
-                .map_err(|record| ExpansionFailure::Stopped(*record))
-        }
-
-        fn observe(
-            &mut self,
-            _: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            panic!("the coordinator refused the first candidate")
-        }
-    }
-    let fixture = integer_frame_fixture(5, "");
-    let system = fixture.system();
-    let root = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .interpreted_borrowed_relation(&root, "Live", eval)
-            .unwrap()
-            .unwrap();
-        let row = relation.root().row_view().unwrap();
-        let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-        let limits = NativeExecutionLimitsV1 {
-            candidate_tile_rows: 0,
-            candidate_tile_bytes: 0,
-            ..NativeExecutionLimitsV1::default()
-        };
-        let budget = NativeExecutionBudget::new(limits);
-        let mut owner = Denied(budget.reserve(ResidentUsage::default()).unwrap());
-        let mut scratch = ExpansionScratch::new(&mut []);
-        let before = eval.builder().live();
-        let Err(ExpansionFailure::Stopped(record)) =
-            relation.expand(row, &context, eval, &mut scratch, &mut owner)
-        else {
-            panic!("the checked frame must admit its candidate before traversal");
-        };
-        assert_eq!(
-            NativeExecutionLimit::from_stop(&record),
-            Some(NativeExecutionLimit::CandidateTileRows)
-        );
-        assert_eq!(eval.builder().live(), before);
-        assert!(relation.entered_delivery().unwrap().staged);
-        assert_eq!(relation.completed_delivery(), None);
-    });
-}
-
-#[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn lowered_action_lends_the_first_edge_under_a_small_builder() {
     let fixture = integer_frame_fixture(2_048, "");
     let system = fixture.system();
@@ -900,7 +737,7 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_scalar_run_advances_across_pages_without_reentering_the_action() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1156,7 +993,7 @@ fn mixed_frame_fixture(invariant: &str) -> World {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
 fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
     use crate::simulation::runtime_contract::RetainedObservation;
 
@@ -1451,7 +1288,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_frame_pages_preserve_conditional_results_across_bindings() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1603,7 +1440,7 @@ fn checked_frame_pages_preserve_conditional_results_across_bindings() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_composite_pages_keep_equal_reference_write_origins() {
     use crate::simulation::model::RowKeyExpansionError;
 
@@ -1746,7 +1583,7 @@ fn checked_composite_pages_keep_equal_reference_write_origins() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1875,11 +1712,8 @@ fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_pages_reopen_the_selected_reference_result_rank() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-    };
     let bound = super::super::order::WINDOW_EDGES as i64;
     let model = Model {
         package: "test/checked-result-rank",
@@ -1960,86 +1794,6 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
     let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
     let row = relation.root().row_view().unwrap();
     let context = relation.context(NativeParentOrdinal(19), row).unwrap();
-
-    struct LoanBudget<'a> {
-        lease: ResidentLease<'a>,
-        peak: u128,
-    }
-    impl SuccessorSink for LoanBudget<'_> {
-        type Error = ExpansionFailure;
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-            self.peak = self.peak.max(usage.merge_workspace_bytes);
-            self.lease
-                .resize(usage)
-                .map_err(|stop| ExpansionFailure::Stopped(*stop))
-        }
-
-        fn observe(
-            &mut self,
-            _: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            panic!("the low-level loan test publishes through its callback")
-        }
-    }
-
-    let action = relation.general.actions.last().unwrap();
-    let retained_result = Value::Reference(action.receiver.clone());
-    let mut budgeted_loan = |limit: u64, accepted: bool| {
-        let limits = NativeExecutionLimitsV1 {
-            merge_workspace_bytes: limit,
-            ..NativeExecutionLimitsV1::default()
-        };
-        let budget = NativeExecutionBudget::new(limits);
-        let base = ResidentUsage::default();
-        let mut sink = LoanBudget {
-            lease: budget.reserve(base).unwrap(),
-            peak: 0,
-        };
-        let mut visited = false;
-        let before = eval.builder().live();
-        let result = with_step_loans(
-            &relation.layout,
-            relation.system.types,
-            action,
-            action.bindings.start,
-            &[],
-            Some(&retained_result),
-            std::iter::empty(),
-            0,
-            base,
-            &mut eval,
-            &mut sink,
-            |_, result, _, _, _, _| {
-                assert!(matches!(result, Some(ValueRef::Reference(_))));
-                visited = true;
-                Ok(())
-            },
-        );
-        if accepted {
-            result.unwrap();
-        } else {
-            let Err(ExpansionFailure::Stopped(record)) = result else {
-                panic!("expected the typed limit for reference loan workspace");
-            };
-            assert_eq!(
-                NativeExecutionLimit::from_stop(&record),
-                Some(NativeExecutionLimit::MergeWorkspaceBytes)
-            );
-        }
-        assert_eq!(visited, accepted);
-        assert_eq!(
-            sink.lease.available().merge_workspace_bytes,
-            u128::from(limit)
-        );
-        assert_eq!(eval.builder().live(), before);
-        u64::try_from(sink.peak).unwrap()
-    };
-    let exact = budgeted_loan(64 * 1024, true);
-    budgeted_loan(exact - 1, false);
-    budgeted_loan(exact, true);
-
     let mut sink = Sink {
         relation: &relation,
         records: Vec::new(),
@@ -2059,718 +1813,7 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
 }
 
 #[test]
-#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
-fn cold_wide_transition_label_admits_text_and_wire_before_retention() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1,
-    };
-
-    let fixture = integer_frame_fixture(5, "");
-    let system = fixture.system();
-    let initial = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .interpreted_borrowed_relation(&initial, "Live", eval)
-            .unwrap()
-            .unwrap();
-        let action = &relation.general.actions[0];
-        let narrow = [(
-            "argument".to_owned(),
-            Value::string("x", eval.bounds(), eval.builder()).unwrap(),
-        )];
-        let wide = [(
-            "argument".to_owned(),
-            Value::string(&"x".repeat(16 * 1024), eval.bounds(), eval.builder()).unwrap(),
-        )];
-        let measure = |arguments: &[(String, Value)], limit, admitted| {
-            let label = ActionLabel {
-                system: &system,
-                action,
-                arguments,
-            };
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                merge_workspace_bytes: limit,
-                ..NativeExecutionLimitsV1::default()
-            });
-            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
-            let mut usage = ResidentUsage::default();
-            let mut peak = 0;
-            let mut resize = |next: ResidentUsage| {
-                peak = peak.max(next.merge_workspace_bytes);
-                lease
-                    .resize(next)
-                    .map_err(|record| ExpansionFailure::Stopped(*record))
-            };
-            let mut capacity = StageCapacity {
-                usage: &mut usage,
-                resize: &mut resize,
-            };
-            let before = eval.builder().live();
-            let result = capacity.with_transient_merge(|capacity| {
-                label.funded_identity(eval, capacity).map(|key| {
-                    // The funded codec must preserve the existing canonical bytes.
-                    assert_eq!(key, label.encode(eval).unwrap());
-                })
-            });
-            if admitted {
-                result.unwrap();
-            } else {
-                let Err(ExpansionFailure::Stopped(record)) = result else {
-                    panic!("expected the native merge workspace limit");
-                };
-                assert_eq!(
-                    NativeExecutionLimit::from_stop(&record),
-                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                );
-                assert_eq!(eval.builder().live(), before);
-            }
-            assert_eq!(usage, ResidentUsage::default());
-            assert_eq!(lease.available().merge_workspace_bytes, u128::from(limit));
-            u64::try_from(peak).unwrap()
-        };
-        let narrow_peak = measure(&narrow, 16 * 1024 * 1024, true);
-        measure(&wide, narrow_peak, false);
-        let wide_peak = measure(&wide, 16 * 1024 * 1024, true);
-        assert!(wide_peak > narrow_peak);
-        measure(&wide, wide_peak - 1, false);
-        measure(&wide, wide_peak, true);
-
-        let many = (0..16)
-            .map(|_| {
-                (
-                    "argument".to_owned(),
-                    Value::string(&"x".repeat(16 * 1024), eval.bounds(), eval.builder()).unwrap(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let transition_peak = |arguments: &[(String, Value)]| {
-            let label = ActionLabel {
-                system: &system,
-                action,
-                arguments,
-            };
-            let mut usage = ResidentUsage::default();
-            let mut peak = 0;
-            let transition = label
-                .funded_transition(
-                    eval,
-                    &mut StageCapacity {
-                        usage: &mut usage,
-                        resize: &mut |next| {
-                            peak = peak.max(next.merge_workspace_bytes);
-                            Ok(())
-                        },
-                    },
-                )
-                .unwrap();
-            (peak, transition.retained_bytes() as u128)
-        };
-        let (single_peak, _) = transition_peak(&wide);
-        let (many_peak, many_retained) = transition_peak(&many);
-        assert!(many_peak <= single_peak + many_retained);
-    });
-}
-
-#[test]
-#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
-fn cold_wide_staged_finding_admits_label_before_publication() {
-    use crate::simulation::model::ModelFinding;
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-    };
-
-    struct Findings<'a> {
-        lease: ResidentLease<'a>,
-        peak: u128,
-        count: usize,
-    }
-
-    impl SuccessorSink for Findings<'_> {
-        type Error = ExpansionFailure;
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-            self.peak = self.peak.max(usage.merge_workspace_bytes);
-            self.lease
-                .resize(usage)
-                .map_err(|stop| ExpansionFailure::Stopped(*stop))
-        }
-
-        fn observe(
-            &mut self,
-            event: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            if let ExpansionEvent::Finding { finding, .. } = event {
-                assert!(matches!(
-                    finding,
-                    ModelFinding::ContractUndetermined {
-                        candidate: Some(_),
-                        ..
-                    }
-                ));
-                self.count += 1;
-            }
-            Ok(())
-        }
-    }
-
-    let measure = |operation: &'static str, memo: &str, number: &str, limit, admitted| {
-        let model = Model {
-            package: "test/cold-finding",
-            object: "Cell",
-            population: "cells",
-            key: "a",
-            integers: vec![("Digit", 0, 1)],
-            fields: vec![
-                ("x", "ix://test/cold-finding/Digit".into()),
-                ("memo", "ix://filament/native/String".into()),
-                ("number", "ix://filament/native/Integer".into()),
-            ],
-            operations: vec![Operation {
-                name: operation,
-                parameters: Vec::new(),
-                modifies: vec!["x"],
-            }],
-            body: format!(
-                "invariant Live using vc on M::Cell at current {{ true }}\n\
-                 post Partial using vc on M::Cell::{operation} {{ remainder(self.x - self.x) = 0 }}\n\
-                 function remainder using vc(x: Integer): Integer pure {{ 1 mod x }}"
-            ),
-            initial: json!({
-                "x": {"integer": "0"},
-                "memo": {"kind": "string", "text": memo},
-                "number": {"integer": number},
-            }),
-        };
-        let fixture = World::with_check_mode(
-            &model,
-            &[("vc", "filament.value.complete/v1")],
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        let system = fixture.system_within(3);
-        let root = initial(&system);
-        crate::simulation::test_route::with_ctx(|eval| {
-            let relation = system
-                .interpreted_borrowed_relation(&root, "Live", eval)
-                .unwrap()
-                .unwrap();
-            let parent = relation.root().row_view().unwrap();
-            let context = relation.context(NativeParentOrdinal(0), parent).unwrap();
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                merge_workspace_bytes: limit,
-                ..NativeExecutionLimitsV1::default()
-            });
-            let mut sink = Findings {
-                lease: budget.reserve(ResidentUsage::default()).unwrap(),
-                peak: 0,
-                count: 0,
-            };
-            let mut scratch = ExpansionScratch::new(&mut []);
-            let result = relation.expand(parent, &context, eval, &mut scratch, &mut sink);
-            if admitted {
-                assert!(result.unwrap().finding);
-                assert_eq!(sink.count, 2);
-            } else {
-                let Err(ExpansionFailure::Stopped(stop)) = result else {
-                    panic!("expected a merge workspace refusal before publication");
-                };
-                assert_eq!(
-                    NativeExecutionLimit::from_stop(&stop),
-                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                );
-                assert_eq!(sink.count, 0);
-            }
-            assert_eq!(
-                sink.lease.available().merge_workspace_bytes,
-                u128::from(limit) - scratch.frame_arms.inner.resident_bytes()
-            );
-            u64::try_from(sink.peak).unwrap()
-        })
-    };
-    let wide_operation: &'static str = Box::leak("write".repeat(2048).into_boxed_str());
-    let wide_post = "x".repeat(16 * 1024);
-    let wide_integer = "9".repeat(16 * 1024);
-    let narrow_peak = measure("write", "x", "1", 16 * 1024 * 1024, true);
-    for (operation, memo, number) in [
-        (wide_operation, "x", "1"),
-        ("write", wide_post.as_str(), "1"),
-        ("write", "x", wide_integer.as_str()),
-    ] {
-        measure(operation, memo, number, narrow_peak, false);
-        let wide_peak = measure(operation, memo, number, 16 * 1024 * 1024, true);
-        measure(operation, memo, number, wide_peak - 1, false);
-        measure(operation, memo, number, wide_peak, true);
-    }
-}
-
-#[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-fn funded_row_key_preserves_wide_numeric_bytes() {
-    use fsl_foundation::native_execution_limits::{NativeExecutionBudget, NativeExecutionLimitsV1};
-
-    let integer = format!("-{}", "9".repeat(256));
-    let decimals = [
-        json!({"kind": "decimal", "coefficient": "1200", "scale": "3"}),
-        json!({"kind": "decimal", "coefficient": "0", "scale": "2"}),
-        json!({"kind": "decimal", "coefficient": "100", "scale": "0"}),
-    ];
-    let model = Model {
-        package: "test/funded-numeric-key",
-        object: "Cell",
-        population: "cells",
-        key: "a",
-        integers: Vec::new(),
-        fields: vec![
-            ("number", "ix://filament/native/Integer".into()),
-            ("ratio", "ix://filament/native/Rational".into()),
-            ("trailing", "ix://filament/native/Decimal".into()),
-            ("zero", "ix://filament/native/Decimal".into()),
-            ("unscaled", "ix://filament/native/Decimal".into()),
-            ("ordered", "ix://filament/native/Decimal".into()),
-        ],
-        operations: Vec::new(),
-        body: "invariant Live using v on M::Cell at current { true }".into(),
-        initial: json!({
-            "number": {"integer": integer},
-            "ratio": {"kind": "rational", "numerator": "18446744073709551616", "denominator": "3"},
-            "trailing": decimals[0],
-            "zero": decimals[1],
-            "unscaled": decimals[2],
-            "ordered": {"set": decimals},
-        }),
-    };
-    let fixture = World::with_population(&model, &[], |document| {
-        let fields = fixture_object(document, &model)["fields"]
-            .as_array_mut()
-            .expect("fixture fields");
-        fields[5]["multiplicity"] =
-            json!({"lower": 0, "upper": 3, "ordered": false, "unique": true});
-        for field in &mut fields[2..=5] {
-            field["decimal"] = json!({"precision": 38, "scale": 3});
-        }
-    });
-    let system = fixture.system();
-    let root = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .interpreted_borrowed_relation(&root, "Live", eval)
-            .unwrap()
-            .unwrap();
-        let row = relation.root().row_view().unwrap();
-        let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1::default());
-        let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
-        let mut funded = Vec::new();
-        relation
-            .write_funded_canonical_key(row, eval, &mut lease, &mut funded)
-            .unwrap();
-        assert_eq!(
-            funded,
-            system
-                .state_key_bytes_with_budget(&root, system.identity_limits(), eval)
-                .unwrap()
-        );
-    });
-}
-
-#[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-fn wide_row_key_denies_one_byte_below_peak() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1,
-    };
-
-    let fixture = World::new(&Model {
-        package: "test/wide-row-key",
-        object: "Cell",
-        population: "cells",
-        key: "a",
-        integers: Vec::new(),
-        fields: vec![("number", "ix://filament/native/Integer".into())],
-        operations: Vec::new(),
-        body: "invariant Live using v on M::Cell at current { true }".into(),
-        initial: json!({"number": {"integer": format!("-{}", "9".repeat(16 * 1024))}}),
-    });
-    let system = fixture.system();
-    let root = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .interpreted_borrowed_relation(&root, "Live", eval)
-            .unwrap()
-            .unwrap();
-        let row = relation.root().row_view().unwrap();
-        #[derive(Clone, Copy)]
-        enum Path {
-            Stage,
-            Replay,
-            Rank,
-            Validate,
-        }
-
-        let run = |path, limit, eval: &EvalContext<'_>| {
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                merge_workspace_bytes: limit,
-                ..NativeExecutionLimitsV1::default()
-            });
-            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
-            let mut peak = 0;
-            let mut usage = ResidentUsage::default();
-            let before = eval.builder().live();
-            let result = StageCapacity {
-                usage: &mut usage,
-                resize: &mut |next| {
-                    peak = peak.max(next.merge_workspace_bytes);
-                    lease
-                        .resize(next)
-                        .map_err(|stop| ExpansionFailure::Stopped(*stop))
-                },
-            }
-            .with_transient_merge(|capacity| match path {
-                Path::Stage | Path::Replay => {
-                    let (key, owner) = funded_post_key(&relation, row, capacity, eval)?;
-                    assert_eq!(key.capacity() as u64, owner.bytes());
-                    if matches!(path, Path::Stage) {
-                        capacity.add(1, u128::from(owner.bytes()))?;
-                        drop(key);
-                        drop(owner);
-                        capacity.release(1, capacity.usage.staged_output_bytes)?;
-                    }
-                    Ok(())
-                }
-                Path::Rank => {
-                    let mut fragment = [0; 32];
-                    fund_key_projection(
-                        capacity,
-                        |fund| {
-                            relation.write_canonical_key_fragment(
-                                row,
-                                eval,
-                                256,
-                                &mut fragment,
-                                fund,
-                            )
-                        },
-                        super::super::super::canonical::expansion_failure,
-                    )?;
-                    Ok(())
-                }
-                Path::Validate => funded_validate_post(&relation, row, capacity, eval),
-            });
-            assert_eq!(usage, ResidentUsage::default());
-            assert_eq!(eval.builder().live(), before);
-            assert_eq!(lease.available().merge_workspace_bytes, u128::from(limit));
-            (result, u64::try_from(peak).unwrap())
-        };
-        for path in [Path::Stage, Path::Replay, Path::Rank, Path::Validate] {
-            let (result, peak) = run(path, 16 * 1024 * 1024, eval);
-            result.unwrap();
-            let (result, _) = run(path, peak, eval);
-            result.unwrap();
-            let (result, _) = run(path, peak - 1, eval);
-            let Err(ExpansionFailure::Stopped(stop)) = result else {
-                panic!("the projection exceeded its native merge budget");
-            };
-            assert_eq!(
-                NativeExecutionLimit::from_stop(&stop),
-                Some(NativeExecutionLimit::MergeWorkspaceBytes)
-            );
-        }
-        let bounds = crate::simulation::test_route::bounds();
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
-        let limited = EvalContext::route_root_with_owner(&bounds, storage);
-        let (result, _) = run(Path::Replay, 16 * 1024 * 1024, &limited);
-        assert!(reselection::builder_pressure(&result.unwrap_err()));
-    });
-}
-
-#[test]
-#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
-fn residual_candidate_admits_indirect_payload_before_publication() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-    };
-
-    struct Sink<'a> {
-        lease: ResidentLease<'a>,
-        observed: Vec<usize>,
-        peak_request: u128,
-    }
-
-    impl SuccessorSink for Sink<'_> {
-        type Error = ExpansionFailure;
-
-        fn observes_disabled(&self) -> bool {
-            false
-        }
-
-        fn producer_room(&self) -> Option<ResidentUsage> {
-            Some(self.lease.available())
-        }
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-            self.peak_request = self.peak_request.max(usage.candidate_tile_bytes);
-            self.lease
-                .resize(usage)
-                .map_err(|record| ExpansionFailure::Stopped(*record))
-        }
-
-        fn observe(
-            &mut self,
-            event: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            let ExpansionEvent::Enabled(step) = event else {
-                panic!("expected the checked write as a successor");
-            };
-            let post = step.post_state();
-            self.observed.push(post.payload_at(0).unwrap().len());
-            Ok(())
-        }
-    }
-
-    let run = |value: i64, limit: u64, refusal: Option<NativeExecutionLimit>| {
-        let package = "test/residual-candidate-payload";
-        let world = World::new(&Model {
-            package,
-            object: "Cell",
-            population: "cells",
-            key: "a",
-            // A domain of 2^64 values uses an indirect slot in the row schema.
-            integers: vec![("Level", i64::MIN, i64::MAX)],
-            fields: vec![("value", format!("ix://{package}/Level"))],
-            operations: vec![Operation {
-                name: "widen",
-                parameters: Vec::new(),
-                modifies: vec!["value"],
-            }],
-            body: format!(
-                "invariant TypeOK using v on M::Cell at current {{ self.value >= 0 }}
-               post Widen using v on M::Cell::widen {{ self.value = {value} }}"
-            ),
-            initial: json!({"value": {"integer": "0"}}),
-        });
-        let system = world.system();
-        let initial = initial(&system);
-        crate::simulation::test_route::with_ctx(|eval| {
-            let relation = system
-                .residual_borrowed_relation(&initial, "TypeOK", eval)
-                .unwrap();
-            let root = relation.root().row_view().unwrap();
-            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
-            let fixed_bytes = root.bytes().len() as u64;
-            let small_payload = root.payload_at(0).unwrap().len();
-            let mut scratch = ExpansionScratch::new(&mut []);
-            if value == 1 && limit == 4096 {
-                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                    merge_workspace_bytes: 0,
-                    ..NativeExecutionLimitsV1::default()
-                });
-                let base = ResidentUsage {
-                    candidate_tile_rows: 1,
-                    candidate_tile_bytes: u128::from(fixed_bytes),
-                    ..ResidentUsage::default()
-                };
-                let mut lease = budget.reserve(base).unwrap();
-                let action = &relation.general.actions[0];
-                let receiver_type = system.type_key_of(&action.receiver).unwrap();
-                let field = &system.fields.get(receiver_type).unwrap()[0].key;
-                let update_value = FieldValue::Present(Value::Integer(1_i64.into()));
-                let update = RowUpdate::Field {
-                    population: &action.population,
-                    object: &action.receiver,
-                    field,
-                    value: &update_value,
-                };
-                let before = eval.builder().live();
-                let result = checked_write_sequence(
-                    &relation.layout,
-                    root,
-                    std::iter::once(update),
-                    1,
-                    &mut scratch.successor,
-                    eval,
-                    |payload, temporary| {
-                        lease
-                            .resize(ResidentUsage {
-                                candidate_tile_bytes: base.candidate_tile_bytes + payload as u128,
-                                merge_workspace_bytes: temporary as u128,
-                                ..base
-                            })
-                            .map_err(|record| ExpansionFailure::Stopped(*record))
-                    },
-                );
-                let Err(ExpansionFailure::Stopped(record)) = result else {
-                    panic!("the first assembly scratch allocation must require admission");
-                };
-                assert_eq!(
-                    NativeExecutionLimit::from_stop(&record),
-                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                );
-                assert_eq!(eval.builder().live(), before);
-                assert!(scratch.successor.as_slice().is_empty());
-            }
-            let mut limits = NativeExecutionLimitsV1 {
-                candidate_tile_bytes: limit,
-                ..NativeExecutionLimitsV1::default()
-            };
-            if refusal == Some(NativeExecutionLimit::StagedOutputBytes) {
-                limits.staged_output_bytes = 0;
-            }
-            let budget = NativeExecutionBudget::new(limits);
-            let mut sink = Sink {
-                lease: budget.reserve(ResidentUsage::default()).unwrap(),
-                observed: Vec::new(),
-                peak_request: 0,
-            };
-            let result = relation.expand(root, &context, eval, &mut scratch, &mut sink);
-            if refusal.is_none() {
-                assert!(result.unwrap().enabled);
-                let [actual] = sink.observed[..] else {
-                    panic!("expected one successor");
-                };
-                assert_eq!(actual, small_payload + value.ilog10() as usize);
-            } else {
-                let Err(ExpansionFailure::Stopped(record)) = result else {
-                    panic!("expected a native resident refusal");
-                };
-                assert_eq!(NativeExecutionLimit::from_stop(&record), refusal);
-                assert!(sink.observed.is_empty());
-                if refusal == Some(NativeExecutionLimit::CandidateTileBytes) {
-                    assert!(sink.peak_request > u128::from(limit));
-                }
-                assert!(scratch
-                    .successor
-                    .try_row(relation.layout.row_schema())
-                    .is_err());
-            }
-            assert_eq!(
-                sink.lease.available().candidate_tile_bytes,
-                u128::from(limit - fixed_bytes)
-            );
-            u64::try_from(sink.peak_request).unwrap()
-        })
-    };
-    let narrow_peak = run(1, 4096, None);
-    assert_eq!(run(1, narrow_peak, None), narrow_peak);
-    let wide = 9_000_000_000_000_000_000;
-    run(
-        wide,
-        narrow_peak,
-        Some(NativeExecutionLimit::CandidateTileBytes),
-    );
-    run(wide, 4096, Some(NativeExecutionLimit::StagedOutputBytes));
-    assert!(run(wide, 4096, None) > narrow_peak);
-}
-
-#[test]
-#[trace("FR-1097-AC-9", "FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
-fn residual_first_result_uses_checked_order_for_declared_and_inferred_domains() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimitsV1, ResidentLease,
-    };
-
-    for declared in [false, true] {
-        let model = Model {
-            package: "test/residual-first-result",
-            object: "Cell",
-            population: "cells",
-            key: "a",
-            integers: vec![("Range", 2, 10)],
-            fields: vec![("ready", BOOLEAN.to_owned())],
-            operations: vec![Operation {
-                name: "pick",
-                parameters: Vec::new(),
-                modifies: Vec::new(),
-            }],
-            body: "invariant TypeOK using v on M::Cell at current { true }
-                   post Pick using v on M::Cell::pick { result = 10 or result = 2 }"
-                .to_owned(),
-            initial: json!({"ready": {"boolean": true}}),
-        };
-        let range = model.ident("Range");
-        let result_type = if declared {
-            range.as_str()
-        } else {
-            "ix://filament/native/Integer"
-        };
-        let world = World::with_queries(&model, &[("pick", result_type)]);
-        let system = world.system();
-        let initial = initial(&system);
-
-        #[derive(Default)]
-        struct Values<'a>(Vec<i128>, Option<ResidentLease<'a>>);
-        impl SuccessorSink for Values<'_> {
-            type Error = ExpansionFailure;
-            fn observes_disabled(&self) -> bool {
-                false
-            }
-            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
-                if let Some(lease) = &mut self.1 {
-                    lease
-                        .resize(usage)
-                        .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
-                }
-                Ok(())
-            }
-            fn producer_room(&self) -> Option<ResidentUsage> {
-                self.1.as_ref().map(ResidentLease::available)
-            }
-            fn observe(
-                &mut self,
-                event: ExpansionEvent<'_>,
-                _: &mut EvalContext<'_>,
-            ) -> Result<(), Self::Error> {
-                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
-                else {
-                    panic!("checked results should be defined");
-                };
-                let Some(Value::Integer(value)) = step.exact_result else {
-                    panic!("expected the exact integer result");
-                };
-                self.0.push(value.to_i128().unwrap());
-                Ok(())
-            }
-        }
-        crate::simulation::test_route::with_ctx(|eval| {
-            let relation = system
-                .residual_borrowed_relation(&initial, "TypeOK", eval)
-                .unwrap();
-            let root = relation.root().row_view().unwrap();
-            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
-            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                staged_output_slots: 1,
-                ..NativeExecutionLimitsV1::default()
-            });
-            let mut first = Values(
-                Vec::new(),
-                Some(budget.reserve(ResidentUsage::default()).unwrap()),
-            );
-            relation
-                .expand(
-                    root,
-                    &context,
-                    eval,
-                    &mut ExpansionScratch::new(&mut []),
-                    &mut first,
-                )
-                .unwrap();
-            let mut all = Values::default();
-            relation
-                .expand_all_results(
-                    root,
-                    &context,
-                    eval,
-                    &mut ExpansionScratch::new(&mut []),
-                    &mut all,
-                )
-                .unwrap();
-            assert_eq!(all.0.len(), 2);
-            assert_eq!(first.0, all.0[..1]);
-        });
-    }
-}
-
-#[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn bounded_reselection_preserves_non_boolean_result_ranks() {
     const ROWS: u64 = 4096;
     let model = Model {
@@ -2912,7 +1955,7 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn bounded_reselection_preserves_ordered_findings_and_rejections() {
     use crate::simulation::model::ModelFinding;
     use crate::temporal::UndefinedCause;
@@ -3072,7 +2115,7 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
     let model = Model {
         package: "test/wide-order-keys",
@@ -3239,4 +2282,90 @@ fn fixture_object<'a>(
         .iter_mut()
         .find(|declaration| declaration["identity"] == identity)
         .expect("the fixture contains its checked object declaration")
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+fn residual_first_result_uses_checked_order_for_declared_and_inferred_domains() {
+    for declared in [false, true] {
+        let model = Model {
+            package: "test/residual-first-result",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Range", 2, 10)],
+            fields: vec![("ready", BOOLEAN.to_owned())],
+            operations: vec![Operation {
+                name: "pick",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            }],
+            body: "invariant TypeOK using v on M::Cell at current { true }
+                   post Pick using v on M::Cell::pick { result = 10 or result = 2 }"
+                .to_owned(),
+            initial: json!({"ready": {"boolean": true}}),
+        };
+        let range = model.ident("Range");
+        let result_type = if declared {
+            range.as_str()
+        } else {
+            "ix://filament/native/Integer"
+        };
+        let world = World::with_queries(&model, &[("pick", result_type)]);
+        let system = world.system();
+        let initial = initial(&system);
+
+        #[derive(Default)]
+        struct Values(Vec<i128>);
+        impl SuccessorSink for Values {
+            type Error = ExpansionFailure;
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+                else {
+                    panic!("checked results should be defined");
+                };
+                let Some(Value::Integer(value)) = step.exact_result else {
+                    panic!("expected the exact integer result");
+                };
+                self.0.push(value.to_i128().unwrap());
+                Ok(())
+            }
+        }
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .residual_borrowed_relation(&initial, "TypeOK", eval)
+                .unwrap();
+            let root = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
+            let mut first = Values::default();
+            relation
+                .expand(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut first,
+                )
+                .unwrap();
+            let mut all = Values::default();
+            relation
+                .expand_all_results(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut all,
+                )
+                .unwrap();
+            assert_eq!(all.0.len(), 2);
+            assert_eq!(first.0, all.0[..1]);
+        });
+    }
 }

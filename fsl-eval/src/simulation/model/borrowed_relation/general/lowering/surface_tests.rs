@@ -668,7 +668,7 @@ fn lowered_action_enumerates_bounded_map_fields_in_the_same_packed_sink() {
 }
 
 #[test]
-#[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1070-AC-15", "FR-1097-AC-9")]
+#[trace("FR-101-AC-1", "FR-1097-AC-9")]
 fn lowered_action_windows_preserve_adjacent_fanout_and_route_local_cancellation() {
     use filament_exact::{Bounds, Cancel, CancelCause};
     use fsl_foundation::stop_record::StopCause;

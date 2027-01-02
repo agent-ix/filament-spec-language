@@ -6,10 +6,8 @@ mod materialize;
 mod row_projection;
 pub(super) use row_projection::PreparedRowKey;
 
-use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -40,9 +38,6 @@ use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
 /// Typed refusal from encoding a checked state into its canonical row.
 pub type PackedLayoutEncodeError = super::super::runtime_contract::RowLayoutError;
-type AdmitRowPayload<'a> = dyn FnMut(usize, usize) -> Result<(), PackedLayoutEncodeError> + 'a;
-pub(super) type AdmitPayloadScratch<'a> =
-    dyn FnMut(usize) -> Result<(), PackedLayoutEncodeError> + 'a;
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -75,7 +70,7 @@ struct PackedSchema {
     object_slots: HashMap<PackedObjectIdentity, PackedObjectSlot>,
     object_descriptors: Vec<PackedObjectDescriptor>,
     field_descriptors: Vec<PackedFieldDescriptor>,
-    field_lookup: HashMap<PackedFieldIdentity, u32>,
+    field_lookup: HashMap<(PackedObjectIdentity, DeclarationKey), u32>,
     composites: CompositeDescriptors,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
@@ -123,151 +118,25 @@ struct EncodedPayload {
     clocks: Vec<(usize, filament_exact::UniverseId)>,
 }
 
-pub(super) struct PayloadGrowth<'a, 'f> {
-    base: usize,
-    admit: &'a mut AdmitPayloadScratch<'f>,
-}
-
-fn capacity_bytes<T>(values: &Vec<T>) -> usize {
-    values.capacity().saturating_mul(std::mem::size_of::<T>())
-}
-
-impl<'f> PayloadGrowth<'_, 'f> {
-    pub(super) fn new<'a>(admit: &'a mut AdmitPayloadScratch<'f>) -> PayloadGrowth<'a, 'f> {
-        PayloadGrowth { base: 0, admit }
-    }
-    fn nested(&mut self, bytes: usize) -> PayloadGrowth<'_, 'f> {
-        PayloadGrowth {
-            base: self.base.saturating_add(bytes),
-            admit: &mut *self.admit,
-        }
-    }
-
-    fn reserve<T>(
-        &mut self,
-        values: &mut Vec<T>,
-        additional: usize,
-        other: usize,
-    ) -> Result<(), PackedLayoutEncodeError> {
-        let needed = values.len().saturating_add(additional);
-        if needed <= values.capacity() {
-            return Ok(());
-        }
-        let target = needed.max(values.capacity().saturating_mul(2)).max(4);
-        self.charge(
-            other
-                .saturating_add(capacity_bytes(values))
-                .saturating_add(target.saturating_mul(std::mem::size_of::<T>())),
-        )?;
-        values
-            .try_reserve_exact(target - values.len())
-            .map_err(|_| PackedLayout::row_identity_allocation(needed))
-    }
-
-    fn charge(&mut self, bytes: usize) -> Result<(), PackedLayoutEncodeError> {
-        (self.admit)(self.base.saturating_add(bytes))
-    }
-}
-
-struct IdentityScratch<'a, 'b, 'f> {
-    growth: &'a mut PayloadGrowth<'b, 'f>,
-    bytes: usize,
-    refusal: Option<PackedLayoutEncodeError>,
-}
-
-#[derive(Default)]
-struct RowPayloadSizes {
-    contents: usize,
-    directory: usize,
-}
-
-impl RowPayloadSizes {
-    fn total(&self) -> usize {
-        self.contents.saturating_add(self.directory)
-    }
-
-    fn reserve_slot(
-        &mut self,
-        row: &mut RowBuffer,
-        bytes: usize,
-        transferring: bool,
-        admit: &mut AdmitRowPayload<'_>,
-    ) -> Result<(), PackedLayoutEncodeError> {
-        let scratch = if transferring { bytes } else { 0 };
-        row.reserve_payload_directory(|directory| {
-            admit(self.contents.saturating_add(directory), scratch)?;
-            self.directory = directory;
-            Ok::<(), PackedLayoutEncodeError>(())
-        })?;
-        let contents = self.contents.saturating_add(bytes);
-        admit(contents.saturating_add(self.directory), 0)?;
-        self.contents = contents;
-        Ok(())
-    }
-}
-
-impl filament_canonical::Reservation for IdentityScratch<'_, '_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.growth.charge(self.bytes).map_err(|failure| {
-            self.refusal = Some(failure);
-            filament_canonical::ReservationDenied
-        })
-    }
-}
-
 impl EncodedPayload {
-    fn capacity_bytes(&self) -> usize {
-        capacity_bytes(&self.bytes).saturating_add(capacity_bytes(&self.clocks))
-    }
-
-    fn append(
-        &mut self,
-        bytes: &[u8],
-        growth: &mut PayloadGrowth<'_, '_>,
-    ) -> Result<(), PackedLayoutEncodeError> {
-        growth.reserve(&mut self.bytes, bytes.len(), capacity_bytes(&self.clocks))?;
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
-    }
-
-    fn sized(
-        &mut self,
-        bytes: &[u8],
-        growth: &mut PayloadGrowth<'_, '_>,
-    ) -> Result<(), PackedLayoutEncodeError> {
-        let length = u64::try_from(bytes.len())
-            .map_err(|_| PackedLayout::row_identity_allocation(bytes.len()))?;
-        self.append(&length.to_le_bytes(), growth)?;
-        self.append(bytes, growth)
-    }
-
-    fn byte(
-        &mut self,
-        byte: u8,
-        growth: &mut PayloadGrowth<'_, '_>,
-    ) -> Result<(), PackedLayoutEncodeError> {
-        self.append(&[byte], growth)
-    }
-
     #[implements("FR-1097-AC-7")]
     fn append_child(
         &mut self,
         child: Self,
-        growth: &mut PayloadGrowth<'_, '_>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let allocation = |_| RowLayoutError::new(RowLayoutErrorCode::Allocation);
         let length = u64::try_from(child.bytes.len())
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        let mut growth = growth.nested(child.capacity_bytes());
-        self.append(&length.to_le_bytes(), &mut growth)?;
+        self.bytes
+            .try_reserve(child.bytes.len().saturating_add(8))
+            .map_err(allocation)?;
+        self.clocks
+            .try_reserve(child.clocks.len())
+            .map_err(allocation)?;
+        self.bytes.extend_from_slice(&length.to_le_bytes());
         let start = self.bytes.len();
-        self.append(&child.bytes, &mut growth)?;
-        growth.reserve(
-            &mut self.clocks,
-            child.clocks.len(),
-            capacity_bytes(&self.bytes),
-        )?;
+        self.bytes.extend_from_slice(&child.bytes);
         self.clocks.extend(
             child
                 .clocks
@@ -486,7 +355,7 @@ struct PackedObjectDescriptor {
     bit_offset: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct PackedObjectIdentity {
     population: DeclarationKey,
     object: String,
@@ -495,17 +364,8 @@ struct PackedObjectIdentity {
     universe_root: String,
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-struct PackedObjectKey<'a> {
-    population: &'a DeclarationKey,
-    object: &'a str,
-    object_type: &'a EffectiveId,
-    universe_package: &'a str,
-    universe_root: &'a str,
-}
-
-impl<'a> PackedObjectKey<'a> {
-    fn of(population: &'a DeclarationKey, reference: &'a ObjectReference) -> Option<Self> {
+impl PackedObjectIdentity {
+    fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
         let universe = reference.universe().root_type().view();
         let mut path = universe.path();
         let [filament_exact::PathSegmentView::Text(model), filament_exact::PathSegmentView::Text(object_type), filament_exact::PathSegmentView::Text(root)] =
@@ -521,114 +381,12 @@ impl<'a> PackedObjectKey<'a> {
             return None;
         }
         Some(Self {
-            population,
-            object: reference.object().as_str(),
-            object_type: reference.object_type(),
-            universe_package: universe.package(),
-            universe_root: root,
+            population: population.clone(),
+            object: reference.object().as_str().to_owned(),
+            object_type: reference.object_type().clone(),
+            universe_package: universe.package().to_owned(),
+            universe_root: root.to_owned(),
         })
-    }
-}
-
-#[derive(Debug, Eq, PartialEq)]
-struct PackedFieldIdentity(PackedObjectIdentity, DeclarationKey);
-
-struct PackedFieldKey<'a>(PackedObjectKey<'a>, &'a DeclarationKey);
-
-trait PackedIdentityQuery {
-    fn object(&self) -> PackedObjectKey<'_>;
-    fn field(&self) -> Option<&DeclarationKey> {
-        None
-    }
-}
-
-impl Hash for dyn PackedIdentityQuery + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.object().hash(state);
-        self.field().hash(state);
-    }
-}
-
-impl PartialEq for dyn PackedIdentityQuery + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.object() == other.object() && self.field() == other.field()
-    }
-}
-
-impl Eq for dyn PackedIdentityQuery + '_ {}
-
-impl PackedIdentityQuery for PackedObjectKey<'_> {
-    fn object(&self) -> PackedObjectKey<'_> {
-        *self
-    }
-}
-
-impl PackedIdentityQuery for PackedFieldKey<'_> {
-    fn object(&self) -> PackedObjectKey<'_> {
-        self.0
-    }
-
-    fn field(&self) -> Option<&DeclarationKey> {
-        Some(self.1)
-    }
-}
-
-impl PackedIdentityQuery for PackedObjectIdentity {
-    fn object(&self) -> PackedObjectKey<'_> {
-        PackedObjectKey {
-            population: &self.population,
-            object: &self.object,
-            object_type: &self.object_type,
-            universe_package: &self.universe_package,
-            universe_root: &self.universe_root,
-        }
-    }
-}
-
-impl PackedIdentityQuery for PackedFieldIdentity {
-    fn object(&self) -> PackedObjectKey<'_> {
-        self.0.object()
-    }
-
-    fn field(&self) -> Option<&DeclarationKey> {
-        Some(&self.1)
-    }
-}
-
-impl<'a> Borrow<dyn PackedIdentityQuery + 'a> for PackedObjectIdentity {
-    fn borrow(&self) -> &(dyn PackedIdentityQuery + 'a) {
-        self
-    }
-}
-
-impl<'a> Borrow<dyn PackedIdentityQuery + 'a> for PackedFieldIdentity {
-    fn borrow(&self) -> &(dyn PackedIdentityQuery + 'a) {
-        self
-    }
-}
-
-impl Hash for PackedObjectIdentity {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (self as &dyn PackedIdentityQuery).hash(state)
-    }
-}
-
-impl Hash for PackedFieldIdentity {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (self as &dyn PackedIdentityQuery).hash(state)
-    }
-}
-
-impl PackedObjectIdentity {
-    fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
-        let view = PackedObjectKey::of(population, reference)?;
-        Some(Self::from_domain(
-            view.population,
-            view.object,
-            view.object_type,
-            view.universe_package,
-            view.universe_root,
-        ))
     }
 
     fn from_domain(
@@ -1228,7 +986,6 @@ impl PackedValueType {
         value: &Value,
         writer: &mut BitWriter,
         bounds: &Bounds,
-        admit: &mut AdmitPayloadScratch<'_>,
     ) -> Result<Option<()>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
@@ -1248,23 +1005,6 @@ impl PackedValueType {
             ) => {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
-                }
-                if value
-                    .to_i128()
-                    .zip(lower.to_i128())
-                    .and_then(|(value, lower)| value.checked_sub(lower))
-                    .is_none()
-                {
-                    // Even a small offset can require a full temporary
-                    // magnitude when the admitted operands are wide.
-                    let bits = value.magnitude_bits().max(lower.magnitude_bits());
-                    let limbs = usize::try_from(bits.div_ceil(32))
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                    admit(
-                        limbs
-                            .saturating_add(1)
-                            .saturating_mul(std::mem::size_of::<u32>()),
-                    )?;
                 }
                 let offset = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Subtract(value, lower),
@@ -1312,7 +1052,7 @@ impl PackedValueType {
             ) if value.payload_type() == &**payload_type => match value.payload() {
                 Some(value) => {
                     writer.write(2, 2);
-                    return payload.pack_no_storage(value, writer, bounds, admit);
+                    return payload.pack_no_storage(value, writer, bounds);
                 }
                 None => {
                     writer.write(1, 2);
@@ -1342,10 +1082,7 @@ impl PackedValueType {
                 writer.write(count, *length_bits);
                 for item in value.elements() {
                     bounds.poll().map_err(RowLayoutError::stopped)?;
-                    if element
-                        .pack_no_storage(item, writer, bounds, admit)?
-                        .is_none()
-                    {
+                    if element.pack_no_storage(item, writer, bounds)?.is_none() {
                         return Ok(None);
                     }
                 }
@@ -1374,8 +1111,6 @@ impl PackedValueType {
                 if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
-                let order_bytes = entries.len().saturating_mul(std::mem::size_of::<usize>());
-                admit(order_bytes)?;
                 let mut order = Vec::<usize>::new();
                 order
                     .try_reserve_exact(entries.len())
@@ -1407,15 +1142,13 @@ impl PackedValueType {
                     order.insert(insert_at, index);
                 }
                 writer.write(count, *length_bits);
-                let order_bytes = capacity_bytes(&order);
-                let mut admit_nested = |scratch: usize| admit(order_bytes.saturating_add(scratch));
-                for &index in &order {
+                for index in order {
                     bounds.poll().map_err(RowLayoutError::stopped)?;
                     if key
-                        .pack_no_storage(&entries[index].0, writer, bounds, &mut admit_nested)?
+                        .pack_no_storage(&entries[index].0, writer, bounds)?
                         .is_none()
                         || item_type
-                            .pack_no_storage(&entries[index].1, writer, bounds, &mut admit_nested)?
+                            .pack_no_storage(&entries[index].1, writer, bounds)?
                             .is_none()
                     {
                         return Ok(None);
@@ -1572,7 +1305,9 @@ fn checked_type_owner_facts(
         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
     pending.push(value_type);
     while let Some(current) = pending.pop() {
-        bounds.poll().map_err(RowLayoutError::stopped)?;
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
         match current {
             ValueType::Enum(shape) => {
                 let mut variants = shape.variants();
@@ -1988,10 +1723,7 @@ impl PackedLayout {
                             u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
                         let bit_len = field.bit_len().ok_or_else(invalid)?;
                         if field_lookup
-                            .insert(
-                                PackedFieldIdentity(object_identity.clone(), field.key.clone()),
-                                ordinal,
-                            )
+                            .insert((object_identity.clone(), field.key.clone()), ordinal)
                             .is_some()
                         {
                             return Err(invalid());
@@ -2091,22 +1823,6 @@ impl PackedLayout {
         key: &filament_exact::NodeKey,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
-        Self::node_identity_bytes_inner(key, bounds, None)
-    }
-
-    pub(super) fn node_identity_bytes_admitted(
-        key: &filament_exact::NodeKey,
-        bounds: &Bounds,
-        growth: &mut PayloadGrowth<'_, '_>,
-    ) -> Result<Vec<u8>, PackedLayoutEncodeError> {
-        Self::node_identity_bytes_inner(key, bounds, Some(growth))
-    }
-
-    fn node_identity_bytes_inner(
-        key: &filament_exact::NodeKey,
-        bounds: &Bounds,
-        mut growth: Option<&mut PayloadGrowth<'_, '_>>,
-    ) -> Result<Vec<u8>, PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
         let pending_allocation = |count: usize| {
@@ -2118,18 +1834,8 @@ impl PackedLayout {
                 )
         };
         let mut pending = Vec::new();
-        let mut push = |pending: &mut Vec<_>, view| {
-            if let Some(growth) = growth.as_deref_mut() {
-                growth.reserve(pending, 1, 0)?;
-            } else {
-                pending
-                    .try_reserve(1)
-                    .map_err(|_| pending_allocation(pending.len() + 1))?;
-            }
-            pending.push(view);
-            Ok::<(), PackedLayoutEncodeError>(())
-        };
-        push(&mut pending, key.view())?;
+        pending.try_reserve(1).map_err(|_| pending_allocation(1))?;
+        pending.push(key.view());
         let mut max_bytes = 0_u64;
         while let Some(view) = pending.pop() {
             bounds.poll().map_err(RowLayoutError::stopped)?;
@@ -2152,35 +1858,19 @@ impl PackedLayout {
                         )
                         .ok_or_else(fail)?;
                 } else if let filament_exact::PathSegmentView::Node(child) = segment {
-                    push(&mut pending, child)?;
+                    pending
+                        .try_reserve(1)
+                        .map_err(|_| pending_allocation(pending.len() + 1))?;
+                    pending.push(child);
                 }
             }
         }
-        drop(pending);
         let mut bytes = Vec::new();
-        let limits = filament_canonical::Limits::new(max_bytes);
-        if let Some(growth) = growth {
-            let maximum = usize::try_from(max_bytes).map_err(|_| fail())?;
-            growth.reserve(&mut bytes, maximum, 0)?;
-            let mut scratch = IdentityScratch {
-                growth,
-                bytes: bytes.capacity(),
-                refusal: None,
-            };
-            let mut writer =
-                filament_canonical::Writer::with_reservation(&mut bytes, limits, &mut scratch);
-            let written = fsl_foundation::node_wire::encode_node_key(key, &mut writer)
-                .and_then(|()| writer.finish());
-            if let Some(refusal) = scratch.refusal {
-                return Err(refusal);
-            }
-            written.map_err(Self::row_identity_encoding_error)?;
-        } else {
-            let mut writer = filament_canonical::Writer::new(&mut bytes, limits);
-            fsl_foundation::node_wire::encode_node_key(key, &mut writer)
-                .map_err(Self::row_identity_encoding_error)?;
-            writer.finish().map_err(Self::row_identity_encoding_error)?;
-        }
+        let mut writer =
+            filament_canonical::Writer::new(&mut bytes, filament_canonical::Limits::new(max_bytes));
+        fsl_foundation::node_wire::encode_node_key(key, &mut writer)
+            .map_err(Self::row_identity_encoding_error)?;
+        writer.finish().map_err(Self::row_identity_encoding_error)?;
         bounds.poll().map_err(RowLayoutError::stopped)?;
         Ok(bytes)
     }
@@ -2236,67 +1926,37 @@ impl PackedLayout {
         reference: &ObjectReference,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
-        Self::reference_identity_bytes_admitted(
-            reference,
-            bounds,
-            &mut PayloadGrowth {
-                base: 0,
-                admit: &mut |_| Ok(()),
-            },
-        )
-    }
-
-    pub(super) fn reference_identity_bytes_admitted(
-        reference: &ObjectReference,
-        bounds: &Bounds,
-        growth: &mut PayloadGrowth<'_, '_>,
-    ) -> Result<Vec<u8>, PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
-        fn append(
-            bytes: &mut Vec<u8>,
-            value: &[u8],
-            growth: &mut PayloadGrowth<'_, '_>,
-        ) -> Result<(), RowLayoutError> {
-            growth.reserve(bytes, value.len(), 0)?;
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             bytes.extend_from_slice(value);
             Ok(())
         }
 
-        fn sized(
-            bytes: &mut Vec<u8>,
-            value: &[u8],
-            growth: &mut PayloadGrowth<'_, '_>,
-        ) -> Result<(), RowLayoutError> {
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
             let length = u64::try_from(value.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-            append(bytes, &length.to_le_bytes(), growth)?;
-            append(bytes, value, growth)
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
         }
 
         let mut bytes = Vec::new();
-        sized(&mut bytes, reference.object().as_str().as_bytes(), growth)?;
-        let universe = Self::node_identity_bytes_admitted(
-            reference.universe().root_type(),
-            bounds,
-            &mut growth.nested(bytes.capacity()),
-        )?;
-        sized(
-            &mut bytes,
-            &universe,
-            &mut growth.nested(universe.capacity()),
-        )?;
-        drop(universe);
+        sized(&mut bytes, reference.object().as_str().as_bytes())?;
+        let universe = Self::node_identity_bytes(reference.universe().root_type(), bounds)?;
+        sized(&mut bytes, &universe)?;
         let object_type = reference.object_type();
         let original = object_type.original();
-        sized(&mut bytes, original.package().as_bytes(), growth)?;
-        sized(&mut bytes, original.node().as_bytes(), growth)?;
+        sized(&mut bytes, original.package().as_bytes())?;
+        sized(&mut bytes, original.node().as_bytes())?;
         let owner_count = u64::try_from(object_type.owner_chain().len())
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        append(&mut bytes, &owner_count.to_le_bytes(), growth)?;
+        append(&mut bytes, &owner_count.to_le_bytes())?;
         for owner in object_type.owner_chain() {
-            sized(&mut bytes, owner.package().as_bytes(), growth)?;
-            sized(&mut bytes, owner.node().as_bytes(), growth)?;
+            sized(&mut bytes, owner.package().as_bytes())?;
+            sized(&mut bytes, owner.node().as_bytes())?;
         }
         Ok(bytes)
     }
@@ -2339,21 +1999,11 @@ impl PackedLayout {
         field_ordinal: u32,
         bounds: &Bounds,
     ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
-        self.payload_for_value_in_context(
-            value,
-            field_ordinal,
-            bounds,
-            false,
-            &mut PayloadGrowth {
-                base: 0,
-                admit: &mut |_| Ok(()),
-            },
-        )
-        .map(|encoded| encoded.bytes)
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
+            .map(|encoded| encoded.bytes)
     }
 
     #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
-    #[cfg(test)]
     fn payload_for_typed_value(
         &self,
         value: &Value,
@@ -2361,19 +2011,6 @@ impl PackedLayout {
         field_ordinal: u32,
         bounds: &Bounds,
     ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
-        self.payload_for_typed_value_admitted(value, value_type, field_ordinal, bounds, &mut |_| {
-            Ok(())
-        })
-    }
-
-    fn payload_for_typed_value_admitted(
-        &self,
-        value: &Value,
-        value_type: &ValueType,
-        field_ordinal: u32,
-        bounds: &Bounds,
-        admit: &mut AdmitPayloadScratch<'_>,
-    ) -> Result<EncodedPayload, PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         if !self
@@ -2382,13 +2019,7 @@ impl PackedLayout {
         {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
         }
-        self.payload_for_value_in_context(
-            value,
-            field_ordinal,
-            bounds,
-            false,
-            &mut PayloadGrowth { base: 0, admit },
-        )
+        self.payload_for_value_in_context(value, field_ordinal, bounds, false)
     }
 
     #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
@@ -2441,11 +2072,38 @@ impl PackedLayout {
         field_ordinal: u32,
         bounds: &Bounds,
         normalize_decimal: bool,
-        growth: &mut PayloadGrowth<'_, '_>,
     ) -> Result<EncodedPayload, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
-        bounds.poll().map_err(RowLayoutError::stopped)?;
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(value);
+            Ok(())
+        }
+
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            let length = u64::try_from(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
+        }
+
+        fn byte(bytes: &mut Vec<u8>, value: u8) -> Result<(), RowLayoutError> {
+            append(bytes, &[value])
+        }
+
+        fn node_identity_bytes(
+            key: &filament_exact::NodeKey,
+            bounds: &Bounds,
+        ) -> Result<Vec<u8>, RowLayoutError> {
+            PackedLayout::node_identity_bytes(key, bounds)
+        }
 
         fn check_text_bounds(bounds: &Bounds, text: &str) -> Result<(), RowLayoutError> {
             let limits = bounds.limits();
@@ -2467,23 +2125,10 @@ impl PackedLayout {
         }
 
         fn integer(
-            encoded: &mut EncodedPayload,
+            bytes: &mut Vec<u8>,
             value: &Integer,
             bounds: &Bounds,
-            growth: &mut PayloadGrowth<'_, '_>,
         ) -> Result<(), RowLayoutError> {
-            // A decimal digit needs at least three magnitude bits except
-            // the leading digit. Allow one leading digit and one sign.
-            let digits = usize::try_from(value.magnitude_bits().div_ceil(3))
-                .unwrap_or(usize::MAX)
-                .saturating_add(2);
-            // Decimal conversion keeps a geometrically grown u32 chunk Vec
-            // beside the spelling and copies the spelling to the output Vec.
-            let chunks = digits.div_ceil(9).saturating_mul(2).max(4);
-            let scratch = digits
-                .saturating_mul(2)
-                .saturating_add(chunks.saturating_mul(4));
-            growth.charge(encoded.capacity_bytes().saturating_add(scratch))?;
             let mut spelling = Vec::new();
             value
                 .write_canonical_decimal(&mut spelling, bounds)
@@ -2491,55 +2136,50 @@ impl PackedLayout {
                     Stop::Physical(PhysicalStop::Allocation { .. }) => {
                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                     }
-                    _ => RowLayoutError::stopped(stop),
+                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
                 })?;
-            encoded.sized(&spelling, &mut growth.nested(spelling.capacity()))
+            sized(bytes, &spelling)
         }
 
         fn node(
-            encoded: &mut EncodedPayload,
+            bytes: &mut Vec<u8>,
             key: &filament_exact::NodeKey,
             bounds: &Bounds,
-            growth: &mut PayloadGrowth<'_, '_>,
         ) -> Result<(), RowLayoutError> {
-            let identity = PackedLayout::node_identity_bytes_admitted(
-                key,
-                bounds,
-                &mut growth.nested(encoded.capacity_bytes()),
-            )?;
-            encoded.sized(&identity, &mut growth.nested(identity.capacity()))
+            let identity = node_identity_bytes(key, bounds)?;
+            sized(bytes, &identity)
         }
 
         let mut encoded = EncodedPayload::default();
-        encoded.append(&field_ordinal.to_le_bytes(), growth)?;
+        append(&mut encoded.bytes, &field_ordinal.to_le_bytes())?;
         match value {
             Value::Boolean(value) => {
-                encoded.byte(1, growth)?;
-                encoded.byte(u8::from(*value), growth)?;
+                byte(&mut encoded.bytes, 1)?;
+                byte(&mut encoded.bytes, u8::from(*value))?;
             }
             Value::Float(value) => {
-                encoded.byte(2, growth)?;
+                byte(&mut encoded.bytes, 2)?;
                 match value.width() {
                     IeeeWidth::Binary32 => {
-                        encoded.byte(4, growth)?;
+                        byte(&mut encoded.bytes, 4)?;
                         let bits = u32::try_from(value.bits())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                        encoded.append(&bits.to_le_bytes(), growth)?;
+                        append(&mut encoded.bytes, &bits.to_le_bytes())?;
                     }
                     IeeeWidth::Binary64 => {
-                        encoded.byte(8, growth)?;
-                        encoded.append(&value.bits().to_le_bytes(), growth)?;
+                        byte(&mut encoded.bytes, 8)?;
+                        append(&mut encoded.bytes, &value.bits().to_le_bytes())?;
                     }
                 }
             }
             Value::Integer(value) => {
-                encoded.byte(3, growth)?;
-                integer(&mut encoded, value, bounds, growth)?;
+                byte(&mut encoded.bytes, 3)?;
+                integer(&mut encoded.bytes, value, bounds)?;
             }
             Value::Rational(value) => {
-                encoded.byte(4, growth)?;
-                integer(&mut encoded, value.numerator(), bounds, growth)?;
-                integer(&mut encoded, value.denominator(), bounds, growth)?;
+                byte(&mut encoded.bytes, 4)?;
+                integer(&mut encoded.bytes, value.numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.denominator(), bounds)?;
             }
             Value::Decimal(value) => {
                 let representation = if normalize_decimal {
@@ -2547,19 +2187,14 @@ impl PackedLayout {
                 } else {
                     value.representation()
                 };
-                encoded.byte(5, growth)?;
-                integer(&mut encoded, representation.coefficient(), bounds, growth)?;
-                encoded.append(&representation.scale().to_le_bytes(), growth)?;
+                byte(&mut encoded.bytes, 5)?;
+                integer(&mut encoded.bytes, representation.coefficient(), bounds)?;
+                append(&mut encoded.bytes, &representation.scale().to_le_bytes())?;
             }
             Value::Quantity(value) => {
-                encoded.byte(6, growth)?;
-                integer(&mut encoded, value.magnitude().numerator(), bounds, growth)?;
-                integer(
-                    &mut encoded,
-                    value.magnitude().denominator(),
-                    bounds,
-                    growth,
-                )?;
+                byte(&mut encoded.bytes, 6)?;
+                integer(&mut encoded.bytes, value.magnitude().numerator(), bounds)?;
+                integer(&mut encoded.bytes, value.magnitude().denominator(), bounds)?;
                 // The checked dynamic descriptor owns the exact UnitId. The
                 // type admission above has already matched the value's unit;
                 // retaining it again in payload bytes would erase the typed
@@ -2567,72 +2202,72 @@ impl PackedLayout {
             }
             Value::Text(value) => {
                 // Exact admission measures the source and normalized text separately.
-                encoded.byte(7, growth)?;
-                encoded.sized(value.retained().as_bytes(), growth)?;
+                byte(&mut encoded.bytes, 7)?;
+                sized(&mut encoded.bytes, value.retained().as_bytes())?;
             }
             Value::String(value) => {
                 check_text_bounds(bounds, value.as_str())?;
-                encoded.byte(8, growth)?;
-                encoded.sized(value.as_str().as_bytes(), growth)?;
+                byte(&mut encoded.bytes, 8)?;
+                sized(&mut encoded.bytes, value.as_str().as_bytes())?;
             }
             Value::Bytes(value) => {
-                encoded.byte(18, growth)?;
-                encoded.sized(value.as_slice(), growth)?;
+                byte(&mut encoded.bytes, 18)?;
+                sized(&mut encoded.bytes, value.as_slice())?;
             }
             Value::JsonObject(value) => {
                 check_text_bounds(bounds, value.canonical_text())?;
-                encoded.byte(19, growth)?;
-                encoded.sized(value.canonical_text().as_bytes(), growth)?;
+                byte(&mut encoded.bytes, 19)?;
+                sized(&mut encoded.bytes, value.canonical_text().as_bytes())?;
             }
             Value::ClockReference(value) => {
-                growth.reserve(&mut encoded.clocks, 1, capacity_bytes(&encoded.bytes))?;
+                encoded
+                    .clocks
+                    .try_reserve(1)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 encoded.clocks.push((0, value.universe().clone()));
                 check_text_bounds(bounds, value.text())?;
-                encoded.byte(20, growth)?;
-                node(&mut encoded, value.universe().root_type(), bounds, growth)?;
-                encoded.sized(value.text().as_bytes(), growth)?;
+                byte(&mut encoded.bytes, 20)?;
+                node(&mut encoded.bytes, value.universe().root_type(), bounds)?;
+                sized(&mut encoded.bytes, value.text().as_bytes())?;
             }
             Value::Uuid(value) => {
-                encoded.byte(9, growth)?;
-                encoded.append(&value.octets(), growth)?;
+                byte(&mut encoded.bytes, 9)?;
+                append(&mut encoded.bytes, &value.octets())?;
             }
             Value::Timestamp(value) => {
-                encoded.byte(10, growth)?;
-                encoded.append(&value.nanoseconds().to_le_bytes(), growth)?;
+                byte(&mut encoded.bytes, 10)?;
+                append(&mut encoded.bytes, &value.nanoseconds().to_le_bytes())?;
             }
             Value::Enum(value) => {
-                encoded.byte(11, growth)?;
-                encoded.append(&value.rank().to_le_bytes(), growth)?;
+                byte(&mut encoded.bytes, 11)?;
+                append(&mut encoded.bytes, &value.rank().to_le_bytes())?;
                 let family = self
                     .enum_family_bytes(value.variant().owner())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                encoded.sized(&family, growth)?;
-                encoded.sized(value.variant().case().as_bytes(), growth)?;
+                sized(&mut encoded.bytes, &family)?;
+                sized(&mut encoded.bytes, value.variant().case().as_bytes())?;
             }
             Value::Reference(value) => {
-                encoded.byte(12, growth)?;
-                let identity = Self::reference_identity_bytes_admitted(
-                    value,
-                    bounds,
-                    &mut growth.nested(encoded.capacity_bytes()),
+                byte(&mut encoded.bytes, 12)?;
+                append(
+                    &mut encoded.bytes,
+                    &Self::reference_identity_bytes(value, bounds)?,
                 )?;
-                encoded.append(&identity, &mut growth.nested(identity.capacity()))?;
             }
             Value::Option(value) => {
-                encoded.byte(13, growth)?;
+                byte(&mut encoded.bytes, 13)?;
                 match value.payload() {
                     Some(payload) => {
-                        encoded.byte(1, growth)?;
+                        byte(&mut encoded.bytes, 1)?;
                         let nested = self.payload_for_value_in_context(
                             payload,
                             field_ordinal,
                             bounds,
                             normalize_decimal,
-                            &mut growth.nested(encoded.capacity_bytes()),
                         )?;
-                        encoded.append_child(nested, growth)?;
+                        encoded.append_child(nested)?;
                     }
-                    None => encoded.byte(0, growth)?,
+                    None => byte(&mut encoded.bytes, 0)?,
                 }
             }
             Value::Composite(value) => {
@@ -2651,25 +2286,24 @@ impl PackedLayout {
                                 return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                             }
                         }
-                        encoded.byte(14, growth)?;
-                        node(&mut encoded, value.declaration(), bounds, growth)?;
+                        byte(&mut encoded.bytes, 14)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                        encoded.append(&count.to_le_bytes(), growth)?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
                         for slot in value.slots() {
                             match slot {
-                                FieldValue::Absent => encoded.byte(0, growth)?,
-                                FieldValue::Null => encoded.byte(1, growth)?,
+                                FieldValue::Absent => byte(&mut encoded.bytes, 0)?,
+                                FieldValue::Null => byte(&mut encoded.bytes, 1)?,
                                 FieldValue::Present(payload) => {
-                                    encoded.byte(2, growth)?;
+                                    byte(&mut encoded.bytes, 2)?;
                                     let nested = self.payload_for_value_in_context(
                                         payload,
                                         field_ordinal,
                                         bounds,
                                         normalize_decimal,
-                                        &mut growth.nested(encoded.capacity_bytes()),
                                     )?;
-                                    encoded.append_child(nested, growth)?;
+                                    encoded.append_child(nested)?;
                                 }
                             }
                         }
@@ -2683,23 +2317,22 @@ impl PackedLayout {
                         {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
-                        encoded.byte(17, growth)?;
-                        node(&mut encoded, value.declaration(), bounds, growth)?;
+                        byte(&mut encoded.bytes, 17)?;
+                        node(&mut encoded.bytes, value.declaration(), bounds)?;
                         let count = u64::try_from(value.slots().len())
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                        encoded.append(&count.to_le_bytes(), growth)?;
+                        append(&mut encoded.bytes, &count.to_le_bytes())?;
                         for slot in value.slots() {
                             match slot {
                                 FieldValue::Present(payload) => {
-                                    encoded.byte(2, growth)?;
+                                    byte(&mut encoded.bytes, 2)?;
                                     let nested = self.payload_for_value_in_context(
                                         payload,
                                         field_ordinal,
                                         bounds,
                                         normalize_decimal,
-                                        &mut growth.nested(encoded.capacity_bytes()),
                                     )?;
-                                    encoded.append_child(nested, growth)?;
+                                    encoded.append_child(nested)?;
                                 }
                                 FieldValue::Absent | FieldValue::Null => {
                                     return Err(RowLayoutError::new(
@@ -2715,8 +2348,8 @@ impl PackedLayout {
                 }
             }
             Value::Union(value) => {
-                encoded.byte(15, growth)?;
-                node(&mut encoded, value.declaration(), bounds, growth)?;
+                byte(&mut encoded.bytes, 15)?;
+                node(&mut encoded.bytes, value.declaration(), bounds)?;
                 let shape = self
                     .composite_shape(value.declaration())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
@@ -2732,32 +2365,31 @@ impl PackedLayout {
                 }
                 let member_ordinal = u64::try_from(member_ordinal)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                encoded.append(&member_ordinal.to_le_bytes(), growth)?;
+                append(&mut encoded.bytes, &member_ordinal.to_le_bytes())?;
                 let count = u64::try_from(value.payload().len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                encoded.append(&count.to_le_bytes(), growth)?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 for payload in value.payload() {
                     let nested = self.payload_for_value_in_context(
                         payload,
                         field_ordinal,
                         bounds,
                         normalize_decimal,
-                        &mut growth.nested(encoded.capacity_bytes()),
                     )?;
-                    encoded.append_child(nested, growth)?;
+                    encoded.append_child(nested)?;
                 }
             }
             Value::Collection(value) => {
-                encoded.byte(16, growth)?;
+                byte(&mut encoded.bytes, 16)?;
                 let kind = value.collection_type().kind();
-                encoded.byte(
+                byte(
+                    &mut encoded.bytes,
                     match kind {
                         CollectionKind::Sequence => 0,
                         CollectionKind::Set => 1,
                         CollectionKind::OrderedSet => 2,
                         CollectionKind::Bag => 3,
                     },
-                    growth,
                 )?;
                 let count = u64::try_from(value.elements().len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
@@ -2766,7 +2398,7 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                     }
                 }
-                encoded.append(&count.to_le_bytes(), growth)?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 // The ordinary canonical key normalizes unordered element values.
                 let normalize_elements = normalize_decimal || !kind.is_ordered();
                 for element in value.elements() {
@@ -2775,13 +2407,12 @@ impl PackedLayout {
                         field_ordinal,
                         bounds,
                         normalize_elements,
-                        &mut growth.nested(encoded.capacity_bytes()),
                     )?;
-                    encoded.append_child(nested, growth)?;
+                    encoded.append_child(nested)?;
                 }
             }
             Value::Map(value) => {
-                encoded.byte(21, growth)?;
+                byte(&mut encoded.bytes, 21)?;
                 let entries = value.entries();
                 if let Some(bound) = value.map_type().bound() {
                     let count = u64::try_from(entries.len())
@@ -2791,9 +2422,13 @@ impl PackedLayout {
                     }
                 }
                 let mut order: Vec<usize> = Vec::new();
-                growth.reserve(&mut order, entries.len(), encoded.capacity_bytes())?;
+                order
+                    .try_reserve_exact(entries.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 for index in 0..entries.len() {
-                    bounds.poll().map_err(RowLayoutError::stopped)?;
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
                     let key = &entries[index].0;
                     let mut position = order.len();
                     for (candidate_position, candidate) in order.iter().copied().enumerate() {
@@ -2809,29 +2444,21 @@ impl PackedLayout {
                     }
                     order.insert(position, index);
                 }
-                let mut ordered_growth = growth.nested(capacity_bytes(&order));
-                let growth = &mut ordered_growth;
                 let count = u64::try_from(order.len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                encoded.append(&count.to_le_bytes(), growth)?;
+                append(&mut encoded.bytes, &count.to_le_bytes())?;
                 for index in order {
                     let (key, value) = &entries[index];
-                    let key = self.payload_for_value_in_context(
-                        key,
-                        field_ordinal,
-                        bounds,
-                        true,
-                        &mut growth.nested(encoded.capacity_bytes()),
-                    )?;
-                    encoded.append_child(key, growth)?;
+                    let key =
+                        self.payload_for_value_in_context(key, field_ordinal, bounds, true)?;
                     let value = self.payload_for_value_in_context(
                         value,
                         field_ordinal,
                         bounds,
                         normalize_decimal,
-                        &mut growth.nested(encoded.capacity_bytes()),
                     )?;
-                    encoded.append_child(value, growth)?;
+                    encoded.append_child(key)?;
+                    encoded.append_child(value)?;
                 }
             }
             Value::UnavailableSequenceOccurrence => {
@@ -2940,7 +2567,7 @@ impl PackedLayout {
                 Stop::Physical(PhysicalStop::Allocation { .. }) => {
                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                 }
-                other => RowLayoutError::stopped(other),
+                _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
             })?
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
     }
@@ -3779,8 +3406,7 @@ impl PackedLayout {
         pending: RowRef<'_>,
         changed_payloads: &[(usize, u64)],
         bounds: &Bounds,
-        admit_payload: &mut AdmitRowPayload<'_>,
-    ) -> Result<(RowBuffer, RowPayloadSizes), PackedLayoutEncodeError> {
+    ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         let mut fixed = Vec::new();
@@ -3789,11 +3415,12 @@ impl PackedLayout {
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
         fixed.extend_from_slice(pending.bytes());
         let mut canonical = RowBuffer::new();
-        let mut size = RowPayloadSizes::default();
         let mut object_offset = 0usize;
         for population in &self.schema.populations {
             for object in &population.objects {
-                bounds.poll().map_err(RowLayoutError::stopped)?;
+                bounds
+                    .poll()
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
                 if read_row_bit(&fixed, object_offset)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
                 {
@@ -3865,12 +3492,6 @@ impl PackedLayout {
                                     payload,
                                     value_type,
                                 )?;
-                                size.reserve_slot(
-                                    &mut canonical,
-                                    payload.len().saturating_add(std::mem::size_of_val(clocks)),
-                                    false,
-                                    admit_payload,
-                                )?;
                                 let location = self
                                     .schema
                                     .payload_issuer
@@ -3905,11 +3526,13 @@ impl PackedLayout {
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
             }
         }
-        canonical.replace_header(fixed);
+        canonical
+            .try_extend_from_slice(&fixed)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
         canonical
             .try_row(self.schema.row)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        Ok((canonical, size))
+        Ok(canonical)
     }
 
     fn object_slot(
@@ -3917,11 +3540,8 @@ impl PackedLayout {
         population: &DeclarationKey,
         object: &ObjectReference,
     ) -> Option<PackedObjectSlot> {
-        let identity = PackedObjectKey::of(population, object)?;
-        self.schema
-            .object_slots
-            .get(&identity as &dyn PackedIdentityQuery)
-            .copied()
+        let identity = PackedObjectIdentity::of(population, object)?;
+        self.schema.object_slots.get(&identity).copied()
     }
 
     /// Resolve a checked model identity to a layout-issued row object handle.
@@ -4142,34 +3762,18 @@ impl PackedLayout {
         field: &DeclarationKey,
     ) -> Result<FieldId, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let Some(identity) = PackedObjectKey::of(population, object) else {
+        let Some(identity) = PackedObjectIdentity::of(population, object) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         };
-        if !self
-            .schema
-            .object_slots
-            .contains_key(&identity as &dyn PackedIdentityQuery)
-        {
+        if !self.schema.object_slots.contains_key(&identity) {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         }
         self.schema
             .field_lookup
-            .get(&PackedFieldKey(identity, field) as &dyn PackedIdentityQuery)
+            .get(&(identity, field.clone()))
             .copied()
             .map(|ordinal| self.schema.row.field_id(ordinal))
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))
-    }
-
-    /// Check that the field can be read into an inline exact value during replay.
-    pub(super) fn field_replays_inline(&self, id: FieldId) -> bool {
-        self.field_slot(id)
-            .is_some_and(|(_, field)| match &field.value {
-                PackedValueType::Boolean | PackedValueType::Binary64 => true,
-                PackedValueType::Integer { lower, upper, .. } => {
-                    lower.to_i128().is_some() && upper.to_i128().is_some()
-                }
-                _ => false,
-            })
     }
 
     /// Apply one complete ordered set of updates to a borrowed parent row.
@@ -4190,7 +3794,6 @@ impl PackedLayout {
             out,
             bounds,
             None,
-            &mut |_, _| Ok(()),
         )
     }
 
@@ -4201,7 +3804,6 @@ impl PackedLayout {
         update_count: usize,
         out: &mut CheckedRowBuffer,
         eval: &crate::context::EvalContext<'_>,
-        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         out.write(|buffer, graph_lease| {
             self.apply_update_sequence_fields(
@@ -4214,7 +3816,6 @@ impl PackedLayout {
                     builder: eval.builder(),
                     lease: graph_lease,
                 }),
-                admit_payload,
             )
         })
     }
@@ -4227,19 +3828,22 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         graph_write: Option<GraphRowWrite<'_>>,
-        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
         #[derive(Clone, Eq, PartialEq)]
-        enum Target<'a> {
-            Field(usize, usize, &'a DeclarationKey, &'a OriginalDeclarationKey),
+        enum Target {
+            Field(usize, usize, DeclarationKey, DeclarationKey),
             Membership(usize, usize),
         }
 
-        fn variant_matches(left: &DeclarationKey, right: &OriginalDeclarationKey) -> bool {
-            left.package == right.package() && left.node == right.node()
-        }
+        let reference_variant = |reference: &ObjectReference| {
+            let original = reference.object_type().original();
+            DeclarationKey {
+                package: original.package().to_owned(),
+                node: original.node().to_owned(),
+            }
+        };
 
         out.clear();
         let result = (|| {
@@ -4259,12 +3863,6 @@ impl PackedLayout {
             if parent.payload_count() != 0 {
                 parent.check_publication().map_err(Self::row_error)?;
             }
-            let preparation_bytes = update_count.saturating_mul(
-                std::mem::size_of::<Target<'_>>()
-                    + std::mem::size_of::<Option<usize>>()
-                    + std::mem::size_of::<(usize, u64)>(),
-            );
-            admit_payload(0, preparation_bytes)?;
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(update_count)
@@ -4284,11 +3882,12 @@ impl PackedLayout {
                         let (descriptor, field_slot) = self
                             .field_slot(field_id)
                             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
+                        let variant = reference_variant(object);
                         Target::Field(
                             descriptor.population,
                             descriptor.object,
-                            &field_slot.key,
-                            object.object_type().original(),
+                            field_slot.key.clone(),
+                            variant,
                         )
                     }
                     RowUpdate::Create { population, object }
@@ -4407,8 +4006,6 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
-            // This header replaces the worker's previous fixed buffer.
-            out.replace_header(Vec::new());
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
@@ -4458,10 +4055,14 @@ impl PackedLayout {
                                          reference: &ObjectReference|
              -> Result<usize, RowLayoutError> {
                 let original = reference.object_type().original();
+                let identity = DeclarationKey {
+                    package: original.package().to_owned(),
+                    node: original.node().to_owned(),
+                };
                 object
                     .variants
                     .iter()
-                    .position(|variant| variant_matches(&variant.identity, original))
+                    .position(|variant| variant.identity == identity)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))
             };
 
@@ -4513,8 +4114,8 @@ impl PackedLayout {
                                 ) && matches!(target, Target::Field(population, object, key, variant)
                                     if *population == *population_index
                                         && *object == *object_index
-                                        && *key == &field.key
-                                        && *variant == reference.object_type().original())
+                                        && key == &field.key
+                                        && variant == &reference_variant(reference))
                                     || (matches!(candidate, RowUpdate::Field {
                                         object: reference,
                                         value: FieldValue::Null,
@@ -4526,8 +4127,8 @@ impl PackedLayout {
                                         && matches!(target, Target::Field(population, object, key, variant)
                                             if *population == *population_index
                                                 && *object == *object_index
-                                                && *key == &field.key
-                                                && *variant == reference.object_type().original()))
+                                                && key == &field.key
+                                                && variant == &reference_variant(reference)))
                             });
                         if !initialized {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
@@ -4591,8 +4192,8 @@ impl PackedLayout {
                     .map(|(_, object)| object)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !object.variants.get(variant_index).is_some_and(|variant| {
-                    variant_matches(&variant.identity, expected_variant)
-                        && variant.fields.iter().any(|field| &field.key == *field_key)
+                    variant.identity == *expected_variant
+                        && variant.fields.iter().any(|field| &field.key == field_key)
                 }) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
                 }
@@ -4626,10 +4227,6 @@ impl PackedLayout {
                 }
             }
 
-            let mut pending_size = RowPayloadSizes::default();
-            let mut admit_assembly = |payload, scratch: usize| {
-                admit_payload(payload, preparation_bytes.saturating_add(scratch))
-            };
             for (index, (update, target)) in updates.clone().zip(&targets).enumerate() {
                 let RowUpdate::Field { value, .. } = update else {
                     continue;
@@ -4647,7 +4244,7 @@ impl PackedLayout {
                     .variants
                     .get(variant_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                if !variant_matches(&variant.identity, expected_variant) {
+                if variant.identity != *expected_variant {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
                 }
                 let mut field_offset = object_start
@@ -4659,7 +4256,7 @@ impl PackedLayout {
                     let width = field
                         .bit_len()
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                    if &field.key == *field_key {
+                    if &field.key == field_key {
                         selected = Some((field_index, field, field_offset));
                         break;
                     }
@@ -4673,6 +4270,8 @@ impl PackedLayout {
                     .value
                     .bit_len()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let mut encoded = BitWriter::with_capacity(field_bits)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 let payload_offset = field_offset + usize::from(field.optional);
                 match value {
                     FieldValue::Present(value) => {
@@ -4686,23 +4285,12 @@ impl PackedLayout {
                                 let ordinal = u32::try_from(field_index).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let encoded = self.payload_for_typed_value_admitted(
-                                    value,
-                                    value_type,
-                                    ordinal,
-                                    bounds,
-                                    &mut |scratch| admit_assembly(pending_size.total(), scratch),
-                                )?;
-                                pending_size.reserve_slot(
-                                    out,
-                                    encoded.capacity_bytes(),
-                                    true,
-                                    &mut admit_assembly,
-                                )?;
+                                let encoded = self
+                                    .payload_for_typed_value(value, value_type, ordinal, bounds)?;
                                 let location = self
                                     .schema
                                     .payload_issuer
-                                    .push_owned_checked_payload(out, encoded.bytes, encoded.clocks)
+                                    .push_checked_payload(out, &encoded.bytes, &encoded.clocks)
                                     .map_err(|_| {
                                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                     })?;
@@ -4718,23 +4306,9 @@ impl PackedLayout {
                                 })?;
                             }
                             _ => {
-                                let writer_bytes = BitWriter::byte_capacity(field_bits)
-                                    .ok_or_else(|| {
-                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                                    })?;
-                                admit_assembly(pending_size.total(), writer_bytes)?;
-                                let mut encoded =
-                                    BitWriter::with_capacity(field_bits).map_err(|_| {
-                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                                    })?;
                                 if field
                                     .value
-                                    .pack_no_storage(value, &mut encoded, bounds, &mut |scratch| {
-                                        admit_assembly(
-                                            pending_size.total(),
-                                            writer_bytes.saturating_add(scratch),
-                                        )
-                                    })?
+                                    .pack_no_storage(value, &mut encoded, bounds)?
                                     .is_none()
                                     || encoded.failed
                                 {
@@ -4751,8 +4325,6 @@ impl PackedLayout {
                                 .ok_or_else(|| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
                                 })?;
-                                drop(encoded);
-                                admit_assembly(pending_size.total(), 0)?;
                             }
                         }
                     }
@@ -4795,15 +4367,12 @@ impl PackedLayout {
                                 let ordinal = u32::try_from(field_index).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let mut payload = [0; 5];
-                                payload[..4].copy_from_slice(&ordinal.to_le_bytes());
-                                payload[4] = 22;
-                                pending_size.reserve_slot(
-                                    out,
-                                    payload.len(),
-                                    false,
-                                    &mut admit_assembly,
-                                )?;
+                                let mut payload = Vec::new();
+                                payload.try_reserve_exact(6).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                })?;
+                                payload.extend_from_slice(&ordinal.to_le_bytes());
+                                payload.push(22);
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
@@ -4828,47 +4397,16 @@ impl PackedLayout {
                 }
             }
 
-            drop((targets, active_variants));
-            out.replace_header(bytes);
-            let mut size = if parent.payload_count() == 0 && changed_payloads.is_empty() {
-                pending_size
-            } else {
-                let source = out
-                    .try_row(self.schema.row)
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let overlap = source
-                    .bytes()
-                    .len()
-                    .saturating_add(capacity_bytes(&changed_payloads));
-                admit_payload(pending_size.total(), overlap)?;
-                let (canonical, size) = self.canonicalize_pending_payloads(
-                    parent,
-                    source,
-                    &changed_payloads,
-                    bounds,
-                    &mut |payload, scratch| {
-                        admit_payload(
-                            pending_size.total().saturating_add(payload),
-                            overlap.saturating_add(scratch),
-                        )
-                    },
-                )?;
-                *out = canonical;
-                size
-            };
-            drop(changed_payloads);
-            admit_payload(size.total(), 0)?;
+            out.try_extend_from_slice(&bytes)
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            let source = out
+                .try_row(self.schema.row)
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            let canonical =
+                self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
+            *out = canonical;
             if let Some((component, write)) = graph {
-                self.update_graph_component(
-                    component,
-                    parent,
-                    updates,
-                    out,
-                    bounds,
-                    write,
-                    &mut size,
-                    admit_payload,
-                )?;
+                self.update_graph_component(component, parent, updates, out, bounds, write)?;
             }
             self.schema
                 .payload_issuer
@@ -4891,8 +4429,6 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         write: GraphRowWrite<'_>,
-        size: &mut RowPayloadSizes,
-        admit_payload: &mut AdmitRowPayload<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -4913,7 +4449,6 @@ impl PackedLayout {
                 .component(component.id)
                 .map_err(Self::row_error)?
                 .bytes();
-            size.reserve_slot(out, bytes.len(), false, admit_payload)?;
             return self.append_graph_component(component, out, bytes, write);
         }
 
@@ -4922,7 +4457,6 @@ impl PackedLayout {
             .checked_add(removes)
             .and_then(|count| count.checked_mul(std::mem::size_of::<u32>()))
             .ok_or_else(invalid)?;
-        admit_payload(size.total(), index_bytes)?;
         let indices_lease = graph_component::reserve_bytes(builder, index_bytes)?;
         let mut created = Vec::new();
         let mut removed = Vec::new();
@@ -4944,24 +4478,13 @@ impl PackedLayout {
                 RowUpdate::Field { .. } => {}
             }
         }
-        let (bytes, payload) = self
+        let (bytes, _payload) = self
             .row_graph(parent, bounds)?
             .ok_or_else(invalid)?
             .state
-            .update(&created, &removed, bounds, builder, |capacity| {
-                let mut admit_directory_and_output = |candidate, _| {
-                    admit_payload(candidate, index_bytes)
-                };
-                size.reserve_slot(out, capacity, false, &mut admit_directory_and_output)
-            })?;
+            .update(&created, &removed, bounds, builder)?;
         drop((created, removed, indices_lease));
-        admit_payload(size.total(), 0)?;
-        self.schema
-            .payload_issuer
-            .push_owned_component(out, component.id, bytes)
-            .map_err(PackedLayoutEncodeError::from)?;
-        *write.lease = Some(payload);
-        Ok(())
+        self.append_graph_component(component, out, &bytes, write)
     }
 
     #[implements("FR-1097-AC-7")]
@@ -5571,10 +5094,7 @@ impl PackedLayout {
                                     return Ok(None);
                                 };
                                 if field_lookup
-                                    .insert(
-                                        PackedFieldIdentity(object_identity, field.key.clone()),
-                                        ordinal,
-                                    )
+                                    .insert((object_identity, field.key.clone()), ordinal)
                                     .is_some()
                                 {
                                     return Ok(None);
@@ -6579,27 +6099,19 @@ impl PackedLayout {
         out: &mut CheckedRowBuffer,
         eval: &crate::context::EvalContext<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
-        self.encode_borrowed_admitted(state, out, eval, &mut |_, _| Ok(()))
-    }
-
-    pub(super) fn encode_borrowed_admitted(
-        &self,
-        state: &ModelSimState,
-        out: &mut CheckedRowBuffer,
-        eval: &crate::context::EvalContext<'_>,
-        admit: &mut AdmitRowPayload<'_>,
-    ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::RowLayout;
         out.write(|buffer, graph_lease| {
+            if self.schema.graph_component.is_none() {
+                return self.encode(state, buffer, eval.bounds());
+            }
             self.encode_packed_fields(
                 state,
                 buffer,
                 eval.bounds(),
-                self.schema.graph_component.as_ref().map(|_| GraphRowWrite {
+                Some(GraphRowWrite {
                     builder: eval.builder(),
                     lease: graph_lease,
                 }),
-                admit,
             )?;
             match buffer.try_row(self.schema.row) {
                 Ok(_) => Ok(()),
@@ -6617,7 +6129,6 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         graph_write: Option<GraphRowWrite<'_>>,
-        admit: &mut AdmitRowPayload<'_>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = |code| RowLayoutError::new(code);
@@ -6642,14 +6153,8 @@ impl PackedLayout {
             // their complete encode-and-restore shape is part of this layout.
             return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
         }
-        let writer_bytes = BitWriter::byte_capacity(self.schema.bit_len)
-            .ok_or_else(|| fail(RowLayoutErrorCode::Allocation))?;
-        let mut size = RowPayloadSizes::default();
-        admit(0, writer_bytes)?;
         let mut writer = BitWriter::with_capacity(self.schema.bit_len)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-        let mut admit_with_writer =
-            |payload, scratch: usize| admit(payload, writer_bytes.saturating_add(scratch));
         for key in state.state().populations.keys() {
             bounds.poll().map_err(RowLayoutError::stopped)?;
             if !self
@@ -6735,36 +6240,23 @@ impl PackedLayout {
                         (PackedValueType::Dynamic(value_type), value) => {
                             let ordinal = u32::try_from(field_index)
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                            let payload = self.payload_for_typed_value_admitted(
-                                value,
-                                value_type,
-                                ordinal,
-                                bounds,
-                                &mut |scratch| admit_with_writer(size.total(), scratch),
-                            )?;
+                            let payload =
+                                self.payload_for_typed_value(value, value_type, ordinal, bounds)?;
                             let loans = ClockLoans {
                                 root: &payload.bytes,
                                 clocks: &payload.clocks,
                             };
                             self.validate_payload_tree(loans, &payload.bytes, value_type)?;
-                            size.reserve_slot(
-                                out,
-                                payload.capacity_bytes(),
-                                true,
-                                &mut admit_with_writer,
-                            )?;
                             let location = self
                                 .schema
                                 .payload_issuer
-                                .push_owned_checked_payload(out, payload.bytes, payload.clocks)
+                                .push_checked_payload(out, &payload.bytes, &payload.clocks)
                                 .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
                             writer.write(location.segment().index(), 64);
                         }
                         (value_type, value) => {
                             if value_type
-                                .pack_no_storage(value, &mut writer, bounds, &mut |scratch| {
-                                    admit_with_writer(size.total(), scratch)
-                                })?
+                                .pack_no_storage(value, &mut writer, bounds)?
                                 .is_none()
                             {
                                 return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
@@ -6785,15 +6277,13 @@ impl PackedLayout {
         }
         out.try_extend_from_slice(&writer.bytes)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-        drop(writer);
-        admit(size.total(), 0)?;
         if let Some((component, write)) = graph {
             let present = self
                 .schema
                 .populations
                 .iter()
                 .map(|population| state.state().populations.contains_key(&population.key));
-            let (bytes, payload) = graph_component::encode(
+            let (bytes, _payload) = graph_component::encode(
                 present,
                 &state.state().extents,
                 |key| {
@@ -6806,14 +6296,8 @@ impl PackedLayout {
                 |reference| component.reference_ordinal(reference),
                 bounds,
                 write.builder,
-                &mut |capacity, scratch| admit(size.total().saturating_add(capacity), scratch),
             )?;
-            size.reserve_slot(out, bytes.capacity(), true, admit)?;
-            self.schema
-                .payload_issuer
-                .push_owned_component(out, component.id, bytes)
-                .map_err(super::super::runtime_contract::RowLayoutError::from)?;
-            *write.lease = Some(payload);
+            self.append_graph_component(component, out, &bytes, write)?;
         }
         self.schema
             .payload_issuer
@@ -6852,7 +6336,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        self.encode_packed_fields(state, out, bounds, None, &mut |_, _| Ok(()))
+        self.encode_packed_fields(state, out, bounds, None)
     }
 
     #[implements("FR-1097-AC-7")]
@@ -7273,7 +6757,7 @@ fn declaration_text_bytes(key: &DeclarationKey) -> usize {
     key.package.capacity().saturating_add(key.node.capacity())
 }
 
-pub(super) fn canonical_integer_spelling(spelling: &str) -> bool {
+fn canonical_integer_spelling(spelling: &str) -> bool {
     let digits = spelling.strip_prefix('-').unwrap_or(spelling);
     !digits.is_empty()
         && (digits == "0"
@@ -8887,13 +8371,11 @@ fn set_row_bit_slice(bytes: &mut [u8], start: usize, source: &[u8], width: usize
 }
 
 impl BitWriter {
-    fn byte_capacity(bit_capacity: usize) -> Option<usize> {
-        packed_word_count(bit_capacity)?.checked_mul(std::mem::size_of::<u64>())
-    }
-
     #[implements("FR-101-AC-21")]
     fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
-        let byte_len = Self::byte_capacity(bit_capacity).ok_or(())?;
+        let byte_len = packed_word_count(bit_capacity)
+            .and_then(|words| words.checked_mul(8))
+            .ok_or(())?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| ())?;
         bytes.resize(byte_len, 0);
@@ -9090,14 +8572,7 @@ mod tests {
             let mut successor = CheckedRowBuffer::new();
             for _ in 0..2 {
                 layout
-                    .apply_update_sequence(
-                        row,
-                        std::iter::empty(),
-                        0,
-                        &mut successor,
-                        eval,
-                        &mut |_, _| Ok(()),
-                    )
+                    .apply_update_sequence(row, std::iter::empty(), 0, &mut successor, eval)
                     .unwrap();
                 let view = successor.try_row(layout.schema.row).unwrap();
                 assert_eq!(view.component(component).unwrap().bytes(), graph_bytes);
@@ -11189,11 +10664,8 @@ mod tests {
                 },
             ],
             field_lookup: HashMap::from([
-                (
-                    PackedFieldIdentity(identity.clone(), declaration("first")),
-                    0,
-                ),
-                (PackedFieldIdentity(identity, declaration("second")), 1),
+                ((identity.clone(), declaration("first")), 0),
+                ((identity, declaration("second")), 1),
             ]),
             composites: CompositeDescriptors::Empty,
             composite_node_bytes: Vec::new(),
@@ -11302,8 +10774,7 @@ mod tests {
                 ordinal: 0,
             },
         );
-        let field_lookup =
-            HashMap::from([(PackedFieldIdentity(identity, declaration("field")), 0)]);
+        let field_lookup = HashMap::from([((identity, declaration("field")), 0)]);
         let schema = PackedSchema {
             populations: vec![PackedPopulation {
                 key: declaration("population"),
