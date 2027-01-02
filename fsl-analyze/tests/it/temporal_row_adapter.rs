@@ -34,7 +34,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 activation: "on origin",
                 formula: "capture at_origin: Boolean = c.value = 0;\n\
                           capture past_origin: Boolean = c.value = 1;\n\
-                          holds(c.value = 0) and eventually[1,1] holds(c.value = 1)",
+                          holds(c.value = 0) and eventually[1,1] holds(c.value = 1 and not past_origin)",
             },
             Clause {
                 activation: "on each (picked: M::Counter) when (picked.value = 1)",
@@ -194,6 +194,17 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
             assert_eq!(inactive.activation, Some(AtomReading::False));
             assert!(inactive.captures.is_none());
             assert!(inactive.atoms.is_empty());
+            assert!(matches!(
+                constant.read_position(
+                    &mut foreign.predicate_reader(eval),
+                    instance,
+                    &context,
+                    TemporalPositionRead::Progress { captures: &[] },
+                ),
+                Err(TemporalRowError::Observation(
+                    BorrowedPredicateError::Expansion(_)
+                ))
+            ));
             constant
                 .read_cells(
                     &mut relation.predicate_reader(eval),

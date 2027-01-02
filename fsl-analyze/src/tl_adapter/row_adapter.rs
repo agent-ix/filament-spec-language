@@ -216,13 +216,19 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         read: TemporalPositionRead<'_>,
     ) -> Result<TemporalPositionReading, TemporalRowError> {
+        let mut result = TemporalPositionReading {
+            activation: None,
+            captures: None,
+            atoms: Vec::new(),
+        };
+        if self.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
+            reader
+                .validate_observation(self.prepared, context)
+                .map_err(TemporalRowError::Observation)?;
+            return Ok(result);
+        }
         reader
             .with_position(self.prepared, instance, context, |bound| {
-                let mut result = TemporalPositionReading {
-                    activation: None,
-                    captures: None,
-                    atoms: Vec::new(),
-                };
                 let captures = match read {
                     TemporalPositionRead::Activation => {
                         let activation = match self.prepared.clause().activation() {
