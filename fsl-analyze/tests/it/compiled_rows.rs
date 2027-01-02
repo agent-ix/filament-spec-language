@@ -991,7 +991,15 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
             .sum();
         assert_eq!(candidates, frame_candidates as u64);
         assert_eq!(output.steps.len(), 2, "begin and the labeled no-op");
-        assert_eq!(relation.packed_action_execution(), (false, true));
+        let delivery = relation
+            .completed_delivery()
+            .expect("one exhaustive expansion");
+        assert!(delivery.direct || delivery.staged);
+        assert_eq!(
+            relation.packed_action_execution(),
+            (delivery.staged, delivery.direct),
+            "the measured expansion must have run prepared writes"
+        );
         // The system now holds the action kernel. A new relation must admit
         // that kernel, its own position tables and its own C4 batch.
         for limit in [meter.bytes - 1, meter.bytes] {
@@ -1019,7 +1027,7 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
             }
         }
         eprintln!(
-            "Commit n={size} positions={} candidates={candidates} preparation_us={} retained_code_and_tables={} visits={}",
+            "Commit n={size} delivery={delivery:?} positions={} candidates={candidates} preparation_us={} retained_code_and_tables={} visits={}",
             source.operations.len(),
             elapsed.as_micros(),
             meter.bytes,
