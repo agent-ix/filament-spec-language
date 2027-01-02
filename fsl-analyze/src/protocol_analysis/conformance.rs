@@ -295,7 +295,7 @@ mod native_refusal_tests {
 
     #[test]
     #[trace("FR-531-AC-30")]
-    fn recording_consumer_preserves_original_storage_stop_source() {
+    fn recording_consumer_preserves_original_capacity_stop_source() {
         original_stop(|| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,
