@@ -335,8 +335,12 @@ fn native_strong_fairness_refinement_finding_is_retained_at_the_public_entry() {
     let item = &document["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    let history = &item["counterexample"];
+    assert_eq!(history["initial_state"], 0, "{history}");
+    assert_eq!(history["trace_position"], 1, "{history}");
+    assert_eq!(history["loop"], json!([]), "{history}");
     assert_eq!(
-        item["counterexample"]["refinement_failure"]["kind"],
+        history["refinement_failure"]["kind"],
         "AbstractStepRejected",
         "{item}"
     );
@@ -380,6 +384,9 @@ fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
     let item = &run.document()["items"][0];
     assert_eq!(run.exit, 10, "{}", run.document());
     assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    assert_eq!(item["counterexample"]["trace_position"], 1, "{item}");
+    assert_eq!(item["counterexample"]["loop"], json!([]), "{item}");
     assert_eq!(
         item["counterexample"]["refinement_failure"]["cause"]["clause"],
         "SpecDrainAboveZero",

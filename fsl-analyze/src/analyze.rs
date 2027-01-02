@@ -6212,8 +6212,9 @@ impl AnalyzeRecord {
             })
     }
 
-    /// Move out the counterexample the engine that settled this record
-    /// holds.
+    /// Move the same witness selected by `spell` into the outcome. A native
+    /// refinement may refute on a concrete step before independent replay.
+    #[implements("FR-286-AC-14")]
     fn take_counterexample(&mut self) -> Option<Counterexample> {
         if let Some(owner) = &mut self.recording_owner {
             if owner.preparation_refusal.is_none() {
@@ -6354,8 +6355,8 @@ impl AnalyzeRecord {
             })
     }
 
-    /// The recorded model or protocol trace of a replayed refinement.
-    #[implements("FR-630-AC-14")]
+    /// The refinement's replayed counterexample or its original native finding.
+    #[implements("FR-286-AC-14", "FR-630-AC-14")]
     pub(crate) fn refinement_counterexample(
         &self,
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
