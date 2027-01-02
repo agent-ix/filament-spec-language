@@ -2,7 +2,7 @@
 //! Optional specializations of the checked C3/C4 relation. The compiler
 //! supplies plans only. Ordinals, effects, labels and fallback stay with C3.
 
-use super::super::{NativeKernelCompileError as Error, NativeKernelPreparationMeter};
+use super::super::NativeKernelCompileError as Error;
 use super::{Arc, BorrowedRelation, RowRef};
 use ix_trace_rs::implements;
 use std::sync::atomic::Ordering;
@@ -51,16 +51,13 @@ impl BorrowedRelation<'_, '_> {
     /// Action lowering is already bound to each effective application.
     /// After code is installed, another compilation request is refused.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
-    pub fn compile(
-        &mut self,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<RowCoverage>, Error> {
+    pub fn compile(&mut self, code_bytes_limit: u64) -> Result<Option<RowCoverage>, Error> {
         let compiler = self
             .system
             .input()
             .native_kernel_compiler()
             .map(Arc::as_ref);
-        let predicates = self.predicates.compile(compiler, meter)?;
+        let predicates = self.predicates.compile(compiler, code_bytes_limit)?;
         let writes = self.general.compiled_count();
         Ok((writes != 0 || predicates != 0).then_some(RowCoverage { writes, predicates }))
     }

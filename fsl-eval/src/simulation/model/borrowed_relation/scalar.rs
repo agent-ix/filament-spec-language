@@ -244,10 +244,7 @@ mod tests {
     use super::*;
     use crate::simulation::model::FusedPrepareError;
     use crate::simulation::sampled::world::{Model, Operation, World};
-    use crate::simulation::{
-        NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-        NativeModelPreparationError,
-    };
+    use crate::simulation::{NativeKernelCompileError, NativeModelPreparationError};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -276,22 +273,6 @@ mod tests {
 
         fn retained_fused_bytes(&self) -> Option<u64> {
             self.1
-        }
-    }
-
-    struct ByteCeiling(u64);
-
-    impl NativeKernelPreparationMeter for ByteCeiling {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            Ok(())
-        }
-
-        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.0 = self
-                .0
-                .checked_sub(bytes)
-                .ok_or(NativeKernelPreparationStopped)?;
-            Ok(())
         }
     }
 
@@ -341,7 +322,7 @@ mod tests {
             actions.sort_unstable_by(|(_, a), (_, b)| a.key.cmp(&b.key));
             let mut plan = Actions(actions, None);
             verify_action_order(&system, &model, &plan, ctx, false).unwrap();
-            assert!(!ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(0)).unwrap());
+            assert!(!ModelSystem::retain_fused_plan(&plan, 0).unwrap());
             plan.1 = Some(128);
             let mut bytes = 128;
             for (_, action) in &plan.0 {
@@ -349,11 +330,9 @@ mod tests {
                 let alignment = std::mem::align_of::<usize>();
                 bytes += (header + action.key.len()).next_multiple_of(alignment) as u64;
             }
-            let mut exact = ByteCeiling(bytes);
-            assert!(ModelSystem::retain_fused_plan(&plan, &mut exact).unwrap());
-            assert_eq!(exact.0, 0);
+            assert!(ModelSystem::retain_fused_plan(&plan, bytes).unwrap());
             assert!(matches!(
-                ModelSystem::retain_fused_plan(&plan, &mut ByteCeiling(bytes - 1)),
+                ModelSystem::retain_fused_plan(&plan, bytes - 1),
                 Err(FusedPrepareError::Preparation(
                     NativeModelPreparationError::Compile(
                         NativeKernelCompileError::PreparationStopped

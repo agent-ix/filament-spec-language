@@ -67,7 +67,6 @@ pub use model::{
     NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,
     NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
     NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationCapability, NativeKernelPreparationMeter,
     NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeKeyProjection,
     NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
     NativeParentPreflightResult, NativePostKeyOutcome, NativeScalarAction, NativeScalarPlan,
@@ -128,10 +127,10 @@ pub use sample::{
     SampleSuccessorRef, SampleSuccessors,
 };
 pub use sampled::{
-    draw_timed_delay, replay_record, replay_timed_record, sample_probabilistic, ChoiceSource, Draw, DrawError, DrawValue,
-    ProbabilisticSampler, SampleEnd, SampleStop, SampledBehaviour, SampledDisagreement,
-    SampledPosition, SampledRecord, SampledReplay, SampledReplayRefusal, SampledStep, StepAt,
-    TimedDelayDraw, TimedDelayRefusal, TimedRecord, TimedReplay,
+    draw_timed_delay, replay_record, replay_timed_record, sample_probabilistic, ChoiceSource, Draw,
+    DrawError, DrawValue, ProbabilisticSampler, SampleEnd, SampleStop, SampledBehaviour,
+    SampledDisagreement, SampledPosition, SampledRecord, SampledReplay, SampledReplayRefusal,
+    SampledStep, StepAt, TimedDelayDraw, TimedDelayRefusal, TimedRecord, TimedReplay,
 };
 pub use subject::{
     Bounded, ConstraintError, Cut, InitialStateRefusal, SubjectSystem, SubjectTransition,

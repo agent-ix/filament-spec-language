@@ -1918,7 +1918,7 @@ pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
     fn compile_predicates(
         &self,
         _batch: Arc<predicate_kernel::NativePredicateBatch>,
-        _meter: &mut dyn NativeKernelPreparationMeter,
+        _code_bytes_limit: u64,
     ) -> Result<Option<predicate_kernel::NativeCompiledPredicates>, NativeKernelCompileError> {
         Ok(None)
     }
@@ -1927,56 +1927,8 @@ pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
     fn compile(
         &self,
         ir: Arc<native_ir::NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
-}
-
-/// Caller-owned work and code-output accounting for native preparation.
-pub trait NativeKernelPreparationMeter {
-    /// Charge one bounded preparation visit.
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
-
-    /// Charge exact generated executable and immutable-table bytes before retaining them.
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
-
-    /// Check cancellation for a cached projection owned by this caller without
-    /// charging its already-admitted projection work or bytes again.
-    /// Meters that cannot separate cancellation from work accounting should
-    /// keep the default, which charges one visit.
-    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.visit()
-    }
-
-    /// Capability for an original preparation owner whose already-charged
-    /// immutable verifier projection may be reused without charging twice.
-    /// Meters for unrelated or fresh budgets should return `None`.
-    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
-        None
-    }
-}
-
-/// Explicit identity for one caller-owned preparation budget.
-///
-/// A meter may return a clone of this token on later requests that remain
-/// within the same original budget. Creating a new token denotes a different
-/// owner even when the meter's numeric limits are identical.
-#[derive(Clone, Debug)]
-pub struct NativeKernelPreparationCapability(Arc<()>);
-
-impl NativeKernelPreparationCapability {
-    /// Create a new owner capability. Retain and clone it for the lifetime of
-    /// the original preparation owner; do not mint a replacement for a fresh
-    /// budget.
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Arc::new(()))
-    }
-
-    /// Whether two capabilities identify the same original preparation owner.
-    #[must_use]
-    pub fn same_owner(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
 }
 
 /// Preparation reached a caller-owned bound or cancellation.
@@ -2049,41 +2001,6 @@ impl NativeCandidateMeter {
 struct InstalledNativeKernel {
     kernel: Arc<dyn NativeSuccessorKernel>,
     model: Arc<native_ir::NativeModelIr>,
-    retained: u64,
-    owner: Option<NativeKernelPreparationCapability>,
-}
-
-/// Forward every charge before the compiler retains its output. Keep the
-/// admitted amount so another request can budget a shared kernel exactly.
-struct KernelAdmission<'a> {
-    meter: &'a mut dyn NativeKernelPreparationMeter,
-    retained: u64,
-}
-
-impl NativeKernelPreparationMeter for KernelAdmission<'_> {
-    #[implements("FR-1070-AC-8")]
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.meter.visit()
-    }
-
-    #[implements("FR-1070-AC-7")]
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        self.meter.retain_code(bytes)?;
-        self.retained = self
-            .retained
-            .checked_add(bytes)
-            .ok_or(NativeKernelPreparationStopped)?;
-        Ok(())
-    }
-
-    #[implements("FR-1070-AC-8")]
-    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.meter.check_reuse()
-    }
-
-    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
-        self.meter.reuse_capability()
-    }
 }
 
 impl InstalledNativeKernel {
@@ -2091,12 +2008,11 @@ impl InstalledNativeKernel {
     fn compile(
         compiler: &dyn NativeKernelCompiler,
         model: native_ir::NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Self, NativeModelPreparationError> {
         let model = Arc::new(model);
-        let mut admission = KernelAdmission { meter, retained: 0 };
         let kernel = compiler
-            .compile(Arc::clone(&model), &mut admission)
+            .compile(Arc::clone(&model), code_bytes_limit)
             .map_err(NativeModelPreparationError::Compile)?;
         if kernel
             .prepared_model()
@@ -2106,28 +2022,7 @@ impl InstalledNativeKernel {
                 NativeKernelCompileError::MalformedIr,
             ));
         }
-        Ok(Self {
-            kernel,
-            model,
-            retained: admission.retained,
-            owner: admission.reuse_capability(),
-        })
-    }
-
-    #[implements("FR-1070-AC-7", "FR-1070-AC-8", "FR-1070-AC-9")]
-    fn admit_reuse(
-        &self,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<(), NativeKernelPreparationStopped> {
-        if self
-            .owner
-            .as_ref()
-            .zip(meter.reuse_capability())
-            .is_some_and(|(owner, request)| owner.same_owner(&request))
-        {
-            return meter.check_reuse();
-        }
-        meter.retain_code(self.retained)
+        Ok(Self { kernel, model })
     }
 }
 
@@ -3105,24 +3000,32 @@ impl<'a> ModelSystem<'a> {
         Self::over(request, selections, None, ctx)
     }
 
-    /// Export and compile this exact admitted model, then install its provider
-    /// atomically. The caller supplies the request's preparation meter.
+    /// Export and compile this exact admitted model under one generated-code
+    /// size bound, then install its provider atomically.
     #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
     pub fn prepare_native_successors(
         &self,
         ctx: &EvalContext<'_>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<bool, NativeModelPreparationError> {
+        ctx.bounds().poll().map_err(|_| {
+            NativeModelPreparationError::Compile(NativeKernelCompileError::PreparationStopped)
+        })?;
         let Some(compiler) = self.input.native_kernel_compiler() else {
             return Err(NativeModelPreparationError::CompilerUnavailable);
         };
         let ir = self
-            .native_model_ir(ctx, &mut || meter.visit())
+            .native_model_ir(ctx, &mut || {
+                ctx.bounds()
+                    .poll()
+                    .map(|_| ())
+                    .map_err(|_| NativeKernelPreparationStopped)
+            })
             .map_err(NativeModelPreparationError::Export)?;
         let Some(ir) = ir else {
             return Ok(false);
         };
-        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, meter)?;
+        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, code_bytes_limit)?;
         self.native_successors
             .set(binding)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;

@@ -17,8 +17,7 @@ use super::super::super::{
     },
     state_predicate::reading_from_verdict,
     ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, PackedLayout,
-    PredicateReading, SelectedAnchor,
+    NativeKernelCompileError, NativeKernelCompiler, PackedLayout, PredicateReading, SelectedAnchor,
 };
 use super::super::{
     observation::{read_failure, RowObservations},
@@ -186,7 +185,7 @@ impl CurrentPredicates {
     pub(in super::super) fn compile(
         &mut self,
         compiler: Option<&dyn NativeKernelCompiler>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<usize, NativeKernelCompileError> {
         if self.code.is_some() {
             return Err(NativeKernelCompileError::AlreadyPrepared);
@@ -194,7 +193,7 @@ impl CurrentPredicates {
         let (Some(batch), Some(compiler)) = (&self.batch, compiler) else {
             return Ok(0);
         };
-        let compiled = preparation::checked_entries(batch, compiler, meter)?;
+        let compiled = preparation::checked_entries(batch, compiler, code_bytes_limit)?;
         let mut count = 0;
         let entries = compiled
             .as_ref()

@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Reusable traversal storage charged to the caller before allocation.
+//! Reusable traversal storage with fallible allocation.
 
 use std::ops::Deref;
 
-use filament_exact::StorageLease;
 use ix_trace_rs::implements;
 
 use super::{EvalContext, ExpansionFailure};
 
 pub(super) struct Scratch<T> {
     values: Vec<T>,
-    lease: Option<StorageLease>,
 }
 
 impl<T> Default for Scratch<T> {
     fn default() -> Self {
-        Self {
-            values: Vec::new(),
-            lease: None,
-        }
+        Self { values: Vec::new() }
     }
 }
 
@@ -31,10 +26,6 @@ impl<T> Deref for Scratch<T> {
 }
 
 impl<T> Scratch<T> {
-    pub(super) fn retained_bytes(&self) -> u64 {
-        self.lease.as_ref().map_or(0, StorageLease::bytes)
-    }
-
     pub(super) fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.values
     }
@@ -84,50 +75,17 @@ impl<T> Scratch<T> {
     pub(super) fn reserve(
         &mut self,
         needed: usize,
-        ctx: &EvalContext<'_>,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let capacity = self.values.capacity();
-        if needed <= capacity {
+        if needed <= self.values.capacity() {
             return Ok(());
         }
-        let capacity = capacity.saturating_mul(2).max(needed).max(4);
-        let requested = storage_bytes::<T>(capacity)?;
-        let previous = self.lease.as_ref().map_or(0, StorageLease::bytes);
-        let peak = previous.checked_add(requested).ok_or_else(size_failure)?;
-        let lease = match &mut self.lease {
-            Some(lease) => {
-                lease.resize(peak).map_err(ExpansionFailure::from_stop)?;
-                lease
-            }
-            slot @ None => slot.insert(
-                ctx.builder()
-                    .reserve(peak)
-                    .map_err(ExpansionFailure::from_stop)?,
-            ),
-        };
-        if self
-            .values
-            .try_reserve_exact(capacity - self.values.len())
-            .is_err()
-        {
-            lease
-                .resize(previous)
-                .map_err(ExpansionFailure::from_stop)?;
-            return Err(ExpansionFailure::allocation(
-                usize::try_from(requested).unwrap_or(usize::MAX),
-            ));
-        }
-        lease
-            .resize(storage_bytes::<T>(self.values.capacity())?)
-            .map_err(ExpansionFailure::from_stop)
+        self.values
+            .try_reserve_exact(needed.saturating_sub(self.values.len()))
+            .map_err(|_| {
+                ExpansionFailure::allocation(needed.saturating_mul(std::mem::size_of::<T>()))
+            })
     }
-}
-
-fn storage_bytes<T>(capacity: usize) -> Result<u64, ExpansionFailure> {
-    capacity
-        .checked_mul(std::mem::size_of::<T>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(size_failure)
 }
 
 fn size_failure() -> ExpansionFailure {
@@ -137,25 +95,19 @@ fn size_failure() -> ExpansionFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{StorageBudget, StorageClass};
-    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1097-AC-9")]
-    fn borrowed_scratch_reuses_capacity_and_refuses_unfunded_growth() {
-        let bounds = crate::simulation::test_route::bounds();
-        let storage = StorageBudget::new(StorageClass::Builder, 64);
-        let ctx = EvalContext::route_root_with_owner(&bounds, storage);
-        let mut scratch = Scratch::default();
-        scratch.replace([1_u128, 2, 3, 4], &ctx).unwrap();
-        assert!(matches!(
-            scratch.push(5, &ctx),
-            Err(ExpansionFailure::Stopped(record)) if record.cause == StopCause::StorageLimit
-        ));
-        assert_eq!(&*scratch, [1, 2, 3, 4]);
-        scratch.replace([6, 7, 8, 9], &ctx).unwrap();
-        assert_eq!(&*scratch, [6, 7, 8, 9]);
+    fn borrowed_scratch_reuses_capacity_and_grows_with_fallible_allocation() {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let mut scratch = Scratch::default();
+            scratch.replace([1_u128, 2, 3, 4], ctx).unwrap();
+            scratch.push(5, ctx).unwrap();
+            assert_eq!(&*scratch, [1, 2, 3, 4, 5]);
+            scratch.replace([6, 7, 8, 9], ctx).unwrap();
+            assert_eq!(&*scratch, [6, 7, 8, 9]);
+        });
     }
 
     #[test]

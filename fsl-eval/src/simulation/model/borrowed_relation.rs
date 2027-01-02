@@ -304,9 +304,9 @@ impl<'s> BorrowedRelation<'s, '_> {
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        self.prepare_invariant_positions(first_root, eval, meter, false)
+        self.prepare_invariant_positions(first_root, eval, code_bytes_limit, false)
     }
 
     /// Prepare staged fixed-stride position delivery for the selected invariant.
@@ -315,21 +315,19 @@ impl<'s> BorrowedRelation<'s, '_> {
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        self.prepare_invariant_positions(first_root, eval, meter, true)
+        self.prepare_invariant_positions(first_root, eval, code_bytes_limit, true)
     }
 
     fn prepare_invariant_positions(
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
         force_stride: bool,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        use super::{
-            native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
-        };
+        use super::{FusedPrepareError, NativeModelPreparationError};
         let broken = || FusedPrepareError::Binding(stop(BROKEN).into());
         if !self.predicates.has_selected_invariant()
             || !first_root.admitted_by(&self.system.observation_owner)
@@ -337,14 +335,22 @@ impl<'s> BorrowedRelation<'s, '_> {
         {
             return Err(broken());
         }
-        let coverage = self.compile(meter).map_err(|error| {
+        eval.bounds().poll().map_err(|stop| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                super::NativeKernelCompileError::PreparationStopped,
+            ))
+        })?;
+        let coverage = self.compile(code_bytes_limit).map_err(|error| {
             FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
         })?;
         let root = self.root.row_view().map_err(|_| broken())?;
         if root.bytes().is_empty() {
             return Ok(coverage);
         }
-        let Some(provider) = self.system.prepare_packed_provider(eval, meter)? else {
+        let Some(provider) = self
+            .system
+            .prepare_packed_provider(eval, code_bytes_limit)?
+        else {
             return Ok(coverage);
         };
         let fixed = force_stride || root.bytes().len() != 8;
@@ -354,7 +360,6 @@ impl<'s> BorrowedRelation<'s, '_> {
             let word = u64::from_le_bytes(root.bytes().try_into().map_err(|_| broken())?);
             provider.scalar_plan(self.system, word, eval)
         };
-        check_fused_preparation(meter)?;
         let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
             return Ok(coverage);
         };
@@ -372,14 +377,6 @@ impl<'s> BorrowedRelation<'s, '_> {
         if !self.system.native_scalar_matches(model) {
             return Err(broken());
         }
-        let preparation_stopped = |_| {
-            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-                super::NativeKernelCompileError::PreparationStopped,
-            ))
-        };
-        for _ in 0..plan.action_count() {
-            meter.visit().map_err(preparation_stopped)?;
-        }
         scalar::verify_action_order(self.system, model, plan.as_ref(), eval, true)
             .map_err(FusedPrepareError::Binding)?;
         let Some(positions) = self
@@ -389,13 +386,9 @@ impl<'s> BorrowedRelation<'s, '_> {
         else {
             return Ok(coverage);
         };
-        if !ModelSystem::retain_fused_plan(positions.plan.as_ref(), meter)? {
+        if !ModelSystem::retain_fused_plan(positions.plan.as_ref(), code_bytes_limit)? {
             return Ok(coverage);
         }
-        meter
-            .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
-            .map_err(preparation_stopped)?;
-        check_fused_preparation(meter)?;
         let ready = (positions.plan.action_count(), positions.plan.key_bits());
         self.general.install_packed_positions(positions);
         if let Some(probe) = self.system.input().native_probe() {

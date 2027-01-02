@@ -187,9 +187,6 @@ mod tests {
     use crate::NativeModelCompiler;
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
-    use fsl_eval::simulation::model::{
-        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-    };
     use fsl_eval::simulation::{
         NativeClause, NativeExpression, NativeExpressionNode, NativeInitialStates,
         NativeIrNodeIdentity, NativeLiteral, NativeModelIr, NativeScalarPlan, NativeSourceLocus,
@@ -201,18 +198,6 @@ mod tests {
     #[test]
     #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
     fn prepared_position_reports_rejection_phase_and_writes_only_enabled_rows() {
-        struct Meter;
-
-        impl NativeKernelPreparationMeter for Meter {
-            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-
-            fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-        }
-
         let declaration = DeclarationKey {
             package: "test/packed-position".into(),
             node: "ix://test/packed-position/Reject".into(),
@@ -256,7 +241,7 @@ mod tests {
                         root: 0,
                     }],
                 },
-                &mut Meter,
+                u64::MAX,
             )
             .unwrap();
         let parent = (1_u64 << 63) | 1;

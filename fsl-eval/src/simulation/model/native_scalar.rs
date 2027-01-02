@@ -5,7 +5,7 @@ use super::{
     encode, frames,
     native_ir::{NativeIrExportError, NativeModelIr},
     ModelKeyExpansionError, ModelSimState, ModelSystem, ModelTransition,
-    NativeKernelPreparationMeter, NativeModelPreparationError,
+    NativeKernelPreparationStopped, NativeModelPreparationError,
 };
 use crate::context::EvalContext;
 use ix_trace_rs::implements;
@@ -132,7 +132,7 @@ impl ModelSystem<'_> {
     pub(super) fn prepare_packed_provider(
         &self,
         ctx: &EvalContext<'_>,
-        preparation: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<&super::InstalledNativeKernel>, FusedPrepareError> {
         if self.initial_domain
             || self.initial_base.len() != 1
@@ -144,24 +144,27 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        check_fused_preparation(preparation)?;
+        ctx.bounds().poll().map_err(|_| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                super::NativeKernelCompileError::PreparationStopped,
+            ))
+        })?;
         if let Some(installed) = self
             .native_positions
             .get()
             .or_else(|| self.native_successors.get())
         {
-            installed.admit_reuse(preparation).map_err(|_| {
-                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-                    super::NativeKernelCompileError::PreparationStopped,
-                ))
-            })?;
             return Ok(Some(installed));
         }
         let Some(compiler) = self.input().native_kernel_compiler() else {
             return Ok(None);
         };
-        let exported = self.native_position_ir(ctx, &mut || preparation.visit());
-        check_fused_preparation(preparation)?;
+        let exported = self.native_position_ir(ctx, &mut || {
+            ctx.bounds()
+                .poll()
+                .map(|_| ())
+                .map_err(|_| NativeKernelPreparationStopped)
+        });
         let ir = match exported {
             Ok(ir) => ir,
             Err(
@@ -174,8 +177,8 @@ impl ModelSystem<'_> {
                 ))
             }
         };
-        let compiled = super::InstalledNativeKernel::compile(compiler.as_ref(), ir, preparation);
-        check_fused_preparation(preparation)?;
+        let compiled =
+            super::InstalledNativeKernel::compile(compiler.as_ref(), ir, code_bytes_limit);
         self.native_positions
             .set(compiled.map_err(FusedPrepareError::Preparation)?)
             .map_err(|_| {
@@ -187,7 +190,7 @@ impl ModelSystem<'_> {
     #[implements("FR-1070-AC-7")]
     pub(super) fn retain_fused_plan(
         plan: &dyn NativeScalarPlan,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<bool, FusedPrepareError> {
         let Some(mut bytes) = plan.retained_fused_bytes() else {
             return Ok(false);
@@ -208,11 +211,13 @@ impl ModelSystem<'_> {
                 .ok_or_else(overflow)?;
             bytes = bytes.checked_add(allocation).ok_or_else(overflow)?;
         }
-        meter.retain_code(bytes).map_err(|_| {
-            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-                super::NativeKernelCompileError::PreparationStopped,
-            ))
-        })?;
+        if bytes > code_bytes_limit {
+            return Err(FusedPrepareError::Preparation(
+                NativeModelPreparationError::Compile(
+                    super::NativeKernelCompileError::PreparationStopped,
+                ),
+            ));
+        }
         Ok(true)
     }
 
@@ -369,16 +374,6 @@ impl ModelSystem<'_> {
             ctx,
         )?)
     }
-}
-
-pub(super) fn check_fused_preparation(
-    meter: &mut dyn NativeKernelPreparationMeter,
-) -> Result<(), FusedPrepareError> {
-    meter.check_reuse().map_err(|_| {
-        FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
-            super::NativeKernelCompileError::PreparationStopped,
-        ))
-    })
 }
 
 #[cfg(test)]

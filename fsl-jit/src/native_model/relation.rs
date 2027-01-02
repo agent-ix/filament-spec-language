@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120 assignments and FR-851 bounds over admitted packed scalar clauses.
 
-use super::compile::{decimal_cmp, decimal_distance, meter_table, CompiledClauses};
+use super::compile::{check_artifact_size, decimal_cmp, decimal_distance, CompiledClauses};
 use super::provider::{
     allocation_failed, bind_clause_locals, broken, compile_failure, read_bits, RunError,
 };
@@ -9,8 +9,8 @@ use super::CompileError;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFieldLayout, NativeFrameAction,
-    NativeFrameObject, NativeKernelPreparationMeter, NativeModelIr, NativeObservation,
-    NativeOperation, NativeValueDomain as Domain,
+    NativeFrameObject, NativeModelIr, NativeObservation, NativeOperation,
+    NativeValueDomain as Domain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,15 +122,10 @@ fn post_field(clause: &NativeClause, mut index: usize) -> Option<(TargetObject, 
 
 /// Track whether a shared arena node can be evaluated once per application.
 /// An unwrap that could stop must be left to the full clause.
-fn pre_only(
-    clause: &NativeClause,
-    meter: &mut dyn NativeKernelPreparationMeter,
-) -> Result<Vec<bool>, CompileError> {
+fn pre_only(clause: &NativeClause, code_bytes_limit: u64) -> Result<Vec<bool>, CompileError> {
     let mut output = Vec::<[bool; 2]>::with_capacity(clause.nodes.len());
+    check_artifact_size::<[bool; 2]>(code_bytes_limit, output.capacity())?;
     for node in &clause.nodes {
-        meter
-            .visit()
-            .map_err(|_| CompileError::PreparationStopped)?;
         let known = |index: usize, pre: bool| {
             output
                 .get(index)
@@ -263,9 +258,9 @@ impl RelationClause {
     pub(super) fn compile(
         clause: &NativeClause,
         entry: usize,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<(Self, Vec<usize>), CompileError> {
-        let pre = pre_only(clause, meter)?;
+        let pre = pre_only(clause, code_bytes_limit)?;
         let mut nodes = BTreeMap::new();
         let mut roots = Vec::new();
         let mut retain = |index: usize| {
@@ -274,13 +269,10 @@ impl RelationClause {
                 roots.len() - 1
             });
         };
-        let alternatives = alternatives::prepare(clause, &pre, meter, &mut retain)?;
+        let alternatives = alternatives::prepare(clause, &pre, code_bytes_limit, &mut retain)?;
         let mut pending = vec![clause.root];
         let mut visited = vec![false; clause.nodes.len()];
         while let Some(index) = pending.pop() {
-            meter
-                .visit()
-                .map_err(|_| CompileError::PreparationStopped)?;
             if std::mem::replace(
                 visited.get_mut(index).ok_or(CompileError::MalformedIr)?,
                 true,
@@ -308,8 +300,8 @@ impl RelationClause {
                 }
             }
         }
-        meter_table::<(usize, usize)>(meter, nodes.len())?;
-        meter_table::<bool>(meter, pre.len())?;
+        check_artifact_size::<(usize, usize)>(code_bytes_limit, nodes.len())?;
+        check_artifact_size::<bool>(code_bytes_limit, pre.len())?;
         Ok((
             Self {
                 alternatives,

@@ -95,7 +95,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Stop, StorageLease};
+use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::evidence::EvidenceMode;
@@ -174,6 +174,8 @@ use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
+
+pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 use smallvec::SmallVec;
 
 mod lanes;
@@ -186,7 +188,7 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{CandidateAdmission, GraphIdentityStore, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
-use super::native_prepare::{NativePreparationError, NativePreparationLimits, PreparationMeter};
+use super::native_prepare::{NativePreparationError, NativePreparationLimits};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
@@ -652,7 +654,6 @@ fn product_key_error(error: ExactKeyAccessError) -> StoreError {
 }
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
-pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 
 /// Why the run ended before its frontier emptied.
 enum Finish {
@@ -1262,7 +1263,6 @@ fn decide_model<'a>(
         })?;
         return Ok(bind_exact_run(request, evidence, run));
     }
-    let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
     let run = first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
@@ -1272,7 +1272,7 @@ fn decide_model<'a>(
             listed,
             retained,
             packing_workspace_bytes,
-            &mut native_meter,
+            native_limits,
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
@@ -1577,7 +1577,7 @@ fn check_safety<'a, 'capture>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
-    native_meter: &mut PreparationMeter<'_>,
+    native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1722,7 +1722,7 @@ fn check_safety<'a, 'capture>(
             &instances,
             limits,
             evidence,
-            native_meter,
+            native_limits,
             retained,
             accounting,
             execution_class,
@@ -5572,14 +5572,6 @@ where
         Ok(())
     }
 
-    fn retained_capacity_stop(&self) -> Halt {
-        Self::stopped(
-            ModelCheckLimit::AnalysisRetainedBytes,
-            self.resident.ceiling().unwrap_or(u64::MAX),
-        )
-        .into()
-    }
-
     fn allocation_refusal(requested: u64) -> Halt {
         EncodingRefusal::Allocation {
             requested: usize::try_from(requested).unwrap_or(usize::MAX),
@@ -6909,14 +6901,6 @@ where
             self.fingerprint,
             path_specific_violation.then_some(u64::try_from(self.nodes.len()).unwrap_or(u64::MAX)),
         );
-        let retained_bytes = query
-            .exact_len()
-            .map_err(product_key_error)
-            .map_err(product_store_error)?
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        if !self.resident.reserve_capacity(retained_bytes) {
-            return Err(self.retained_capacity_stop());
-        }
         let at: usize = self.nodes.len();
         self.nodes
             .try_reserve(1)

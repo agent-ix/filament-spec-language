@@ -121,29 +121,21 @@ impl OrdinaryProbe {
         }
     }
 
-    pub(super) fn reserve_retention(
+    pub(super) fn reserve_fingerprint_slot(
         self,
         fingerprint: &mut Option<FingerprintMembership>,
-        row: RowRef<'_>,
-        allowance: &Option<RetainedAllowance>,
-        denied: &mut Option<u64>,
-    ) -> Result<u64, StoreError> {
-        let charge = check_row_retention(allowance, row, denied)?;
+    ) -> Result<(), StoreError> {
         if matches!(self, Self::Exact(_)) {
-            return Ok(charge);
+            return Ok(());
         }
         let bytes = std::mem::size_of::<StateDigest>();
-        let charge = charge
-            .checked_add(bytes as u64)
-            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-        let charge = check_retained_charge(allowance, charge, denied)?;
         fingerprint
             .as_mut()
             .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?
             .digests
             .try_reserve(1)
             .map_err(|_| StoreError::allocation(bytes))?;
-        Ok(charge)
+        Ok(())
     }
 
     pub(super) fn commit(self, fingerprint: &mut Option<FingerprintMembership>) {
@@ -265,7 +257,6 @@ where
             rows,
             row_ids,
             origins,
-            allowance,
             relation,
             producer,
             origin_publisher,
@@ -277,7 +268,6 @@ where
             rows,
             row_ids,
             origins,
-            allowance,
             relation: *relation,
             producer,
             origin_publisher,
@@ -334,8 +324,6 @@ where
         }
         let row = root.row();
         let physical = self.rows.lookup_source(row).map_err(DiscoveryError::Row)?;
-        let mut retention_limit = None;
-        let mut charge = 0;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
         let metadata = RefCell::new(Some(root_transition_metadata));
@@ -376,7 +364,6 @@ where
                     .map_err(ExactStoreError::Projection)
                 },
                 |id, ordinal| {
-                    charge = check_position_retention(self.allowance, &mut retention_limit)?;
                     reserve_c1_sidecars(
                         c2_len,
                         id,
@@ -423,7 +410,6 @@ where
             let store = &mut *self.store;
             let row_ids = RefCell::new(&mut *self.row_ids);
             let origins = RefCell::new(&mut *self.origins);
-            let allowance = &*self.allowance;
             let ordinal = self.ordinal;
             let origin_publisher = &mut *self.origin_publisher;
             let c2_len = store.backend_len();
@@ -463,7 +449,6 @@ where
                         .map_err(ExactStoreError::Projection)
                     },
                     |id, branch_ordinal| {
-                        charge = check_row_retention(allowance, row, &mut retention_limit)?;
                         reserve_c1_sidecars(
                             c2_len,
                             id,
@@ -539,9 +524,6 @@ where
             if let Some(error) = callback_failure {
                 return Err(DiscoveryError::Callback(error));
             }
-            if let Some(limit) = retention_limit {
-                return Err(DiscoveryError::RetainedBytes { limit });
-            }
             let admitted = row_result.map_err(DiscoveryError::Row)?;
             let (id, branch_ordinal, committed) = admitted?;
             let CommittedC1Product::New {
@@ -555,9 +537,6 @@ where
                 )));
             };
             commit_c1_sidecars(id, row_id, origins, &mut self.row_ids, &mut self.origins);
-            if let Some(allowance) = self.allowance {
-                allowance.used = allowance.used.saturating_add(charge);
-            }
             debug_assert_eq!(branch_ordinal, self.ordinal);
             return Ok(CheckedStepDiscovery::New(id, output));
         };
@@ -566,9 +545,6 @@ where
                 *crate::model_check::exec::record(ctx, stop)
                     .expect("a poll refusal is a canonical stop"),
             ));
-        }
-        if let Some(limit) = retention_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
         }
         match result {
             Ok(TypedRootDiscovery::Existing(id)) => Ok(CheckedStepDiscovery::Existing(id)),
@@ -584,9 +560,6 @@ where
                     )));
                 };
                 commit_c1_sidecars(id, row_id, origins, &mut self.row_ids, &mut self.origins);
-                if let Some(allowance) = self.allowance {
-                    allowance.used = allowance.used.saturating_add(charge);
-                }
                 debug_assert_eq!(branch_ordinal, self.ordinal);
                 Ok(CheckedStepDiscovery::New(id, output))
             }
@@ -668,8 +641,6 @@ where
             )));
         }
         let row_id = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
-        let mut retained_limit = None;
-        let mut charge = 0;
         let parent = self.parent;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
@@ -677,7 +648,6 @@ where
         let origins = RefCell::new(&mut *self.origins);
         let origin_publisher = &mut *self.origin_publisher;
         let c2_len = self.store.backend_len();
-        let allowance = &self.allowance;
         let store = &mut *self.store;
         let result = store
             .discover_synthetic_step_prepared_by_fingerprint(
@@ -696,7 +666,6 @@ where
                         .map_err(ExactStoreError::Projection)
                 },
                 |id| {
-                    charge = check_position_retention(allowance, &mut retained_limit)?;
                     reserve_c1_sidecars(
                         c2_len,
                         id,
@@ -736,9 +705,6 @@ where
                     .expect("a poll refusal is a canonical stop"),
             ));
         }
-        if let Some(limit) = retained_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
-        }
         match result? {
             TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedDiscovery::New(id, committed) => {
@@ -753,9 +719,6 @@ where
                     )));
                 };
                 commit_c1_sidecars(id, row_id, origins, self.row_ids, self.origins);
-                if let Some(allowance) = self.allowance {
-                    allowance.used = allowance.used.saturating_add(charge);
-                }
                 Ok(CheckedStepDiscovery::New(id, output))
             }
         }
@@ -793,19 +756,13 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
             self.store
                 .discover_root_bytes(&query, || {
                     let prepare = || {
-                        let charge = prepare_sidecars(
-                            &self.allowance,
-                            None,
-                            remainder,
-                            &mut self.row_ids,
-                            &mut self.origins,
-                        )?;
+                        prepare_sidecars(&mut self.row_ids, &mut self.origins)?;
                         let origins =
                             prepare_root_origins(&mut self.origin_publisher, &root, source)
                                 .map_err(DiscoveryError::Store)?;
                         let (key, payload) = retain(root, ctx).map_err(DiscoveryError::Callback)?;
                         verify_remainder(&key, remainder)?;
-                        custody = Some((row_id, origins, charge, payload));
+                        custody = Some((row_id, origins, payload));
                         Ok(CompositeRowKey::new(row_id, key))
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
@@ -813,13 +770,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 .map_err(DiscoveryError::Store)
         } else {
             ensure_slot(&self.store)?;
-            let charge = prepare_sidecars(
-                &self.allowance,
-                Some(row),
-                remainder,
-                &mut self.row_ids,
-                &mut self.origins,
-            )?;
+            prepare_sidecars(&mut self.row_ids, &mut self.origins)?;
             self.rows
                 .reserve_admitted(row, |slot| {
                     let row_id = slot.id();
@@ -839,7 +790,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                                     retain(root, ctx).map_err(DiscoveryError::Callback)?;
                                 verify_remainder(&key, remainder)?;
                                 reservation = Some(slot.stage().map_err(DiscoveryError::Row)?);
-                                custody = Some((row_id, origins, charge, payload));
+                                custody = Some((row_id, origins, payload));
                                 Ok(CompositeRowKey::new(row_id, key))
                             };
                             prepare().map_err(|error| capture(&mut failure, error))
@@ -858,9 +809,8 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         match result? {
             Insertion::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             Insertion::New(id) => {
-                let (row, origins, charge, payload) = custody.ok_or_else(key_mismatch)?;
+                let (row, origins, payload) = custody.ok_or_else(key_mismatch)?;
                 commit_c1_sidecars(id, row, origins, &mut self.row_ids, &mut self.origins);
-                charge_retention(&mut self.allowance, charge);
                 Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
@@ -892,18 +842,11 @@ impl<
         let row = *self.row_ids.get(ordinal).ok_or_else(key_mismatch)?;
         let query = CompositeRowKey::new(row, remainder);
         let mut failure = None;
-        let mut charge = 0;
         let result = self
             .store
             .discover_successor_by(self.parent, None, &query, || {
                 let prepare = || {
-                    charge = prepare_sidecars(
-                        &self.allowance,
-                        None,
-                        remainder,
-                        self.row_ids,
-                        self.origins,
-                    )?;
+                    prepare_sidecars(self.row_ids, self.origins)?;
                     let origins = self.origins.get(ordinal).ok_or_else(key_mismatch)?;
                     let (key, payload) = retain(ctx).map_err(DiscoveryError::Callback)?;
                     verify_remainder(&key, remainder)?;
@@ -924,7 +867,6 @@ impl<
             CheckedStepDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             CheckedStepDiscovery::New(id, (origins, payload)) => {
                 commit_c1_sidecars(id, row, origins, self.row_ids, self.origins);
-                charge_retention(&mut self.allowance, charge);
                 Ok(CheckedStepDiscovery::New(id, (row, payload)))
             }
         }
@@ -1029,7 +971,6 @@ pub struct PreparedRootBatch<'a, 'root, 'r, 's, 'm, B, K> {
     rows: &'a ProductRows,
     row_ids: &'a mut Vec<ModelRowId>,
     origins: &'a mut Vec<RetainedRowOrigins>,
-    allowance: &'a mut Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'r BorrowedRelation<'s, 'm>,
     origin_publisher: &'a mut Option<RetainedOriginPublisher>,
@@ -1073,7 +1014,6 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
         let row = step.post_state();
         let parent_id = self.parent.parent;
         let parent_row = self.parent.parent_row;
-        let mut charge = 0;
         let mut failure = None;
         let retain_position = |source: ModelRowSourceWitness<'_>| {
             let row_id = source.id();
@@ -1102,13 +1042,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 .store
                 .discover_checked_row(parent_id, parent_row, step, &query, |_, _| {
                     let prepare = || {
-                        charge = prepare_sidecars(
-                            &self.parent.allowance,
-                            None,
-                            remainder,
-                            self.parent.row_ids,
-                            self.parent.origins,
-                        )?;
+                        prepare_sidecars(self.parent.row_ids, self.parent.origins)?;
                         retain_position(source)
                     };
                     prepare().map_err(|error| capture(&mut failure, error))
@@ -1116,13 +1050,7 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                 .map_err(DiscoveryError::Store)
         } else {
             ensure_slot(self.parent.store)?;
-            charge = prepare_sidecars(
-                &self.parent.allowance,
-                Some(row),
-                remainder,
-                self.parent.row_ids,
-                self.parent.origins,
-            )?;
+            prepare_sidecars(self.parent.row_ids, self.parent.origins)?;
             // The prospective row ID supports the borrowed composite query.
             // Only the admitted miss stages the row and retains the payload.
             self.parent
@@ -1167,7 +1095,6 @@ impl<R: ExactKeyView + ExactKeyFingerprint, B: ExactKeyBackend<CompositeRowKey<R
                     self.parent.origins,
                 );
                 self.physical = admitted_source;
-                charge_retention(&mut self.parent.allowance, charge);
                 Ok(CheckedStepDiscovery::New(id, (row_id, payload)))
             }
         }
@@ -1250,9 +1177,7 @@ where
         let physical = self.physical;
         let candidate_row = step.post_state();
         let parent = &mut *self.parent;
-        let mut retention_limit = None;
         let mut projection_failure = None;
-        let mut charge = 0;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
         let discovered = if let Some(source) = physical {
@@ -1286,9 +1211,6 @@ where
                         .map_err(ExactStoreError::Projection)
                 },
                 |id| {
-                    // This branch reuses an admitted C1 row. Charge its new
-                    // C2 position overhead without charging the row image again.
-                    charge = check_position_retention(&parent.allowance, &mut retention_limit)?;
                     reserve_c1_sidecars(
                         c2_len,
                         id,
@@ -1325,7 +1247,6 @@ where
             let rows = &parent.rows;
             let row_ids = RefCell::new(&mut parent.row_ids);
             let origins = RefCell::new(&mut parent.origins);
-            let allowance = &parent.allowance;
             let store = &mut parent.store;
             let origin_publisher = &mut parent.origin_publisher;
             let c2_len = store.backend_len();
@@ -1362,8 +1283,6 @@ where
                             .map_err(ExactStoreError::Projection)
                     },
                     |id| {
-                        charge =
-                            check_row_retention(allowance, candidate_row, &mut retention_limit)?;
                         reserve_c1_sidecars(
                             c2_len,
                             id,
@@ -1434,9 +1353,6 @@ where
             if let Some(error) = projection_failure {
                 return Err(DiscoveryError::Projection(error));
             }
-            if let Some(limit) = retention_limit {
-                return Err(DiscoveryError::RetainedBytes { limit });
-            }
             let admitted = result.map_err(DiscoveryError::Row)?;
             let (id, committed) = admitted?;
             let CommittedC1Product::New {
@@ -1456,9 +1372,6 @@ where
                 &mut parent.row_ids,
                 &mut parent.origins,
             );
-            if let Some(allowance) = parent.allowance {
-                allowance.used = allowance.used.saturating_add(charge);
-            }
             self.physical = admitted_source;
             return Ok(CheckedStepDiscovery::New(id, output));
         };
@@ -1470,9 +1383,6 @@ where
                 *crate::model_check::exec::record(ctx, stop)
                     .expect("a poll refusal is a canonical stop"),
             ));
-        }
-        if let Some(limit) = retention_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
         }
         match discovered {
             Ok(TypedDiscovery::Existing(id)) => Ok(CheckedStepDiscovery::Existing(id)),
@@ -1494,9 +1404,6 @@ where
                     &mut parent.row_ids,
                     &mut parent.origins,
                 );
-                if let Some(allowance) = parent.allowance {
-                    allowance.used = allowance.used.saturating_add(charge);
-                }
                 Ok(CheckedStepDiscovery::New(id, output))
             }
             Err(ExactStoreError::Store(error)) => Err(DiscoveryError::Store(error)),
@@ -1517,31 +1424,6 @@ fn verify_retained_key(
     }
 }
 
-/// Retained-key accounting remains local to the unmoved composite C5 path.
-fn check_retention_bytes(
-    allowance: &Option<RetainedAllowance>,
-    row_bytes: u64,
-    key: &(impl ExactKeyView + ?Sized),
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    let Some(allowance) = allowance else {
-        return Ok(0);
-    };
-    let key_bytes = key
-        .exact_len()
-        .map_err(|_| StoreError::new(StoreErrorCode::Read))?;
-    let charge = row_bytes
-        .checked_add(key_bytes)
-        .and_then(|bytes| bytes.checked_add(crate::model_check::check::EN1_STATE_OVERHEAD_BYTES));
-    match charge.filter(|charge| *charge <= allowance.limit - allowance.used) {
-        Some(charge) => Ok(charge),
-        None => {
-            *denied = Some(allowance.limit);
-            Err(StoreError::new(StoreErrorCode::Bound))
-        }
-    }
-}
-
 #[implements("FR-1097-AC-8", "FR-203-AC-14")]
 fn verify_remainder<R: ExactKeyView + ExactKeyFingerprint, Q: ExactKeyView + ?Sized, E>(
     retained: &R,
@@ -1557,36 +1439,10 @@ fn verify_remainder<R: ExactKeyView + ExactKeyFingerprint, Q: ExactKeyView + ?Si
 }
 
 #[implements("FR-1097-AC-8", "FR-203-AC-14")]
-fn prepare_sidecars<Q: ExactKeyView + ?Sized, E>(
-    allowance: &Option<RetainedAllowance>,
-    row: Option<RowRef<'_>>,
-    remainder: &Q,
+fn prepare_sidecars<E>(
     row_ids: &mut Vec<ModelRowId>,
     origins: &mut Vec<RetainedRowOrigins>,
-) -> Result<u64, DiscoveryError<E>> {
-    let mut refused = None;
-    let charge = if allowance.is_some() {
-        let physical = match row {
-            Some(row) => row
-                .retention_bytes()
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    DiscoveryError::Store(StoreError::new(StoreErrorCode::IdOverflow))
-                })?,
-            None => 0,
-        };
-        let c1_identity_bytes = 16;
-        let bytes = physical
-            .checked_add(c1_identity_bytes)
-            .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::IdOverflow)))?;
-        let result = check_retention_bytes(allowance, bytes, remainder, &mut refused);
-        if let Some(limit) = refused {
-            return Err(DiscoveryError::RetainedBytes { limit });
-        }
-        result.map_err(DiscoveryError::Store)?
-    } else {
-        0
-    };
+) -> Result<(), DiscoveryError<E>> {
     row_ids.try_reserve(1).map_err(|_| {
         DiscoveryError::Store(StoreError::allocation(std::mem::size_of::<ModelRowId>()))
     })?;
@@ -1595,13 +1451,7 @@ fn prepare_sidecars<Q: ExactKeyView + ?Sized, E>(
             RetainedRowOrigins,
         >()))
     })?;
-    Ok(charge)
-}
-
-fn charge_retention(allowance: &mut Option<RetainedAllowance>, charge: u64) {
-    if let Some(allowance) = allowance {
-        allowance.used += charge;
-    }
+    Ok(())
 }
 
 fn key_mismatch<E>() -> DiscoveryError<E> {
@@ -2617,16 +2467,6 @@ mod typed_step_tests {
                             },
                         )?;
                         assert!(matches!(result, CheckedStepDiscovery::New(_, _)));
-                        if index == 0 {
-                            let allowance = publisher.parent.allowance.as_mut().unwrap();
-                            allowance.limit = allowance
-                                .used
-                                .checked_add(super::super::super::check::EN1_STATE_OVERHEAD_BYTES)
-                                .unwrap();
-                        } else {
-                            let allowance = publisher.parent.allowance.as_ref().unwrap();
-                            assert_eq!(allowance.used, allowance.limit);
-                        }
                     }
                     Ok::<_, DiscoveryError<()>>(())
                 });
@@ -2638,7 +2478,7 @@ mod typed_step_tests {
 
     #[test]
     #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
-    fn new_remainder_on_retained_row_does_not_charge_row_again() {
+    fn new_remainder_on_retained_row_publishes_distinct_state() {
         let document = counter::document(false);
         let source = format!(
             "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
@@ -2655,7 +2495,7 @@ mod typed_step_tests {
                 .borrowed_relation(&start, "Safe", ctx)
                 .unwrap()
                 .unwrap();
-            let mut store = ProductDiscoveryStore::new(&relation, 3).with_retained_limit(u64::MAX);
+            let mut store = ProductDiscoveryStore::new(&relation, 3);
             let root = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
                     Ok(store

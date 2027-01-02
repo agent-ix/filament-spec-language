@@ -11,12 +11,10 @@ use fsl_engine_explicit::model_check::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
-    model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
-    ExpansionFailure, ExplorationLimits, InitialStream, NativeCandidatePhase,
+    model::ModelSimState, ExpansionFailure, ExplorationLimits, InitialStream, NativeCandidatePhase,
     NativeCandidatePhaseObserver, NativeCandidatePhaseReply, NativeCandidateVerifierBinding,
-    NativeExpansionPageEvent, NativeKernelPreparationCapability, NativeKernelProviderFailure,
-    NativeParentOrdinal, NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow,
-    TransitionSystem,
+    NativeExpansionPageEvent, NativeKernelProviderFailure, NativeParentOrdinal, NativeRowOrdinal,
+    NativeStoredParentRange, NativeStoredParentRow, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -33,25 +31,25 @@ impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
     fn compile(
         &self,
         ir: std::sync::Arc<fsl_eval::simulation::model::native_ir::NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<
         std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
         fsl_eval::simulation::NativeKernelCompileError,
     > {
         assert!(ir.invariants.is_empty(), "C4 owns every current-state read");
-        fsl_jit::NativeModelCompiler.compile(ir, meter)
+        fsl_jit::NativeModelCompiler.compile(ir, code_bytes_limit)
     }
 
     fn compile_predicates(
         &self,
         batch: std::sync::Arc<fsl_eval::simulation::model::predicate_kernel::NativePredicateBatch>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<
         Option<fsl_eval::simulation::model::predicate_kernel::NativeCompiledPredicates>,
         fsl_eval::simulation::NativeKernelCompileError,
     > {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        fsl_jit::NativeModelCompiler.compile_predicates(batch, meter)
+        fsl_jit::NativeModelCompiler.compile_predicates(batch, code_bytes_limit)
     }
 }
 
@@ -62,12 +60,12 @@ impl fsl_eval::simulation::NativeKernelCompiler for RebindingCompiler {
     fn compile(
         &self,
         ir: std::sync::Arc<fsl_eval::simulation::NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<
         std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
         fsl_eval::simulation::NativeKernelCompileError,
     > {
-        fsl_jit::NativeModelCompiler.compile(std::sync::Arc::new((*ir).clone()), meter)
+        fsl_jit::NativeModelCompiler.compile(std::sync::Arc::new((*ir).clone()), code_bytes_limit)
     }
 }
 
@@ -548,83 +546,7 @@ fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop(
     }
 }
 
-struct PreparationMeter;
-
-impl NativeKernelPreparationMeter for PreparationMeter {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-
-    fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct RecordingPreparationMeter {
-    visits: u64,
-    retained_bytes: u64,
-    reuse_capability: Option<NativeKernelPreparationCapability>,
-}
-
-impl NativeKernelPreparationMeter for RecordingPreparationMeter {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.visits = self.visits.saturating_add(1);
-        Ok(())
-    }
-
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
-        Ok(())
-    }
-
-    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
-        self.reuse_capability.clone()
-    }
-
-    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-}
-
-struct BudgetPreparationMeter {
-    visit_limit: u64,
-    byte_limit: u64,
-    visits: u64,
-    retained_bytes: u64,
-}
-
-impl BudgetPreparationMeter {
-    fn new(visit_limit: u64, byte_limit: u64) -> Self {
-        Self {
-            visit_limit,
-            byte_limit,
-            visits: 0,
-            retained_bytes: 0,
-        }
-    }
-}
-
-impl NativeKernelPreparationMeter for BudgetPreparationMeter {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        if self.visits >= self.visit_limit {
-            return Err(NativeKernelPreparationStopped);
-        }
-        self.visits += 1;
-        Ok(())
-    }
-
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        let Some(retained_bytes) = self.retained_bytes.checked_add(bytes) else {
-            return Err(NativeKernelPreparationStopped);
-        };
-        if retained_bytes > self.byte_limit {
-            return Err(NativeKernelPreparationStopped);
-        }
-        self.retained_bytes = retained_bytes;
-        Ok(())
-    }
-}
+const NATIVE_CODE_BYTES_LIMIT: u64 = u64::MAX;
 
 struct FailingPhaseObserver {
     binding: NativeCandidateVerifierBinding,
@@ -773,7 +695,7 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
         .expect("the checked finite model admits");
     assert!(system
-        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .prepare_native_successors(&ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the complete native provider prepares"));
 
     let layout = system
@@ -1128,7 +1050,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
         .expect("the checked finite model admits");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the complete native provider prepares"));
     let root_state = system
         .generated_initial()
@@ -1563,7 +1485,7 @@ fn prepared_range_reports_both_violations_only_on_their_own_parent() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["OnlyZero", "UnderTwo"]);
     assert!(system
-        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .prepare_native_successors(&ctx, NATIVE_CODE_BYTES_LIMIT)
         .unwrap());
     let mut arena = ModelRowArena::try_new().unwrap();
     let rows = [(5, initial), (6, bad)].map(|(ordinal, state)| {
@@ -1660,7 +1582,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
             .expect("the checked input admits before compilation");
     assert!(
         matches!(
-            foreign_system.prepare_native_successors(&setup_ctx, &mut PreparationMeter),
+            foreign_system.prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT),
             Err(fsl_eval::simulation::NativeModelPreparationError::Compile(
                 fsl_eval::simulation::NativeKernelCompileError::MalformedIr
             ))
@@ -1676,7 +1598,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
         .expect("the checked finite model admits");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the complete native provider prepares"));
     let layout = system
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
@@ -2018,7 +1940,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     };
     let system = ModelSystem::new(request, &mut setup_ctx).expect("origin model system");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("reference-bearing native provider prepares"));
     let initial_ctx = root.exec();
     let state = system
@@ -2423,7 +2345,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let plain_system = ModelSystem::new(plain_subject.simulation, &mut plain_setup)
         .expect("reference-free finite model admits");
     assert!(plain_system
-        .prepare_native_successors(&plain_setup, &mut PreparationMeter)
+        .prepare_native_successors(&plain_setup, NATIVE_CODE_BYTES_LIMIT)
         .expect("reference-free provider prepares"));
     let plain_state = plain_system
         .generated_initial()
@@ -2546,45 +2468,22 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
         .expect("the checked finite model admits");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the compiled provider prepares"));
 
     let ir = system
         .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the same admitted model exports")
         .expect("the model has a finite native layout");
-    let mut measured_compiler_budget = RecordingPreparationMeter::default();
-    fsl_jit::NativeModelCompiler
-        .prepare(ir.clone(), &mut measured_compiler_budget)
-        .expect("the baseline compiler preparation succeeds");
-    let mut exact_cpu_budget = BudgetPreparationMeter::new(
-        measured_compiler_budget.visits,
-        measured_compiler_budget.retained_bytes,
-    );
-    let mut verifier_meter = RecordingPreparationMeter {
-        reuse_capability: Some(NativeKernelPreparationCapability::new()),
-        ..RecordingPreparationMeter::default()
-    };
     let prepared_verifier = fsl_jit::NativeModelCompiler
-        .prepare(ir, &mut exact_cpu_budget)
-        .expect("CPU-only preparation succeeds at exactly its measured work/code budget");
-    assert_eq!(exact_cpu_budget.visits, measured_compiler_budget.visits);
-    assert_eq!(
-        exact_cpu_budget.retained_bytes,
-        measured_compiler_budget.retained_bytes
-    );
+        .prepare(ir, NATIVE_CODE_BYTES_LIMIT)
+        .expect("CPU-only preparation succeeds under the artifact size bound");
     let verifier = prepared_verifier
-        .candidate_phase_verifier(0, &mut verifier_meter)
+        .candidate_phase_verifier(0)
         .expect("the operation phase verifier binds");
-    assert!(verifier_meter.visits > 0);
-    assert!(verifier_meter.retained_bytes > 0);
-    let requested_work = verifier_meter.visits;
-    let requested_bytes = verifier_meter.retained_bytes;
     let verifier_again = prepared_verifier
-        .candidate_phase_verifier(0, &mut verifier_meter)
-        .expect("the cached operation verifier reuses the admitted binding");
-    assert_eq!(verifier_meter.visits, requested_work);
-    assert_eq!(verifier_meter.retained_bytes, requested_bytes);
+        .candidate_phase_verifier(0)
+        .expect("the cached operation verifier is reused");
     drop(verifier_again);
     let mut observer = RecordingPhaseObserver {
         verifier,
@@ -2759,7 +2658,7 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut setup_ctx)
         .expect("the checked model admits");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the native provider prepares"));
     let ir = system
         .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
@@ -2768,8 +2667,8 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let binding = NativeCandidateVerifierBinding::from_model_layout_metered(
         std::sync::Arc::new(ir),
         0,
-        &mut || PreparationMeter.visit(),
-        &mut |bytes| PreparationMeter.retain_code(bytes),
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        &mut |_| Ok::<(), std::convert::Infallible>(()),
     )
     .expect("the GPU observer binds the exact operation and layout");
     let initial = system
@@ -3044,7 +2943,7 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut setup_ctx)
         .expect("the checked model admits");
     assert!(system
-        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .prepare_native_successors(&setup_ctx, NATIVE_CODE_BYTES_LIMIT)
         .expect("the native provider prepares"));
     let ir = system
         .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
@@ -3064,8 +2963,8 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let binding = NativeCandidateVerifierBinding::from_model_layout_metered(
         std::sync::Arc::new(ir),
         0,
-        &mut || PreparationMeter.visit(),
-        &mut |bytes| PreparationMeter.retain_code(bytes),
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        &mut |_| Ok::<(), std::convert::Infallible>(()),
     )
     .expect("the observer binds the checked operation and metered layout");
     let initial = system
@@ -3726,7 +3625,7 @@ fn prepare_ordinary_invariant<'s, 'm>(
         .unwrap()
         .unwrap();
     relation
-        .prepare_invariant(initial, eval, &mut PreparationMeter)
+        .prepare_invariant(initial, eval, NATIVE_CODE_BYTES_LIMIT)
         .unwrap();
     relation
 }

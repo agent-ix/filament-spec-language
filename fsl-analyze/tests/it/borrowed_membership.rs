@@ -460,21 +460,9 @@ fn a_vacant_reference_literal_cannot_be_folded_to_a_distinct_receiver() {
 #[test]
 #[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn fixed_sparse_population_rejects_presence_changes_and_full_population_compilation() {
-    use fsl_eval::simulation::model::{
-        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-    };
     use fsl_eval::simulation::runtime_contract::RowRef;
     use std::sync::Arc;
 
-    struct NeverCompile;
-    impl NativeKernelPreparationMeter for NeverCompile {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            panic!("compiling a sparse receiver set")
-        }
-        fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
-            panic!("retaining code for a sparse receiver set")
-        }
-    }
     let source = world(Frame::WriteSelf);
     let root = TestRoot::new();
     let mut ctx = root.exec();
@@ -488,7 +476,7 @@ fn fixed_sparse_population_rejects_presence_changes_and_full_population_compilat
         .borrowed_relation(start, "Live", &mut ctx)
         .unwrap()
         .unwrap();
-    assert!(relation.compile(&mut NeverCompile).unwrap().is_none());
+    assert!(relation.compile(0).unwrap().is_none());
     let view = system.packed_layout(&ctx).unwrap().unwrap().view().unwrap();
     let bit = |key: &str| {
         view.objects

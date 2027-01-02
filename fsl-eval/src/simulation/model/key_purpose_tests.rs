@@ -499,8 +499,6 @@ fn range_session_runs_active_empty_active_parents_with_global_continuity() {
             .set(super::InstalledNativeKernel {
                 kernel: std::sync::Arc::new(RangeFixtureKernel { ir: ir.clone() }),
                 model: ir,
-                retained: 0,
-                owner: None,
             })
             .is_ok());
         with_context(|ctx| {

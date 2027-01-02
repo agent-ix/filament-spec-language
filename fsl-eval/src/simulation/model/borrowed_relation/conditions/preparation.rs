@@ -17,7 +17,7 @@ use super::super::super::{
         CompiledPredicateKernel, NativeCompiledPredicates, NativePredicateBatch,
         NativePredicateSite, PredicateCapability, PredicateDecline,
     },
-    ClauseInfo, NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+    ClauseInfo, NativeKernelCompileError, NativeKernelCompiler,
 };
 use super::super::{
     observation::read_failure, stop, EvalContext, ExpansionFailure, ModelSystem, PackedLayout,
@@ -225,16 +225,9 @@ impl PredicateBuilder {
 pub(super) fn checked_entries(
     batch: &Arc<NativePredicateBatch>,
     compiler: &dyn NativeKernelCompiler,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
-    let check = |meter: &mut dyn NativeKernelPreparationMeter| {
-        meter
-            .check_reuse()
-            .map_err(|_| NativeKernelCompileError::PreparationStopped)
-    };
-    check(meter)?;
-    let compiled = compiler.compile_predicates(Arc::clone(batch), meter);
-    check(meter)?;
+    let compiled = compiler.compile_predicates(Arc::clone(batch), code_bytes_limit);
     let Some(rows) = compiled? else {
         return Ok(None);
     };

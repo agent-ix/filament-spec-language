@@ -15,9 +15,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module, ModuleReloc};
 use fsl_eval::simulation::{
-    NativeClause, NativeExpression, NativeFrameAction, NativeFrameObject,
-    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeObservation,
-    NativeValueDomain,
+    NativeClause, NativeExpression, NativeFrameAction, NativeFrameObject, NativeModelIr,
+    NativeObservation, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -76,10 +75,7 @@ pub(super) struct CompiledClauses {
 }
 
 impl CompiledClauses {
-    pub(super) fn compile(
-        ir: &NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Self, CompileError> {
+    pub(super) fn compile(ir: &NativeModelIr, code_bytes_limit: u64) -> Result<Self, CompileError> {
         let mut clauses = Vec::new();
         let invariants = (0..ir.invariants.len()).collect::<Vec<_>>();
         clauses.extend(ir.invariants.iter().map(ClauseJob::predicate));
@@ -108,7 +104,8 @@ impl CompiledClauses {
                     .postconditions
                     .iter()
                     .map(|clause| {
-                        let (plan, roots) = RelationClause::compile(clause, clauses.len(), meter)?;
+                        let (plan, roots) =
+                            RelationClause::compile(clause, clauses.len(), code_bytes_limit)?;
                         if !roots.is_empty() {
                             clauses.push(ClauseJob {
                                 clause,
@@ -121,12 +118,12 @@ impl CompiledClauses {
                     .collect::<Result<Vec<_>, CompileError>>()
             })
             .collect::<Result<Vec<_>, CompileError>>()?;
-        meter_table::<usize>(meter, invariants.capacity())?;
-        meter_nested(meter, &preconditions)?;
-        meter_nested(meter, &postconditions)?;
-        meter_nested(meter, &relations)?;
+        check_artifact_size::<usize>(code_bytes_limit, invariants.capacity())?;
+        check_nested_artifacts::<usize>(code_bytes_limit, &preconditions)?;
+        check_nested_artifacts::<usize>(code_bytes_limit, &postconditions)?;
+        check_nested_artifacts::<RelationClause>(code_bytes_limit, &relations)?;
         Ok(Self {
-            code: Self::emit(ir, meter, clauses)?,
+            code: Self::emit(ir, code_bytes_limit, clauses)?,
             invariants,
             preconditions,
             postconditions,
@@ -136,12 +133,12 @@ impl CompiledClauses {
 
     pub(super) fn predicates(
         ir: &NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
         selected: Vec<&NativeClause>,
     ) -> Result<Self, CompileError> {
         let jobs = selected.into_iter().map(ClauseJob::predicate).collect();
         Ok(Self {
-            code: Self::emit(ir, meter, jobs)?,
+            code: Self::emit(ir, code_bytes_limit, jobs)?,
             invariants: Vec::new(),
             preconditions: Vec::new(),
             postconditions: Vec::new(),
@@ -151,7 +148,7 @@ impl CompiledClauses {
 
     fn emit(
         ir: &NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
         clauses: Vec<ClauseJob<'_>>,
     ) -> Result<PackedModule, CompileError> {
         let mut module = packed_module()?;
@@ -186,11 +183,11 @@ impl CompiledClauses {
             .iter()
             .map(|job| job.roots.len())
             .collect::<Vec<_>>();
-        meter_table::<FuncId>(meter, ids.capacity())?;
-        meter_table::<usize>(meter, local_slots.capacity())?;
-        meter_table::<usize>(meter, result_slots.capacity())?;
+        check_artifact_size::<FuncId>(code_bytes_limit, ids.capacity())?;
+        check_artifact_size::<usize>(code_bytes_limit, local_slots.capacity())?;
+        check_artifact_size::<usize>(code_bytes_limit, result_slots.capacity())?;
         for (id, job) in ids.iter().zip(&clauses) {
-            emit_clause(&mut module, *id, &signature, job, ir, meter)?;
+            emit_clause(&mut module, *id, &signature, job, ir, code_bytes_limit)?;
         }
         module
             .finalize_definitions()
@@ -261,10 +258,7 @@ pub(super) struct CompiledFrames {
 }
 
 impl CompiledFrames {
-    pub(super) fn compile(
-        ir: &NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Self, CompileError> {
+    pub(super) fn compile(ir: &NativeModelIr, code_bytes_limit: u64) -> Result<Self, CompileError> {
         let mut module = packed_module()?;
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -291,10 +285,17 @@ impl CompiledFrames {
             .iter()
             .map(operation_local_slots)
             .collect::<Result<Vec<_>, _>>()?;
-        meter_table::<FuncId>(meter, ids.capacity())?;
-        meter_table::<usize>(meter, local_slots.capacity())?;
+        check_artifact_size::<FuncId>(code_bytes_limit, ids.capacity())?;
+        check_artifact_size::<usize>(code_bytes_limit, local_slots.capacity())?;
         for (id, operation) in ids.iter().zip(&ir.operations) {
-            emit_frame(&mut module, *id, &signature, operation, ir, meter)?;
+            emit_frame(
+                &mut module,
+                *id,
+                &signature,
+                operation,
+                ir,
+                code_bytes_limit,
+            )?;
         }
         module
             .finalize_definitions()
@@ -332,29 +333,27 @@ impl CompiledFrames {
 }
 
 #[implements("FR-1070-AC-7")]
-pub(super) fn meter_table<T>(
-    meter: &mut dyn NativeKernelPreparationMeter,
+pub(super) fn check_artifact_size<T>(
+    code_bytes_limit: u64,
     capacity: usize,
 ) -> Result<(), CompileError> {
     let bytes = capacity
         .checked_mul(std::mem::size_of::<T>())
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or(CompileError::Allocation)?;
-    if bytes != 0 {
-        meter
-            .retain_code(bytes)
-            .map_err(|_| CompileError::PreparationStopped)?;
+    if bytes > code_bytes_limit {
+        return Err(CompileError::PreparationStopped);
     }
     Ok(())
 }
 
-pub(super) fn meter_nested<T>(
-    meter: &mut dyn NativeKernelPreparationMeter,
+pub(super) fn check_nested_artifacts<T>(
+    code_bytes_limit: u64,
     tables: &Vec<Vec<T>>,
 ) -> Result<(), CompileError> {
-    meter_table::<Vec<T>>(meter, tables.capacity())?;
+    check_artifact_size::<Vec<T>>(code_bytes_limit, tables.capacity())?;
     for table in tables {
-        meter_table::<T>(meter, table.capacity())?;
+        check_artifact_size::<T>(code_bytes_limit, table.capacity())?;
     }
     Ok(())
 }
@@ -459,11 +458,8 @@ fn emit_frame(
     signature: &cranelift_codegen::ir::Signature,
     operation: &fsl_eval::simulation::NativeOperation,
     ir: &NativeModelIr,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<(), CompileError> {
-    meter
-        .visit()
-        .map_err(|NativeKernelPreparationStopped| CompileError::PreparationStopped)?;
     let mut context = module.make_context();
     context.func.signature.clone_from(signature);
     let mut builder_context = FunctionBuilderContext::new();
@@ -743,7 +739,7 @@ fn emit_frame(
     builder.ins().return_(&[accepted]);
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
-    define_metered(module, id, &mut context, meter)
+    define_checked(module, id, &mut context, code_bytes_limit)
 }
 
 fn load_local(
@@ -912,11 +908,8 @@ fn emit_clause(
     signature: &cranelift_codegen::ir::Signature,
     job: &ClauseJob<'_>,
     ir: &NativeModelIr,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<(), CompileError> {
-    meter
-        .visit()
-        .map_err(|NativeKernelPreparationStopped| CompileError::PreparationStopped)?;
     let mut context = module.make_context();
     context.func.signature.clone_from(signature);
     let mut builder_context = FunctionBuilderContext::new();
@@ -934,12 +927,15 @@ fn emit_clause(
         return Err(CompileError::Abi);
     };
     let clause = job.clause;
-    let mut pre_values = Vec::with_capacity(clause.nodes.len());
+    let mut pre_values = Vec::new();
+    pre_values
+        .try_reserve_exact(clause.nodes.len())
+        .map_err(|_| CompileError::Define)?;
     let mut lowered = Vec::new();
+    lowered
+        .try_reserve_exact(clause.nodes.len())
+        .map_err(|_| CompileError::Define)?;
     for node in &clause.nodes {
-        meter
-            .visit()
-            .map_err(|_| CompileError::PreparationStopped)?;
         let pre_value = lower_expression(
             &mut builder,
             &node.expression,
@@ -988,14 +984,14 @@ fn emit_clause(
     builder.ins().return_(&[]);
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
-    define_metered(module, id, &mut context, meter)
+    define_checked(module, id, &mut context, code_bytes_limit)
 }
 
-fn define_metered(
+fn define_checked(
     module: &mut JITModule,
     id: FuncId,
     context: &mut cranelift_codegen::Context,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<(), CompileError> {
     context
         .compile(module.isa(), &mut ControlPlane::default())
@@ -1003,9 +999,9 @@ fn define_metered(
     let compiled = context.compiled_code().ok_or(CompileError::Define)?;
     let code = compiled.code_buffer();
     let bytes = u64::try_from(code.len()).map_err(|_| CompileError::MalformedIr)?;
-    meter
-        .retain_code(bytes)
-        .map_err(|NativeKernelPreparationStopped| CompileError::PreparationStopped)?;
+    if bytes > code_bytes_limit {
+        return Err(CompileError::PreparationStopped);
+    }
     let relocations = compiled
         .buffer
         .relocs()
@@ -1699,25 +1695,11 @@ mod option_tag_tests {
     use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
     use fsl_eval::simulation::{
         NativeClause, NativeExpression, NativeExpressionNode, NativeFieldLayout, NativeFrameAction,
-        NativeFrameObject, NativeInitialStates, NativeKernelPreparationMeter,
-        NativeKernelPreparationStopped, NativeLiteral, NativeModelIr, NativeObjectIdentity,
+        NativeFrameObject, NativeInitialStates, NativeLiteral, NativeModelIr, NativeObjectIdentity,
         NativeObjectLayout, NativeObservation, NativeOperation, NativeSourceLocus,
         NativeStateLayout, NativeValueDomain, NativeVariantLayout,
     };
     use fsl_foundation::setting::default_value_limits;
-
-    #[derive(Default)]
-    struct Meter;
-
-    impl NativeKernelPreparationMeter for Meter {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            Ok(())
-        }
-
-        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            Ok(())
-        }
-    }
 
     fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
         filament_checked::key::DeclarationKey {
@@ -1799,7 +1781,7 @@ mod option_tag_tests {
             }],
             invariants: Vec::new(),
         };
-        let frames = CompiledFrames::compile(&ir, &mut Meter).expect("native frame compiles");
+        let frames = CompiledFrames::compile(&ir, u64::MAX).expect("native frame compiles");
         (ir, frames)
     }
 
@@ -1829,8 +1811,7 @@ mod option_tag_tests {
             }],
             root: 0,
         };
-        let mut meter = Meter;
-        let compiled = super::CompiledClauses::predicates(ir, &mut meter, vec![&clause])
+        let compiled = super::CompiledClauses::predicates(ir, u64::MAX, vec![&clause])
             .expect("native field reader compiles");
         let mut output = [0_u128];
         compiled
@@ -1937,13 +1918,9 @@ mod option_tag_tests {
             NativeExpression::Present(0),
             NativeValueDomain::Boolean,
         );
-        let mut meter = Meter;
-        let compiled = super::CompiledClauses::predicates(
-            &ir,
-            &mut meter,
-            vec![&some_clause, &present_clause],
-        )
-        .expect("option rank expressions compile");
+        let compiled =
+            super::CompiledClauses::predicates(&ir, u64::MAX, vec![&some_clause, &present_clause])
+                .expect("option rank expressions compile");
         let mut output = [0_u128];
         compiled
             .ranks(0, &[1], &[0], 0, &mut output)

@@ -30,7 +30,7 @@ pub(super) enum Request {
 pub(super) enum Reply {
     Position(u128),
     Fragment(Fragment),
-    Captured(Event, Option<StorageLease>),
+    Captured(Event),
 }
 
 pub(super) struct Fragment {

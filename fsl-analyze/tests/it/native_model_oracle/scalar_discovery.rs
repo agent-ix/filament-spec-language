@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exercise prepared C3 positions, C4 findings and first predecessors.
 
-use super::{NativeParentOrdinal, PreparationMeter, TestRoot, TransitionSystem};
+use super::{NativeParentOrdinal, TestRoot, TransitionSystem};
 use filament_checked::key::DeclarationKey;
 use fsl_engine_kernel::model_check::{
     runtime_contract::{Insertion, StoreErrorCode, StoreProductStateId},
@@ -161,7 +161,7 @@ fn checked_conservation_coalesces_the_saturated_boundary() {
                 .unwrap()
                 .unwrap();
             prepared
-                .prepare_invariant(initial, &mut ctx, &mut PreparationMeter)
+                .prepare_invariant(initial, &mut ctx, u64::MAX)
                 .unwrap();
             let exact = system
                 .interpreted_borrowed_relation(initial, claim, &mut ctx)
@@ -364,7 +364,7 @@ fn ordinary_direct_conservation_matches_exact_occurrences() {
             .unwrap()
             .unwrap();
         prepared
-            .prepare_invariant(initial, &mut eval, &mut PreparationMeter)
+            .prepare_invariant(initial, &mut eval, u64::MAX)
             .unwrap();
         assert_eq!(exact.completed_delivery(), None);
         assert_eq!(prepared.completed_delivery(), None);
@@ -467,7 +467,7 @@ fn ordinary_mixed_packed_and_exact_positions_share_the_cursor() {
         .unwrap()
         .unwrap();
     prepared
-        .prepare_invariant(initial, &mut eval, &mut PreparationMeter)
+        .prepare_invariant(initial, &mut eval, u64::MAX)
         .unwrap();
     let (summary, edges) =
         capture_ordinary_edges(&prepared, initial, &mut eval, false, "Moved", true);
@@ -526,7 +526,7 @@ fn prepared_discovery_retains_only_the_issuing_relations_checked_step() {
         .unwrap()
         .unwrap();
     relation
-        .prepare_invariant(initial, &mut ctx, &mut PreparationMeter)
+        .prepare_invariant(initial, &mut ctx, u64::MAX)
         .unwrap();
     let other = system
         .borrowed_relation(initial, "Safe", &mut ctx)
@@ -662,9 +662,8 @@ fn prepared_discovery_retains_only_the_issuing_relations_checked_step() {
 
 use fsl_eval::simulation::{
     model::{ModelKeyExpansionError, NativeScalarPositionExecutor, NativeScalarPositionOutcome},
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
-    NativeKernelProviderFailure, NativeModelIr, NativeScalarAction, NativeScalarPlan,
-    NativeSuccessorKernel,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelProviderFailure, NativeModelIr,
+    NativeScalarAction, NativeScalarPlan, NativeSuccessorKernel,
 };
 use std::sync::Arc;
 
@@ -683,7 +682,7 @@ impl NativeKernelCompiler for Fault {
     fn compile(
         &self,
         ir: Arc<NativeModelIr>,
-        _: &mut dyn NativeKernelPreparationMeter,
+        _: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
         Ok(Arc::new(Kernel(ir, *self)))
     }
@@ -791,7 +790,7 @@ fn prepared_discovery_checks_provider_root_frame_and_disabled_stop() {
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
             .unwrap();
-        let prepared = relation.prepare_invariant(initial, &mut ctx, &mut PreparationMeter);
+        let prepared = relation.prepare_invariant(initial, &mut ctx, u64::MAX);
         let invalid = matches!(fault, Fault::Root | Fault::Receiver);
         assert_eq!(
             probe

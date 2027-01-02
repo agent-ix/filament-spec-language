@@ -46,8 +46,6 @@ pub enum DiscoveryError<E> {
     Projection(RowKeyExpansionError),
     /// The caller's typed miss hook failed before publication.
     Callback(E),
-    /// The next distinct row would exceed the item's retained-state allowance.
-    RetainedBytes { limit: u64 },
     /// Publication was cancelled after staging and before the commit point.
     Cancelled(fsl_foundation::stop_record::StopRecord),
 }
@@ -492,7 +490,6 @@ pub struct ProductDiscoveryStore<
     rows: ProductRows,
     row_ids: Vec<ModelRowId>,
     origins: Vec<RetainedRowOrigins>,
-    allowance: Option<RetainedAllowance>,
     relation: BorrowedRelationKey,
     producer: &'relation BorrowedRelation<'system, 'model>,
     origin_publisher: Option<RetainedOriginPublisher>,
@@ -525,7 +522,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             rows: ProductRows::new(producer.packed_layout().clone()),
             row_ids: Vec::new(),
             origins: Vec::new(),
-            allowance: None,
             relation,
             producer,
             origin_publisher,
@@ -542,12 +538,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
         B: TypedExactKeyBackend<K>,
     {
         self.store.begin_root_batch()
-    }
-
-    /// Apply the per-item logical retained-state allowance to this empty store.
-    pub(crate) fn with_retained_limit(mut self, limit: u64) -> Self {
-        self.allowance = Some(RetainedAllowance { limit, used: 0 });
-        self
     }
 }
 
@@ -592,8 +582,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
             ctx,
         )?;
         let mut callback_error = None;
-        let mut retained_limit = None;
-        let mut charge = 0;
         let mut row_error = None;
         let mut cancelled = None;
 
@@ -612,7 +600,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
             let rows = &self.rows;
             let row_ids = &mut self.row_ids;
             let origins = &mut self.origins;
-            let allowance = &mut self.allowance;
             let digests = &mut self.fingerprint;
             let store = &mut self.store;
             let origin_publisher = &mut self.origin_publisher;
@@ -625,12 +612,7 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
                     |_| false,
                     |id, _ordinal| {
                         reserve_c1_sidecars(c2_len, id, row_ids, origins)?;
-                        charge = probe.reserve_retention(
-                            digests,
-                            row,
-                            allowance,
-                            &mut retained_limit,
-                        )?;
+                        probe.reserve_fingerprint_slot(digests)?;
                         let root_origins =
                             prepare_root_origins(origin_publisher, &root, slot.source_witness())?;
                         let payload = match retain(root, ctx) {
@@ -677,9 +659,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
         if let Some(stop) = cancelled {
             return Err(DiscoveryError::Cancelled(stop));
         }
-        if let Some(limit) = retained_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
-        }
         match discovered.map_err(DiscoveryError::Store)? {
             TypedRootDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedRootDiscovery::New(id, _ordinal, (row_id, row_origins, payload)) => {
@@ -691,9 +670,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBack
                     &mut self.origins,
                 );
                 probe.commit(&mut self.fingerprint);
-                if let Some(allowance) = &mut self.allowance {
-                    allowance.used = allowance.used.saturating_add(charge);
-                }
                 Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
@@ -736,7 +712,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
             rows,
             row_ids,
             origins: retained_origins,
-            allowance,
             relation: relation_key,
             producer: relation,
             origin_publisher,
@@ -762,7 +737,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
                     rows,
                     row_ids,
                     origins: retained_origins,
-                    allowance,
                     relation: *relation_key,
                     producer: relation,
                     origin_publisher,
@@ -835,7 +809,6 @@ pub struct ParentPublisher<'p, 'r, 's, 'm, B = MemoryBackend<Vec<u8>>, K = Vec<u
     rows: &'p ProductRows,
     row_ids: &'p mut Vec<ModelRowId>,
     origins: &'p mut Vec<RetainedRowOrigins>,
-    allowance: &'p mut Option<RetainedAllowance>,
     origin_publisher: &'p mut Option<RetainedOriginPublisher>,
     fingerprint: &'p mut Option<FingerprintMembership>,
     relation: BorrowedRelationKey,
@@ -918,8 +891,6 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         )?;
         let mut callback_error = None;
         let mut origin_error = None;
-        let mut retention_limit = None;
-        let mut charge = 0;
         let mut row_error = None;
         let mut cancelled = None;
         let parent = self.parent;
@@ -941,7 +912,6 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             let rows = &self.rows;
             let row_ids = &mut self.row_ids;
             let retained_origins = &mut self.origins;
-            let allowance = &mut self.allowance;
             let digests = &mut self.fingerprint;
             let store = &mut self.store;
             let origin_publisher = &mut self.origin_publisher;
@@ -959,12 +929,7 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                     |_| false,
                     |id| {
                         reserve_c1_sidecars(c2_len, id, row_ids, retained_origins)?;
-                        charge = probe.reserve_retention(
-                            digests,
-                            candidate_row,
-                            allowance,
-                            &mut retention_limit,
-                        )?;
+                        probe.reserve_fingerprint_slot(digests)?;
                         let origins = prepare_step_origins(
                             origin_publisher,
                             origin_step,
@@ -1018,26 +983,15 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         if let Some(stop) = cancelled {
             return Err(DiscoveryError::Cancelled(stop));
         }
-        if let Some(limit) = retention_limit {
-            return Err(DiscoveryError::RetainedBytes { limit });
-        }
         match discovered.map_err(DiscoveryError::Store)? {
             TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedDiscovery::New(id, (row_id, origins, payload)) => {
                 commit_c1_sidecars(id, row_id, origins, &mut self.row_ids, &mut self.origins);
                 probe.commit(self.fingerprint);
-                if let Some(allowance) = self.allowance {
-                    allowance.used = allowance.used.saturating_add(charge);
-                }
                 Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
     }
-}
-
-struct RetainedAllowance {
-    limit: u64,
-    used: u64,
 }
 
 /// Stable index accelerator for the complete ordinary identity: one C1 row.
@@ -1049,49 +1003,6 @@ fn row_id_fingerprint(row_id: ModelRowId) -> u64 {
     value ^= value >> 27;
     value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
     value ^ (value >> 31)
-}
-
-/// Check only bytes newly retained by C1; no serialized key is stored.
-fn check_row_retention(
-    allowance: &Option<RetainedAllowance>,
-    row: RowRef<'_>,
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    let row_bytes = row
-        .retention_bytes()
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-    check_retained_charge(
-        allowance,
-        row_bytes
-            .checked_add(super::check::EN1_STATE_OVERHEAD_BYTES)
-            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?,
-        denied,
-    )
-}
-
-/// Charge a new C2 position that reuses an already retained C1 row.
-fn check_position_retention(
-    allowance: &Option<RetainedAllowance>,
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    check_retained_charge(allowance, super::check::EN1_STATE_OVERHEAD_BYTES, denied)
-}
-
-fn check_retained_charge(
-    allowance: &Option<RetainedAllowance>,
-    charge: u64,
-    denied: &mut Option<u64>,
-) -> Result<u64, StoreError> {
-    let Some(allowance) = allowance else {
-        return Ok(0);
-    };
-    if charge <= allowance.limit.saturating_sub(allowance.used) {
-        Ok(charge)
-    } else {
-        *denied = Some(allowance.limit);
-        Err(StoreError::new(StoreErrorCode::Bound))
-    }
 }
 
 fn row_store_error(error: ModelRowError) -> StoreError {
@@ -1249,7 +1160,6 @@ mod tests {
                 rows: ProductRows::new(relation.packed_layout().clone()),
                 row_ids: Vec::new(),
                 origins: Vec::new(),
-                allowance: None,
                 relation: relation.discovery_key(),
                 producer: &relation,
                 origin_publisher: relation.graph_origin_publisher(),

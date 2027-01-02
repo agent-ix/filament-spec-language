@@ -48,7 +48,7 @@ use fsl_replay_base::proof_result::proof_certificate::{
 use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use ix_trace_rs::implements;
 
-use super::super::native_prepare::{NativePreparationError, PreparationMeter};
+use super::super::native_prepare::{self, NativePreparationError, NativePreparationLimits};
 #[cfg(feature = "engine-probe")]
 use super::super::probe::{
     self, OrderedDiscoveryCounts, OrderedDiscoveryProduct, OrderedDiscoveryStorage,
@@ -531,10 +531,6 @@ fn adapter_failure(error: DiscoveryError<DiscoveryFailure>, max_states: usize) -
         DiscoveryError::Row(_) => discovery_fault("ordered-discovery-row-owner").into(),
         DiscoveryError::Projection(error) => DiscoveryFailure::Projection(error),
         DiscoveryError::Callback(error) => error,
-        DiscoveryError::RetainedBytes { limit } => ExpansionFailure::Stopped(
-            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit, None),
-        )
-        .into(),
         DiscoveryError::Cancelled(stop) => {
             DiscoveryFailure::Publication(ExpansionFailure::Stopped(stop))
         }
@@ -957,7 +953,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
     instances: &[Instance],
     limits: ModelCheckLimits,
     evidence: EvidenceMode,
-    native_meter: &mut PreparationMeter<'_>,
+    native_limits: NativePreparationLimits,
     retained: &Budget,
     mut accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -980,10 +976,7 @@ pub(super) fn decide_safety<'r, 'a, 'capture>(
             limits,
             request.max_depth,
             request.spill_memory_ceiling_bytes,
-            retained.held_bound(fsl_foundation::held_setting!(
-                Setting::AnalysisRetainedBytes
-            )),
-            native_meter,
+            native_limits,
             accounting.as_deref_mut(),
             request.fingerprint.is_none()
                 && evidence.is_checked()
@@ -1134,8 +1127,7 @@ fn decide_borrowed_invariant<'a>(
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     spill: Option<u64>,
-    retained_limit: u64,
-    native_meter: &mut PreparationMeter<'_>,
+    native_limits: NativePreparationLimits,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     independent_evidence: bool,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1249,7 +1241,7 @@ fn decide_borrowed_invariant<'a>(
             &mut relation,
             &roots.first,
             ctx,
-            native_meter,
+            native_limits,
             #[cfg(feature = "engine-probe")]
             force_generic_fixed_stride,
         )?;
@@ -1276,7 +1268,6 @@ fn decide_borrowed_invariant<'a>(
             SeenSetBackend::new(spill),
             spill,
         )
-        .with_retained_limit(retained_limit)
         .with_fingerprint(fingerprint);
         settle_rows(
             system,
@@ -1297,7 +1288,6 @@ fn decide_borrowed_invariant<'a>(
         )
     } else {
         let adapter = ProductDiscoveryStore::new(&relation, limits.limits.max_states)
-            .with_retained_limit(retained_limit)
             .with_fingerprint(fingerprint);
         settle_rows(
             system,
@@ -1324,25 +1314,26 @@ fn prepare_invariant_relation(
     relation: &mut BorrowedRelation<'_, '_>,
     first_root: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-    meter: &mut PreparationMeter<'_>,
+    limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] force_generic_fixed_stride: bool,
 ) -> Result<(), ModelCheckRefusal> {
     #[cfg(feature = "engine-probe")]
     if force_generic_fixed_stride {
         return relation
-            .prepare_fixed_stride(first_root, ctx, meter)
+            .prepare_fixed_stride(first_root, ctx, limits.code_bytes)
             .map(|_| ())
-            .map_err(|error| invariant_preparation_refusal(error, meter));
+            .map_err(|error| invariant_preparation_refusal(error, limits, ctx));
     }
     relation
-        .prepare_invariant(first_root, ctx, meter)
+        .prepare_invariant(first_root, ctx, limits.code_bytes)
         .map(|_| ())
-        .map_err(|error| invariant_preparation_refusal(error, meter))
+        .map_err(|error| invariant_preparation_refusal(error, limits, ctx))
 }
 
 fn invariant_preparation_refusal(
     error: FusedPrepareError,
-    meter: &mut PreparationMeter<'_>,
+    limits: NativePreparationLimits,
+    ctx: &EvalContext<'_>,
 ) -> ModelCheckRefusal {
     use NativeModelPreparationError::{Compile, Export};
     let error = match error {
@@ -1355,8 +1346,17 @@ fn invariant_preparation_refusal(
         FusedPrepareError::Preparation(error) => error,
     };
     let failure = match error {
-        Compile(NativeKernelCompileError::PreparationStopped)
-        | Export(NativeIrExportError::Meter(_)) => meter.take_failure(),
+        Compile(NativeKernelCompileError::PreparationStopped) => {
+            return super::native_preparation_refusal(native_prepare::stopped(limits.code_bytes));
+        }
+        Export(NativeIrExportError::Meter(_)) => match ctx.bounds().poll() {
+            Err(stop) => {
+                return super::native_preparation_refusal(NativePreparationError::Model(
+                    ExpansionFailure::from_stop(stop),
+                ));
+            }
+            Ok(()) => NativePreparationError::Compiler(NativeKernelCompileError::Backend),
+        },
         Compile(error) => NativePreparationError::Compiler(error),
         Export(NativeIrExportError::Model(error)) => NativePreparationError::Model(error),
         Export(NativeIrExportError::Admission(error)) => {

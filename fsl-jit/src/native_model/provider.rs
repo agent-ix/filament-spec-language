@@ -4,7 +4,7 @@
 use super::frame_candidates::{for_each_candidate, FrameCursor, FrameInputs, FrameTrial};
 use super::odometer::{cardinality, Odometer};
 use super::{
-    compile::{meter_table, CompiledClauses, CompiledFrames},
+    compile::{check_artifact_size, CompiledClauses, CompiledFrames},
     CompileError,
 };
 use fsl_eval::context::EvalContext;
@@ -16,9 +16,8 @@ use fsl_eval::simulation::{
     NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
     NativeExpansionVisitor, NativeFrameAction, NativeFrameObject, NativeInvariantOutcome,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationCapability,
-    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
-    NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelProviderFailure, NativeModelIr,
+    NativeOperation, NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
     NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
     NativeSuccessorKernel, NativeValueDomain,
 };
@@ -31,7 +30,6 @@ pub(super) enum VerifierBindingCache {
     Building,
     Ready {
         binding: NativeCandidateVerifierBinding,
-        owner: Option<NativeKernelPreparationCapability>,
     },
 }
 
@@ -47,7 +45,7 @@ pub struct PreparedNativeModel {
 }
 
 impl super::NativeModelCompiler {
-    /// Lower the admitted model under the caller's preparation meter.
+    /// Lower the admitted model under a generated artifact size bound.
     ///
     /// # Errors
     /// Preparation was stopped, the layout was malformed, or native code
@@ -55,29 +53,23 @@ impl super::NativeModelCompiler {
     pub fn prepare(
         &self,
         ir: NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<PreparedNativeModel, NativeKernelCompileError> {
-        PreparedNativeModel::prepare(ir, meter).map_err(Into::into)
+        PreparedNativeModel::prepare(ir, code_bytes_limit).map_err(Into::into)
     }
 }
 
 impl PreparedNativeModel {
-    fn prepare(
-        ir: NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Self, CompileError> {
-        Self::prepare_shared(Arc::new(ir), meter)
+    fn prepare(ir: NativeModelIr, code_bytes_limit: u64) -> Result<Self, CompileError> {
+        Self::prepare_shared(Arc::new(ir), code_bytes_limit)
     }
 
-    fn prepare_shared(
-        ir: Arc<NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Self, CompileError> {
-        let clauses = CompiledClauses::compile(&ir, meter)?;
+    fn prepare_shared(ir: Arc<NativeModelIr>, code_bytes_limit: u64) -> Result<Self, CompileError> {
+        let clauses = CompiledClauses::compile(&ir, code_bytes_limit)?;
         let receiver_order = receiver_order(&ir);
-        meter_table::<usize>(meter, receiver_order.capacity())?;
-        let invariant_order = invariant_order(&ir, meter)?;
-        let frames = CompiledFrames::compile(&ir, meter)?;
+        check_artifact_size::<usize>(code_bytes_limit, receiver_order.capacity())?;
+        let invariant_order = invariant_order(&ir, code_bytes_limit)?;
+        let frames = CompiledFrames::compile(&ir, code_bytes_limit)?;
         let candidate_ceiling = super::frame_candidates::candidate_ceiling(&ir);
         Ok(Self {
             candidate_ceiling,
@@ -95,20 +87,20 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
     fn compile_predicates(
         &self,
         batch: Arc<fsl_eval::simulation::model::predicate_kernel::NativePredicateBatch>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<
         Option<fsl_eval::simulation::model::predicate_kernel::NativeCompiledPredicates>,
         NativeKernelCompileError,
     > {
-        super::scalar::compile_predicates(batch, meter)
+        super::scalar::compile_predicates(batch, code_bytes_limit)
     }
 
     fn compile(
         &self,
         ir: Arc<NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
-        PreparedNativeModel::prepare_shared(ir, meter)
+        PreparedNativeModel::prepare_shared(ir, code_bytes_limit)
             .map_err(NativeKernelCompileError::from)
             .map(|kernel| Arc::new(kernel) as Arc<dyn NativeSuccessorKernel>)
     }
@@ -1499,7 +1491,7 @@ fn receiver_order(ir: &NativeModelIr) -> Vec<usize> {
 
 fn invariant_order(
     ir: &NativeModelIr,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<Vec<(usize, usize)>, CompileError> {
     if ir.invariants.is_empty() {
         return Ok(Vec::new());
@@ -1507,9 +1499,6 @@ fn invariant_order(
     let mut ordered = Vec::new();
     for (index, object) in ir.layout.objects.iter().enumerate() {
         for (variant, _) in object.variants.iter().enumerate() {
-            meter
-                .visit()
-                .map_err(|_| CompileError::PreparationStopped)?;
             ordered
                 .try_reserve(1)
                 .map_err(|_| CompileError::Allocation)?;
@@ -1532,7 +1521,7 @@ fn invariant_order(
                 &right.identity.key,
             ))
     });
-    meter_table::<(usize, usize)>(meter, ordered.capacity())?;
+    check_artifact_size::<(usize, usize)>(code_bytes_limit, ordered.capacity())?;
     Ok(ordered)
 }
 
@@ -2070,14 +2059,13 @@ pub(super) fn broken() -> RunError {
 mod tests {
     use super::super::verifier::NativeModelProviderError;
     use super::{
-        invariant_order, live_parameter_ranks, meter_table, receiver_order, CompiledClauses,
-        CompiledFrames, PreparedNativeModel, ReceiverParameterOrder,
+        invariant_order, live_parameter_ranks, receiver_order, CompiledClauses, CompiledFrames,
+        PreparedNativeModel, ReceiverParameterOrder,
     };
     use fsl_eval::simulation::{
-        NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationCapability,
-        NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr,
-        NativeObjectIdentity, NativeObjectLayout, NativeOperation, NativeSourceLocus,
-        NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+        NativeInitialStates, NativeIrNodeIdentity, NativeModelIr, NativeObjectIdentity,
+        NativeObjectLayout, NativeOperation, NativeSourceLocus, NativeStateLayout,
+        NativeValueDomain, NativeVariantLayout,
     };
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -2106,111 +2094,6 @@ mod tests {
             [0, 1, 2, 3].map(|p| ranks.encoding(p).unwrap()),
             [1, 3, 4, 5]
         );
-    }
-
-    #[derive(Default)]
-    struct PreparationUsage {
-        visits: u64,
-        retained_bytes: u64,
-    }
-
-    impl NativeKernelPreparationMeter for PreparationUsage {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            self.visits += 1;
-            Ok(())
-        }
-
-        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.retained_bytes += bytes;
-            Ok(())
-        }
-    }
-
-    struct PreparationBudget {
-        visit_limit: u64,
-        byte_limit: u64,
-        usage: PreparationUsage,
-    }
-
-    impl NativeKernelPreparationMeter for PreparationBudget {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            if self.usage.visits >= self.visit_limit {
-                return Err(NativeKernelPreparationStopped);
-            }
-            self.usage.visits += 1;
-            Ok(())
-        }
-
-        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            let retained_bytes = self
-                .usage
-                .retained_bytes
-                .checked_add(bytes)
-                .ok_or(NativeKernelPreparationStopped)?;
-            if retained_bytes > self.byte_limit {
-                return Err(NativeKernelPreparationStopped);
-            }
-            self.usage.retained_bytes = retained_bytes;
-            Ok(())
-        }
-    }
-
-    struct OwnerMeter {
-        owner: NativeKernelPreparationCapability,
-        visits: u64,
-        retained_bytes: u64,
-        cancelled: bool,
-    }
-
-    impl NativeKernelPreparationMeter for OwnerMeter {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            self.visits += 1;
-            Ok(())
-        }
-
-        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.retained_bytes = self
-                .retained_bytes
-                .checked_add(bytes)
-                .ok_or(NativeKernelPreparationStopped)?;
-            Ok(())
-        }
-
-        fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
-            Some(self.owner.clone())
-        }
-
-        fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            if self.cancelled {
-                Err(NativeKernelPreparationStopped)
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    struct DenyingPreparationMeter;
-
-    impl NativeKernelPreparationMeter for DenyingPreparationMeter {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            Err(NativeKernelPreparationStopped)
-        }
-
-        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            Err(NativeKernelPreparationStopped)
-        }
-    }
-
-    struct ByteDenyingPreparationMeter;
-
-    impl NativeKernelPreparationMeter for ByteDenyingPreparationMeter {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            Ok(())
-        }
-
-        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            Err(NativeKernelPreparationStopped)
-        }
     }
 
     fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
@@ -2302,215 +2185,5 @@ mod tests {
             "two receivers × two parameters × two values"
         );
         assert_eq!(actual, reference);
-    }
-
-    #[test]
-    #[trace("FR-1070-AC-7", "FR-1070-AC-16")]
-    fn cpu_prepare_uses_only_compiler_budget_and_leaves_verifier_projection_lazy() {
-        let receiver_variant = declaration("Cell");
-        let operation_key = declaration("Cell/step");
-        let make_ir = || NativeModelIr {
-            layout: NativeStateLayout {
-                objects: Vec::new(),
-                references: Vec::new(),
-                bit_len: 0,
-            },
-            initial: NativeInitialStates::ReferenceGenerator,
-            operations: vec![NativeOperation {
-                declaration: operation_key.clone(),
-                operation_text: "Cell::step".to_owned(),
-                receiver_variant: receiver_variant.clone(),
-                parameters: Vec::new(),
-                preconditions: Vec::new(),
-                postconditions: Vec::new(),
-                frame: Vec::new(),
-                candidate_order: Vec::new(),
-                locus: NativeSourceLocus {
-                    declaration: operation_key.clone(),
-                    node: NativeIrNodeIdentity::Declaration(operation_key.clone()),
-                    artifact_id: None,
-                    coordinates: None,
-                },
-            }],
-            invariants: Vec::new(),
-        };
-
-        // Reproduce the ordinary CPU compiler work/code accounting only. The
-        // exact limits below therefore stop at the first optional verifier
-        // projection visit or byte reservation if prepare starts doing it.
-        let baseline_ir = Arc::new(make_ir());
-        let mut baseline = PreparationUsage::default();
-        let _clauses = CompiledClauses::compile(&baseline_ir, &mut baseline)
-            .expect("CPU clause compilation succeeds");
-        let receivers = receiver_order(&baseline_ir);
-        meter_table::<usize>(&mut baseline, receivers.capacity())
-            .expect("CPU receiver table fits its measured budget");
-        let _invariants =
-            invariant_order(&baseline_ir, &mut baseline).expect("CPU invariant ordering succeeds");
-        let _frames = CompiledFrames::compile(&baseline_ir, &mut baseline)
-            .expect("CPU frame compilation succeeds");
-
-        let mut exact_cpu_budget = PreparationBudget {
-            visit_limit: baseline.visits,
-            byte_limit: baseline.retained_bytes,
-            usage: PreparationUsage::default(),
-        };
-        let mut prepared = PreparedNativeModel::prepare(make_ir(), &mut exact_cpu_budget)
-            .expect("CPU-only prepare does not spend optional verifier budget");
-        assert_eq!(exact_cpu_budget.usage.visits, baseline.visits);
-        assert_eq!(
-            exact_cpu_budget.usage.retained_bytes,
-            baseline.retained_bytes
-        );
-        assert!(matches!(
-            prepared
-                .verifier_binding
-                .get_mut()
-                .expect("uncontended verifier cache"),
-            super::VerifierBindingCache::Empty
-        ));
-
-        struct ReenterOnce<'a> {
-            prepared: &'a PreparedNativeModel,
-            entered: bool,
-            busy: bool,
-        }
-        impl NativeKernelPreparationMeter for ReenterOnce<'_> {
-            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-                if !self.entered {
-                    self.entered = true;
-                    let mut nested = PreparationUsage::default();
-                    self.busy = matches!(
-                        self.prepared.candidate_phase_verifier(0, &mut nested),
-                        Err(NativeModelProviderError::VerifierBindingBusy)
-                    );
-                }
-                Ok(())
-            }
-
-            fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-        }
-        let mut reentrant = ReenterOnce {
-            prepared: &prepared,
-            entered: false,
-            busy: false,
-        };
-        prepared
-            .candidate_phase_verifier(0, &mut reentrant)
-            .expect("outer projection completes after the reentrant request");
-        assert!(reentrant.entered);
-        assert!(reentrant.busy);
-
-        let mut reuse_prepare_meter = PreparationUsage::default();
-        let reuse_prepared = PreparedNativeModel::prepare(make_ir(), &mut reuse_prepare_meter)
-            .expect("another CPU-only model is prepared for caller-admission controls");
-        let owner = NativeKernelPreparationCapability::new();
-        let mut original_owner = OwnerMeter {
-            owner: owner.clone(),
-            visits: 0,
-            retained_bytes: 0,
-            cancelled: false,
-        };
-        let first = reuse_prepared
-            .candidate_phase_verifier(0, &mut original_owner)
-            .expect("the original owner admits the first projection");
-        drop(first);
-        assert!(original_owner.visits > 0);
-        assert!(original_owner.retained_bytes > 0);
-
-        let mut same_owner = OwnerMeter {
-            owner: owner.clone(),
-            visits: 0,
-            retained_bytes: 0,
-            cancelled: false,
-        };
-        let reused = reuse_prepared
-            .candidate_phase_verifier(0, &mut same_owner)
-            .expect("the explicit original-owner capability reuses its charged projection");
-        drop(reused);
-        assert_eq!(same_owner.visits, 0);
-        assert_eq!(same_owner.retained_bytes, 0);
-
-        let mut cancelled_same_owner = OwnerMeter {
-            owner: owner.clone(),
-            visits: 0,
-            retained_bytes: 0,
-            cancelled: true,
-        };
-        assert!(matches!(
-            reuse_prepared.candidate_phase_verifier(0, &mut cancelled_same_owner),
-            Err(NativeModelProviderError::PreparationStopped)
-        ));
-        assert_eq!(cancelled_same_owner.visits, 0);
-        assert_eq!(cancelled_same_owner.retained_bytes, 0);
-
-        let mut distinct_owner = PreparationUsage::default();
-        let revalidated = reuse_prepared
-            .candidate_phase_verifier(0, &mut distinct_owner)
-            .expect("a distinct caller revalidates the retained projection");
-        drop(revalidated);
-        assert!(distinct_owner.visits > 0);
-        assert!(distinct_owner.retained_bytes > 0);
-
-        assert!(matches!(
-            reuse_prepared.candidate_phase_verifier(0, &mut DenyingPreparationMeter),
-            Err(NativeModelProviderError::PreparationStopped)
-        ));
-        assert!(matches!(
-            reuse_prepared.candidate_phase_verifier(0, &mut ByteDenyingPreparationMeter),
-            Err(NativeModelProviderError::PreparationStopped)
-        ));
-        assert!(matches!(
-            &*reuse_prepared
-                .verifier_binding
-                .lock()
-                .expect("denial keeps the cache readable"),
-            super::VerifierBindingCache::Ready { .. }
-        ));
-        let mut owner_after_denial = OwnerMeter {
-            owner,
-            visits: 0,
-            retained_bytes: 0,
-            cancelled: false,
-        };
-        let still_cached = reuse_prepared
-            .candidate_phase_verifier(0, &mut owner_after_denial)
-            .expect("a denied distinct caller does not poison the original owner's cache");
-        drop(still_cached);
-        assert_eq!(owner_after_denial.visits, 0);
-        assert_eq!(owner_after_denial.retained_bytes, 0);
-
-        struct PanicOnVisit;
-        impl NativeKernelPreparationMeter for PanicOnVisit {
-            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-                panic!("meter panic control");
-            }
-
-            fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-        }
-        let mut panic_prepare_meter = PreparationUsage::default();
-        let panic_prepared = PreparedNativeModel::prepare(make_ir(), &mut panic_prepare_meter)
-            .expect("fresh CPU-only model is prepared before panic control");
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut panic_meter = PanicOnVisit;
-            let _ = panic_prepared.candidate_phase_verifier(0, &mut panic_meter);
-        }));
-        assert!(panic.is_err());
-        let mut retry_meter = PreparationUsage::default();
-        panic_prepared
-            .candidate_phase_verifier(0, &mut retry_meter)
-            .expect("panic unwind resets cache state so a later request can retry");
-        assert!(retry_meter.visits > 0, "the retry ran a fresh projection");
-        assert!(matches!(
-            &*panic_prepared
-                .verifier_binding
-                .lock()
-                .expect("retry leaves a readable cache"),
-            super::VerifierBindingCache::Ready { .. }
-        ));
     }
 }
