@@ -8,7 +8,150 @@ use fsl_engine_kernel::model_check::store::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
     ExactKeyView, ExactStoreError,
 };
+use fsl_replay_base::model_check::fingerprint::{FingerprintOptions, FingerprintWriter};
 use std::cell::RefCell;
+
+pub(super) struct FingerprintMembership {
+    options: FingerprintOptions,
+    inputs: u64,
+    digests: Vec<StateDigest>,
+}
+
+/// An ordinary invariant's model-only identity, before C1 row retention.
+#[derive(Clone, Copy)]
+pub(super) enum OrdinaryProbe {
+    Exact(Option<ModelRowId>),
+    Fingerprint { digest: StateDigest, hit: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct StateDigest([u8; 16]);
+
+impl StateDigest {
+    fn index_fingerprint(self) -> u64 {
+        u64::from_le_bytes(self.0.as_chunks::<8>().0[0])
+    }
+}
+
+impl FingerprintMembership {
+    pub(super) fn new(options: FingerprintOptions) -> Self {
+        Self {
+            options,
+            inputs: 0,
+            digests: Vec::new(),
+        }
+    }
+
+    pub(super) fn inputs(&self) -> u64 {
+        self.inputs
+    }
+
+    fn matches(&self, id: StoreProductStateId, digest: StateDigest) -> bool {
+        self.digests.get(id.index()).copied() == Some(digest)
+    }
+}
+
+impl OrdinaryProbe {
+    #[implements("FR-126-AC-33", "FR-1097-AC-8")]
+    pub(super) fn lookup<B, E>(
+        fingerprint: &mut Option<FingerprintMembership>,
+        rows: &ProductRows,
+        store: &ExactStateStore<Vec<u8>, B>,
+        producer: &BorrowedRelation<'_, '_>,
+        row: RowRef<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, DiscoveryError<E>>
+    where
+        B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>,
+    {
+        let Some(fingerprint) = fingerprint else {
+            return rows
+                .lookup(row)
+                .map(Self::Exact)
+                .map_err(DiscoveryError::Row);
+        };
+        row.check_publication()
+            .map_err(|error| DiscoveryError::Row(error.into()))?;
+        let mut writer = FingerprintWriter::new(fingerprint.options);
+        producer
+            .write_canonical_key(row, ctx, &mut writer)
+            .map_err(DiscoveryError::Projection)?;
+        let digest = StateDigest(writer.finish());
+        fingerprint.inputs = fingerprint
+            .inputs
+            .checked_add(1)
+            .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::IdOverflow)))?;
+        // Probe before any C1 reservation, including a hit on a different
+        // physical row that has the same full configured digest.
+        let hit = store
+            .lookup_by_fingerprint(digest.index_fingerprint(), |id| {
+                fingerprint.matches(id, digest)
+            })
+            .map_err(DiscoveryError::Store)?
+            .is_some();
+        Ok(Self::Fingerprint { digest, hit })
+    }
+
+    pub(super) fn hit_fingerprint(self) -> Option<u64> {
+        match self {
+            Self::Exact(row_id) => row_id.map(row_id_fingerprint),
+            Self::Fingerprint { digest, hit } => hit.then(|| digest.index_fingerprint()),
+        }
+    }
+
+    pub(super) fn matches(
+        self,
+        id: StoreProductStateId,
+        rows: &[ModelRowId],
+        fingerprint: &Option<FingerprintMembership>,
+    ) -> bool {
+        match self {
+            Self::Exact(Some(row)) => rows.get(id.index()).copied() == Some(row),
+            Self::Exact(None) => false,
+            Self::Fingerprint { digest, .. } => fingerprint
+                .as_ref()
+                .is_some_and(|state| state.matches(id, digest)),
+        }
+    }
+
+    pub(super) fn vacant_fingerprint(self, row: ModelRowId) -> u64 {
+        match self {
+            Self::Exact(_) => row_id_fingerprint(row),
+            Self::Fingerprint { digest, .. } => digest.index_fingerprint(),
+        }
+    }
+
+    pub(super) fn reserve_retention(
+        self,
+        fingerprint: &mut Option<FingerprintMembership>,
+        row: RowRef<'_>,
+        allowance: &Option<RetainedAllowance>,
+        denied: &mut Option<u64>,
+    ) -> Result<u64, StoreError> {
+        let charge = check_row_retention(allowance, row, denied)?;
+        if matches!(self, Self::Exact(_)) {
+            return Ok(charge);
+        }
+        let bytes = std::mem::size_of::<StateDigest>();
+        let charge = charge
+            .checked_add(bytes as u64)
+            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+        let charge = check_retained_charge(allowance, charge, denied)?;
+        fingerprint
+            .as_mut()
+            .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?
+            .digests
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(bytes))?;
+        Ok(charge)
+    }
+
+    pub(super) fn commit(self, fingerprint: &mut Option<FingerprintMembership>) {
+        if let (Self::Fingerprint { digest, .. }, Some(fingerprint)) = (self, fingerprint) {
+            fingerprint.digests.push(digest);
+        }
+    }
+}
 
 fn product_fingerprint(row_id: ModelRowId, remainder_fingerprint: u64) -> u64 {
     let row = super::row_id_fingerprint(row_id);
@@ -126,6 +269,7 @@ where
             relation,
             producer,
             origin_publisher,
+            ..
         } = self;
         let mut publisher = PreparedRootBatch {
             root: &root,
@@ -1482,11 +1626,50 @@ mod typed_step_tests {
         ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
     };
     use fsl_eval::simulation::{test_route::with_ctx, ExpansionFailure, TransitionSystem};
+    use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
     use crate::counter::{self, CounterStarts as _};
 
     use super::*;
+
+    #[test]
+    #[trace("FR-126-AC-33")]
+    fn fingerprint_row_discovery_matches_the_complete_digest() {
+        let mut store = ExactStateStore::<Vec<u8>>::new(2);
+        let options = FingerprintOptions {
+            bits: FingerprintBits::Bits128,
+            seed: FingerprintSeed::from_hex(&"31".repeat(32)).unwrap(),
+        };
+        let mut membership = FingerprintMembership::new(options);
+        let first = StateDigest([0; 16]);
+        let mut second = first;
+        second.0[15] = 1;
+        assert_eq!(first.index_fingerprint(), second.index_fingerprint());
+        for digest in [first, second] {
+            let result = store
+                .discover_root_by_fingerprint(
+                    digest.index_fingerprint(),
+                    |id| membership.matches(id, digest),
+                    |_, _| Ok(()),
+                )
+                .unwrap();
+            assert!(matches!(result, TypedRootDiscovery::New(..)));
+            membership.digests.push(digest);
+        }
+        for (ordinal, digest) in [first, second].into_iter().enumerate() {
+            let result = store
+                .discover_root_by_fingerprint(
+                    digest.index_fingerprint(),
+                    |id| membership.matches(id, digest),
+                    |_, _| panic!("a digest hit at capacity must skip retention"),
+                )
+                .unwrap();
+            assert!(
+                matches!(result, TypedRootDiscovery::<()>::Existing(id) if id.index() == ordinal)
+            );
+        }
+    }
 
     type CompositeMemoryPublisher<'p, 'r, 's, 'm> = ParentPublisher<
         'p,

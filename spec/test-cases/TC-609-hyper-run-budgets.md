@@ -24,8 +24,8 @@ Fixtures: §8.2's leaky `Opaque`; FR-179-AC-1's `Det`.
 3. `Det` with `max_relation_tuples` 63 and 64.
 4. Check FR-179-AC-1's certificate twice under `max_relation_tuples` 64;
    check it under 63.
-5. Stop hyper runs at `max_states`, `max_transitions`,
-   `max_automaton_states` and `spill_memory_ceiling_bytes`; expire the finite
+5. Stop hyper runs at `max_states`, `max_transitions` and
+   `max_automaton_states`; expire the finite
    caller deadline through the `Cancel` handle while a run is open.
 
 Tag the tests `#[trace("TC-609", "FR-184-AC-n")]`.

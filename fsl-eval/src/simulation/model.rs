@@ -4039,7 +4039,9 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .and_then(|claims| claims.preparation(&worker_request))
             .filter(|_| {
-                !initial_domain && other_models.is_none() && std::ptr::eq(only, input.model_selections)
+                !initial_domain
+                    && other_models.is_none()
+                    && std::ptr::eq(only, input.model_selections)
             });
         let claim_preparation::AdmittedRoots {
             populations,
@@ -4394,6 +4396,25 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         self.packed_layout_for(true, true, true, ctx)
+    }
+
+    /// Ordinary exact execution can encode values outside the native layout
+    /// profile through C1's checked indirect slots.
+    fn residual_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<triomphe::Arc<PackedLayout>, ExpansionFailure> {
+        if let Some(layout) = self.graph_packed_layout(ctx)? {
+            return Ok(layout);
+        }
+        let mut layout = PackedLayout::from_model_system(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout
+            .prepare_graph_component(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout.probe = self.input().row_probe();
+        triomphe::Arc::try_new(layout)
+            .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()))
     }
 
     #[implements("FR-101-AC-21")]

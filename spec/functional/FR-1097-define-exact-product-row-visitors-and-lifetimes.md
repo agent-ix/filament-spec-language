@@ -87,8 +87,7 @@ provider error moves ready or paused to failed. Complete and failed
 continuations cannot resume. A request, parent, visit, or occurrence mismatch
 is a typed stale or foreign-owner refusal and cannot execute work.
 Cancellation or dropping a paused continuation makes it nonresumable,
-discards its uncommitted page, and releases its candidate, staging, and merge
-reservations. Already committed pages remain valid, but cannot make children
+discards its uncommitted page. Already committed pages remain valid, but cannot make children
 eligible until the parent visit completes.
 
 ### Checked finite-domain loans
@@ -129,9 +128,8 @@ distinct contents; a clean completion SHALL settle inconclusive under FR-126
 and SHALL NOT claim exact closure. Live row loans SHALL pin the content they
 read. Compression and fingerprint projection are optional physical policies
 behind the same loan and identity contract. Bit-state membership is not an
-exact mode. Spill and resident capacity accounting SHALL include
-reservations, pinned loans, retained predecessors and edges, frontier
-storage, resize overlap, and required merge workspace.
+exact mode. Spill behavior and correctness remain governed by the applicable
+model-checking requirements.
 
 The neutral shared C2 store, transaction, and ordinary FIFO SHALL live in
 `fsl-eval-kernel`. Producer loans and evaluator-specific row construction
@@ -337,7 +335,7 @@ share raw expansion only when those exact inputs match; their ProductRows,
 property outcomes, and retained evidence remain separate.
 
 Every temporary allocation SHALL use fallible reservation and the existing
-request budget and cancellation rules. Construction SHALL publish a row or
+cancellation rules. Construction SHALL publish a row or
 EdgeRange only after the complete object and its required ordering metadata
 have been allocated and validated. Allocation failure SHALL drop all
 partially constructed storage and leases, preserve the original typed
@@ -351,11 +349,11 @@ visitor failure, and failed allocation SHALL release every no-longer-needed
 lease through the same ownership path. Required SCC and relation edges remain
 retained until their final EN-1 consumer completes.
 
-Worker scratch SHALL be bounded, request-local, worker-local, and disjoint
+Worker scratch SHALL be request-local, worker-local, and disjoint
 from canonical row storage and settlement state. A worker MAY reuse its
 scratch across visits in the same request. It SHALL not retain semantic
 results across requests, change canonical ordering, or cause one request's
-budget, cancellation, or proof evidence to affect another request.
+cancellation or proof evidence to affect another request.
 
 ## Shared runtime contracts
 
@@ -632,7 +630,7 @@ parent visit and request. Each advance receives fresh loans of the original
 parent and observation, its mutable evaluation context and caller-owned
 scratch. A mismatched loan SHALL be refused before delivery. No row, scratch
 or mutable evaluation context borrow crosses a suspension. Retained data uses
-the checked owner APIs and remains charged to its live owner.
+the checked owner APIs and remains owned by its live owner.
 
 The cursor's lending operation has this shape. The cursor and its projection
 are issued by the prepared relation. The projection determines which events
@@ -707,18 +705,12 @@ producer's successor observation SHALL expose that step's original pre-state,
 post-state, result and binding together. A caller SHALL NOT infer the result
 occurrence or reconstruct its observation from a retained post row.
 
-Suspension for bounded delivery is distinct from completion or failure.
+Suspension for ordered delivery is distinct from completion or failure.
 Resume the unfinished cursor when output drains. Preserve already established
-findings, choices, draws and original ranks. If the aggregate checked
-decision, result or diagnostic descriptors of an unordered group exceed
-builder capacity and a minimum working page fits, the cursor SHALL use
-exceptional bounded reselection from the original ranks. It MAY re-execute
-deterministic pure prepared instructions. It SHALL preserve the established
+findings, choices, draws and original ranks. It SHALL preserve established
 findings and their priority, and SHALL NOT repeat a provider call, issue a
-finding again, charge a semantic attempt again or draw again. Preparation
-SHALL use canonical generation, bounded ordered staging or resumable runs
-where applicable. A migrated caller SHALL eliminate unconditional scan and
-replay.
+finding again, charge a semantic attempt again or draw again. A migrated
+caller SHALL eliminate unconditional scan and replay.
 
 #### Weighted group loan
 
@@ -1223,8 +1215,7 @@ Within each parent it preserves unsigned canonical transition bytes, post
 key bytes and original occurrence order. Later completion, cache hits and
 spill do not replace the first committed predecessor.
 
-Reserve bounded staging, merge workspace and descriptor capacity before
-dispatch. The earliest uncommitted parent SHALL have a progress path with
+The earliest uncommitted parent SHALL have a progress path with
 capacity that later parents cannot exhaust. When an early parent exceeds
 one batch, the coordinator can execute or drain it incrementally in the
 same occurrence order. Later work waits privately under backpressure.
@@ -1287,7 +1278,7 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, preserve distinct ProductRow identities and match the canonical result of independent exact fixtures. | Test (TC-3319) |
 | FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, model-transition set, and retained product edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no model transition; product-predicate rejection preserves a model transition but contributes no product edge. Fairness/deadlock consumers receive the FR-120 model-transition set before product filtering, including existing protocol-cut rules. | Test (TC-3319) |
 | FR-1097-AC-3 | EdgeRange preserves canonical order, checked occurrence and label identities independently where present, typed synthetic terminal-stutter and stutter-closure identities, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
-| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result equal to its isolated run. | Test (TC-3319) |
+| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation in one request leaves another request's canonical result equal to its isolated run. | Test (TC-3319) |
 | FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. A typed native capability decline selects exact interpretation for that site before execution. Preserve the exact result, first witness, semantic search-bound stops and proof strength. Preparation or execution failures return their typed outcome without restart. Unmoved callers retain their existing execution and result contracts. | Test (TC-3319) |
 | FR-1097-AC-6 | For each qualified consumer, independently checked fixtures agree on the canonical ordered stream, diagnostics, findings, value-size refusals and semantic search-bound stops. A visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 | FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
@@ -1308,11 +1299,10 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-22 | The worker control uses one caller thread at width 1 and distinct overlapping workers at widths 2 and 4. Deliberately reversed completion leaves the returned positions and their typed outcomes in input order. | Test |
 | FR-1097-AC-23 | A ring's invisible successor is ample while its target is fresh. Publishing that target before the choice is used forces reconsideration and retains the visible alternative. | Test |
 | FR-1097-AC-24 | A finite symmetric counter subject retains the same concrete, replayable witness and semantic transition stop across worker requests and memory/spill, under symmetry, partial-order reduction and their admitted combination. | Test |
-| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, the exact Commit counts and witnesses, wall and peak RSS, and completion or a typed stop with a delayed head, full staging and an oversized result. Reduced controls observe commit-time freshness and preserve concrete witnesses and fairness under reversed completion and forced spill. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
+| FR-1097-AC-25 | Public worker qualification records actual shared route use, real concurrency, exact Commit counts and witnesses, and completion or a typed stop with a delayed head. Reduced controls observe commit-time freshness and preserve concrete witnesses and fairness under reversed completion and forced spill. Inspection confirms that displaced worker and discovery plumbing is removed. | Demonstration and inspection |
 | FR-1097-AC-26 | For each migrated admitted ordinary invariant request profile, including requests whose prepared and interpreted sites are mixed, interface and call-graph inspection finds one checked stepping implementation, one C2 exact publication implementation, and one ordinary BFS FIFO. The migration removes that profile's displaced route in the same change. An unmoved specialist caller and an independent reference implementation retain their existing algorithms and are not counted as duplicate routes for the migrated profile. | Test and Inspection |
 | FR-1097-AC-27 | Under forced fingerprint collisions, equal complete typed targets return the same stable owner-scoped ID and unequal rows or product remainders remain distinct, including across growth, compaction, or spill. A successful duplicate hit preserves the first predecessor and appends each required edge occurrence, even at the state cap. If a hit-edge reservation fails or precommit cancellation fires, no new edge is appended, the first predecessor and prior graph remain unchanged, and temporary reservations are released. On a miss, inject failure or cancellation at each fallible reservation/staging point: no row, ID, predecessor, edge, or FIFO entry is exposed and all reservations are released. A later successful retry publishes exactly once. Submit synthetic and alias targets with a foreign or stale issuer, parent, or context and verify typed refusal before any ID, predecessor, edge, or FIFO change. | Test and Inspection |
-| FR-1097-AC-28 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable, and releases its uncommitted page and reservations. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable and release their uncommitted page, candidate, staging, and merge reservations. | Test |
-| FR-1097-AC-29 | With a variable-key parent whose output exceeds the total staging budget, candidate spill denied, and only a bounded page budget available, commit pages in parent/page order without staging the whole parent. First inject a parent finding during the full parent-finding preflight and verify that it settles before any child C2 publication, with zero child IDs published. In separate runs, inject a later-page storage refusal and cancellation. Each run preserves only the already committed prefix, does not release that parent's children to the FIFO, leaves its edge range unreadable, and releases all uncommitted staging/reservations; no completed result is reported. Resume a paused run under the same request and parent visit and verify no repeated evaluation or charge. | Test and Inspection |
+| FR-1097-AC-28 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable. | Test |
 | FR-1097-AC-30 | Lend the admitted fields, receivers, arguments, result and frame choices in their checked order. Preserve optional absence and distinguish empty, incomplete, cancelled and foreign domains. An unrelated field without finite ranks does not prevent ranking an otherwise complete receiver or value domain. | Test and inspection |
 
 ## Dependencies

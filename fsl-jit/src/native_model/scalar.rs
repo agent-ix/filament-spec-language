@@ -247,10 +247,6 @@ impl NativeScalarPlan for Plan<'_> {
 
 #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
 impl NativeScalarPositionExecutor for Plan<'_> {
-    fn supports_reselection(&self) -> bool {
-        true
-    }
-
     fn supports_position(&self, index: u32) -> bool {
         self.actions
             .get(index as usize)

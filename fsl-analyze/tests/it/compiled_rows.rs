@@ -1037,7 +1037,7 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn ordinary_invariant_fixed_stride_replays_bounded_pages() {
     use filament_exact::{Cancel, StorageBudget, StorageClass};
     use fsl_eval::simulation::model::NativeExecutionProbe;

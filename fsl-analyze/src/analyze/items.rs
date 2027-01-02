@@ -47,8 +47,7 @@ use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
-    check_model_retaining_system_with_accounting_and_route_and_native_limits,
-    manifest as en1, ModelCheckRequest,
+    check_model_retaining_system_with_accounting_and_route, manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
 use crate::statistical::{
@@ -614,6 +613,7 @@ fn settle_model_item_inner<'a>(
     // requests were bound independently before selecting this engine.
     engine.bind_model_request(&mut request);
     let retained = engines.item_budget(cancel);
+    let native_prepare_limits = engines.native_prepare_limits();
     let packing_workspace_bytes = engines.packing_workspace_bytes();
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
@@ -638,15 +638,15 @@ fn settle_model_item_inner<'a>(
         _ => None,
     };
     let mut execution_class = None;
-    let checked = check_model_retaining_system_with_accounting_and_route_and_native_limits(
+    let checked = check_model_retaining_system_with_accounting_and_route(
         request,
         stutter_closure,
         evidence_mode,
         &retained,
+        native_prepare_limits,
         packing_workspace_bytes,
         &mut accounting,
         &mut execution_class,
-        engines.native_execution_limits(),
         &mut exec,
     );
     let explored = checked.as_ref().ok().map(|run| run.outcome.stats());

@@ -16,8 +16,8 @@ pub use fsl_engine_explicit::model_check::{
     ClosureRefusal, ExploredStateGraph, GraphEdge, GraphExploration, GraphNode, GraphStats,
     HyperCheckRequest, HyperRefusal, InstanceGroup, LivenessRefusal, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ModelRelationCheckRequest, ModelRelationInput,
-    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, Por, PredicateLabel, Product,
-    ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
+    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats, NativePreparationLimits, Por,
+    PredicateLabel, Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductStateId,
     ProductTransition, PropertyComponent, ProtocolBindingData, ProtocolCheckRequest,
     RefinementCheckRequest, RequestRefusal, RetainError, RetainedEdge, RetainedGraph,
     RetainedState, RetainedTransitionSystem, SingleExistentialRequest, SingleExistentialRun,
@@ -27,7 +27,6 @@ pub use fsl_engine_explicit::model_check::{
 pub(crate) use fsl_engine_explicit::model_check::{
     check_model_relation_input_with_accounting, check_model_retaining_system_with_accounting,
     check_model_retaining_system_with_accounting_and_route,
-    check_model_retaining_system_with_accounting_and_route_and_native_limits,
     check_model_with_stutter_closure_with_accounting,
     check_model_with_stutter_closure_with_accounting_and_route,
     check_protocol_finalizing_with_accounting, check_single_existential_capturing,

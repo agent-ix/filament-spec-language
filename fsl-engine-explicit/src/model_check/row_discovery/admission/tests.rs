@@ -3,13 +3,14 @@
 use std::{cell::Cell, rc::Rc};
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, RowExpansionFailure};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, RowLayout, SuccessorSink,
 };
 use fsl_eval::simulation::{
     test_route::with_ctx, ExpansionFailure, NativeParentOrdinal, TransitionSystem,
 };
+use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 use ix_trace_rs::trace;
 
 use crate::counter::{self, CounterStarts as _};
@@ -40,18 +41,20 @@ fn cancellation_during_root_retention_does_not_publish_c1_or_c2() {
             .unwrap()
             .unwrap();
         let mut store = ProductDiscoveryStore::new(&relation, 8);
-        let result = relation.with_admitted_root(&start, ctx, |root, ctx| {
-            Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
-                root,
-                ctx,
-                |_, ctx| {
-                    ctx.bounds()
-                        .cancel()
-                        .cancel(filament_exact::CancelCause::Requested);
-                    Ok::<_, ()>(())
-                },
-            ))
-        }).unwrap();
+        let result = relation
+            .with_admitted_root(&start, ctx, |root, ctx| {
+                Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
+                    root,
+                    ctx,
+                    |_, ctx| {
+                        ctx.bounds()
+                            .cancel()
+                            .cancel(filament_exact::CancelCause::Requested);
+                        Ok::<_, ()>(())
+                    },
+                ))
+            })
+            .unwrap();
         assert!(matches!(
             result,
             Err(DiscoveryError::Cancelled(stop))

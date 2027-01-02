@@ -146,7 +146,6 @@ use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::budget::Budget;
-use fsl_foundation::native_execution_limits::NativeExecutionLimitsV1;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
@@ -897,7 +896,6 @@ pub fn check_model_with_native_preparation_limits(
         &retained,
         None,
         native_limits,
-        NativeExecutionLimitsV1::default(),
         #[cfg(feature = "engine-probe")]
         None,
         None,
@@ -923,7 +921,6 @@ pub fn check_model_with_probe_counters(
         &retained,
         None,
         NativePreparationLimits::default(),
-        NativeExecutionLimitsV1::default(),
         Some(probe),
         None,
         &mut None,
@@ -1038,6 +1035,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         stutter_closure,
         evidence,
         retained,
+        NativePreparationLimits::default(),
         packing_workspace_bytes,
         accounting,
         &mut execution_class,
@@ -1048,39 +1046,14 @@ pub fn check_model_retaining_system_with_accounting<'a>(
 #[implements("FR-127-AC-23")]
 #[doc(hidden)]
 pub fn check_model_retaining_system_with_accounting_and_route<'a>(
-    request: ModelCheckRequest<'a>,
-    stutter_closure: bool,
-    evidence: EvidenceMode,
-    retained: &Budget,
-    packing_workspace_bytes: Option<u64>,
-    accounting: &mut Result<ItemAccounting, AccountingError>,
-    execution_class: &mut Option<ExecutedRouteClass>,
-    ctx: &mut EvalContext<'_>,
-) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
-    check_model_retaining_system_with_accounting_and_route_and_native_limits(
-        request,
-        stutter_closure,
-        evidence,
-        retained,
-        packing_workspace_bytes,
-        accounting,
-        execution_class,
-        NativeExecutionLimitsV1::default(),
-        ctx,
-    )
-}
-
-/// The public Analyze route supplies its admitted native resident limits here.
-#[doc(hidden)]
-pub fn check_model_retaining_system_with_accounting_and_route_and_native_limits<'a>(
     mut request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     evidence: EvidenceMode,
     retained: &Budget,
+    native_prepare_limits: NativePreparationLimits,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     execution_class: &mut Option<ExecutedRouteClass>,
-    native_execution_limits: NativeExecutionLimitsV1,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     request.subject.simulation.input = request
@@ -1094,8 +1067,7 @@ pub fn check_model_retaining_system_with_accounting_and_route_and_native_limits<
         evidence,
         retained,
         packing_workspace_bytes,
-        NativePreparationLimits::default(),
-        native_execution_limits,
+        native_prepare_limits,
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
@@ -1146,6 +1118,7 @@ pub fn check_model_with_stutter_closure_with_accounting_and_route(
         stutter_closure,
         evidence,
         retained,
+        NativePreparationLimits::default(),
         packing_workspace_bytes,
         accounting,
         execution_class,
@@ -1182,9 +1155,8 @@ fn check_model_with_probe<'a>(
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_limits: NativePreparationLimits,
-    native_execution_limits: NativeExecutionLimitsV1,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1195,7 +1167,6 @@ fn check_model_with_probe<'a>(
         retained,
         packing_workspace_bytes,
         native_limits,
-        native_execution_limits,
         #[cfg(feature = "engine-probe")]
         probe,
         accounting,
@@ -1225,7 +1196,6 @@ fn decide_model<'a>(
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_limits: NativePreparationLimits,
-    native_execution_limits: NativeExecutionLimitsV1,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1302,7 +1272,6 @@ fn decide_model<'a>(
             retained,
             packing_workspace_bytes,
             &mut native_meter,
-            native_execution_limits,
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
@@ -1599,7 +1568,7 @@ fn restat(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-127-AC-23")]
-fn check_safety<'a>(
+fn check_safety<'a, 'capture>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
     cap: Option<usize>,
@@ -1608,9 +1577,8 @@ fn check_safety<'a>(
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
     native_meter: &mut PreparationMeter<'_>,
-    native_execution_limits: NativeExecutionLimitsV1,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1741,6 +1709,11 @@ fn check_safety<'a>(
                 stats: admission_stats(),
             });
         }
+        #[cfg(feature = "engine-probe")]
+        let request_index = accounting
+            .as_deref()
+            .and_then(|accounting| accounting.as_ref().ok())
+            .map(ItemAccounting::request_index);
         let (outcome, selected_binding) = ordered_discovery::decide_safety(
             request,
             &system,
@@ -1749,16 +1722,13 @@ fn check_safety<'a>(
             limits,
             evidence,
             native_meter,
-            native_execution_limits,
             retained,
+            accounting,
             execution_class,
             #[cfg(feature = "engine-probe")]
-            accounting
-                .as_deref()
-                .and_then(|accounting| accounting.as_ref().ok())
-                .map(ItemAccounting::request_index),
+            request_index,
             ctx,
-            || Run {
+            |accounting| Run {
                 accounting,
                 evidence,
                 system: &system,

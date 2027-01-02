@@ -671,66 +671,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-fn candidate_refusal_precedes_exact_workspace_and_publication() {
-    use fsl_foundation::native_execution_limits::{
-        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-        ResidentUsage,
-    };
-    struct Denied<'a>(ResidentLease<'a>);
-    impl SuccessorSink for Denied<'_> {
-        type Error = ExpansionFailure;
-
-        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-            self.0
-                .resize(usage)
-                .map_err(|record| ExpansionFailure::Stopped(*record))
-        }
-
-        fn observe(
-            &mut self,
-            _: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
-        ) -> Result<(), Self::Error> {
-            panic!("the coordinator refused the first candidate")
-        }
-    }
-    let fixture = integer_frame_fixture(5, "");
-    let system = fixture.system();
-    let root = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .interpreted_borrowed_relation(&root, "Live", eval)
-            .unwrap()
-            .unwrap();
-        let row = relation.root().row_view().unwrap();
-        let context = relation.context(NativeParentOrdinal(0), row).unwrap();
-        let limits = NativeExecutionLimitsV1 {
-            candidate_tile_rows: 0,
-            candidate_tile_bytes: 0,
-            ..NativeExecutionLimitsV1::default()
-        };
-        let budget = NativeExecutionBudget::new(limits);
-        let mut owner = Denied(budget.reserve(ResidentUsage::default()).unwrap());
-        let mut scratch = ExpansionScratch::new(&mut []);
-        let before = eval.builder().live();
-        let Err(ExpansionFailure::Stopped(record)) =
-            relation.expand(row, &context, eval, &mut scratch, &mut owner)
-        else {
-            panic!("the checked frame must admit its candidate before traversal");
-        };
-        assert_eq!(
-            NativeExecutionLimit::from_stop(&record),
-            Some(NativeExecutionLimit::CandidateTileRows)
-        );
-        assert_eq!(eval.builder().live(), before);
-        assert!(relation.entered_delivery().unwrap().staged);
-        assert_eq!(relation.completed_delivery(), None);
-    });
-}
-
-#[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn lowered_action_lends_the_first_edge_under_a_small_builder() {
     let fixture = integer_frame_fixture(2_048, "");
     let system = fixture.system();
@@ -796,7 +737,7 @@ fn lowered_action_lends_the_first_edge_under_a_small_builder() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_scalar_run_advances_across_pages_without_reentering_the_action() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1052,7 +993,7 @@ fn mixed_frame_fixture(invariant: &str) -> World {
 }
 
 #[test]
-#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1070-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
 fn lowered_action_lends_a_composite_write_scalar_result_and_reference_custody() {
     use crate::simulation::runtime_contract::RetainedObservation;
 
@@ -1347,7 +1288,7 @@ fn lowered_action_lends_optional_reference_and_keeps_its_payload_origin() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_frame_pages_preserve_conditional_results_across_bindings() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1499,7 +1440,7 @@ fn checked_frame_pages_preserve_conditional_results_across_bindings() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_composite_pages_keep_equal_reference_write_origins() {
     use crate::simulation::model::RowKeyExpansionError;
 
@@ -1642,7 +1583,7 @@ fn checked_composite_pages_keep_equal_reference_write_origins() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
     use crate::simulation::model::{ModelCheckInput, NativeExecutionProbe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1771,7 +1712,7 @@ fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn checked_pages_reopen_the_selected_reference_result_rank() {
     let bound = super::super::order::WINDOW_EDGES as i64;
     let model = Model {
@@ -1872,7 +1813,7 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn bounded_reselection_preserves_non_boolean_result_ranks() {
     const ROWS: u64 = 4096;
     let model = Model {
@@ -1881,7 +1822,10 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
         population: "cells",
         key: "a",
         integers: vec![("Digit", 0, ROWS as i64 - 1), ("Bit", 0, 1)],
-        fields: vec![("x", "ix://test/bounded-integer-result-drain/Digit".to_owned())],
+        fields: vec![(
+            "x",
+            "ix://test/bounded-integer-result-drain/Digit".to_owned(),
+        )],
         operations: vec![Operation {
             name: "write",
             parameters: Vec::new(),
@@ -1996,7 +1940,9 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("integer result drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("integer result drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, ROWS);
         assert!(summary.enabled && !summary.finding);
         assert_eq!(sink.edges.len(), ROWS as usize);
@@ -2009,7 +1955,7 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn bounded_reselection_preserves_ordered_findings_and_rejections() {
     use crate::simulation::model::ModelFinding;
     use crate::temporal::UndefinedCause;
@@ -2077,7 +2023,10 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
             _: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
             let event = match event {
-                ExpansionEvent::Finding { occurrence, finding } => {
+                ExpansionEvent::Finding {
+                    occurrence,
+                    finding,
+                } => {
                     let ModelFinding::ContractUndetermined {
                         candidate: Some(candidate),
                         ..
@@ -2121,7 +2070,9 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("diagnostic drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("diagnostic drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, ROWS);
         assert!(summary.finding && summary.enabled);
         sink.0
@@ -2164,7 +2115,7 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
 }
 
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+#[trace("FR-1097-AC-9")]
 fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
     let model = Model {
         package: "test/wide-order-keys",
@@ -2287,7 +2238,9 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("wide-key drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("wide-key drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, 10);
         assert!(summary.enabled && !summary.finding);
         assert_eq!(sink.edges.len(), 8);
@@ -2296,7 +2249,9 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
     };
     let roomy = run(1024 * 1024);
     for group in roomy.chunks_exact(4) {
-        assert!(group.iter().all(|edge| edge.transition == group[0].transition));
+        assert!(group
+            .iter()
+            .all(|edge| edge.transition == group[0].transition));
         let mut choices: Vec<_> = group.iter().map(|edge| edge.choice).collect();
         choices.sort_unstable();
         assert_eq!(choices, [0, 1, 2, 3]);
@@ -2327,4 +2282,90 @@ fn fixture_object<'a>(
         .iter_mut()
         .find(|declaration| declaration["identity"] == identity)
         .expect("the fixture contains its checked object declaration")
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+fn residual_first_result_uses_checked_order_for_declared_and_inferred_domains() {
+    for declared in [false, true] {
+        let model = Model {
+            package: "test/residual-first-result",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Range", 2, 10)],
+            fields: vec![("ready", BOOLEAN.to_owned())],
+            operations: vec![Operation {
+                name: "pick",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            }],
+            body: "invariant TypeOK using v on M::Cell at current { true }
+                   post Pick using v on M::Cell::pick { result = 10 or result = 2 }"
+                .to_owned(),
+            initial: json!({"ready": {"boolean": true}}),
+        };
+        let range = model.ident("Range");
+        let result_type = if declared {
+            range.as_str()
+        } else {
+            "ix://filament/native/Integer"
+        };
+        let world = World::with_queries(&model, &[("pick", result_type)]);
+        let system = world.system();
+        let initial = initial(&system);
+
+        #[derive(Default)]
+        struct Values(Vec<i128>);
+        impl SuccessorSink for Values {
+            type Error = ExpansionFailure;
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+                else {
+                    panic!("checked results should be defined");
+                };
+                let Some(Value::Integer(value)) = step.exact_result else {
+                    panic!("expected the exact integer result");
+                };
+                self.0.push(value.to_i128().unwrap());
+                Ok(())
+            }
+        }
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .residual_borrowed_relation(&initial, "TypeOK", eval)
+                .unwrap();
+            let root = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
+            let mut first = Values::default();
+            relation
+                .expand(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut first,
+                )
+                .unwrap();
+            let mut all = Values::default();
+            relation
+                .expand_all_results(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut all,
+                )
+                .unwrap();
+            assert_eq!(all.0.len(), 2);
+            assert_eq!(first.0, all.0[..1]);
+        });
+    }
 }

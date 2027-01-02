@@ -1282,6 +1282,9 @@ pub enum ExpansionEvent<'a> {
 /// Semantic result summary for one parent expansion.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExpansionSummary {
+    /// Number of live receiver, operation and argument bindings visited.
+    #[cfg(feature = "engine-probe")]
+    pub binding_positions: u64,
     /// Number of admitted candidate occurrences.
     pub candidates: u64,
     /// Whether any operation was enabled, including an enabled self-loop.
@@ -1294,24 +1297,6 @@ pub struct ExpansionSummary {
 pub trait SuccessorSink {
     /// Error returned by an observer, including any typed row writer failure.
     type Error: From<ExpansionFailure>;
-
-    /// Replace the resident reservation for this producer's scratch. The
-    /// coordinator keeps a single lease across parents for the same workspace.
-    /// A refusal leaves the old capacity and its custody intact.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn resize_producer(
-        &mut self,
-        _usage: fsl_foundation::native_execution_limits::ResidentUsage,
-    ) -> Result<(), ExpansionFailure> {
-        Ok(())
-    }
-
-    /// Free capacity on the coordinator's ledger for sizing a bounded page.
-    /// Growth still requires admission through `resize_producer`.
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn producer_room(&self) -> Option<fsl_foundation::native_execution_limits::ResidentUsage> {
-        None
-    }
 
     /// Whether the consumer uses individual ordinary disabled positions.
     /// A false answer permits a proved range of disabled positions to be

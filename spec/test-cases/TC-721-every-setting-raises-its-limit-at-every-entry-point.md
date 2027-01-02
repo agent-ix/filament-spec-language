@@ -29,7 +29,7 @@ Step 18 verifies FR-255-AC-82.
    for each stage that replay runs, and the settings operation with
    `<name>=<value>`. Skip rows marked `TBD(measurement; draft-only)` in this
    default sweep; they have no published caller default and are not admitted
-   until calibration, as specified by FR-1070 and FR-255-AC-83.
+   until calibration, as specified by FR-1070.
 2. Call the settings operation with `s9.nodes=1`, with `s3.nodes=ten`, with
    `s3.nodes=-1`, and with `s3.nodes=5` and `s3.nodes=6` together.
 3. Compile a unit with no limit configured and read the checked package's
@@ -87,16 +87,11 @@ Step 18 verifies FR-255-AC-82.
     `hybrid.*` bound to 0, 9007199254740991 and 9007199254740992; and find and
     replay a conformance counterexample under `model_check.max_live_instances`
     5.
-15. Run `examples/protocol-recommendation/analyze.json` without a ceiling,
-    then with `model_check.spill_memory_ceiling_bytes=1`. Its `Review` item
-    requests `global-conformance` with `deadlock-freedom`. Repeat with
-    TC-3245's `Bounded` temporal search before `Review`.
-    Trace this step to TC-721 and FR-255-AC-71.
-16. Through the original-result reader, read a mixed recording result with
+15. Through the original-result reader, read a mixed recording result with
     ordinary items at its measured storage allowance S and at S − 1. Exercise
     requested cancellation and deadline on both the original and read-back
     contexts. Tag this step `#[trace("TC-721", "FR-255-AC-67")]`.
-17. Exercise these controls with the owning route:
+16. Exercise these controls with the owning route:
     - Call the same nullary `seven` function from source and from its strict
       checked-package bytes. Use the measured frame need and one occurrence
       below it, and compare omitted limits to settings discovery.
@@ -114,7 +109,7 @@ Step 18 verifies FR-255-AC-82.
       reached preparation/native/result-copy, source/certificate and second
       fairness-phase cases in TC-778, TC-1165 and TC-531.
 
-18. Resolve `analysis.packing_workspace_bytes` through the settings
+17. Resolve `analysis.packing_workspace_bytes` through the settings
     operation with omission, zero, a positive byte count and `u64::MAX`.
     Compare the other resolved allowances. Give the supported caller
     routes the same positive value and observe it at the typed FR-126
@@ -125,12 +120,12 @@ Step 18 verifies FR-255-AC-82.
     `stage_limits`.
     Tag this step `#[trace("TC-721", "FR-255-AC-82")]`.
 
-19. Give `s1.work_units=1` through the caller-limit entry points for
+18. Give `s1.work_units=1` through the caller-limit entry points for
     `analyze`, `monitor`, `replay` and `compile`, and through a replay request's
     `stage_limits` member. Use source that exceeds the bound and verify each
     route applies it to S1 significant-token processing.
 
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`. Step 17 is tagged `#[trace("TC-721", "FR-255-AC-81")]`. Step 19 is tagged `#[trace("TC-721", "FR-255-AC-24")]`.
+Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`. Step 16 is tagged `#[trace("TC-721", "FR-255-AC-81")]`. Step 18 is tagged `#[trace("TC-721", "FR-255-AC-24")]`.
 
 ## Expected Results
 
@@ -168,7 +163,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
   Rows marked draft-only have no default and do not admit a caller route until
-  calibration qualifies their values; FR-255-AC-83 covers those native limits.
+  calibration qualifies their values.
 - Step 13: a targetless monitor charges no preparation work or storage. With a
   target, the exact measured work and storage bounds admit preparation, each
   one-short bound refuses before reading records with `stage_limit_exceeded`
@@ -178,15 +173,11 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   limit and setting, the twice-stated bound refuses naming item and setting,
   and the timed item's `max_states` does not conflict with
   `model_check.max_states`.
-- Step 15: without the ceiling the protocol produces a replayable deadlock.
-  With the ceiling each search stops as `incomplete`, exit 22. Each stop
-  names `spill_memory_bytes`, `model_check.spill_memory_ceiling_bytes` and
-  the caller's value 1.
-- Step 16: the exact storage allowance admits the read. At one unit less,
+- Step 15: the exact storage allowance admits the read. At one unit less,
   the typed stop retains the read-back owner's storage class, configured bound
   and needed amount. Both the original and read-back contexts preserve
   `Requested` for requested cancellation and `Deadline` for a deadline.
-- Step 17: the exact live-occurrence bound admits both calls and one below
+- Step 16: the exact live-occurrence bound admits both calls and one below
   stops with the same setting, configured bound and needed count. The same
   registered default reaches both call routes. The default `OWN_VALUE`
   reader reproduces the result and the one-byte reader refuses at `/package`
@@ -199,7 +190,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   at attempted count 6 and bound 5. Common stops retain the exact setting,
   bound and nullable needed amount on strict read-back. The reached
   cancellation cases return the original cause.
-- Step 18: the name maps to `Setting::AnalysisPackingWorkspaceBytes`.
+- Step 17: the name maps to `Setting::AnalysisPackingWorkspaceBytes`.
   The resolver leaves the capacity unset on omission, preserves an
   explicit zero and preserves each positive byte count. Other allowances
   keep their prior values. The same configured capacity reaches each typed
@@ -208,7 +199,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   evidence omit the packing setting and value. Replay refuses
   `invalid_runtime_input`/`unknown-member` naming the supplied
   `stage_limits` entry before replay work.
-- Step 19: each source-parsing route reaches the S1 parser limit at the
+- Step 18: each source-parsing route reaches the S1 parser limit at the
   configured bound and reports `s1.work_units` with that bound. The replay
   request's `stage_limits` override does the same; an omitted caller value
   retains the published parser default.

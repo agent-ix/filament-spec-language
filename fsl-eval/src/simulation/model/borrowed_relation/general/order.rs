@@ -261,7 +261,6 @@ impl CheckedOrder {
         binding: u128,
         base: u128,
         frame: &mut Frame<'_>,
-        results: &mut Option<InvocationResults<'_>>,
     ) -> Result<(), ExpansionFailure> {
         if let Some(group) = self
             .groups
@@ -276,7 +275,6 @@ impl CheckedOrder {
                 .filter(|run| run.base == base)
             {
                 run.frame.take_domains(frame)?;
-                run.results.finish(results)?;
             }
         }
         Ok(())
@@ -361,9 +359,7 @@ impl CheckedOrder {
                 relation
                     .validate_canonical_key(post, eval)
                     .map_err(super::super::canonical::expansion_failure)?;
-                let result = run
-                    .results
-                    .accept(result_space, result_rank, result, eval)?;
+                let result = run.results.accept(result_space, result_rank, result)?;
                 return run.frame.accept(choice, result, eval);
             }
         }
@@ -504,7 +500,6 @@ impl CheckedOrder {
         out: &mut CheckedRowBuffer,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
-        mut usage: ResidentUsage,
     ) -> Result<(), S::Error> {
         let anchor = self
             .anchor
@@ -524,17 +519,11 @@ impl CheckedOrder {
                 .then_with(|| left.source.cmp(&right.source))
         });
         let mut group_order = Scratch::default();
-        let prior = usage.merge_workspace_bytes;
-        group_order.reserve_admitted(groups.len(), eval, |bytes| {
-            usage.merge_workspace_bytes = prior + u128::from(bytes);
-            sink.resize_producer(usage)
-        })?;
         group_order.replace(0..groups.len(), eval)?;
         group_order
             .as_mut_slice()
             .sort_unstable_by(|&a, &b| groups[a].transition.cmp(&groups[b].transition));
         let mut delivery = Delivery {
-            usage,
             groups,
             compact: &self.compact,
             retained: self.retained.as_mut_slice(),
@@ -557,10 +546,7 @@ impl CheckedOrder {
                 .iter()
                 .any(|&group| !groups[group].runs.is_empty())
             {
-                let result = delivery.publish_pages(same_label, entries, out, eval, sink);
-                let released = sink.resize_producer(usage);
-                result?;
-                released?;
+                delivery.publish_pages(same_label, entries, out, eval, sink)?;
             } else {
                 for entry in entries {
                     delivery.publish_saved(entry, eval, sink)?;
@@ -587,90 +573,6 @@ fn saved_index(len: usize) -> Result<u32, ExpansionFailure> {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("TC-1169", "FR-1070-AC-14", "FR-1097-AC-9")]
-    fn checked_page_keeps_the_boundary_key_while_admitting_the_next_slot() {
-        use fsl_foundation::native_execution_limits::{
-            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
-        };
-        struct PageOwner<'a>(ResidentLease<'a>);
-
-        impl SuccessorSink for PageOwner<'_> {
-            type Error = ExpansionFailure;
-            fn producer_room(&self) -> Option<ResidentUsage> {
-                Some(self.0.available())
-            }
-            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
-                self.0
-                    .resize(usage)
-                    .map_err(|record| ExpansionFailure::Stopped(*record))
-            }
-            fn observe(
-                &mut self,
-                _: ExpansionEvent<'_>,
-                _: &mut EvalContext<'_>,
-            ) -> Result<(), ExpansionFailure> {
-                panic!("ordering cannot publish before the page is admitted")
-            }
-        }
-        crate::simulation::test_route::with_ctx(|eval| {
-            let item = std::mem::size_of::<PageItem>() as u64;
-            for workspace in [item * 2, item * 2 + 1] {
-                let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
-                    staged_output_slots: 1,
-                    staged_output_bytes: 1,
-                    merge_workspace_bytes: workspace,
-                    ..NativeExecutionLimitsV1::default()
-                });
-                let mut owner = PageOwner(budget.reserve(ResidentUsage::default()).unwrap());
-                let base = ResidentUsage::default();
-                let mut page = CheckedPage::new(eval, base, None, &mut owner).unwrap();
-                assert_eq!(page.slots, 1);
-                for key in [3_u8, 1, 2] {
-                    page.offer(
-                        vec![key],
-                        u128::from(key),
-                        PageStep::Stored(0),
-                        None,
-                        eval,
-                        &mut owner,
-                    )
-                    .unwrap();
-                }
-                assert!(page.more);
-                assert_eq!(owner.0.available().staged_output_bytes, 0);
-                let boundary = page.items.pop().unwrap();
-                assert_eq!(boundary.key, [1]);
-                drop(page);
-                let next = CheckedPage::new(eval, base, Some(&boundary), &mut owner);
-                if workspace == item * 2 {
-                    let Err(ExpansionFailure::Stopped(record)) = next else {
-                        panic!("the previous key still occupies one byte");
-                    };
-                    assert_eq!(
-                        NativeExecutionLimit::from_stop(&record),
-                        Some(NativeExecutionLimit::MergeWorkspaceBytes)
-                    );
-                } else {
-                    let mut page = next.unwrap();
-                    for key in [3_u8, 1, 2] {
-                        page.offer(
-                            vec![key],
-                            u128::from(key),
-                            PageStep::Stored(0),
-                            Some(&boundary),
-                            eval,
-                            &mut owner,
-                        )
-                        .unwrap();
-                    }
-                    assert_eq!(page.items.pop().unwrap().key, [2]);
-                    assert_eq!(owner.0.available().merge_workspace_bytes, 0);
-                }
-            }
-        });
-    }
 
     #[test]
     #[trace("FR-101-AC-1", "FR-1097-AC-9")]
@@ -797,7 +699,6 @@ impl Group {
 }
 
 struct Delivery<'a, 'row, 's, 'm> {
-    usage: ResidentUsage,
     groups: &'a [Group],
     compact: &'a [CompactStep],
     retained: &'a mut [Option<TicketArc<StagedStep>>],
@@ -860,7 +761,7 @@ impl Delivery<'_, '_, '_, '_> {
         )
     }
 
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-9")]
     fn publish_pages<S: SuccessorSink>(
         &mut self,
         same_label: &[usize],
@@ -907,7 +808,7 @@ impl Delivery<'_, '_, '_, '_> {
             }
         }
         loop {
-            let mut page = CheckedPage::new(eval, self.usage, boundary.as_ref(), sink)?;
+            let mut page = CheckedPage::new(eval)?;
             for &group_index in same_label {
                 let group = &self.groups[group_index];
                 for (run_index, run) in group.runs.iter().enumerate() {
@@ -935,7 +836,6 @@ impl Delivery<'_, '_, '_, '_> {
                             },
                             boundary.as_ref(),
                             eval,
-                            sink,
                         )?;
                     }
                 }
@@ -952,7 +852,6 @@ impl Delivery<'_, '_, '_, '_> {
                     PageStep::Stored(index),
                     boundary.as_ref(),
                     eval,
-                    sink,
                 )?;
             }
             let mut items = page.items.into_sorted_vec().into_iter();
@@ -1064,7 +963,6 @@ impl PartialEq for PageItem {
 impl Eq for PageItem {}
 
 struct CheckedPage {
-    usage: ResidentUsage,
     items: BinaryHeap<PageItem>,
     slots: usize,
     key_bytes: u64,
@@ -1074,32 +972,12 @@ struct CheckedPage {
 }
 
 impl CheckedPage {
-    fn new(
-        eval: &EvalContext<'_>,
-        mut usage: ResidentUsage,
-        boundary: Option<&PageItem>,
-        sink: &mut impl SuccessorSink,
-    ) -> Result<Self, ExpansionFailure> {
+    fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         // Leave the other half available for row construction and key encoding.
         let budget = free / 2;
         let slot = std::mem::size_of::<PageItem>() as u64;
-        // The previous heap is gone. Only the final item and its owned
-        // key survive while the next bounded page is constructed.
-        if let Some(last) = boundary {
-            usage.merge_workspace_bytes += u128::from(slot) + last.key.capacity() as u128;
-        }
-        sink.resize_producer(usage)?;
-        let mut slots = (budget / slot).clamp(1, WINDOW_EDGES as u64) as usize;
-        if let Some(room) = sink.producer_room() {
-            let fitting = room
-                .staged_output_slots
-                .min(room.merge_workspace_bytes / u128::from(slot));
-            slots = slots.min(usize::try_from(fitting).unwrap_or(usize::MAX).max(1));
-        }
-        usage.staged_output_slots += slots as u128;
-        usage.merge_workspace_bytes += slots as u128 * u128::from(slot);
-        sink.resize_producer(usage)?;
+        let slots = (budget / slot).clamp(1, WINDOW_EDGES as u64) as usize;
         let backing = eval
             .builder()
             .reserve(slots as u64 * slot)
@@ -1109,7 +987,6 @@ impl CheckedPage {
             .try_reserve_exact(slots)
             .map_err(|_| allocation::<PageItem>())?;
         Ok(Self {
-            usage,
             items,
             slots,
             key_bytes: 0,
@@ -1126,7 +1003,6 @@ impl CheckedPage {
         step: PageStep,
         boundary: Option<&PageItem>,
         eval: &EvalContext<'_>,
-        sink: &mut impl SuccessorSink,
     ) -> Result<(), ExpansionFailure> {
         let order = (key.as_slice(), ordinal);
         if boundary.is_some_and(|item| order <= item.order()) {
@@ -1136,11 +1012,8 @@ impl CheckedPage {
             return Ok(());
         }
         let bytes = key.capacity() as u64;
-        let free = sink.producer_room().map(|room| room.staged_output_bytes);
-        let key_limit = free.map_or(u128::MAX, |bytes| bytes + u128::from(self.key_bytes));
         while !self.items.is_empty()
             && (self.items.len() == self.slots
-                || u128::from(self.key_bytes) + u128::from(bytes) > key_limit
                 || self
                     .backing
                     .bytes()
@@ -1155,9 +1028,6 @@ impl CheckedPage {
             let evicted = self.items.pop().ok_or_else(|| stop(BROKEN))?;
             self.key_bytes -= evicted.lease.bytes();
         }
-        let mut current = self.usage;
-        current.staged_output_bytes += u128::from(self.key_bytes) + u128::from(bytes);
-        sink.resize_producer(current)?;
         let lease = eval
             .builder()
             .reserve(bytes)

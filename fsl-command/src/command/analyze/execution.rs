@@ -384,6 +384,16 @@ impl<'a> AnalyzeInputs<'a> {
         if reached.setting == Some(Setting::ModelCheckSpillMemoryCeilingBytes.name()) {
             return validate_spill_ceiling(&self.limits, search, reached.bound.unwrap_or(0));
         }
+        if reached.setting == Some(Setting::ModelCheckNativePrepareCodeBytes.name()) {
+            use super::persisted::AnalyzeReadError;
+            if !search || provider.id().as_str() != fsl_analyze::model_check::manifest::BACKEND_ID {
+                return Err(AnalyzeReadError::Unsupported("/items/request"));
+            }
+            if reached.bound != Some(self.limits.engines.native_prepare_limits().code_bytes) {
+                return Err(AnalyzeReadError::Context("/items/record/cause/value"));
+            }
+            return Ok(());
+        }
         // A request's `limits` member is keyed by the limit's short name, the
         // last segment of its setting.
         let limit = reached

@@ -370,7 +370,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ix_trace_rs::trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[ix_trace_rs::trace("FR-1097-AC-9")]
     fn alternating_boolean_choices_fit_two_kibibytes_of_descriptor_storage() {
         let bounds = crate::simulation::test_route::bounds();
         let storage =

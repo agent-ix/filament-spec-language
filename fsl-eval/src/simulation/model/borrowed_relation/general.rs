@@ -13,7 +13,6 @@ use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowObject, ValueRef};
-use fsl_foundation::native_execution_limits::ResidentUsage;
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -53,7 +52,6 @@ use super::NativeIrExportError;
 mod order;
 mod packed_positions;
 mod preflight;
-mod producer_capacity;
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -78,19 +76,30 @@ pub(in crate::simulation) struct FrameArmWorkspace {
 /// Reusable ordered custody for a finding-free fixed-stride parent.
 #[derive(Default)]
 pub(in crate::simulation) struct FixedStageWorkspace {
-    rows: Scratch<u8>,
-    occurrences: Scratch<(u128, u128)>,
-    owner: Option<filament_exact::StorageLease>,
-    page_capacity: usize,
-    stride: usize,
+    rows: Vec<u8>,
+    occurrences: Vec<(u128, u128)>,
 }
 
 impl std::fmt::Debug for FixedStageWorkspace {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FixedStageWorkspace")
-            .field("has_storage_owner", &self.owner.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+impl FixedStageWorkspace {
+    fn prepare(&mut self, stride: usize, positions: usize) -> Result<(), ExpansionFailure> {
+        let bytes = positions.checked_mul(stride).ok_or_else(allocation::<u8>)?;
+        self.occurrences.clear();
+        self.occurrences
+            .try_reserve(positions)
+            .map_err(|_| allocation::<(u128, u128)>())?;
+        self.rows
+            .try_reserve(bytes.saturating_sub(self.rows.len()))
+            .map_err(|_| ExpansionFailure::allocation(bytes))?;
+        self.rows.resize(bytes, 0);
+        Ok(())
     }
 }
 
@@ -105,12 +114,11 @@ impl std::fmt::Debug for FrameArmWorkspace {
 }
 
 impl FrameArmWorkspace {
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-9")]
     fn prepare(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         eval: &EvalContext<'_>,
-        mut admit: impl FnMut(u128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         if !relation.general.has_frame_arms || relation.root_limits != *eval.bounds().limits() {
             if self.owner.is_some() {
@@ -141,7 +149,7 @@ impl FrameArmWorkspace {
                 .iter()
                 .filter_map(|action| action.alternatives.as_ref())
             {
-                self.inner.reserve(arms, eval, &mut admit)?;
+                self.inner.reserve(arms, eval)?;
             }
             self.relation = Some(relation.binding);
         }
@@ -403,6 +411,28 @@ impl<'s> PreparedActions<'s> {
         .resolve(ctx)
     }
 
+    pub(super) fn label_at(
+        &self,
+        system: &ModelSystem<'_>,
+        layout: &PackedLayout,
+        parent: RowRef<'_>,
+        index: u128,
+        ctx: &EvalContext<'_>,
+    ) -> Result<NativeScalarAction, ModelKeyExpansionError> {
+        let binding = index / self.frame_stride;
+        let action = self.action_at(binding)?;
+        if !layout
+            .variant(parent, &action.object)
+            .map_err(read_failure)?
+            .is_some_and(|variant| {
+                system.type_key_of(&action.receiver) == Some(variant.declaration())
+            })
+        {
+            return Err(stop(BROKEN).into());
+        }
+        self.label(system, index, ctx)
+    }
+
     fn action_at(&self, binding: u128) -> Result<&ActionBinding<'_>, ExpansionFailure> {
         self.actions
             .get(
@@ -436,14 +466,14 @@ impl<'s> PreparedApplication<'s> {
         let mut radices = Vec::new();
         let mut binding_count = 1_u128;
         for (name, ty) in application.declaration.parameters() {
-            let domain = if loan_type(ty, compile_actions) {
-                if compile_actions {
+            let domain = if compile_actions {
+                if loan_type(ty, true) {
                     system.lowered_value_domain(ty, references, ctx)?
                 } else {
-                    system.value_domain(ty, references, ctx)?
+                    None
                 }
             } else {
-                None
+                system.value_domain(ty, references, ctx)?
             };
             let Some(domain) = domain else {
                 return lowering::decline_binding(system, application, Some(name), compile_actions);
@@ -484,7 +514,7 @@ impl<'s> PreparedApplication<'s> {
         };
         if let PreparedAction::Interpreted { kernel, decline } = &implementation {
             if let Some(ty) = application.declaration.result() {
-                if !loan_type(ty, false) || system.value_domain(ty, references, ctx)?.is_none() {
+                if system.value_domain(ty, references, ctx)?.is_none() {
                     return decline_action(decline);
                 }
             }
@@ -951,17 +981,11 @@ impl BorrowedRelation<'_, '_> {
                 .as_ref()
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
-            if scratch.frame_arms.owner.is_some() {
-                scratch.frame_arms = FrameArmWorkspace::default();
-                scratch.successor = CheckedRowBuffer::new();
-                sink.resize_producer(scratch.fixed_stage.retained_usage())?;
-            }
             if plan.plan.fixed_root().is_some() {
                 record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
-                stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
-                let paged = stage.page_capacity < order.len();
-                let result = self.traverse_general(
+                stage.prepare(parent.bytes().len(), order.len())?;
+                return self.traverse_general(
                     parent,
                     context,
                     eval,
@@ -973,87 +997,25 @@ impl BorrowedRelation<'_, '_> {
                     },
                     &mut owner,
                 );
-                if paged {
-                    let released = sink.resize_producer(scratch.fixed_stage.retained_usage());
-                    let summary = result?;
-                    released?;
-                    return Ok(summary);
-                }
-                return result;
             } else {
                 record_action_flags(&self.action_execution, ENTERED_DIRECT);
-                let retained = scratch.fixed_stage.retained_usage();
-                let mut usage = retained;
-                usage.candidate_tile_rows += 1;
-                usage.candidate_tile_bytes += std::mem::size_of::<u64>() as u128;
-                sink.resize_producer(usage)?;
-                let result = sink.preflight_complete(eval).and_then(|()| {
-                    self.traverse_general(
-                        parent,
+                sink.preflight_complete(eval)?;
+                return self.traverse_general(
+                    parent,
+                    context,
+                    eval,
+                    scratch,
+                    Distribution::Direct {
+                        sink,
                         context,
-                        eval,
-                        scratch,
-                        Distribution::Direct {
-                            sink,
-                            context,
-                            staged: false,
-                        },
-                        &mut owner,
-                    )
-                });
-                let released = sink.resize_producer(retained);
-                let summary = result?;
-                released?;
-                return Ok(summary);
+                        staged: false,
+                    },
+                    &mut owner,
+                );
             }
         }
         record_action_flags(&self.action_execution, ENTERED_STAGED);
-        if scratch.fixed_stage.owner.is_some() {
-            scratch.fixed_stage = FixedStageWorkspace::default();
-        }
-        let mut usage = ResidentUsage {
-            candidate_tile_rows: 1,
-            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
-            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
-            ..ResidentUsage::default()
-        };
-        sink.resize_producer(usage)?;
-        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
-            usage.merge_workspace_bytes = bytes;
-            sink.resize_producer(usage)
-        });
-        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
-        let reconciled = sink.resize_producer(usage);
-        prepared?;
-        reconciled?;
-        let result = self.expand_staged(
-            parent,
-            context,
-            eval,
-            scratch,
-            sink,
-            observes_disabled,
-            &mut owner,
-            usage,
-        );
-        let released = sink.resize_producer(usage);
-        let summary = result?;
-        released?;
-        Ok(summary)
-    }
-
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
-    fn expand_staged<S: SuccessorSink>(
-        &self,
-        parent: RowRef<'_>,
-        context: &ObservationContext<'_>,
-        eval: &mut EvalContext<'_>,
-        scratch: &mut ExpansionScratch<'_>,
-        sink: &mut S,
-        observes_disabled: bool,
-        owner: &mut ParentCursor,
-        mut usage: ResidentUsage,
-    ) -> Result<ExpansionSummary, S::Error> {
+        scratch.frame_arms.prepare(self, eval)?;
         let mut order = order::CheckedOrder::default();
         let finding_bearing = self.general.can_report_findings;
         let mut findings = preflight::Preflight::default();
@@ -1070,8 +1032,6 @@ impl BorrowedRelation<'_, '_> {
             &self.general,
             self.predicates.has_compiled_preconditions(),
             eval,
-            &mut usage,
-            sink,
         )?;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         let stage_limit = free / 2;
@@ -1095,7 +1055,7 @@ impl BorrowedRelation<'_, '_> {
                     stage_limit,
                     stage_retained: &mut stage_retained,
                 },
-                owner,
+                &mut owner,
             );
             match result {
                 Ok(summary) => break summary,
@@ -1122,7 +1082,7 @@ impl BorrowedRelation<'_, '_> {
             ];
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
-                if matches!(owner.result_policy, ResultPolicy::AllResults) {
+                if matches!(result_policy, ResultPolicy::AllResults) {
                     projection.distinguish_results();
                 }
                 loop {
@@ -1138,7 +1098,7 @@ impl BorrowedRelation<'_, '_> {
                                 projection,
                                 observes_disabled,
                             },
-                            owner,
+                            &mut owner,
                         )
                     };
                     if projection.rank_only() {
@@ -1184,20 +1144,12 @@ impl BorrowedRelation<'_, '_> {
             }
         } else {
             drop(packed);
-            usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
             if finding_bearing {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            let published = order.publish(
-                self,
-                parent,
-                context,
-                &mut scratch.successor,
-                eval,
-                sink,
-                usage,
-            );
+            let published =
+                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
             scratch.successor.clear_graph_component();
             published?;
         }
@@ -1245,7 +1197,7 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
     ) -> Result<(), ExpansionFailure> {
         self.validate_general_parent(parent, context)?;
-        scratch.frame_arms.prepare(self, eval, |_| Ok(()))
+        scratch.frame_arms.prepare(self, eval)
     }
 
     fn validate_general_parent(
@@ -1401,7 +1353,7 @@ impl BorrowedRelation<'_, '_> {
                     continue;
                 }
                 let revisited = traversal.charged_prefix != 0;
-                traversal.charge_attempt(eval)?;
+                traversal.count_binding(eval)?;
                 let multiple_results = matches!(traversal.result_policy, ResultPolicy::AllResults)
                     && action.application.declaration.result().is_some();
                 let invocation = Invocation {
@@ -1446,10 +1398,8 @@ struct Invocation<'a> {
 
 enum InvocationResults<'a> {
     Unit,
-    Empty,
     Constants(&'a frames::OrderedValues),
     Ordered(frames::OrderedValues),
-    Enumerated(Domain),
 }
 
 impl<'a> InvocationResults<'a> {
@@ -1463,81 +1413,68 @@ impl<'a> InvocationResults<'a> {
         let Some(ty) = action.application.declaration.result() else {
             return Ok(Self::Unit);
         };
-        if matches!(policy, ResultPolicy::AllResults) {
-            if let Some(domain) = system.value_domain(ty, references, eval)? {
-                let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
-                return Ok(Self::Ordered(ordered));
-            }
-            if let Some(constants) = action
-                .prepared_frame()
-                .and_then(|frame| frame.results.as_ref())
-            {
-                return Ok(Self::Constants(constants));
-            }
-            let application = action.application;
-            let values = if let Some(package) = system.source_package() {
-                system.finite_native_result_values(
-                    package,
-                    &application.declaring,
-                    &application.name,
-                    ty,
-                    eval,
-                )?
+        let domain =
+            if matches!(policy, ResultPolicy::FirstResult) && action.prepared_frame().is_some() {
+                if let Some(constants) = action
+                    .prepared_frame()
+                    .and_then(|frame| frame.results.as_ref())
+                {
+                    return Ok(Self::Constants(constants));
+                }
+                system.lowered_value_domain(ty, references, eval)?
             } else {
-                system
-                    .finite_package_result_values(
-                        &application.declaring,
-                        &application.name,
-                        ty,
-                        eval,
-                    )
-                    .map_err(|failure| match failure.into_stop() {
-                        Ok(record) => ExpansionFailure::Stopped(record),
-                        Err(super::super::PendingPackageForm::Allocation { requested_bytes }) => {
-                            ExpansionFailure::allocation(requested_bytes)
-                        }
-                        Err(super::super::PendingPackageForm::Fault(code)) => {
-                            ExpansionFailure::fault(code)
-                        }
-                        Err(_) => stop(BROKEN),
-                    })?
+                system.value_domain(ty, references, eval)?
             };
-            let values = values.ok_or_else(|| stop(BROKEN))?;
-            return Ok(Self::Ordered(values.into_ordered(system.typing(), eval)?));
-        }
-        // The checked finite result space also belongs to a lowered action
-        // whose frame uses interpretation under a different value limit.
-        if let Some(prepared) = action.prepared_frame() {
-            if let Some(constants) = prepared.results.as_ref() {
-                return Ok(Self::Constants(constants));
-            }
-            let Some(domain) = system.lowered_value_domain(ty, references, eval)? else {
-                return Ok(Self::Empty);
-            };
+        if let Some(domain) = domain {
             let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
             return Ok(Self::Ordered(ordered));
         }
-        Ok(system
-            .value_domain(ty, references, eval)?
-            .map_or(Self::Empty, Self::Enumerated))
+        if let Some(constants) = action
+            .prepared_frame()
+            .and_then(|frame| frame.results.as_ref())
+        {
+            return Ok(Self::Constants(constants));
+        }
+        let application = action.application;
+        let values = if let Some(package) = system.source_package() {
+            system.finite_native_result_values(
+                package,
+                &application.declaring,
+                &application.name,
+                ty,
+                eval,
+            )?
+        } else {
+            system
+                .finite_package_result_values(&application.declaring, &application.name, ty, eval)
+                .map_err(|failure| match failure.into_stop() {
+                    Ok(record) => ExpansionFailure::Stopped(record),
+                    Err(super::super::PendingPackageForm::Allocation { requested_bytes }) => {
+                        ExpansionFailure::allocation(requested_bytes)
+                    }
+                    Err(super::super::PendingPackageForm::Fault(code)) => {
+                        ExpansionFailure::fault(code)
+                    }
+                    Err(_) => stop(BROKEN),
+                })?
+        };
+        let values = values.ok_or_else(|| stop(BROKEN))?;
+        Ok(Self::Ordered(values.into_ordered(system.typing(), eval)?))
     }
 
-    fn len(&self, eval: &EvalContext<'_>) -> Result<u128, ExpansionFailure> {
+    fn len(&self) -> u128 {
         match self {
-            Self::Unit => Ok(1),
-            Self::Empty => Ok(0),
-            Self::Constants(values) => Ok(values.len() as u128),
-            Self::Ordered(values) => Ok(values.len() as u128),
-            Self::Enumerated(domain) => domain.len(eval).map_err(construction_stop),
+            Self::Unit => 1,
+            Self::Constants(values) => values.len() as u128,
+            Self::Ordered(values) => values.len() as u128,
         }
     }
 
     fn value(&self, rank: u128, eval: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
         let values = match self {
-            Self::Unit | Self::Empty => return Ok(None),
+            Self::Unit => return Ok(None),
             Self::Constants(values) => *values,
             Self::Ordered(values) => values,
-            Self::Enumerated(domain) => return domain.nth(rank, eval).map_err(construction_stop),
         };
         let rank = usize::try_from(rank).map_err(|_| stop(BROKEN))?;
         values
@@ -1880,12 +1817,13 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     execution: ActionObservation<'a>,
 }
 
-const PACKED_STAGED: u8 = 4;
-const PACKED_DIRECT: u8 = 8;
-const COMPLETED_STAGED: u8 = 16;
-const COMPLETED_DIRECT: u8 = 32;
-const ENTERED_STAGED: u8 = 64;
-const ENTERED_DIRECT: u8 = 128;
+const PACKED_STAGED: u16 = 4;
+const PACKED_DIRECT: u16 = 8;
+const COMPLETED_STAGED: u16 = 16;
+const COMPLETED_DIRECT: u16 = 32;
+const ENTERED_STAGED: u16 = 64;
+const ENTERED_DIRECT: u16 = 128;
+const SCALAR_SPECIALIZED: u16 = 256;
 
 /// Delivery modes that finished an exhaustive parent expansion on this relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1901,8 +1839,8 @@ pub struct CompletedDelivery {
 }
 
 struct ActionObservation<'a> {
-    reported: &'a std::sync::atomic::AtomicU8,
-    entered: u8,
+    reported: &'a std::sync::atomic::AtomicU16,
+    entered: u16,
 }
 
 impl Drop for ActionObservation<'_> {
@@ -1911,7 +1849,7 @@ impl Drop for ActionObservation<'_> {
     }
 }
 
-fn record_action_flags(reported: &std::sync::atomic::AtomicU8, flags: u8) {
+fn record_action_flags(reported: &std::sync::atomic::AtomicU16, flags: u16) {
     use std::sync::atomic::Ordering;
     if flags != 0 && flags & !reported.load(Ordering::Relaxed) != 0 {
         reported.fetch_or(flags, Ordering::Relaxed);
@@ -1933,7 +1871,7 @@ impl BorrowedRelation<'_, '_> {
         self.delivery_modes(ENTERED_DIRECT, ENTERED_STAGED)
     }
 
-    fn delivery_modes(&self, direct_flag: u8, staged_flag: u8) -> Option<CompletedDelivery> {
+    fn delivery_modes(&self, direct_flag: u16, staged_flag: u16) -> Option<CompletedDelivery> {
         let observed = self
             .action_execution
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -1948,6 +1886,16 @@ impl BorrowedRelation<'_, '_> {
         })
     }
 
+    /// Whether a register-specialized action was invoked, including on a
+    /// stopped parent. Fixed-stride executors can stage an eight-byte row too.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn scalar_specialized(&self) -> bool {
+        self.action_execution
+            .load(std::sync::atomic::Ordering::Relaxed)
+            & SCALAR_SPECIALIZED
+            != 0
+    }
+
     /// Whether a packed action actually ran in staged or direct delivery,
     /// respectively, during expansion of this relation.
     pub fn packed_action_execution(&self) -> (bool, bool) {
@@ -1957,7 +1905,6 @@ impl BorrowedRelation<'_, '_> {
         (observed & PACKED_STAGED != 0, observed & PACKED_DIRECT != 0)
     }
 }
-
 impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     fn direct_position(
@@ -1971,7 +1918,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     ) -> Result<(), S::Error> {
         let mut bytes = [0_u8; 8];
         let Some((choice, tail)) =
-            self.check_prepared_position(plan, position, binding, &mut bytes, true, eval)?
+            self.check_prepared_position(plan, position, binding, &mut bytes, eval)?
         else {
             return Ok(());
         };
@@ -1991,19 +1938,14 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         let stride = self.parent.bytes().len();
-        let mut resume = None;
-        for (index, &binding) in order.iter().enumerate() {
+        for &binding in order {
             let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
             let offset = stage.occurrences.len() * stride;
-            let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
+            let post = &mut stage.rows[offset..offset + stride];
             if let Some((choice, tail)) =
-                self.check_prepared_position(plan, position, binding, post, true, eval)?
+                self.check_prepared_position(plan, position, binding, post, eval)?
             {
-                if stage.occurrences.len() == stage.page_capacity {
-                    resume.get_or_insert(index);
-                } else {
-                    stage.occurrences.push((binding, choice), eval)?;
-                }
+                stage.occurrences.push((binding, choice));
                 self.charge_attempt_range(tail, eval)?;
             }
         }
@@ -2011,54 +1953,10 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             return Err(stop(BROKEN).into());
         };
         sink.preflight_complete(eval)?;
-        self.publish_fixed_page(plan, stage, builder, eval)?;
-        if resume.is_some() {
-            if let Some(probe) = self.relation.system.input().native_probe() {
-                probe.borrowed_reselection();
-            }
-        }
-        if stage.page_capacity == 0 {
-            if let Some(start) = resume {
-                let row = &mut stage.rows.as_mut_slice()[..stride];
-                for &binding in &order[start..] {
-                    let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
-                    if let Some((choice, _)) =
-                        self.check_prepared_position(plan, position, binding, row, false, eval)?
-                    {
-                        let action = self.relation.general.action_at(binding)?;
-                        self.emit_prepared_position(
-                            plan, position, action, binding, choice, row, builder, eval,
-                        )?;
-                    }
-                }
-            }
-            return Ok(());
-        }
-        // Overflow is exceptional. The first scan settled every position and
-        // charged it exactly once. Resume at the first output outside the
-        // retained page and reconstruct later rows with the same instructions.
-        while let Some(start) = resume.take() {
-            stage.occurrences.clear();
-            for (index, &binding) in order.iter().enumerate().skip(start) {
-                if stage.occurrences.len() == stage.page_capacity {
-                    resume = Some(index);
-                    break;
-                }
-                let position = plan.position(binding).ok_or_else(|| stop(BROKEN))?;
-                let offset = stage.occurrences.len() * stride;
-                let post = &mut stage.rows.as_mut_slice()[offset..offset + stride];
-                if let Some((choice, _)) =
-                    self.check_prepared_position(plan, position, binding, post, false, eval)?
-                {
-                    stage.occurrences.push((binding, choice), eval)?;
-                }
-            }
-            self.publish_fixed_page(plan, stage, builder, eval)?;
-        }
-        Ok(())
+        self.publish_fixed(plan, stage, builder, eval)
     }
 
-    fn publish_fixed_page(
+    fn publish_fixed(
         &mut self,
         plan: &PackedPositions<'_>,
         stage: &FixedStageWorkspace,
@@ -2081,50 +1979,38 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         Ok(())
     }
 
-    // The charge after a successful candidate remains a separate operation:
-    // the direct visitor can stop at the loan, while staged publication first
-    // completes the parent.
+    // Apply the candidate bound to the ordered prefix. The direct visitor
+    // can stop at the loan, while staged delivery first completes the parent.
     fn check_prepared_position(
         &mut self,
         plan: &PackedPositions<'_>,
         position: &packed_positions::Position<'_>,
         binding: u128,
         bytes: &mut [u8],
-        charge: bool,
         eval: &EvalContext<'_>,
     ) -> Result<Option<(u128, u128)>, S::Error> {
         let malformed = NativeKernelProviderFailure::MalformedOutput;
         let start = binding * self.stride;
         let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
-        if charge {
-            self.charge_attempt(eval)?;
-        } else {
-            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-        }
+        self.count_binding(eval)?;
         let outcome = self.execute_packed_position(plan, position, bytes, start)?;
         if let Some(probe) = self.relation.system.input().native_probe() {
             probe.borrowed_operation(true);
         }
         let choice = match outcome {
             NativeScalarPositionOutcome::PreconditionFalse => {
-                if charge {
-                    self.summary.candidates += 1;
-                }
+                self.summary.candidates += 1;
                 return Ok(None);
             }
             NativeScalarPositionOutcome::PostconditionFalse => {
-                if charge {
-                    self.charge_attempt_range(frame.width, eval)?;
-                }
+                self.charge_attempt_range(frame.width, eval)?;
                 return Ok(None);
             }
             NativeScalarPositionOutcome::Enabled => position
                 .direct_rank(frame, bytes)
                 .ok_or_else(|| self.provider_failure(start, malformed))?,
         };
-        if charge {
-            self.charge_attempt_range(choice + 1, eval)?;
-        }
+        self.charge_attempt_range(choice + 1, eval)?;
         if matches!(self.distribution, Distribution::Direct { staged: true, .. }) {
             self.relation
                 .layout
@@ -2212,6 +2098,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             eval,
         )?;
         self.summary.enabled = true;
+        Ok(())
+    }
+
+    fn count_binding(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        self.charge_attempt(eval)?;
+        #[cfg(feature = "engine-probe")]
+        if !self.distribution.reselecting() {
+            self.summary.binding_positions += 1;
+        }
         Ok(())
     }
 
@@ -2675,12 +2570,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     }
                 }
                 if let Distribution::Stage { order, .. } = &mut self.distribution {
-                    order.finish_frame(
-                        invocation.rank,
-                        frame_base,
-                        &mut frame,
-                        &mut checked_results,
-                    )?;
+                    order.finish_frame(invocation.rank, frame_base, &mut frame)?;
                 }
             }
         }
@@ -2716,7 +2606,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 self.result_policy,
             )?),
         };
-        let count = results.len(eval)?;
+        let count = results.len();
         let candidate = self.occurrence(ordinal);
         let mut rejected = None;
         let mut accepted = false;
@@ -2971,6 +2861,9 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         packed_post: &mut [u8],
         ordinal: u128,
     ) -> Result<NativeScalarPositionOutcome, S::Error> {
+        if plan.plan.fixed_root().is_none() {
+            self.execution.entered |= SCALAR_SPECIALIZED;
+        }
         self.execution.entered |= super::compiled_rows::COMPILED
             | if matches!(
                 self.distribution,

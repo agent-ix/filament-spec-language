@@ -881,35 +881,15 @@ impl PackedCustody {
         actions: &PreparedActions<'_>,
         fund_pre: bool,
         eval: &EvalContext<'_>,
-        usage: &mut ResidentUsage,
-        sink: &mut impl SuccessorSink,
     ) -> Result<Self, ExpansionFailure> {
-        // Retain provider outcomes through every ordered projection so the
-        // projection never calls a provider a second time.
         let mut custody = Self::default();
-        let base = usage.merge_workspace_bytes;
         if let Some(plan) =
             plan.filter(|plan| custody_fits::<Option<PackedOutcome>>(plan.supported_count(), eval))
         {
-            custody
-                .outcomes
-                .reserve_admitted(plan.supported_count(), eval, |requested| {
-                    usage.merge_workspace_bytes = base + u128::from(requested);
-                    sink.resize_producer(*usage)
-                })
-                .or_else(|failure| {
-                    if builder_pressure(&failure) {
-                        Ok(())
-                    } else {
-                        Err(failure)
-                    }
-                })?;
-            usage.merge_workspace_bytes = base + u128::from(custody.outcomes.retained_bytes());
-            sink.resize_producer(*usage)?;
-            if custody.outcomes.retained_bytes() > 0 {
-                custody
-                    .outcomes
-                    .resize(plan.supported_count(), None, eval)?;
+            if let Err(failure) = custody.outcomes.resize(plan.supported_count(), None, eval) {
+                if !builder_pressure(&failure) {
+                    return Err(failure);
+                }
             }
         }
         let count = fund_pre
@@ -920,11 +900,7 @@ impl PackedCustody {
             })
             .flatten();
         if let Some(count) = count.filter(|&count| custody_fits::<PreOutcome>(count, eval)) {
-            let retained = usage.merge_workspace_bytes;
-            match custody.pre.reserve_admitted(count, eval, |requested| {
-                usage.merge_workspace_bytes = retained + u128::from(requested);
-                sink.resize_producer(*usage)
-            }) {
+            match custody.pre.reserve(count, eval) {
                 Ok(()) => {
                     for action in &actions.actions {
                         for &clause in &action.application.clauses.pre {
@@ -943,10 +919,6 @@ impl PackedCustody {
                 Err(failure) => return Err(failure),
             }
         }
-        usage.merge_workspace_bytes = base
-            + u128::from(custody.outcomes.retained_bytes())
-            + u128::from(custody.pre.retained_bytes());
-        sink.resize_producer(*usage)?;
         Ok(custody)
     }
 
@@ -1006,7 +978,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn bounded_page_reclaims_slots_only_for_an_earlier_wide_event() {
         let slot = selected_slots_bytes(1);
         let bounds = crate::simulation::test_route::bounds();
@@ -1056,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn first_slot_pressure_with_a_wide_key_can_continue_by_rank() {
         let slot = selected_slots_bytes(1);
         let bounds = crate::simulation::test_route::bounds();

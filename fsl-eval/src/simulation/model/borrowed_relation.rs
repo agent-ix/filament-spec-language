@@ -39,7 +39,7 @@ use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
-    atomic::{AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicU16, AtomicU64, Ordering},
     Arc,
 };
 
@@ -87,7 +87,7 @@ pub struct BorrowedRelation<'s, 'm> {
     root_source: super::sim_state::StateVersion,
     root_limits: filament_exact::ValueLimits,
     binding: u64,
-    action_execution: AtomicU8,
+    action_execution: AtomicU16,
 }
 
 impl<'m> ModelSystem<'m> {
@@ -106,7 +106,7 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, Some(invariant), ctx, true)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, true, false)
     }
 
     /// Prepare the same C3 relation with exact interpreted action frames.
@@ -116,7 +116,36 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, Some(invariant), ctx, false)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, false, false)
+    }
+
+    /// Prepare an ordinary invariant on the exact checked relation when the
+    /// native layout or provider declines it. The schema can carry both
+    /// missing populations and relationship extents on every admitted root.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn residual_borrowed_relation<'s>(
+        &'s self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<BorrowedRelation<'s, 'm>, ExpansionFailure> {
+        let relation = self
+            .prepare_borrowed_relation(root, Some(invariant), ctx, false, true)
+            .map_err(|error| match error {
+                NativeIrExportError::Model(error) | NativeIrExportError::Meter(error) => error,
+                NativeIrExportError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ) => stop.into(),
+                NativeIrExportError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Recorded(stop),
+                ) => ExpansionFailure::Stopped(stop),
+                _ => residual_unavailable(),
+            })?
+            .ok_or_else(residual_unavailable)?;
+        if !relation.predicates.has_selected_invariant() {
+            return Err(stop(BROKEN));
+        }
+        Ok(relation)
     }
 
     /// Prepare the shared row producer for a discrete property product.
@@ -127,7 +156,7 @@ impl<'m> ModelSystem<'m> {
         root: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, None, ctx, true)
+        self.prepare_borrowed_relation(root, None, ctx, true, false)
     }
 
     fn prepare_borrowed_relation<'s>(
@@ -136,22 +165,28 @@ impl<'m> ModelSystem<'m> {
         invariant: Option<&str>,
         ctx: &mut EvalContext<'_>,
         compile_actions: bool,
+        residual: bool,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        let supported = if invariant.is_some() {
+        let supported = if invariant.is_some() && !residual {
             self.input().permits_untimed_native_invariant()
         } else {
             self.input().permits_untimed_row_product()
         };
         if !root.admitted_by(&self.observation_owner)
             || !supported
-            || (invariant.is_some() && !self.member_bounds.is_empty())
+            || (invariant.is_some() && !residual && !self.member_bounds.is_empty())
+            || (invariant.is_some() && !residual && !self.single_initial_membership())
             || invariant.is_some_and(|name| {
-                self.has_constraint(name)
+                (!residual && self.has_constraint(name))
                     || self
                         .clauses
                         .invariants
                         .iter()
-                        .filter(|c| c.name == name)
+                        .filter(|c| {
+                            c.name == name
+                                && (!residual
+                                    || self.input().state_clauses[c.source_index].invariant)
+                        })
                         .count()
                         != 1
             })
@@ -187,7 +222,9 @@ impl<'m> ModelSystem<'m> {
                 });
             }
         }
-        let layout = if invariant.is_none() {
+        let layout = if residual {
+            self.residual_packed_layout(ctx).map(Some)
+        } else if invariant.is_none() {
             self.graph_packed_layout(ctx)
         } else {
             self.packed_layout(ctx)
@@ -209,6 +246,7 @@ impl<'m> ModelSystem<'m> {
         // A package census bounds every later observation, including objects
         // created after initialization.
         if invariant.is_some()
+            && !residual
             && (!self.single_initial_membership()
                 || self.applications.values().flatten().any(|app| {
                     let effect = app.declaration.effect();
@@ -246,9 +284,16 @@ impl<'m> ModelSystem<'m> {
             root_limits: *ctx.bounds().limits(),
             root,
             binding,
-            action_execution: AtomicU8::new(0),
+            action_execution: AtomicU16::new(0),
         }))
     }
+}
+
+fn residual_unavailable() -> ExpansionFailure {
+    stop(filament_semantic_value::catalog::CatalogCode::new(
+        "unsupported_projection",
+        "borrowed-relation",
+    ))
 }
 
 impl<'s> BorrowedRelation<'s, '_> {
@@ -629,6 +674,8 @@ impl BorrowedRelation<'_, '_> {
             sink.preflight_complete(eval)?;
             StagedStep::publish(&prepared, self, row, context, eval, sink)?;
             return Ok(ExpansionSummary {
+                #[cfg(feature = "engine-probe")]
+                binding_positions: 1,
                 candidates: 1,
                 enabled: true,
                 finding: false,
@@ -651,6 +698,26 @@ impl BorrowedRelation<'_, '_> {
             .position_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
         self.general.label(self.system, index, ctx)
+    }
+
+    /// Reopen a retained action label under its original parent row and
+    /// ordinal. This reads the checked binding without executing its frame.
+    #[implements("FR-1097-AC-9")]
+    pub fn retained_label_at(
+        &self,
+        occurrence: ActionOccurrence,
+        parent: NativeParentOrdinal,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
+        if !row.issued_by_layout() || !self.admits_row(row) {
+            return Err(stop(BROKEN).into());
+        }
+        let index = occurrence
+            .position_in(self.binding, parent)
+            .ok_or_else(|| stop(BROKEN))?;
+        self.general
+            .label_at(self.system, &self.layout, row, index, ctx)
     }
 }
 

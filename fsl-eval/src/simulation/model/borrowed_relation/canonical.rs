@@ -342,7 +342,7 @@ mod tests {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-126-AC-32")]
+    #[trace("FR-126-AC-32")]
     fn owned_state_key_reuses_its_canonical_buffer() {
         let bytes = b"{\"value\":1}".to_vec();
         let buffer = bytes.as_ptr();
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[trace("FR-1097-AC-9")]
     fn fixed_key_fragment_preserves_offset_across_writes() {
         let mut bytes = [0; 4];
         let mut fragment = KeyFragment {
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-14", "FR-101-AC-1")]
+    #[trace("FR-101-AC-1")]
     fn transition_key_fragments_match_shared_canonical_encoding() {
         let identity = super::super::super::identity_limits();
         let transition = ModelTransition::new(

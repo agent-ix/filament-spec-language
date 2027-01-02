@@ -859,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
+    #[trace("FR-101-AC-1", "FR-1097-AC-9", "FR-126-AC-26")]
     fn compiled_and_interpreted_successors_share_the_bounded_ordered_window() {
         use filament_exact::{StorageBudget, StorageClass};
 
