@@ -4,7 +4,9 @@
 //! and result envelope composition remain at the command edge.
 
 mod row_adapter;
-pub use row_adapter::{TemporalRowAdapter, TemporalRowError};
+pub use row_adapter::{
+    TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
+};
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
