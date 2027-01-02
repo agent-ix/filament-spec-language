@@ -358,8 +358,17 @@ impl<S: LiveSubject> Run<'_, S> {
         ctx: &EvalContext<'_>,
     ) -> Result<Result<(Vec<ProductRefs>, Vec<Component>), CancelCause>, ModelCheckRefusal> {
         let mut refs = Vec::with_capacity(explored.len());
+        let mut projections = Vec::with_capacity(explored.len());
         for (run, instance) in explored.iter().zip(instances) {
-            refs.push(self.product_refs(run, instance)?);
+            let Translation::Liveness(translation) = &instance.translation else {
+                return Err(fault("a-liveness-instance-has-a-liveness-translation"));
+            };
+            let proof = super::super::temporal_product::proof::LivenessProof::prepare(
+                self.clause.formula(), translation.keys(), S::COUNTED_STEPS,
+                run.product.guarded, run.product.temporal.acceptance_catalog(),
+            )?;
+            refs.push(self.product_refs(run, &proof)?);
+            projections.push(proof);
         }
         let universe = self.universe(explored)?;
         let identity = |transition: &Tr<S>| {
@@ -376,8 +385,8 @@ impl<S: LiveSubject> Run<'_, S> {
             self.system
                 .constraints(self.recorded_fairness(), &universe.transitions, &identity)?;
         let mut components = Vec::new();
-        for (run, refs) in explored.iter().zip(&refs) {
-            let graph = fair_product_graph(run, &identity)?;
+        for ((run, refs), proof) in explored.iter().zip(&refs).zip(&projections) {
+            let graph = fair_product_graph(run, &identity, Some(proof))?;
             let all: BTreeSet<Vertex> = (0..graph.vertex_count()).map(Vertex::new).collect();
             let analyses = match analyze(&graph, &all, &constraints, ctx.bounds().cancel()) {
                 Ok(analyses) => analyses,
@@ -401,16 +410,12 @@ impl<S: LiveSubject> Run<'_, S> {
     fn product_refs(
         &self,
         run: &Explored<'_, S>,
-        instance: &Instance,
+        proof: &super::super::temporal_product::proof::LivenessProof<'_>,
     ) -> Result<ProductRefs, ModelCheckRefusal> {
-        let Translation::Liveness(translation) = &instance.translation else {
-            return Err(fault("a-liveness-instance-has-a-liveness-translation"));
-        };
-        let keys = translation.keys();
-        let mut state_id_occurrences = HashMap::<fsl_eval::automaton::StateId, usize>::new();
+        let mut state_id_occurrences = HashMap::<&TemporalLiveState, usize>::new();
         for state in run.graph.states() {
             if let Property::After(at) = &state.reconstruction.property {
-                let count = state_id_occurrences.entry(*at).or_default();
+                let count = state_id_occurrences.entry(at.as_ref()).or_default();
                 *count = count.saturating_add(1);
             }
         }
@@ -418,7 +423,7 @@ impl<S: LiveSubject> Run<'_, S> {
             reusable_state_id_summary(state_id_occurrences);
         let memoized_state_ids = reused_state_ids.len();
         let mut automaton_keys = HashMap::<
-            fsl_eval::automaton::StateId,
+            &TemporalLiveState,
             fsl_eval::automaton::AutomatonStateKey,
         >::with_capacity(memoized_state_ids);
         let refs = run
@@ -429,25 +434,14 @@ impl<S: LiveSubject> Run<'_, S> {
                 let Property::After(at) = &state.reconstruction.property else {
                     return Err(fault("a-proved-product-state-has-a-letter"));
                 };
+                let at = at.as_ref();
                 let automaton_key = if !reused_state_ids.contains(at) {
-                    let structural = {
-                        let automaton = run.product.automaton.borrow();
-                        automaton
-                            .buchi_state(*at, keys.max_key_bytes())
-                            .map_err(ModelCheckRefusal::Translation)?
-                    };
-                    keys.key(&structural)?
+                    proof.key(at)?
                 } else if let Some(key) = automaton_keys.get(at) {
                     key.clone()
                 } else {
-                    let structural = {
-                        let automaton = run.product.automaton.borrow();
-                        automaton
-                            .buchi_state(*at, keys.max_key_bytes())
-                            .map_err(ModelCheckRefusal::Translation)?
-                    };
-                    let key = keys.key(&structural)?;
-                    automaton_keys.insert(*at, key.clone());
+                    let key = proof.key(at)?;
+                    automaton_keys.insert(at, key.clone());
                     key
                 };
                 Ok(ProductStateRef {

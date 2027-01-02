@@ -30,7 +30,7 @@ use tl_mltl::discrete::{
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
 mod row_adapter;
-mod proof;
+pub(crate) mod proof;
 pub use row_adapter::{
     reserve_temporal_storage, TemporalLoopAuthority, TemporalPositionAtoms, TemporalPositionProgress,
     TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,

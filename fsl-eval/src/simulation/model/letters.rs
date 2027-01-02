@@ -2088,6 +2088,10 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         self.with_materialized_position(instance, position, ctx, visit)
     }
 
+    fn c4_stop(&self, error: BorrowedPredicateError) -> AtomStop {
+        self.timed_atom_stop(error)
+    }
+
     #[implements("FR-1097-AC-10")]
     fn read_timed_position(
         &self,

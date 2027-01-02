@@ -171,24 +171,29 @@ pub fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E>
     Ok(())
 }
 
-struct RetainedGraphProducer<'store, Publish> {
+struct RetainedGraphProducer<'store, Roots, Publish, E> {
     store: &'store mut GraphIdentityStore,
+    roots: Option<Roots>,
     publish: Publish,
+    error: std::marker::PhantomData<fn() -> E>,
 }
 
-impl<Publish> OrderedProducer<EvalContext<'_>> for RetainedGraphProducer<'_, Publish>
+impl<Roots, Publish, E> OrderedProducer<EvalContext<'_>> for RetainedGraphProducer<'_, Roots, Publish, E>
 where
+    Roots: for<'eval> FnOnce(&mut GraphIdentityStore, &mut EvalContext<'eval>) -> Result<bool, E>,
     Publish: for<'eval> FnMut(
         &mut GraphIdentityStore,
         ProductStateId,
         &mut EvalContext<'eval>,
-    ) -> Result<bool, RetainError>,
+    ) -> Result<bool, E>,
+    E: From<StoreError>,
 {
     type Frontier = GraphIdentityStore;
-    type Error = RetainError;
+    type Error = E;
 
-    fn admit_roots(&mut self, _eval: &mut EvalContext<'_>) -> Result<bool, Self::Error> {
-        Ok(true)
+    fn admit_roots(&mut self, eval: &mut EvalContext<'_>) -> Result<bool, Self::Error> {
+        let roots = self.roots.take().ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
+        roots(self.store, eval)
     }
 
     fn frontier(&mut self) -> &mut Self::Frontier {
@@ -204,8 +209,29 @@ where
     }
 
     fn store_error(error: StoreError) -> Self::Error {
-        RetainError::SpillStorage(identity_store_failure(error))
+        error.into()
     }
+}
+
+/// Drive a materialized product through C2's existing ordered frontier. Its
+/// callbacks publish typed roots and successors with the same store owner.
+pub fn explore_materialized<Roots, Publish, E>(
+    store: &mut GraphIdentityStore,
+    admit_roots: Roots,
+    publish: Publish,
+    eval: &mut EvalContext<'_>,
+) -> Result<(), E>
+where
+    Roots: for<'a> FnOnce(&mut GraphIdentityStore, &mut EvalContext<'a>) -> Result<bool, E>,
+    Publish: for<'a> FnMut(&mut GraphIdentityStore, ProductStateId, &mut EvalContext<'a>) -> Result<bool, E>,
+    E: From<StoreError>,
+{
+    ordered_frontier::explore(&mut RetainedGraphProducer {
+        store,
+        roots: Some(admit_roots),
+        publish,
+        error: std::marker::PhantomData,
+    }, eval)
 }
 
 /// Check a lightweight candidate identity before constructing its retained
@@ -511,6 +537,7 @@ pub struct RetainedGraph<S, T, F, R> {
     initial: Vec<ProductStateId>,
     fingerprint_key_inputs: u64,
     fingerprint_identity: bool,
+    typed_identity: bool,
     owner: u64,
     identity_store: Option<GraphIdentityStore>,
 }
@@ -538,6 +565,7 @@ impl<S: Clone, T: Clone, F: Clone, R: Clone> RetainedGraph<S, T, F, R> {
             initial: self.initial.iter().copied().map(remap).collect(),
             fingerprint_key_inputs: self.fingerprint_key_inputs,
             fingerprint_identity: self.fingerprint_identity,
+            typed_identity: self.typed_identity,
             owner,
             identity_store,
         };
@@ -602,12 +630,25 @@ impl<S: PartialEq, T: PartialEq, F: PartialEq, R: PartialEq> PartialEq
                 .eq(other.initial.iter().map(|id| id.index()))
             && self.fingerprint_key_inputs == other.fingerprint_key_inputs
             && self.fingerprint_identity == other.fingerprint_identity
+            && self.typed_identity == other.typed_identity
     }
 }
 
 impl<S: Eq, T: Eq, F: Eq, R: Eq> Eq for RetainedGraph<S, T, F, R> {}
 
 impl<S, T, F, R> RetainedGraph<S, T, F, R> {
+    fn reserve_materialized_position(&mut self, root: bool) -> Result<(), StoreError> {
+        self.states.try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<RetainedState<S, F, R>>()))?;
+        self.outgoing.try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<Vec<usize>>()))?;
+        if root {
+            self.initial.try_reserve(1)
+                .map_err(|_| StoreError::allocation(std::mem::size_of::<ProductStateId>()))?;
+        }
+        Ok(())
+    }
+
     /// States in canonical breadth-first discovery order.
     pub fn states(&self) -> &[RetainedState<S, F, R>] {
         &self.states
@@ -627,6 +668,9 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// The bytes used for coalescing: a full key in exact mode or a
     /// fixed-width fingerprint in fingerprint mode.
     pub fn identity(&self, id: ProductStateId) -> Result<Option<Vec<u8>>, StoreError> {
+        if self.typed_identity {
+            return Ok(None);
+        }
         let Some(index) = self.index_of(id) else {
             return Ok(None);
         };
@@ -793,6 +837,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             initial: Vec::new(),
             fingerprint_key_inputs: 0,
             fingerprint_identity: false,
+            typed_identity: false,
             owner,
             identity_store: None,
         }
@@ -969,23 +1014,29 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         &self,
         head: ProductStateId,
         queue: &GraphIdentityStore,
+        typed_label: Option<&dyn Fn(&R) -> StateKey>,
     ) -> Result<Vec<StateKey>, SpillStorageError> {
         let mut frontier = Vec::new();
         let mut next = self.index_of(head);
         while let Some(id) = next {
-            let mut identity = Vec::new();
-            queue
-                .with_key(self.id(id), &mut |chunk: &[u8]| {
-                    identity.try_reserve(chunk.len()).map_err(|_| {
-                        super::store::ExactKeyAccessError::Allocation {
-                            requested_bytes: chunk.len(),
-                        }
-                    })?;
-                    identity.extend_from_slice(chunk);
-                    Ok(())
-                })
-                .map_err(identity_store_failure)?;
-            frontier.push(StateKey::from_canonical_bytes(identity));
+            let label = if let Some(label) = typed_label {
+                label(&self.states[id].reconstruction)
+            } else {
+                let mut identity = Vec::new();
+                queue
+                    .with_key(self.id(id), &mut |chunk: &[u8]| {
+                        identity.try_reserve(chunk.len()).map_err(|_| {
+                            super::store::ExactKeyAccessError::Allocation {
+                                requested_bytes: chunk.len(),
+                            }
+                        })?;
+                        identity.extend_from_slice(chunk);
+                        Ok(())
+                    })
+                    .map_err(identity_store_failure)?;
+                StateKey::from_canonical_bytes(identity)
+            };
+            frontier.push(label);
             next = queue
                 // The shared driver leaves the active head queued until its
                 // publication completes. The snapshot already inserted that
@@ -1132,11 +1183,27 @@ pub enum RetainError {
     SpillStorage(#[from] SpillStorageError),
 }
 
+impl From<StoreError> for RetainError {
+    fn from(error: StoreError) -> Self {
+        Self::SpillStorage(identity_store_failure(error))
+    }
+}
+
 enum RetainedPreparationError {
     Admission(CatalogCode),
     Key(filament_canonical::Error),
     Reconstruction(ReconstructionError),
     Storage(StoreError),
+}
+
+struct PreparedRetainedPayload<R>(R);
+
+impl<R> super::store::PreparedProductCommit for PreparedRetainedPayload<R> {
+    type Output = R;
+
+    fn commit(self, _id: ProductStateId) -> R {
+        self.0
+    }
 }
 
 impl RetainError {
@@ -1240,6 +1307,25 @@ where
     /// a refusal stops the run with its cause.
     admit: Admit,
     _system: std::marker::PhantomData<fn(&S)>,
+}
+
+/// An exact product identity retained in the typed state/reconstruction pair.
+/// The label for a partial frontier is a model key, separate from membership.
+pub trait RetainedTypedIdentity<S: RetainedTransitionSystem> {
+    /// Select candidate identities in the shared C2 index.
+    fn fingerprint(&self, state: &S::State) -> u64;
+
+    /// Compare the complete normalized product identity on each hit.
+    fn matches(&self, state: &S::State, retained: &S::Reconstruction) -> bool;
+
+    /// The model identity reported at a partial frontier position.
+    fn frontier_model(&self, retained: &S::Reconstruction) -> StateKey;
+
+    /// The original producer root ordinal shared by its product branches.
+    fn root_source(&self, state: &S::State) -> usize;
+
+    /// The original model occurrence shared by its ordered product branches.
+    fn step_occurrence(&self, state: &S::State) -> usize;
 }
 
 impl<S, Poll, Key, Admit> RetainHooks<S, Poll, Key, Admit>
@@ -1485,10 +1571,36 @@ where
         hooks,
         accounting,
         SeenSet::new(),
+        None,
         ctx,
     )
 }
 
+/// Retain a typed product through the same reduced materialized traversal.
+/// The key callback is used for model ordering, never for TL membership.
+#[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+pub fn retain_materialized_product<S, Poll, Key, Admit>(
+    system: &S,
+    reduction: Reduction<'_, S>,
+    config: RetainConfig,
+    hooks: RetainHooks<S, Poll, Key, Admit>,
+    typed: &dyn RetainedTypedIdentity<S>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> RetainResult<S>
+where
+    S: RetainedTransitionSystem,
+    S::State: Clone,
+    Poll: FnMut() -> bool,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
+    Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+{
+    retain_reduced_with_key_with_seen_set(
+        system, reduction, config, hooks, accounting, SeenSet::new(), Some(typed), ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "the frontier, retention policy and caller hooks are independent")]
 fn retain_reduced_with_key_with_seen_set<S, Poll, Key, Admit>(
     system: &S,
     reduction: Reduction<'_, S>,
@@ -1496,6 +1608,7 @@ fn retain_reduced_with_key_with_seen_set<S, Poll, Key, Admit>(
     hooks: RetainHooks<S, Poll, Key, Admit>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     initial_seen: SeenSet,
+    typed: Option<&dyn RetainedTypedIdentity<S>>,
     ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
@@ -1538,52 +1651,63 @@ where
         }
     }
     let mut failure = None;
-    let mut seeds = roots::Seeds::with_seen_set(spill_memory_ceiling_bytes, initial_seen);
-    let seeded = seeds.admit(
-        system,
-        group,
-        identity_limits,
-        fingerprint_options,
-        &key,
-        &mut accounting,
-        &mut graph,
-        limits.max_states,
-        &mut admit,
-        &mut failure,
-        ctx,
-    );
-    let mut fingerprint_key_inputs = graph.fingerprint_key_inputs;
-    let (known, mut scratch) = match seeds.finish(seeded)? {
-        roots::Seeded::Done(known, scratch) => (known, scratch),
-        roots::Seeded::Stopped(outcome, known, scratch) => {
-            let mut identity_store = GraphIdentityStore::with_backend(
-                limits.max_states,
-                SeenSetBackend::from_seen(known, scratch, spill_memory_ceiling_bytes),
-            );
-            identity_store
-                .adopt_root_prefix(graph.initial.len())
-                .map_err(identity_store_failure)?;
-            graph.attach_identity_store(identity_store);
-            return Ok(GraphExploration {
-                graph,
-                outcome,
-                stop: failure,
-                fingerprint_key_inputs,
-            });
+    let (mut known, mut scratch, seed_outcome) = if let Some(typed) = typed {
+        let mut store = GraphIdentityStore::with_backend(
+            limits.max_states,
+            SeenSetBackend::from_seen(initial_seen, None, spill_memory_ceiling_bytes),
+        );
+        graph.typed_identity = true;
+        graph.adopt_store_owner(store.owner());
+        store.start_queue(spill_memory_ceiling_bytes);
+        let seeded = roots::admit_typed(
+            system, group, identity_limits, &key, typed, &mut graph, &mut store,
+            limits.max_states, &mut admit, &mut failure, ctx,
+        );
+        match seeded {
+            Ok(outcome) => (store, None, outcome),
+            Err(original) => {
+                let cleanup = store.close();
+                if !matches!(original, RetainError::SpillStorage(_)) {
+                    cleanup?;
+                }
+                return Err(original);
+            }
         }
+    } else {
+        let mut seeds = roots::Seeds::with_seen_set(spill_memory_ceiling_bytes, initial_seen);
+        let seeded = seeds.admit(
+            system, group, identity_limits, fingerprint_options, &key, &mut accounting,
+            &mut graph, limits.max_states, &mut admit, &mut failure, ctx,
+        );
+        let (seen, mut scratch, outcome) = match seeds.finish(seeded)? {
+            roots::Seeded::Done(seen, scratch) => (seen, scratch, None),
+            roots::Seeded::Stopped(outcome, seen, scratch) => (seen, scratch, Some(outcome)),
+        };
+        let mut store = GraphIdentityStore::with_backend(
+            limits.max_states,
+            SeenSetBackend::from_seen(seen, scratch.take(), spill_memory_ceiling_bytes),
+        );
+        store.adopt_root_prefix(graph.initial.len()).map_err(identity_store_failure)?;
+        (store, scratch, outcome)
     };
-    let mut known = GraphIdentityStore::with_backend(
-        limits.max_states,
-        SeenSetBackend::from_seen(known, scratch.take(), spill_memory_ceiling_bytes),
-    );
-    known
-        .adopt_root_prefix(graph.initial.len())
-        .map_err(identity_store_failure)?;
-    graph.adopt_store_owner(known.owner());
-    known.start_queue(spill_memory_ceiling_bytes);
+    let mut fingerprint_key_inputs = graph.fingerprint_key_inputs;
+    if let Some(outcome) = seed_outcome {
+        graph.attach_identity_store(known);
+        return Ok(GraphExploration { graph, outcome, stop: failure, fingerprint_key_inputs });
+    }
+    let typed_label = typed.map(|typed| {
+        move |retained: &S::Reconstruction| typed.frontier_model(retained)
+    });
+    let typed_label = typed_label.as_ref().map(|label| label as &dyn Fn(&S::Reconstruction) -> StateKey);
+    if typed.is_none() {
+        graph.adopt_store_owner(known.owner());
+        known.start_queue(spill_memory_ceiling_bytes);
+    }
     let result = (|| -> RetainResult<S> {
-        for id in &graph.initial {
-            known.enqueue(*id).map_err(identity_store_failure)?;
+        if typed.is_none() {
+            for id in &graph.initial {
+                known.enqueue(*id).map_err(identity_store_failure)?;
+            }
         }
         let mut transitions = 0;
         let mut stopped = None;
@@ -1597,14 +1721,14 @@ where
                 stopped = Some(Outcome::BoundReached {
                     stats: graph.stats(transitions),
                     depth: horizon,
-                    frontier: graph.frontier(source, frontier)?,
+                    frontier: graph.frontier(source, frontier, typed_label)?,
                 });
                 return Ok(false);
             }
             if poll() {
                 stopped = Some(Outcome::Cancelled {
                     stats: graph.stats(transitions),
-                    frontier: graph.frontier(source, frontier)?,
+                    frontier: graph.frontier(source, frontier, typed_label)?,
                     cause: CatalogCode::new("cancelled", "caller-cancelled"),
                 });
                 return Ok(false);
@@ -1620,7 +1744,7 @@ where
                     failure = Some(stop);
                     stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, frontier)?,
+                        frontier: graph.frontier(source, frontier, typed_label)?,
                         cause,
                     });
                     return Ok(false);
@@ -1642,7 +1766,7 @@ where
                 Err(cause) => {
                     stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, frontier)?,
+                        frontier: graph.frontier(source, frontier, typed_label)?,
                         cause,
                     });
                     return Ok(false);
@@ -1654,13 +1778,15 @@ where
                 &expansion.findings,
                 &mut successors,
                 frontier,
+                &graph,
+                typed,
                 ctx,
             )? {
                 Ok(()) => {}
                 Err(cause) => {
                     stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, frontier)?,
+                        frontier: graph.frontier(source, frontier, typed_label)?,
                         cause,
                     });
                     return Ok(false);
@@ -1669,6 +1795,7 @@ where
             for (order, state_key, state_identity, transition, state, permutation, occurrence) in
                 successors
             {
+                let occurrence = typed.map_or(occurrence, |typed| typed.step_occurrence(&state));
                 let retained_step =
                     RetainedSuccessor::issue(source, &transition, &state, occurrence, None);
                 let transition_for_edge = retained_step.transition().clone();
@@ -1677,7 +1804,7 @@ where
                 if transitions >= limits.max_transitions {
                     stopped = Some(Outcome::Bounded {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, frontier)?,
+                        frontier: graph.frontier(source, frontier, typed_label)?,
                         limit: Limit::Transitions(limits.max_transitions),
                     });
                     return Ok(false);
@@ -1699,36 +1826,61 @@ where
                     order,
                 )
                 .map_err(identity_store_failure)?;
-                let discovery = frontier.discover_retained(&retained_step, identity, |_, child| {
-                    let raw = key(child).map_err(RetainedPreparationError::Key)?;
-                    admit(child, raw.len()).map_err(RetainedPreparationError::Admission)?;
-                    let retained = match fingerprint_options {
-                        Some(options) => fingerprint(options, &raw),
-                        None => raw,
+                let discovery = {
+                    let graph = std::cell::RefCell::new(&mut graph);
+                    let mut prepare = |child: &S::State, key_size: usize| {
+                        admit(child, key_size).map_err(RetainedPreparationError::Admission)?;
+                        let reconstruction = system
+                            .reconstruction_with_identity(child, identity_limits, ctx)
+                            .map_err(RetainedPreparationError::Reconstruction)?;
+                        graph.borrow_mut().reserve_materialized_position(false)
+                            .map_err(RetainedPreparationError::Storage)?;
+                        Ok(reconstruction)
                     };
-                    let reconstruction = system
-                        .reconstruction_with_identity(child, identity_limits, ctx)
-                        .map_err(RetainedPreparationError::Reconstruction)?;
-                    graph.states.try_reserve(1).map_err(|_| {
-                        RetainedPreparationError::Storage(StoreError::allocation(
-                            std::mem::size_of::<
-                                RetainedState<S::State, S::Finding, S::Reconstruction>,
-                            >(),
-                        ))
-                    })?;
-                    graph.outgoing.try_reserve(1).map_err(|_| {
-                        RetainedPreparationError::Storage(StoreError::allocation(
-                            std::mem::size_of::<Vec<usize>>(),
-                        ))
-                    })?;
-                    Ok((retained, reconstruction))
-                });
+                    match typed {
+                        Some(typed) => {
+                            use super::store::{ExactStoreError, RetainedDiscovery, RetainedDiscoveryError, TypedDiscovery};
+                            frontier.discover_materialized_step_prepared_by_fingerprint(
+                                &retained_step,
+                                typed.fingerprint(&state),
+                                |id| {
+                                    let graph = graph.borrow();
+                                    let retained = graph.state(id).ok_or_else(|| {
+                                        RetainedPreparationError::Storage(StoreError::new(StoreErrorCode::UnknownId))
+                                    })?;
+                                    Ok(typed.matches(&state, &retained.reconstruction))
+                                },
+                                |_| Ok(PreparedRetainedPayload(None)),
+                                |_, child| prepare(child, 0).map(Some).map(PreparedRetainedPayload)
+                                    .map_err(ExactStoreError::Preparation),
+                                || Ok(()),
+                            ).map_err(|error| match error {
+                                ExactStoreError::Store(error) => RetainedDiscoveryError::Store(error),
+                                ExactStoreError::Preparation(error) | ExactStoreError::Projection(error) =>
+                                    RetainedDiscoveryError::Preparation(error),
+                            }).and_then(|discovery| match discovery {
+                                TypedDiscovery::Existing(id) => Ok(RetainedDiscovery::Existing(id)),
+                                TypedDiscovery::New(id, Some(payload)) => Ok(RetainedDiscovery::New(id, payload)),
+                                TypedDiscovery::New(_, None) => Err(RetainedDiscoveryError::Store(StoreError::new(StoreErrorCode::KeyMismatch))),
+                            })
+                        }
+                        None => frontier.discover_retained(&retained_step, identity, |_, child| {
+                            let raw = key(child).map_err(RetainedPreparationError::Key)?;
+                            let reconstruction = prepare(child, raw.len())?;
+                            let retained = match fingerprint_options {
+                                Some(options) => fingerprint(options, &raw),
+                                None => raw,
+                            };
+                            Ok((retained, reconstruction))
+                        }),
+                    }
+                };
                 let discovery = match discovery {
                     Ok(discovery) => discovery,
                     Err(super::store::RetainedDiscoveryError::Store(error))
                         if error.code == StoreErrorCode::Bound =>
                     {
-                        let mut open = graph.frontier(source, frontier)?;
+                        let mut open = graph.frontier(source, frontier, typed_label)?;
                         open.push(StateKey::from_canonical_bytes(state_key));
                         stopped = Some(Outcome::Bounded {
                             stats: graph.stats(transitions),
@@ -1751,7 +1903,7 @@ where
                     )) => {
                         stopped = Some(Outcome::Stopped {
                             stats: graph.stats(transitions),
-                            frontier: graph.frontier(source, frontier)?,
+                            frontier: graph.frontier(source, frontier, typed_label)?,
                             cause,
                         });
                         return Ok(false);
@@ -1770,7 +1922,7 @@ where
                         failure = Some(stop);
                         stopped = Some(Outcome::Stopped {
                             stats: graph.stats(transitions),
-                            frontier: graph.frontier(source, frontier)?,
+                            frontier: graph.frontier(source, frontier, typed_label)?,
                             cause,
                         });
                         return Ok(false);
@@ -1801,15 +1953,7 @@ where
             graph.states[source_index].expanded = true;
             Ok(true)
         };
-        let mut producer = RetainedGraphProducer {
-            store: &mut known,
-            publish,
-        };
-        ordered_frontier::explore(&mut producer, ctx)?;
-        let RetainedGraphProducer {
-            store: known,
-            publish: _,
-        } = producer;
+        explore_materialized(&mut known, |_, _| Ok(true), publish, ctx)?;
         let outcome = stopped.unwrap_or_else(|| Outcome::Exhaustive(graph.stats(transitions)));
         known.finish_queue().map_err(identity_store_failure)?;
         Ok(GraphExploration {
@@ -1915,20 +2059,26 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
     findings: &[S::Finding],
     successors: &mut Vec<CanonicalSuccessor<S>>,
     known: &GraphIdentityStore,
+    graph: &RetainedGraph<S::State, S::TransitionId, S::Finding, S::Reconstruction>,
+    typed: Option<&dyn RetainedTypedIdentity<S>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<(), CatalogCode>, SpillStorageError> {
     let Some(ample) = ample else {
         return Ok(Ok(()));
     };
     let mut candidates = Vec::with_capacity(successors.len());
-    for (_, state_key, state_identity, transition, ..) in successors.iter() {
-        let identity = state_identity.as_deref().unwrap_or(state_key);
+    for (_, state_key, state_identity, transition, state, ..) in successors.iter() {
+        let previous = if let Some(typed) = typed {
+            known.lookup_by_fingerprint(typed.fingerprint(state), |id| {
+                graph.state(id).is_some_and(|retained| typed.matches(state, &retained.reconstruction))
+            })
+        } else {
+            let identity = state_identity.as_deref().unwrap_or(state_key);
+            known.lookup_bytes(identity)
+        }.map_err(identity_store_failure)?;
         candidates.push((
             transition,
-            known
-                .lookup_bytes(identity)
-                .map_err(identity_store_failure)?
-                .is_none(),
+            previous.is_none(),
         ));
     }
     match ample.choose(source_state, findings, &candidates, ctx) {
@@ -2762,6 +2912,7 @@ mod frontier_payload_tests {
                 ),
                 None,
                 seen,
+                None,
                 ctx,
             )
             .unwrap()
@@ -2851,6 +3002,7 @@ mod frontier_payload_tests {
                 ),
                 None,
                 seen,
+                None,
                 ctx,
             )
             .unwrap()

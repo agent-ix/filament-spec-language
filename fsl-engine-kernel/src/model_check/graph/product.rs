@@ -7,9 +7,10 @@ use std::mem::size_of;
 use std::rc::Rc;
 
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
+use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 
-use super::{ProductStateId, RetainedEdge, RetainedGraph, RetainedState, RetainedSuccessor};
+use super::{GraphIdentityStore, ProductStateId, RetainedEdge, RetainedGraph, RetainedState, RetainedSuccessor};
 use crate::model_check::fair_walk::RetainedFairGraph;
 use crate::model_check::runtime_contract::{OrderedEdges, RootOrdinal, StoreError, StoreErrorCode};
 use crate::model_check::store::{
@@ -128,6 +129,13 @@ pub struct SharedProductPublication<S, T, F, R> {
     position: Option<(ProductPositionReservation, S, R)>,
     edge: Option<(ProductEdgeReservation, T)>,
     root: Option<(RootOrdinal, T)>,
+    materialized: Option<MaterializedEdge>,
+}
+
+struct MaterializedEdge {
+    occurrence: usize,
+    choice: Option<u128>,
+    permutation: Option<Permutation>,
 }
 
 impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
@@ -144,7 +152,9 @@ impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
         }).transpose()?;
         retained.reserve_root_occurrence()?;
         drop(retained);
-        Ok(Self { graph, position, edge: None, root: Some((source, transition)) })
+        Ok(Self {
+            graph, position, edge: None, root: Some((source, transition)), materialized: None,
+        })
     }
 
     /// Prepare one successor occurrence. Hits reserve the edge alone.
@@ -160,7 +170,9 @@ impl<S, T, F, R> SharedProductPublication<S, T, F, R> {
         }).transpose()?;
         let edge = retained.reserve_outgoing(source)?;
         drop(retained);
-        Ok(Self { graph, position, edge: Some((edge, transition)), root: None })
+        Ok(Self {
+            graph, position, edge: Some((edge, transition)), root: None, materialized: None,
+        })
     }
 }
 
@@ -174,6 +186,12 @@ impl<S, T, F, R> PreparedProductCommit for SharedProductPublication<S, T, F, R> 
         }
         if let Some((reservation, edge)) = self.edge.take() {
             graph.commit_reserved_edge(reservation, id, edge);
+            if let Some(metadata) = self.materialized.take() {
+                let retained = graph.graph.edges.last_mut().expect("just committed a retained edge");
+                retained.occurrence = Some(metadata.occurrence);
+                retained.choice = metadata.choice;
+                retained.permutation = metadata.permutation;
+            }
         }
         if let Some((source, edge)) = self.root.take() {
             graph.commit_reserved_root_occurrence(source, id, edge);
@@ -201,6 +219,7 @@ pub fn publish_materialized_branch<K, B, Tr, Row, S, T, F, R, E>(
     step: &RetainedSuccessor<'_, Tr, Row>,
     fingerprint: u64,
     transition: T,
+    permutation: Option<Permutation>,
     mut equals: impl FnMut(&RetainedState<S, F, R>) -> Result<bool, E>,
     prepare: impl FnOnce(&Row) -> Result<(S, R), E>,
     before_commit: impl FnMut() -> Result<(), ExactStoreError<E>>,
@@ -213,6 +232,9 @@ where
 {
     let source = step.parent();
     let existing_transition = transition.clone();
+    let occurrence = step.occurrence();
+    let choice = step.choice();
+    let existing_permutation = permutation.clone();
     store.discover_materialized_step_prepared_by_fingerprint(
         step,
         fingerprint,
@@ -221,14 +243,22 @@ where
             let retained = graph.state(id).ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
             equals(retained)
         },
-        |_| Ok(SharedProductPublication::step(
-            Rc::clone(graph), source, existing_transition, None,
-        )?),
+        |_| {
+            let mut prepared = SharedProductPublication::step(
+                Rc::clone(graph), source, existing_transition, None,
+            )?;
+            prepared.materialized = Some(MaterializedEdge {
+                occurrence, choice, permutation: existing_permutation,
+            });
+            Ok(prepared)
+        },
         |_, child| {
-            let position = prepare(child).map_err(ExactStoreError::Preparation)?;
-            Ok(SharedProductPublication::step(
+            let position = prepare(child).map_err(ExactStoreError::Projection)?;
+            let mut prepared = SharedProductPublication::step(
                 Rc::clone(graph), source, transition, Some(position),
-            )?)
+            )?;
+            prepared.materialized = Some(MaterializedEdge { occurrence, choice, permutation });
+            Ok(prepared)
         },
         before_commit,
     )
@@ -268,6 +298,21 @@ impl<S, T, F, R> ProductGraph<S, T, F, R> {
             pending_outgoing: Vec::new(),
             pending_edges: 0,
         }
+    }
+
+    /// Hand the committed materialized graph and its existing C2 predecessor
+    /// history to settlement without encoding or rebuilding product keys.
+    pub fn into_materialized_graph(
+        self,
+        store: GraphIdentityStore,
+    ) -> Result<RetainedGraph<S, T, F, R>, StoreError> {
+        if self.graph.owner != store.owner() || self.pending_edges != 0 {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
+        let mut graph = self.graph;
+        graph.typed_identity = true;
+        graph.attach_identity_store(store);
+        Ok(graph)
     }
 
     /// Borrow root occurrences in original C5 branch order. Equal target IDs
@@ -675,7 +720,7 @@ mod tests {
         let first = steps.next().unwrap();
         let second = steps.next().unwrap();
         let failed = publish_materialized_branch(
-            &mut store, &graph, &first, 9, *first.transition(),
+            &mut store, &graph, &first, 9, *first.transition(), None,
             |state| Ok::<_, StoreError>(state.state == Some(1)),
             |child| Ok((*child, ())),
             || Err(StoreError::new(StoreErrorCode::Write).into()),
@@ -683,7 +728,7 @@ mod tests {
         assert!(matches!(failed, Err(ExactStoreError::Store(error)) if error.code == StoreErrorCode::Write));
         assert_eq!(store.queued_at(1).unwrap(), None);
         let TypedDiscovery::New(target, _) = publish_materialized_branch(
-            &mut store, &graph, &first, 9, *first.transition(),
+            &mut store, &graph, &first, 9, *first.transition(), None,
             |state| Ok::<_, StoreError>(state.state == Some(1)),
             |child| Ok((*child, ())),
             || Ok(()),
@@ -691,7 +736,7 @@ mod tests {
             panic!("retry must publish the target");
         };
         let hit = publish_materialized_branch(
-            &mut store, &graph, &second, 9, *second.transition(),
+            &mut store, &graph, &second, 9, *second.transition(), None,
             |state| Ok::<_, StoreError>(state.state == Some(1)),
             |_| unreachable!("an exact hit at capacity cannot prepare a new state"),
             || Ok(()),

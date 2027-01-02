@@ -584,15 +584,20 @@ fn translate_formula(
     )
 }
 
-#[cfg(test)]
-pub(super) fn translate_history(
+pub(crate) fn translate_live(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    subject: SubjectKind,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let history = super::formula::lower_history(clause.formula())?;
     build_translation(
         history.formula, Some(history.samples), clause.profile(), clause.activation(),
-        Selection::Negation, Counting::Every, max_states,
+        Selection::Negation,
+        match subject {
+            SubjectKind::Ordinary => Counting::Every,
+            SubjectKind::Protocol => Counting::ByKind,
+        },
+        max_states,
     )
 }
 

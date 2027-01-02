@@ -18,7 +18,7 @@ use tl_mltl::discrete::{
 
 /// The source paths used to project one checked program. This object exists
 /// only for an evidence request.
-pub(super) struct LivenessProof<'a> {
+pub(crate) struct LivenessProof<'a> {
     formula: &'a CheckedFormula,
     paths: Vec<Vec<CheckedPath>>,
     temporal_operand: Vec<bool>,
@@ -67,7 +67,7 @@ struct CheckedPath {
 }
 
 impl<'a> LivenessProof<'a> {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         formula: &'a CheckedFormula,
         keys: &'a BuchiStates,
         counted: bool,
@@ -118,7 +118,7 @@ impl<'a> LivenessProof<'a> {
             if is_future(formula) {
                 let (lower, upper) = interval(formula)?;
                 history_form |= path.past_depth.is_some()
-                    || (lower != 0 && upper.is_none())
+                    || (lower != 0 && (upper.is_none() || counted))
                     || (lower == 0 && upper.is_some() && temporal_operand[node.index()]);
             }
             let past_depth = if past_operator(formula).is_some() {
@@ -211,7 +211,7 @@ impl<'a> LivenessProof<'a> {
     }
 
     #[implements("FR-338-AC-7")]
-    pub(super) fn key(
+    pub(crate) fn key(
         &self,
         state: &TemporalLiveState,
     ) -> Result<fsl_eval::automaton::AutomatonStateKey, KeyRefusal> {
@@ -295,6 +295,15 @@ impl<'a> LivenessProof<'a> {
             };
             self.keys.key(&state)
         }
+    }
+
+    pub(crate) fn acceptance_sets(&self) -> usize {
+        self.acceptance.len()
+    }
+
+    pub(crate) fn is_accepting(&self, set: usize, state: &TemporalLiveState) -> bool {
+        let (index, _) = &self.acceptance[set];
+        state.proof_view().accepting[*index]
     }
 
     fn source_node(&self, source: u64) -> Result<(usize, &FormulaNode), KeyRefusal> {

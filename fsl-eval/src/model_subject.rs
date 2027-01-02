@@ -339,6 +339,15 @@ pub trait ModelLetters {
         )).into())
     }
 
+    /// Carry an original C4 failure through the subject's typed stop channel.
+    fn c4_stop(&self, error: BorrowedPredicateError) -> AtomStop {
+        match error {
+            BorrowedPredicateError::Atom(stop) => stop,
+            BorrowedPredicateError::Expansion(stop) => stop.into(),
+            _ => AtomStop::Fault(InternalFault::new("model-letters", "materialized-c4-read")),
+        }
+    }
+
     /// Read a timed claim's requested letter under one observation binding.
     ///
     /// The caller owns the timed automaton and its requested atom table.

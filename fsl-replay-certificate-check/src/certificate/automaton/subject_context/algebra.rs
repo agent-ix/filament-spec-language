@@ -398,11 +398,11 @@ enum PastClass {
 }
 
 impl FormulaShape {
-    pub(super) fn needs_history_form(&self) -> bool {
+    pub(super) fn needs_history_form(&self, subject: SubjectKind) -> bool {
         self.nodes.iter().any(|(path, node)| {
             node.is_future() && (self.nearest_past(path).is_some()
                 || node.interval.is_some_and(|window| {
-                    (window.lower != 0 && window.upper.is_none())
+                    (window.lower != 0 && (window.upper.is_none() || subject == SubjectKind::Protocol))
                         || (window.lower == 0 && window.upper.is_some() && node.temporal_operand)
                 }))
         })

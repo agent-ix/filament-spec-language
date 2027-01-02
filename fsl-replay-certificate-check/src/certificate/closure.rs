@@ -2079,27 +2079,13 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         }
         let keys = &translation.keys;
         let automaton = &translation.automaton;
-        let (key, accepting) = if keys.needs_history_form() {
-            let facts = automaton.history_state(state, keys.max_key_bytes()).map_err(key_error)?;
-            let key = keys.history_key(&facts).map_err(ClosureRefusal::from)?;
-            let accepting = if record {
-                keys.history_membership(&facts).map_err(ClosureRefusal::from)?
-            } else {
-                Vec::new()
-            };
-            (key, accepting)
+        let facts = automaton.history_state(state, keys.max_key_bytes()).map_err(key_error)?;
+        let accepting = if record {
+            keys.live_membership(&facts)
         } else {
-            let facts = automaton.buchi_state(state, keys.max_key_bytes()).map_err(key_error)?;
-            let key = keys.key(&facts).map_err(ClosureRefusal::from)?;
-            let accepting = if record {
-                (0..automaton.acceptance_set_count())
-                    .map(|set| automaton.is_accepting_in(set, state))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            (key, accepting)
+            Vec::new()
         };
+        let key = keys.live_key(facts).map_err(ClosureRefusal::from)?;
         Ok((self.product_of(state_key, key)?, accepting))
     }
 

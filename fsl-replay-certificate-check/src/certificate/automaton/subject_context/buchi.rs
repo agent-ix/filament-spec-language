@@ -43,7 +43,8 @@ pub(crate) struct BuchiKeys {
     shape: FormulaShape,
     form: BuchiForm,
     subject: SubjectKind,
-    history_catalog: Option<Vec<BuchiAcceptance>>,
+    acceptance_catalog: Vec<BuchiAcceptance>,
+    history_form: bool,
 }
 
 impl BuchiKeys {
@@ -103,9 +104,9 @@ impl BuchiKeys {
         let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
-        let history_catalog = shape.needs_history_form().then(|| {
-            shape.history_catalog(form != BuchiForm::Origin, subject, max_bytes)
-        }).transpose().map_err(TranslationRefusal::Key)?;
+        let history_form = shape.needs_history_form(subject);
+        let acceptance_catalog = shape.history_catalog(form != BuchiForm::Origin, subject, max_bytes)
+            .map_err(TranslationRefusal::Key)?;
         Ok(Self {
             context,
             context_octets,
@@ -113,7 +114,8 @@ impl BuchiKeys {
             shape,
             form,
             subject,
-            history_catalog,
+            acceptance_catalog,
+            history_form,
         })
     }
 
@@ -122,21 +124,34 @@ impl BuchiKeys {
         self.max_bytes
     }
 
-    pub(crate) fn needs_history_form(&self) -> bool {
-        self.history_catalog.is_some()
-    }
-
     /// Reachability supplies the state. The checker's catalog supplies the
     /// order of membership bits used by the component checker.
-    pub(crate) fn history_membership(&self, state: &HistoryBuchiState) -> Result<Vec<bool>, KeyRefusal> {
-        let catalog = self.history_catalog.as_ref().ok_or(KeyRefusal::Members)?;
-        Ok(catalog.iter().map(|member| {
+    pub(crate) fn live_membership(&self, state: &HistoryBuchiState) -> Vec<bool> {
+        self.acceptance_catalog.iter().map(|member| {
             match member {
                 BuchiAcceptance::Activation => state.phase == Some(BuchiPhase::Active),
                 BuchiAcceptance::Root(member) => state.branch.acceptance.contains(member),
                 BuchiAcceptance::History(member) => state.acceptance.contains(member),
             }
-        }).collect())
+        }).collect()
+    }
+
+    /// Project a reached independent elementary state into the form selected
+    /// by the checked formula.
+    pub(crate) fn live_key(&self, state: HistoryBuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
+        if self.history_form {
+            return self.history_key(&state);
+        }
+        if !state.assertions.is_empty() || !state.acceptance.is_empty() {
+            return Err(KeyRefusal::Members);
+        }
+        let ordinary = match (self.form, state.phase) {
+            (BuchiForm::Origin, None) => BuchiState::Elementary(state.branch),
+            (BuchiForm::Each, Some(phase)) => BuchiState::Each(phase, state.branch),
+            (BuchiForm::Guarded, Some(phase)) => BuchiState::Guarded(phase, state.branch),
+            _ => return Err(KeyRefusal::Members),
+        };
+        self.key(&ordinary)
     }
 
     /// The canonical key of `state`.
@@ -196,7 +211,7 @@ impl BuchiKeys {
     /// Use the proof form selected by the checked formula.
     #[implements("FR-338-AC-5")]
     pub(crate) fn admit_key(&self, octets: &[u8]) -> Result<(), KeyRefusal> {
-        if self.history_catalog.is_some() {
+        if self.history_form {
             self.admit_history(octets).map(|_| ())
         } else {
             self.admit(octets).map(|_| ())
@@ -246,7 +261,10 @@ impl BuchiKeys {
         &self,
         octets: &[u8],
     ) -> Result<(AutomatonStateKey, HistoryBuchiState), KeyRefusal> {
-        let catalog = self.history_catalog.as_ref().ok_or(KeyRefusal::Members)?;
+        if !self.history_form {
+            return Err(KeyRefusal::Members);
+        }
+        let catalog = &self.acceptance_catalog;
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             let Node::Array(items) = state.node() else {
                 return Err(KeyRefusal::Members);

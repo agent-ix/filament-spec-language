@@ -394,7 +394,7 @@ fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
 #[trace("FR-338-AC-7")]
 fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
     use super::super::letter::{Atom, Letter};
-    use super::super::translate::translate_history;
+    use super::super::translate::translate_live;
 
     let unit = fixture(
         INFINITE,
@@ -404,7 +404,7 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
     let node = declaration(&unit);
     let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
         .expect("checker history keys");
-    let mut strategy = translate_history(node.clause(), 64).expect("checker history lowering");
+    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker history lowering");
     let start = strategy.initial().expect("origin");
     let false_letter = Letter::default();
     let true_letter = false_letter.with(Atom::new(0).expect("first checked atom"));
@@ -425,7 +425,7 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
 #[trace("FR-338-AC-6", "FR-338-AC-7")]
 fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
     use super::super::letter::{Atom, Letter};
-    use super::super::translate::translate_history;
+    use super::super::translate::translate_live;
 
     let unit = fixture(
         INFINITE,
@@ -435,7 +435,7 @@ fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
     let node = declaration(&unit);
     let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
         .expect("checker virtual history keys");
-    let mut strategy = translate_history(node.clause(), 64).expect("checker virtual history lowering");
+    let mut strategy = translate_live(node.clause(), 64, SubjectKind::Ordinary).expect("checker virtual history lowering");
     let start = strategy.initial().expect("virtual history origin");
     let absent = Letter::default();
     let present = absent.with(Atom::new(0).expect("first checked atom"));
