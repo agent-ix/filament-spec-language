@@ -17,6 +17,8 @@ pub(super) mod observation;
 mod origins;
 mod root_loan;
 pub use root_loan::{AdmittedRoot, SelectedInvariantFinding};
+mod product_step;
+pub use product_step::BoundProductStep;
 mod scalar;
 mod scratch;
 
@@ -29,12 +31,14 @@ use super::{
     PackedModelState, RowKeyExpansionError, BROKEN,
 };
 use crate::context::EvalContext;
+use crate::simulation::reduction::SymmetryGroup;
 use crate::simulation::runtime_contract::{
     ActionKernel, ActionOccurrence, BoundChoice, CheckedRowBuffer, ChoiceGroupEvent,
     ExpansionEvent, ExpansionScratch, ExpansionSummary, ObservationContext, OriginCustody,
     RetainedObservation, RetainedOriginPublisher, RetainedRowOrigins, RowLayoutErrorCode,
     RowUpdate, StepRef, SuccessorSink, TransitionLabel,
 };
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
@@ -585,6 +589,55 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
+    /// Bind one producer-issued step to its exact transition payload and
+    /// producer-packed canonical C1 row. C3 materializes and canonicalises
+    /// this occurrence's sealed post once under the selected symmetry group;
+    /// no successor traversal is repeated.
+    pub fn bind_product_step<'step>(
+        &self,
+        context: &ObservationContext<'step>,
+        step: StepRef<'step>,
+        symmetry: &SymmetryGroup,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<BoundProductStep<'step>, ExpansionFailure> {
+        if !step.is_successor_of_context(context) {
+            return Err(stop(BROKEN));
+        }
+        let (_, parent, _, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
+        let successor = self.step_observation_context(parent, step)?;
+        self.with_materialized_observation(&successor, eval, |post, eval| {
+            let (canonical_state, permutation) =
+                self.system
+                    .canonicalise(post, symmetry, eval.bounds(), eval.builder())?;
+            let transition = product_transition(self.system, step, eval)?;
+            let result = step
+                .exact_result
+                .map(|value| super::frames::text_of(value, self.system.typing()))
+                .transpose()?;
+            let packed = self
+                .layout
+                .pack_borrowed_root(&canonical_state, eval)
+                .map_err(|error| match error.code {
+                    RowLayoutErrorCode::Stopped => error
+                        .stop
+                        .map(ExpansionFailure::from_stop)
+                        .unwrap_or_else(|| stop(BROKEN)),
+                    RowLayoutErrorCode::Allocation => {
+                        ExpansionFailure::allocation(step.post_state().bytes().len())
+                    }
+                    _ => stop(BROKEN),
+                })?;
+            Ok(BoundProductStep::new(
+                step,
+                packed,
+                canonical_state,
+                permutation,
+                transition,
+                result,
+            ))
+        })
+    }
+
     /// Lend every accepted result occurrence of each candidate frame.
     /// The supplied parent visit remains the authority for every step.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
@@ -718,6 +771,43 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
         self.general
             .label_at(self.system, &self.layout, row, index, ctx)
+    }
+}
+
+fn product_transition(
+    system: &ModelSystem<'_>,
+    step: StepRef<'_>,
+    eval: &EvalContext<'_>,
+) -> Result<ModelTransition, ExpansionFailure> {
+    let operation = super::frames::judge::operation_identity_text(step.operation())?;
+    let receiver = step
+        .receiver()
+        .map(|reference| {
+            super::encode::bounded::reference_text(reference, system.identity_limits(), eval)
+        })
+        .transpose()
+        .map_err(|error| expansion_from_model_key(error.into()))?;
+    let arguments = step
+        .exact_arguments
+        .iter()
+        .map(|(_, value)| super::frames::text_of(value, system.typing()))
+        .collect::<Result<Vec<_>, _>>()?;
+    ModelTransition::new(operation, receiver, arguments, super::frames::text_limits()).map_err(
+        |error| {
+            expansion_from_model_key(super::ModelKeyExpansionError::Key(
+                super::ModelKeyError::Transition(error),
+            ))
+        },
+    )
+}
+
+fn expansion_from_model_key(error: super::ModelKeyExpansionError) -> ExpansionFailure {
+    match error {
+        super::ModelKeyExpansionError::Expansion(stop) => stop,
+        super::ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)) => {
+            ExpansionFailure::Stopped(stop)
+        }
+        super::ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
 

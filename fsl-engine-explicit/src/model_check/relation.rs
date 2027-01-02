@@ -3,43 +3,664 @@
 //! transitions. Each execution ranges over the reachable edges of its named
 //! operation; the tuple product is enumerated in execution and edge order.
 
+use crate::model_check::row_discovery::{
+    DiscoveryError, ParentPublisher, PreparedProductCommit, ProductDiscoveryStore,
+};
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::Stop;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::model_check::graph::{
+    ProductEdgeReservation, ProductGraph, ProductPositionReservation,
+};
+use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
+use fsl_engine_kernel::model_check::runtime_contract::RootOrdinal;
+use fsl_engine_kernel::model_check::runtime_contract::{
+    StoreError, StoreErrorCode, StoreProductStateId,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ClauseOutcome, ModelEvaluator, ModelFinding, ModelKey,
-    ModelRelationDescriptor, ModelRelationTransition as RelationTransition, ModelRelationTuple,
-    ModelSimState, ModelSystem,
+    check_model_bounds, ClauseOutcome, ModelEvaluator, ModelFinding, ModelRelationDescriptor,
+    ModelRelationTransition as RelationTransition, ModelRelationTuple, ModelSimState, ModelSystem,
 };
-use fsl_eval::simulation::{
-    Expansion, ExpansionFailure, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
-    TransitionSystem,
-};
+use fsl_eval::simulation::model::{AdmittedRoot, BorrowedRelation};
+use fsl_eval::simulation::runtime_contract::{ExpansionEvent, ExpansionScratch, SuccessorSink};
+use fsl_eval::simulation::{ExpansionFailure, StateKey, StateKeyError, SymmetryGroup};
 use fsl_foundation::stop_record::{StopNeeded, StopRecord, StopUnit};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::fingerprint::{fingerprint_into, FingerprintOptions};
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
+use fsl_replay_base::model_check::spill::SeenSetBackend;
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use std::cell::{RefCell, RefMut};
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use super::check::{not_simulated, stopped_refusal, BOUND_POSITIONS};
-use super::graph::{
-    model_restore_error, retain_reduced_admitting_with_accounting, ReconstructionError, Reduction,
-    RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
-};
+use super::check::{not_simulated, product_store_error, stopped_refusal, BOUND_POSITIONS};
 use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
-type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
+struct RelationGraph {
+    payload: Option<RelationProductGraph>,
+    ids: Vec<StoreProductStateId>,
+    transitions: Vec<RelationTransition>,
+    fingerprint_key_inputs: u64,
+}
+
+#[derive(Clone)]
+struct RelationEdge {
+    source: StoreProductStateId,
+    target: StoreProductStateId,
+    transition: RelationTransition,
+}
+
+impl RelationGraph {
+    fn fingerprint_key_inputs(&self) -> u64 {
+        self.fingerprint_key_inputs
+    }
+    fn state_count(&self) -> usize {
+        self.ids.len()
+    }
+
+    fn edge_count(&self) -> usize {
+        self.transitions.len()
+    }
+
+    fn depth(&self, id: StoreProductStateId) -> Option<usize> {
+        self.payload.as_ref()?.state(id).map(|state| state.depth)
+    }
+
+    fn state_at(&self, id: StoreProductStateId) -> Option<&ModelSimState> {
+        self.payload.as_ref()?.payload(id)
+    }
+
+    fn id_at(&self, index: usize) -> Option<StoreProductStateId> {
+        self.ids.get(index).copied()
+    }
+
+    fn initial(&self) -> Vec<StoreProductStateId> {
+        self.ids
+            .iter()
+            .copied()
+            .filter(|id| self.depth(*id) == Some(0))
+            .collect()
+    }
+
+    fn canonical_key(&self, id: StoreProductStateId) -> Option<&[u8]> {
+        self.state(id).map(|state| state.reconstruction.as_slice())
+    }
+
+    fn transition(&self, edge: &RelationEdge) -> Option<&RelationTransition> {
+        Some(&edge.transition)
+    }
+
+    fn edges(&self) -> Result<Vec<RelationEdge>, StoreError> {
+        let mut edges = Vec::with_capacity(self.transitions.len());
+        if let Some(payload) = &self.payload {
+            for source in &self.ids {
+                let outgoing = payload.outgoing(*source)?;
+                for edge in outgoing {
+                    if let Some(transition) = self.transitions.get(edge.transition) {
+                        edges.push(RelationEdge {
+                            source: edge.source,
+                            target: edge.target,
+                            transition: transition.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(edges)
+    }
+}
+
+type RelationKey = crate::model_check::row_discovery::CompositeRowKey<[u8; 0]>;
+type RelationBackend = SeenSetBackend<RelationKey>;
+type RelationDiscovery<'r, 's, 'm> =
+    ProductDiscoveryStore<'r, 's, 'm, RelationBackend, RelationKey>;
+type RelationParentPublisher<'p, 'r, 's, 'm> =
+    ParentPublisher<'p, 'r, 's, 'm, RelationBackend, RelationKey>;
+type RelationProductGraph = ProductGraph<ModelSimState, usize, ModelFinding, Vec<u8>>;
+
+struct RelationProductPayload {
+    graph: RelationProductGraph,
+    transitions: Vec<RelationTransition>,
+}
+
+struct PreparedRelationCommit<'a> {
+    payload: RefMut<'a, RelationProductPayload>,
+    position: Option<ProductPositionReservation>,
+    edge: Option<ProductEdgeReservation>,
+    root: Option<RootOrdinal>,
+    state: Option<ModelSimState>,
+    reconstruction: Option<Vec<u8>>,
+    transition: Option<RelationTransition>,
+    transition_index: Option<usize>,
+}
+
+impl PreparedProductCommit for PreparedRelationCommit<'_> {
+    type Output = ();
+
+    fn commit(mut self, id: StoreProductStateId) {
+        if let Some(position) = self.position.take() {
+            self.payload.graph.commit_reserved_position(
+                position,
+                id,
+                self.state
+                    .take()
+                    .expect("a reserved relation position has its state"),
+                self.reconstruction
+                    .take()
+                    .expect("a reserved relation position has its key"),
+            );
+        }
+        if let Some(root) = self.root.take() {
+            self.payload
+                .graph
+                .commit_reserved_root_occurrence(root, id, ());
+        }
+        if let Some(edge) = self.edge.take() {
+            self.payload.transitions.push(
+                self.transition
+                    .take()
+                    .expect("a reserved relation edge has its transition"),
+            );
+            self.payload.graph.commit_reserved_edge(
+                edge,
+                id,
+                self.transition_index
+                    .take()
+                    .expect("a reserved relation edge has its transition index"),
+            );
+        }
+    }
+}
+
+impl Drop for PreparedRelationCommit<'_> {
+    fn drop(&mut self) {
+        if let Some(edge) = self.edge.take() {
+            self.payload.graph.cancel_reserved_edge(edge);
+        }
+    }
+}
+
+enum RelationProductError {
+    Store(StoreError),
+    Expansion(ExpansionFailure),
+    Key(StateKeyError),
+    Fault(InternalFault),
+    Bounded(ModelCheckLimit, u64),
+    DepthBound(usize),
+}
+
+impl From<StoreError> for RelationProductError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<ExpansionFailure> for RelationProductError {
+    fn from(error: ExpansionFailure) -> Self {
+        Self::Expansion(error)
+    }
+}
+
+struct RelationProductProducer<'p, 's, 'm, 'sys> {
+    system: &'sys ModelSystem<'m>,
+    relation: &'p BorrowedRelation<'s, 'm>,
+    store: RelationDiscovery<'p, 's, 'm>,
+    payload: RefCell<RelationProductPayload>,
+    roots: Option<Vec<ModelSimState>>,
+    max_states: usize,
+    max_depth: Option<usize>,
+    max_transitions: usize,
+    bounded: Option<(ModelCheckLimit, u64)>,
+    depth_bound: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+}
+
+impl RelationProductProducer<'_, '_, '_, '_> {
+    fn state_key(
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, RelationProductError> {
+        system
+            .state_key(state, IdentityLimits::default(), ctx)
+            .map(|(bytes, _)| bytes)
+            .map_err(RelationProductError::Key)
+    }
+
+    fn remainder_fingerprint(options: Option<FingerprintOptions>, key: &[u8]) -> u64 {
+        let Some(options) = options else {
+            return 0;
+        };
+        let mut digest = [0; 16];
+        fingerprint_into(options, key, &mut digest);
+        u64::from_le_bytes(digest[..8].try_into().expect("eight digest bytes"))
+    }
+
+    fn root_commit<'a>(
+        payload: &'a RefCell<RelationProductPayload>,
+        ordinal: RootOrdinal,
+        state: Option<ModelSimState>,
+        key: Option<Vec<u8>>,
+    ) -> Result<PreparedRelationCommit<'a>, StoreError> {
+        let mut payload = payload.borrow_mut();
+        payload.graph.reserve_root_occurrence()?;
+        let position = if state.is_some() {
+            Some(payload.graph.reserve_position(None)?)
+        } else {
+            None
+        };
+        Ok(PreparedRelationCommit {
+            payload,
+            position,
+            edge: None,
+            root: Some(ordinal),
+            state,
+            reconstruction: key,
+            transition: None,
+            transition_index: None,
+        })
+    }
+
+    fn step_commit<'a>(
+        payload: &'a RefCell<RelationProductPayload>,
+        parent: StoreProductStateId,
+        transition: RelationTransition,
+        state: Option<ModelSimState>,
+        key: Option<Vec<u8>>,
+    ) -> Result<PreparedRelationCommit<'a>, StoreError> {
+        let mut payload = payload.borrow_mut();
+        payload
+            .transitions
+            .try_reserve(1)
+            .map_err(|_| StoreError::allocation(std::mem::size_of::<RelationTransition>()))?;
+        let position = if state.is_some() {
+            Some(payload.graph.reserve_position(Some(parent))?)
+        } else {
+            None
+        };
+        let edge = payload.graph.reserve_outgoing(parent)?;
+        let transition_index = payload.transitions.len();
+        Ok(PreparedRelationCommit {
+            payload,
+            position,
+            edge: Some(edge),
+            root: None,
+            state,
+            reconstruction: key,
+            transition: Some(transition),
+            transition_index: Some(transition_index),
+        })
+    }
+}
+
+struct RelationSuccessorSink<'a, 'p, 'r, 's, 'm> {
+    system: &'a ModelSystem<'m>,
+    relation: &'a BorrowedRelation<'s, 'm>,
+    context: fsl_eval::simulation::runtime_contract::ObservationContext<'a>,
+    parent: StoreProductStateId,
+    parent_depth: usize,
+    max_depth: Option<usize>,
+    max_transitions: usize,
+    payload: &'a RefCell<RelationProductPayload>,
+    fingerprint: Option<FingerprintOptions>,
+    fingerprint_key_inputs: &'a mut u64,
+    publisher: &'a mut RelationParentPublisher<'p, 'r, 's, 'm>,
+    findings: Vec<ModelFinding>,
+}
+
+impl SuccessorSink for RelationSuccessorSink<'_, '_, '_, '_, '_> {
+    type Error = RelationProductError;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        match event {
+            ExpansionEvent::Finding { finding, .. } => self.findings.push(finding.clone()),
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                if self
+                    .max_depth
+                    .is_some_and(|bound| self.parent_depth >= bound)
+                {
+                    return Err(RelationProductError::DepthBound(self.parent_depth));
+                }
+                let transitions = self.payload.borrow().transitions.len();
+                if transitions >= self.max_transitions {
+                    return Err(RelationProductError::Bounded(
+                        ModelCheckLimit::MaxTransitions,
+                        u64::try_from(self.max_transitions).unwrap_or(u64::MAX),
+                    ));
+                }
+                let bound = self.relation.bind_product_step(
+                    &self.context,
+                    step,
+                    &SymmetryGroup::default(),
+                    eval,
+                )?;
+                let transition = RelationTransition {
+                    transition: bound.transition().clone(),
+                    result: bound.result().map(str::to_owned),
+                };
+                let state = bound.canonical_state().clone();
+                let key = RelationProductProducer::state_key(self.system, &state, eval)?;
+                let fingerprint =
+                    RelationProductProducer::remainder_fingerprint(self.fingerprint, &key);
+                let compare_key = key.clone();
+                if self.fingerprint.is_some() {
+                    *self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+                }
+                let payload = self.payload;
+                let parent = self.parent;
+                let result = self
+                    .publisher
+                    .with_product_step(step, eval, |mut publisher, ctx| {
+                        publisher.discover(
+                            fingerprint,
+                            |id| {
+                                Ok::<_, RelationProductError>(
+                                    payload.borrow().graph.state(id).is_some_and(|state| {
+                                        state.reconstruction.as_slice() == compare_key.as_slice()
+                                    }),
+                                )
+                            },
+                            ctx,
+                            |_, _| {
+                                RelationProductProducer::step_commit(
+                                    payload,
+                                    parent,
+                                    transition.clone(),
+                                    None,
+                                    None,
+                                )
+                                .map_err(RelationProductError::Store)
+                            },
+                            |_, _, _, _ctx| {
+                                RelationProductProducer::step_commit(
+                                    payload,
+                                    parent,
+                                    transition,
+                                    Some(state),
+                                    Some(key),
+                                )
+                                .map_err(RelationProductError::Store)
+                            },
+                        )
+                    });
+                result.map_err(map_discovery_error)?;
+            }
+            ExpansionEvent::Disabled { .. } => {}
+        }
+        Ok(())
+    }
+}
+
+impl<'p, 's, 'm, 'sys> OrderedProducer<EvalContext<'_>>
+    for RelationProductProducer<'p, 's, 'm, 'sys>
+{
+    type Frontier = RelationDiscovery<'p, 's, 'm>;
+    type Error = RelationProductError;
+
+    fn admit_roots(&mut self, ctx: &mut EvalContext<'_>) -> Result<bool, Self::Error> {
+        let roots = self.roots.take().ok_or_else(|| {
+            RelationProductError::Fault(InternalFault::new("S6a", "relation-roots-admitted-once"))
+        })?;
+        for state in roots {
+            let state_for_miss = state.clone();
+            let system = self.system;
+            let payload = &self.payload;
+            let relation = self.relation;
+            let key = Self::state_key(system, &state_for_miss, ctx)?;
+            let fingerprint = Self::remainder_fingerprint(self.fingerprint, &key);
+            let compare_key = key.clone();
+            if self.fingerprint.is_some() {
+                self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            }
+            let store = &mut self.store;
+            let result = relation.with_admitted_root(&state, ctx, |root, ctx| {
+                store.with_product_root(root, ctx, |publisher, ctx| {
+                    publisher.discover_branch(
+                        fingerprint,
+                        (),
+                        |id| {
+                            Ok::<_, RelationProductError>(
+                                payload.borrow().graph.state(id).is_some_and(|state| {
+                                    state.reconstruction.as_slice() == compare_key.as_slice()
+                                }),
+                            )
+                        },
+                        ctx,
+                        |_id, _row, ordinal, _| {
+                            Self::root_commit(payload, ordinal, None, None)
+                                .map_err(RelationProductError::Store)
+                        },
+                        |_id, _row, ordinal, _root: &AdmittedRoot<'_>, _, _ctx| {
+                            Self::root_commit(payload, ordinal, Some(state_for_miss), Some(key))
+                                .map_err(RelationProductError::Store)
+                        },
+                    )
+                })
+            });
+            match result {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => match map_discovery_error(error) {
+                    RelationProductError::Store(error) if error.code == StoreErrorCode::Bound => {
+                        self.bounded = Some((
+                            ModelCheckLimit::MaxStates,
+                            u64::try_from(self.max_states).unwrap_or(u64::MAX),
+                        ));
+                        return Ok(false);
+                    }
+                    error => return Err(error),
+                },
+                Err(_) => {
+                    return Err(RelationProductError::Fault(InternalFault::new(
+                        "S6a",
+                        "relation-root-loan",
+                    )))
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn frontier(&mut self) -> &mut Self::Frontier {
+        &mut self.store
+    }
+
+    fn publish_parent(
+        &mut self,
+        parent: StoreProductStateId,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Error> {
+        let parent_depth = self
+            .payload
+            .borrow()
+            .graph
+            .state(parent)
+            .map(|state| state.depth)
+            .ok_or_else(|| {
+                RelationProductError::Fault(InternalFault::new(
+                    "S6a",
+                    "relation-parent-state-exists",
+                ))
+            })?;
+        let relation = self.relation;
+        let store = &mut self.store;
+        let payload = &self.payload;
+        let max_depth = self.max_depth;
+        let max_transitions = self.max_transitions;
+        let system = self.system;
+        let fingerprint = self.fingerprint;
+        let fingerprint_key_inputs = &mut self.fingerprint_key_inputs;
+        let relation_result = store.with_parent(parent, |row, context, publisher| {
+            let mut sink = RelationSuccessorSink {
+                system,
+                relation,
+                context,
+                parent,
+                parent_depth,
+                max_depth,
+                max_transitions,
+                payload,
+                fingerprint,
+                fingerprint_key_inputs,
+                publisher,
+                findings: Vec::new(),
+            };
+            let mut scratch = ExpansionScratch::new(&mut []);
+            relation.expand_all_results(row, &context, ctx, &mut scratch, &mut sink)?;
+            let findings = sink.findings;
+            payload
+                .borrow_mut()
+                .graph
+                .close_discovered_position(parent, findings)
+                .map_err(RelationProductError::Store)?;
+            Ok(())
+        });
+        match relation_result {
+            Ok(Ok(())) => Ok(true),
+            Ok(Err(RelationProductError::DepthBound(depth))) => {
+                self.depth_bound = Some(depth);
+                Ok(false)
+            }
+            Ok(Err(RelationProductError::Bounded(limit, value))) => {
+                self.bounded = Some((limit, value));
+                Ok(false)
+            }
+            Ok(Err(error)) => Err(error),
+            Err(error) => match map_discovery_error(error) {
+                RelationProductError::Store(error) if error.code == StoreErrorCode::Bound => {
+                    self.bounded = Some((
+                        ModelCheckLimit::MaxStates,
+                        u64::try_from(self.max_states).unwrap_or(u64::MAX),
+                    ));
+                    Ok(false)
+                }
+                error => Err(error),
+            },
+        }
+    }
+
+    fn store_error(error: StoreError) -> Self::Error {
+        RelationProductError::Store(error)
+    }
+}
+
+fn map_discovery_error<E>(error: DiscoveryError<E>) -> RelationProductError
+where
+    E: Into<RelationProductError>,
+{
+    match error {
+        DiscoveryError::Store(error) => RelationProductError::Store(error),
+        DiscoveryError::Row(_) | DiscoveryError::Projection(_) => {
+            RelationProductError::Fault(InternalFault::new("S6a", "relation-row-custody"))
+        }
+        DiscoveryError::Callback(error) => error.into(),
+        DiscoveryError::RetainedBytes { .. } => {
+            RelationProductError::Fault(InternalFault::new("S6a", "relation-retained-limit"))
+        }
+        DiscoveryError::Cancelled(stop) => {
+            RelationProductError::Expansion(ExpansionFailure::Stopped(stop))
+        }
+    }
+}
+
+fn retain_relation_product<'p, 's, 'm, 'sys>(
+    system: &'sys ModelSystem<'m>,
+    relation: &'p BorrowedRelation<'s, 'm>,
+    roots: Vec<ModelSimState>,
+    max_states: usize,
+    max_depth: Option<usize>,
+    max_transitions: usize,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(RelationGraph, Option<(ModelCheckLimit, u64)>, Option<usize>), RelationProductError> {
+    let store = ProductDiscoveryStore::with_backend(
+        relation,
+        max_states,
+        SeenSetBackend::new(spill_memory_ceiling_bytes),
+        spill_memory_ceiling_bytes,
+    );
+    let graph = ProductGraph::for_discovery(store.store());
+    let mut producer = RelationProductProducer {
+        system,
+        relation,
+        store,
+        payload: RefCell::new(RelationProductPayload {
+            graph,
+            transitions: Vec::new(),
+        }),
+        roots: Some(roots),
+        max_states,
+        max_depth,
+        max_transitions,
+        bounded: None,
+        depth_bound: None,
+        fingerprint,
+        fingerprint_key_inputs: 0,
+    };
+    ordered_frontier::explore(&mut producer, ctx)?;
+    let fingerprint_key_inputs = producer.fingerprint_key_inputs;
+    let count = producer.store.store().backend_len();
+    let mut ids = Vec::with_capacity(count);
+    for index in 0..count {
+        ids.push(producer.store.store().id_at(index)?);
+    }
+    producer.store.close()?;
+    let payload = producer.payload.into_inner();
+    Ok((
+        RelationGraph {
+            payload: Some(payload.graph),
+            ids,
+            transitions: payload.transitions,
+            fingerprint_key_inputs,
+        },
+        producer.bounded,
+        producer.depth_bound,
+    ))
+}
+
+fn relation_product_failure(
+    error: RelationProductError,
+    stats: ModelRelationStats,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    match error {
+        RelationProductError::Store(error) => {
+            Err(ModelRelationRefusal::Model(product_store_error(error)))
+        }
+        RelationProductError::Expansion(error) => {
+            Fail::expansion(error, "relation-expansion").settle(stats, ctx)
+        }
+        RelationProductError::Key(error) => {
+            Fail::key(error, "relation-state-key-encodes").settle(stats, ctx)
+        }
+        RelationProductError::Fault(fault) => Err(ModelRelationRefusal::Fault(fault)),
+        RelationProductError::Bounded(limit, value) => Ok(ModelRelationOutcome::Stopped {
+            stop: limit.stop_record(value, None),
+            count: None,
+            stats,
+        }),
+        RelationProductError::DepthBound(depth) => Ok(ModelRelationOutcome::BoundReached {
+            depth: u64::try_from(depth).unwrap_or(u64::MAX),
+            stats,
+        }),
+    }
+}
 
 #[implements("FR-621-AC-37")]
 fn operation_name(
@@ -51,65 +672,6 @@ fn operation_name(
             "operation-identity-encoding-failed",
         ))
     })
-}
-
-/// Model expansion with result-aware transition identities for relation checks.
-struct RelationSystem<'s, 'a> {
-    system: &'s ModelSystem<'a>,
-}
-
-impl TransitionSystem for RelationSystem<'_, '_> {
-    type State = ModelSimState;
-    type TransitionId = RelationTransition;
-    type Key = ModelKey;
-    type Finding = ModelFinding;
-
-    type InitialError = ExpansionFailure;
-
-    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
-        self.system.same_successor_payload(left, right)
-    }
-
-    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
-        self.system.generated_initial()
-    }
-
-    fn key(&self, state: &Self::State) -> Self::Key {
-        self.system.key(state)
-    }
-
-    fn successors(
-        &self,
-        state: &Self::State,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
-        self.system.relation_successors(state, ctx)
-    }
-}
-
-impl RetainedTransitionSystem for RelationSystem<'_, '_> {
-    type Reconstruction = Vec<u8>;
-
-    fn reconstruction(
-        &self,
-        state: &Self::State,
-        _ctx: &EvalContext<'_>,
-    ) -> Result<Self::Reconstruction, ReconstructionError> {
-        Ok(filament_canonical::to_vec(
-            &self.system.key(state),
-            filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
-        )?)
-    }
-
-    fn restore(
-        &self,
-        reconstruction: &Self::Reconstruction,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self::State, StateRebuildError> {
-        self.system
-            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default(), ctx)
-            .map_err(model_restore_error)
-    }
 }
 
 /// Why reading a retained state or its key did not complete: a broken
@@ -139,13 +701,6 @@ impl From<StopRecord> for Fail {
 }
 
 impl Fail {
-    fn rebuild(error: StateRebuildError, invariant: &'static str) -> Self {
-        match error {
-            StateRebuildError::Expansion(stop) => Self::expansion(stop, invariant),
-            _ => Self::Fault(InternalFault::new("S6a", invariant)),
-        }
-    }
-
     fn expansion(stop: ExpansionFailure, invariant: &'static str) -> Self {
         match stop {
             ExpansionFailure::Stopped(record) => Self::Stop(record),
@@ -489,109 +1044,74 @@ fn relation_run(
     let mut bounded_depth = None;
     for (subject, expected) in request.subjects.iter().zip(aliases) {
         let system = relation_subject(request.relation, subject, expected, ctx)?;
-        let relation_system = RelationSystem { system: &system };
-        let spill = match super::graph::admit_spill(
-            request.spill_memory_ceiling_bytes,
-            request.fingerprint,
-            accounting.as_deref_mut(),
-        ) {
-            Ok(spill) => spill,
-            Err(value) => {
-                return Ok(ModelRelationOutcome::Stopped {
-                    stop: ModelCheckLimit::SpillMemoryBytes.stop_record(value, None),
-                    count: None,
-                    stats,
-                })
+        let mut initial = system.generated_initial();
+        let mut roots = Vec::new();
+        while let Some(root) = initial.next_with(ctx) {
+            roots.push(root.map_err(|stop| {
+                ModelRelationRefusal::Model(ModelCheckRefusal::StateUnobservable(stop))
+            })?);
+        }
+        let graph = if let Some(first) = roots.first() {
+            let relation = system
+                .borrowed_product_relation(first, ctx)
+                .map_err(|_| {
+                    ModelRelationRefusal::Fault(InternalFault::new(
+                        "EN-1",
+                        "relation-borrowed-producer-prepares",
+                    ))
+                })?
+                .ok_or_else(|| {
+                    ModelRelationRefusal::Model(ModelCheckRefusal::StateUnobservable(
+                        ExpansionFailure::fault(
+                            filament_semantic_value::catalog::CatalogCode::new(
+                                "runtime_invariant",
+                                "relation-borrowed-producer-declined",
+                            ),
+                        ),
+                    ))
+                })?;
+            match retain_relation_product(
+                &system,
+                &relation,
+                roots,
+                request.limits.limits.max_states,
+                request.max_depth,
+                request.limits.limits.max_transitions,
+                request.fingerprint,
+                request.spill_memory_ceiling_bytes,
+                ctx,
+            ) {
+                Ok((graph, bounded, depth_bound)) => {
+                    stats.states = stats
+                        .states
+                        .saturating_add(u64::try_from(graph.state_count()).unwrap_or(u64::MAX));
+                    stats.transitions = stats
+                        .transitions
+                        .saturating_add(u64::try_from(graph.edge_count()).unwrap_or(u64::MAX));
+                    if let Some((limit, value)) = bounded {
+                        return Ok(ModelRelationOutcome::Stopped {
+                            stop: limit.stop_record(value, None),
+                            count: None,
+                            stats,
+                        });
+                    }
+                    if let Some(depth) = depth_bound {
+                        bounded_depth = Some(u64::try_from(depth).unwrap_or(u64::MAX));
+                    }
+                    graph
+                }
+                Err(error) => return relation_product_failure(error, stats, ctx),
+            }
+        } else {
+            RelationGraph {
+                payload: None,
+                ids: Vec::new(),
+                transitions: Vec::new(),
+                fingerprint_key_inputs: 0,
             }
         };
-        let cancel = ctx.bounds().cancel().clone();
-        let group = SymmetryGroup::default();
-        let graph =
-            retain_reduced_admitting_with_accounting(
-                &relation_system,
-                Reduction {
-                    group: &group,
-                    ample: None,
-                },
-                RetainConfig {
-                    limits: request.limits.limits,
-                    identity: IdentityLimits::default(),
-                    max_depth: request.max_depth,
-                    fingerprint: request.fingerprint,
-                    spill_memory_ceiling_bytes: spill,
-                },
-                || cancel.poll() && cancel.cause().is_some(),
-                |_: &ModelSimState, _: usize| Ok(()),
-                accounting.as_deref_mut(),
-                ctx,
-            )
-            .map_err(|error| {
-                ModelRelationRefusal::Model(error.model_refusal(
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                ))
-            })?;
-        stats.states = stats
-            .states
-            .saturating_add(u64::try_from(graph.graph.states().len()).unwrap_or(u64::MAX));
-        stats.transitions = stats
-            .transitions
-            .saturating_add(u64::try_from(graph.graph.edges().len()).unwrap_or(u64::MAX));
-        match graph.outcome {
-            Outcome::Exhaustive(_) => {}
-            Outcome::BoundReached { depth, .. } => {
-                bounded_depth = Some(u64::try_from(depth).unwrap_or(u64::MAX));
-            }
-            Outcome::Bounded { limit, .. } => {
-                let (limit, value) = match limit {
-                    fsl_eval::simulation::Limit::States(value) => {
-                        (ModelCheckLimit::MaxStates, value)
-                    }
-                    fsl_eval::simulation::Limit::Transitions(value) => {
-                        (ModelCheckLimit::MaxTransitions, value)
-                    }
-                };
-                return Ok(ModelRelationOutcome::Stopped {
-                    stop: limit.stop_record(u64::try_from(value).unwrap_or(u64::MAX), None),
-                    count: None,
-                    stats,
-                });
-            }
-            Outcome::Cancelled { .. } => {
-                let Some(cause) = ctx.bounds().cancel().cause() else {
-                    return Err(ModelRelationRefusal::Fault(InternalFault::new(
-                        "EN-1",
-                        "a-cancelled-run-has-a-cause",
-                    )));
-                };
-                let stop = StopRecord::from_kernel(Stop::Cancelled { cause }, "model.relation")
-                    .expect("cancellation is a common stop record");
-                return Ok(stopped(stop, stats));
-            }
-            stopped @ Outcome::Stopped { .. } => {
-                if let Some(source) = cancel.cause() {
-                    return Fail::from(Stop::Cancelled { cause: source }).settle(stats, ctx);
-                }
-                // An expansion that exhausted a bound is a stop too, never
-                // undecided.
-                if stopped.category() == Category::Incomplete {
-                    return match graph.stop {
-                        Some(ExpansionFailure::Stopped(record)) => {
-                            Fail::from(record).settle(stats, ctx)
-                        }
-                        Some(failure) => Err(ModelRelationRefusal::Model(
-                            ModelCheckRefusal::StateUnobservable(failure),
-                        )),
-                        None => Err(ModelRelationRefusal::Fault(InternalFault::new(
-                            "S6a",
-                            "relation-kernel-failure",
-                        ))),
-                    };
-                }
-                return Ok(ModelRelationOutcome::Undecided { stats });
-            }
-        }
         systems.push(system);
-        graphs.push(graph.graph);
+        graphs.push(graph);
     }
 
     let alias_indices: BTreeMap<_, _> = aliases
@@ -615,13 +1135,17 @@ fn relation_run(
         .iter()
         .map(|(_, operation)| operation_name(operation))
         .collect::<Result<_, _>>()?;
+    let retained_edges: Vec<Vec<RelationEdge>> = graphs
+        .iter()
+        .map(RelationGraph::edges)
+        .collect::<Result<_, _>>()
+        .map_err(|error| ModelRelationRefusal::Model(product_store_error(error)))?;
     let edges: Vec<Vec<usize>> = operation_names
         .iter()
         .enumerate()
         .map(|(execution_index, operation)| {
             let graph = &graphs[execution_subjects[execution_index]];
-            graph
-                .edges()
+            retained_edges[execution_subjects[execution_index]]
                 .iter()
                 .enumerate()
                 .filter_map(|(index, edge)| {
@@ -662,12 +1186,12 @@ fn relation_run(
                 stats,
             });
         }
-        let chosen: Vec<&RetainedEdge<RelationTransition>> = edges
+        let chosen: Vec<&RelationEdge> = edges
             .iter()
             .zip(&positions)
             .enumerate()
             .map(|(index, (choices, position))| {
-                &graphs[execution_subjects[index]].edges()[choices[*position]]
+                &retained_edges[execution_subjects[index]][choices[*position]]
             })
             .collect();
         let observed = |pre: bool, ctx: &EvalContext<'_>| {
@@ -676,9 +1200,6 @@ fn relation_run(
                 .enumerate()
                 .map(|(index, edge)| {
                     let subject_index = execution_subjects[index];
-                    let system = RelationSystem {
-                        system: &systems[subject_index],
-                    };
                     let (id, replays, observes) = if pre {
                         (
                             edge.source,
@@ -693,10 +1214,10 @@ fn relation_run(
                         )
                     };
                     let state = graphs[subject_index]
-                        .state_at(&system, id, ctx)
-                        .map_err(|error| Fail::rebuild(error, replays))?;
+                        .state_at(id)
+                        .ok_or_else(|| Fail::Fault(InternalFault::new("S6a", replays)))?;
                     systems[subject_index]
-                        .observe(state.state(), ctx)
+                        .observe(state, ctx)
                         .map_err(|stop| Fail::expansion(stop, observes))
                 })
                 .collect::<Result<Vec<fsl_eval::simulation::model::StateObservation>, Fail>>()
@@ -902,7 +1423,7 @@ fn relation_traces(
     graphs: &[RelationGraph],
     systems: &[ModelSystem<'_>],
     execution_subjects: &[usize],
-    chosen: &[&RetainedEdge<RelationTransition>],
+    chosen: &[&RelationEdge],
     executions: &[(String, filament_checked::model::operation::OperationKey)],
     aliases: &[String],
     ctx: &EvalContext<'_>,
@@ -927,7 +1448,7 @@ fn relation_traces(
 fn trace_to_edge(
     graph: &RelationGraph,
     system: &ModelSystem<'_>,
-    last: &RetainedEdge<RelationTransition>,
+    last: &RelationEdge,
     variable: &str,
     alias: &str,
     ctx: &EvalContext<'_>,
@@ -971,17 +1492,20 @@ fn trace_to_edge(
                 marks: Vec::new(),
             });
         }
-        let state = graph
-            .state(current)
+        let current_depth = graph
+            .depth(current)
             .ok_or_else(|| fault("relation-trace-state-exists"))?;
-        if state.depth == 0 {
+        if current_depth == 0 {
             return Err(fault("relation-trace-reaches-initial"));
         }
-        let incoming = graph.edges().iter().find(|edge| {
+        let retained_edges = graph
+            .edges()
+            .map_err(|_| fault("relation-trace-edges-closed"))?;
+        let incoming = retained_edges.iter().find(|edge| {
             edge.target == current
                 && graph
-                    .state(edge.source)
-                    .is_some_and(|source| source.depth.saturating_add(1) == state.depth)
+                    .depth(edge.source)
+                    .is_some_and(|source| source.saturating_add(1) == current_depth)
         });
         let Some(incoming) = incoming else {
             return Err(fault("relation-trace-predecessor-exists"));
@@ -998,13 +1522,12 @@ fn exact_state_key(
     id: super::ProductStateId,
     ctx: &EvalContext<'_>,
 ) -> Result<StateKey, Fail> {
-    let retained_system = RelationSystem { system };
     let state = graph
-        .state_at(&retained_system, id, ctx)
-        .map_err(|error| Fail::rebuild(error, "relation-state-reconstructs"))?;
+        .state_at(id)
+        .ok_or_else(|| Fail::Fault(InternalFault::new("S6a", "relation-state-reconstructs")))?;
     system
         .state_key(
-            &state,
+            state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             ctx,
         )
@@ -1021,35 +1544,19 @@ fn certificate(
     let mut subjects = Vec::new();
     for (alias, graph) in request.relation.aliases().iter().zip(graphs) {
         let mut states = Vec::new();
-        states
-            .try_reserve_exact(graph.states().len())
-            .map_err(|_| {
-                ModelRelationRefusal::Fault(InternalFault::new(
-                    "EN-1",
-                    "relation-state-key-allocation",
-                ))
-            })?;
-        for index in 0..graph.states().len() {
+        states.try_reserve_exact(graph.state_count()).map_err(|_| {
+            ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-state-key-allocation"))
+        })?;
+        for index in 0..graph.state_count() {
             let id = graph.id_at(index).ok_or_else(|| {
+                ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-state-id"))
+            })?;
+            let bytes = graph.canonical_key(id).ok_or_else(|| {
                 ModelRelationRefusal::Fault(InternalFault::new(
                     "EN-1",
-                    "relation-state-id",
+                    "relation-state-key-not-exact",
                 ))
             })?;
-            let bytes = graph
-                .canonical_key(id)
-                .map_err(|_| {
-                    ModelRelationRefusal::Fault(InternalFault::new(
-                        "EN-1",
-                        "relation-state-key-read",
-                    ))
-                })?
-                .ok_or_else(|| {
-                    ModelRelationRefusal::Fault(InternalFault::new(
-                        "EN-1",
-                        "relation-state-key-not-exact",
-                    ))
-                })?;
             states.push(StateKey::from_canonical_bytes(bytes));
         }
         states.sort();
@@ -1064,8 +1571,10 @@ fn certificate(
                 continue;
             }
             let operation = operation_name(operation)?;
-            let transitions = graph
+            let retained_edges = graph
                 .edges()
+                .map_err(|error| ModelRelationRefusal::Model(product_store_error(error)))?;
+            let transitions = retained_edges
                 .iter()
                 .filter(|edge| {
                     graph
@@ -1082,12 +1591,6 @@ fn certificate(
                     let state_key = |id| {
                         graph
                             .canonical_key(id)
-                            .map_err(|_| {
-                                ModelRelationRefusal::Fault(InternalFault::new(
-                                    "EN-1",
-                                    "relation-edge-state-key-read",
-                                ))
-                            })?
                             .map(StateKey::from_canonical_bytes)
                             .ok_or_else(|| {
                                 ModelRelationRefusal::Fault(InternalFault::new(

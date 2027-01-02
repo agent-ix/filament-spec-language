@@ -40,11 +40,16 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
+    guard_stop, BorrowedRelation, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
+    TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionFailure, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
-    TransitionSystem,
+    ConstraintValue, ExpansionFailure, InitialStateRefusal, NativeParentOrdinal, StateKey,
+    SubjectSystem, SymmetryGroup,
+};
+use fsl_eval::simulation::model::native_ir::NativeIrExportError;
+use fsl_eval::simulation::runtime_contract::{
+    ActionKernel, ExpansionEvent, ExpansionScratch, ObservationContext, SuccessorSink,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -306,39 +311,118 @@ struct PreparedNode {
 }
 
 enum RetainedModelState {
-    Packed(fsl_eval::simulation::PackedPayload),
-    Original(Box<ModelSimState>),
+    /// The exact producer-packed canonical C1 row plus its checked model view.
+    BoundC1 {
+        row: fsl_eval::simulation::PackedModelState,
+        state: Box<ModelSimState>,
+    },
 }
 
 impl RetainedModelState {
-    #[implements("FR-101-AC-21")]
-    fn retain(
-        system: &ModelSystem<'_>,
+    fn retain_bound_c1(
         state: ModelSimState,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionFailure> {
-        Ok(match TransitionSystem::packed_state(system, &state, ctx)? {
-            Some(packed) => Self::Packed(packed),
-            None => Self::Original(Box::new(state)),
-        })
+        row: fsl_eval::simulation::PackedModelState,
+    ) -> Self {
+        Self::BoundC1 {
+            row,
+            state: Box::new(state),
+        }
     }
 
     #[implements("FR-101-AC-21")]
-    fn restore(
-        self,
-        system: &ModelSystem<'_>,
-        ctx: &EvalContext<'_>,
-    ) -> Result<ModelSimState, ExpansionFailure> {
+    fn restore(self) -> (ModelSimState, fsl_eval::simulation::PackedModelState) {
         match self {
-            Self::Packed(payload) => TransitionSystem::restore_packed_state(system, &payload, ctx)
-                .unwrap_or_else(|| {
-                    Err(ExpansionFailure::fault(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )))
-                }),
-            Self::Original(state) => Ok(*state),
+            Self::BoundC1 { row, state } => (*state, row),
         }
+    }
+}
+
+struct GraphCandidate {
+    order: Arc<[u8]>,
+    key: StateKey,
+    digest: Option<Vec<u8>>,
+    transition: ModelTransition,
+    state: ModelSimState,
+    c1: fsl_eval::simulation::PackedModelState,
+    permutation: fsl_eval::simulation::Permutation,
+}
+
+enum GraphC3Error {
+    Expansion(ExpansionFailure),
+    Refusal(ModelCheckRefusal),
+}
+
+impl From<ExpansionFailure> for GraphC3Error {
+    fn from(error: ExpansionFailure) -> Self {
+        Self::Expansion(error)
+    }
+}
+
+struct GraphC3Sink<'e, 'r, 'a, 'v, 's, 'm, 'c, 'o, 'w> {
+    exploration: &'e Exploration<'r, 'a, 'v>,
+    relation: &'e BorrowedRelation<'s, 'm>,
+    parent_context: &'c ObservationContext<'o>,
+    walk: &'w mut Walk,
+    accounting: Option<&'w mut Result<ItemAccounting, AccountingError>>,
+    candidates: Vec<GraphCandidate>,
+    findings: Vec<ModelFinding>,
+    undecided_occurrence: bool,
+}
+
+impl SuccessorSink for GraphC3Sink<'_, '_, '_, '_, '_, '_, '_, '_, '_> {
+    type Error = GraphC3Error;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
+        match event {
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                let bound = self.relation.bind_product_step(
+                    self.parent_context,
+                    step,
+                    self.exploration.symmetry,
+                    eval,
+                )?;
+                let state = bound.canonical_state().clone();
+                let permutation = bound.permutation().clone();
+                let transition = bound.transition().clone();
+                let c1 = bound.into_c1();
+                let order = self
+                    .exploration
+                    .system
+                    .shared_transition_key(&transition)
+                    .map_err(|error| {
+                        GraphC3Error::Refusal(ModelCheckRefusal::Encoding(error))
+                    })?;
+                let key = self
+                    .exploration
+                    .system
+                    .canonical_state_key(&state, eval)
+                    .map_err(|error| GraphC3Error::Refusal(key_refusal(error)))?;
+                let digest = self.exploration.record_fingerprint(
+                    key.as_bytes(),
+                    self.walk,
+                    self.accounting.as_deref_mut(),
+                );
+                self.candidates.push(GraphCandidate {
+                    order,
+                    key,
+                    digest,
+                    transition,
+                    state,
+                    c1,
+                    permutation,
+                });
+            }
+            ExpansionEvent::Finding { finding, .. } => self.findings.push(finding.clone()),
+            ExpansionEvent::Undefined { .. } | ExpansionEvent::Refused { .. } => {
+                self.undecided_occurrence = true;
+            }
+            ExpansionEvent::Disabled { .. } => {}
+        }
+        Ok(())
     }
 }
 
@@ -560,11 +644,21 @@ impl OrderedProducer<EvalContext<'_>> for GraphProducer<'_, '_, '_, '_> {
                 } else {
                     None
                 };
-                let state =
-                    RetainedModelState::retain(exploration.system, state, ctx).map_err(|stop| {
+                let c1 = match exploration.system.pack_state(&state, ctx) {
+                    Ok(Some(row)) => row,
+                    Ok(None) => {
+                        packing_stop = Some(ExpansionFailure::fault(CatalogCode::new(
+                            "runtime_invariant",
+                            "state-graph-root-c1-row-is-available",
+                        )));
+                        return Err(StoreError::new(StoreErrorCode::UnknownId));
+                    }
+                    Err(stop) => {
                         packing_stop = Some(stop);
-                        StoreError::new(StoreErrorCode::UnknownId)
-                    })?;
+                        return Err(StoreError::new(StoreErrorCode::UnknownId));
+                    }
+                };
+                let state = RetainedModelState::retain_bound_c1(state, c1);
                 let owned_identity = copy_key(identity)?;
                 let digest = digest.as_ref().map(|digest| copy_key(digest)).transpose()?;
                 staged = Some((
@@ -744,9 +838,41 @@ impl Exploration<'_, '_, '_> {
         let state = walk.states[at]
             .take()
             .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
-        let state = match state.restore(self.system, ctx) {
-            Ok(state) => state,
-            Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
+        let (state, retained_c1) = state.restore();
+        let relation = match self.system.borrowed_product_relation(&state, ctx) {
+            Ok(Some(relation)) => relation,
+            Ok(None) => return Err(fault("state-graph-borrowed-relation-prepares")),
+            Err(NativeIrExportError::Model(stop) | NativeIrExportError::Meter(stop)) => {
+                return expansion_stop(stop, self.budgets, ctx).map(Err)
+            }
+            Err(NativeIrExportError::Admission(error)) => {
+                return Err(ModelCheckRefusal::Admission(Box::new(error)))
+            }
+            Err(NativeIrExportError::Unsupported { .. } | NativeIrExportError::UnrepresentableLayout) => {
+                return Err(fault("state-graph-borrowed-relation-covers-row"))
+            }
+        };
+        let parent_ordinal = NativeParentOrdinal(
+            store
+                .discovery_ordinal(parent)
+                .map_err(product_store_error)? as u128,
+        );
+        let same_row = match retained_c1.with_row_view(|source| {
+            relation.root().with_row_view(|root| source == root)
+        }) {
+            Ok(Ok(same_row)) => same_row,
+            Ok(Err(_)) | Err(_) => {
+                return Err(fault("state-graph-retained-c1-row-is-readable"))
+            }
+        };
+        if !same_row {
+            return Err(fault("state-graph-retained-c1-row-matches-reopened-root"));
+        }
+        let context = retained_c1.with_row_view(|row| relation.context(parent_ordinal, row));
+        let parent_context = match context {
+            Ok(Ok(context)) => context,
+            Ok(Err(stop)) => return expansion_stop(stop, self.budgets, ctx).map(Err),
+            Err(_) => return Err(fault("state-graph-parent-row-is-readable")),
         };
         // The packed payload restores the state without its key memo. Exact
         // nodes already hold that key; fingerprint nodes hold only a digest.
@@ -757,11 +883,16 @@ impl Exploration<'_, '_, '_> {
                 .canonical_state_key(&state, ctx)
                 .map_err(key_refusal)?,
         };
-        if let Err(halt) = self.label_node(walk, at, &state, ctx)? {
+        if let Err(halt) = self.label_node(walk, at, &relation, &parent_context, ctx)? {
             return Ok(Err(halt));
         }
         if let Some(name) = self.constraint {
-            match self.system.constraint_value(&state, name, ctx) {
+            let value = relation.with_materialized_observation(
+                &parent_context,
+                ctx,
+                |observed, eval| self.system.constraint_value(observed, name, eval),
+            );
+            match value {
                 Ok(ConstraintValue::Holds) => {}
                 // FR-158 "Boundary states": stored and labelled, never
                 // expanded, and never a deadlock.
@@ -800,11 +931,57 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
             }
         }
-        let expansion = match self.system.successors(&state, ctx) {
-            Ok(expansion) => expansion,
-            Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
+        let parent_row = parent_context
+            .pre_state()
+            .ok_or_else(|| fault("state-graph-parent-context-has-a-row"))?;
+        let (summary, mut successors, findings, undecided_occurrence) = {
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let mut sink = GraphC3Sink {
+                exploration: self,
+                relation: &relation,
+                parent_context: &parent_context,
+                walk,
+                accounting,
+                candidates: Vec::new(),
+                findings: Vec::new(),
+                undecided_occurrence: false,
+            };
+            let summary = match relation.expand(
+                parent_row,
+                &parent_context,
+                ctx,
+                &mut scratch,
+                &mut sink,
+            ) {
+                Ok(summary) => summary,
+                Err(GraphC3Error::Expansion(stop)) => {
+                    return expansion_stop(stop, self.budgets, ctx).map(Err)
+                }
+                Err(GraphC3Error::Refusal(error)) => return Err(error),
+            };
+            let successors = sink
+                .candidates
+                .into_iter()
+                .map(|candidate| {
+                    (
+                        candidate.order,
+                        candidate.key,
+                        candidate.digest,
+                        candidate.transition,
+                        candidate.state,
+                        candidate.c1,
+                        candidate.permutation,
+                    )
+                })
+                .collect::<Vec<_>>();
+            (
+                summary,
+                successors,
+                sink.findings,
+                sink.undecided_occurrence,
+            )
         };
-        let (undefined, undecided) = match guard_stop(&expansion.findings) {
+        let (undefined, expansion_undecided) = match guard_stop(&findings) {
             Some(GuardStop::Undefined(GuardSite::Contract(contract))) => (Some(contract), false),
             Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
                 // A model expansion records no protocol finding.
@@ -813,6 +990,7 @@ impl Exploration<'_, '_, '_> {
             Some(GuardStop::Refused) => (None, true),
             None => (None, false),
         };
+        let undecided = expansion_undecided || undecided_occurrence;
         if undefined.is_some() || undecided {
             walk.graph
                 .open
@@ -836,8 +1014,12 @@ impl Exploration<'_, '_, '_> {
         let pending = self.deadlock_freedom && walk.deadlock.is_none();
         // FR-124: `terminal when` is read only where no transition is
         // enabled, which an undecided contract leaves unknown.
-        let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
-            match self.system.terminal_class(&state, false, ctx) {
+        let terminal = if !summary.enabled && undefined.is_none() && !undecided {
+            match relation.with_materialized_observation(
+                &parent_context,
+                ctx,
+                |observed, eval| self.system.terminal_class(observed, false, eval),
+            ) {
                 Ok(class) => Some(class),
                 Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
             }
@@ -863,7 +1045,7 @@ impl Exploration<'_, '_, '_> {
         }
         let depth = self.depth_of(walk, at)?;
         if self.horizon.is_some_and(|horizon| depth >= horizon) {
-            if !expansion.successors.is_empty() {
+            if summary.enabled {
                 walk.horizon_cut = true;
                 walk.graph
                     .open
@@ -872,40 +1054,20 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
-        // Keyed in the expansion's order, one successor at a time: canonical
-        // keying reads the route context, which is not shared across threads.
-        let mut successors = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let order = self.system.shared_transition_key(&transition)?;
-            let (state, permutation) = if self.symmetry.is_trivial() {
-                (state, fsl_eval::simulation::Permutation::identity())
-            } else {
-                match self
-                    .system
-                    .canonicalise(&state, self.symmetry, ctx.bounds(), ctx.builder())
-                {
-                    Ok(canonical) => canonical,
-                    Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
-                }
-            };
-            let key = self
-                .system
-                .canonical_state_key(&state, ctx)
-                .map_err(key_refusal)?;
-            let digest = self.record_fingerprint(key.as_bytes(), walk, accounting.as_deref_mut());
-            successors.push((order, key, digest, transition, state, permutation));
-        }
+        // C3 has already produced each sealed successor once. The producer
+        // verified the canonical state against that exact step before this
+        // graph candidate was constructed.
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, _, transition, _, _)| (*transition).clone())
+                .map(|(_, _, _, transition, _, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
             let freshness = por_c3_freshness_preflight(
                 store,
-                successors.iter().map(|(_, key, digest, transition, _, _)| {
+                successors.iter().map(|(_, key, digest, transition, _, _, _)| {
                     (
                         transition,
                         digest.as_deref().unwrap_or_else(|| key.as_bytes()),
@@ -928,7 +1090,7 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (order, key, digest, transition, state, permutation) in successors {
+        for (order, key, digest, transition, state, c1, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
@@ -975,11 +1137,7 @@ impl Exploration<'_, '_, '_> {
                             return Err(StoreError::new(StoreErrorCode::UnknownId));
                         }
                     }
-                    let state =
-                        RetainedModelState::retain(self.system, state, ctx).map_err(|stop| {
-                            halted = Some(expansion_stop(stop, self.budgets, ctx));
-                            StoreError::new(StoreErrorCode::UnknownId)
-                        })?;
+                    let state = RetainedModelState::retain_bound_c1(state, c1);
                     let parent = if walk.path_only {
                         ParentLink::Path {
                             source: StateGraphNodeIndex(at),
@@ -1044,7 +1202,8 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        state: &ModelSimState,
+        relation: &BorrowedRelation<'_, '_>,
+        context: &ObservationContext<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         let mut keys = Vec::new();
@@ -1057,7 +1216,9 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
-        let readings = match self.system.state_graph_predicates(state, &predicates, ctx) {
+        let readings = match relation.with_materialized_observation(context, ctx, |state, eval| {
+            self.system.state_graph_predicates(state, &predicates, eval)
+        }) {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
         };
