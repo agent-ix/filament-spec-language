@@ -2873,7 +2873,7 @@ mod engine_selection_tests {
 
     #[test]
     #[trace("FR-255-AC-83")]
-    fn native_execution_limits_omitted_at_analyze_request_boundary() {
+    fn native_execution_limits_are_carried_at_analyze_request_boundary() {
         use fsl_foundation::native_execution_limits::{
             NativeExecutionLimit, NativeExecutionLimitsV1,
         };
@@ -2882,14 +2882,20 @@ mod engine_selection_tests {
             "items": [{"claim": "Safe"}]
         }))
         .unwrap();
-        let limits = request_limits(&request, &CommandLimits::analyze());
-        assert!(NativeExecutionLimit::SETTINGS
-            .iter()
-            .all(|setting| limits.engines.get(*setting).is_none()));
+        let mut caller = CommandLimits::analyze();
+        caller.set(
+            NativeExecutionLimit::CandidateTileRows.setting(),
+            17,
+        ).unwrap();
+        let limits = request_limits(&request, &caller);
+        assert_eq!(
+            limits.engines.get(NativeExecutionLimit::CandidateTileRows.setting()),
+            Some(17),
+        );
         assert_eq!(
             limits.engines.native_execution_limits(),
             NativeExecutionLimitsV1 {
-                candidate_tile_rows: 4096,
+                candidate_tile_rows: 17,
                 candidate_tile_bytes: 268435456,
                 staged_output_slots: 1024,
                 staged_output_bytes: 268435456,
