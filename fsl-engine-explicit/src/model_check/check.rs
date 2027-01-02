@@ -2822,6 +2822,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 if letters.step_reads().reads_any());
     }
     let mut protocol_run = ProtocolRun {
+        original_request: &request,
         evidence,
         item: &item,
         instances: &instances,
@@ -3331,6 +3332,7 @@ fn construction_refusal(
 /// What [`check_protocol`] runs over its protocol system, whichever memory
 /// model the subject's resolved models need.
 struct ProtocolRun<'r> {
+    original_request: &'r ProtocolCheckRequest<'r>,
     evidence: EvidenceMode,
     item: &'r Item<'r>,
     instances: &'r [Instance],
@@ -3494,6 +3496,24 @@ impl ProtocolRun<'_> {
             });
         }
         let outcome = match ordered_discovery::settle_materialized(&mut run, self.instances, ctx) {
+            Ok(ModelCheckOutcome::Violated { counterexample, stats })
+                if matches!(counterexample.kind, CounterexampleKind::Formula)
+                    && counterexample.lasso.is_some()
+                    && matches!(
+                        self.original_request.item,
+                        ModelCheckItem::Clause { clause, .. } if clause.profile().is_bounded()
+                    ) =>
+            {
+                match super::temporal_product::close_bounded_protocol_witness(
+                    system, self.original_request, &counterexample, ctx,
+                ) {
+                    Ok(()) => Ok(ModelCheckOutcome::Violated { counterexample, stats }),
+                    Err(refusal) => match carried_stop(&refusal, ctx) {
+                        Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
+                        None => Err(refusal),
+                    },
+                }
+            }
             Err(ModelCheckRefusal::Protocol(refusal)) => {
                 construction_refusal(refusal, ctx, self.max_candidates)
             }
