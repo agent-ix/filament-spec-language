@@ -544,7 +544,7 @@ where
         let result = store
             .discover_synthetic_step_prepared_by_fingerprint(
                 parent,
-                fingerprint(row_id),
+                product_fingerprint(row_id, fingerprint(row_id)),
                 |id| {
                     if row_ids.borrow().get(id.index()).copied() != Some(row_id) {
                         Ok(false)
@@ -2100,6 +2100,69 @@ mod typed_step_tests {
             let CheckedStepDiscovery::New(root, ()) = root else {
                 panic!("new root")
             };
+            let root_product = Product::default();
+            let typed_root = relation
+                .with_admitted_root(&start, ctx, |root_loan, ctx| {
+                    Ok(store.with_root_batch(root_loan, ctx, |_root, batch, ctx| {
+                        batch.discover_branch(
+                            29,
+                            7u8,
+                            |_| Ok::<_, ()>(false),
+                            ctx,
+                            |_, _, ordinal, metadata| {
+                                Ok(RootCommit {
+                                    product: &root_product,
+                                    new_state: None,
+                                    source: ordinal,
+                                    metadata,
+                                })
+                            },
+                            |_, row, ordinal, _, metadata, _| {
+                                Ok(RootCommit {
+                                    product: &root_product,
+                                    new_state: Some((row, 3)),
+                                    source: ordinal,
+                                    metadata,
+                                })
+                            },
+                        )
+                    }))
+                })
+                .unwrap()
+                .unwrap();
+            let CheckedStepDiscovery::New(typed_root, _) = typed_root else {
+                panic!("typed root product must publish")
+            };
+            let root_existing_called = Cell::new(false);
+            let root_alias = store
+                .with_parent(typed_root, |_, _, publisher| {
+                    publisher.discover_prepared_alias(
+                        |_| 29,
+                        |id, row| {
+                            Ok::<_, ()>(
+                                root_product
+                                    .state
+                                    .get()
+                                    .is_some_and(|(retained_id, retained_row, remainder)| {
+                                        retained_id == id && retained_row == row && remainder == 3
+                                    }),
+                            )
+                        },
+                        ctx,
+                        |_, _| {
+                            root_existing_called.set(true);
+                            Ok(Commit {
+                                product: &root_product,
+                                new_state: None,
+                            })
+                        },
+                        |_, _, _| panic!("matching root identity must take Existing"),
+                    )
+                })
+                .unwrap();
+            assert!(matches!(root_alias, CheckedStepDiscovery::Existing(id) if id == typed_root));
+            assert!(root_existing_called.get());
+            assert_eq!(root_product.edges.get(), 1);
             store
                 .with_parent(root, |row, _, _| {
                     assert!(!row.bytes().is_empty());
