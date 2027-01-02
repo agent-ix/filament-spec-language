@@ -13,7 +13,9 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference, StorageLease, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, ModelRowSourceWitness, SchemaRows};
+use fsl_eval_kernel::model_rows::{
+    ModelRowAdmission, ModelRowError, ModelRowId, ModelRowSourceWitness, SchemaRows,
+};
 use fsl_eval_kernel::row_view::{
     FieldId, RetainedRow, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
     RowVariant,
@@ -891,7 +893,7 @@ pub struct RetainedRowOrigins {
 #[derive(Clone, Debug)]
 pub(super) struct RetainedOriginBinding {
     publisher: Arc<()>,
-    row: ModelRowId,
+    admission: ModelRowAdmission,
     ordinal: NativeParentOrdinal,
 }
 
@@ -942,7 +944,7 @@ impl RetainedOriginPublisher {
         if !source.matches(root.row()) {
             return Err(ExpansionFailure::fault(super::model::BROKEN));
         }
-        self.prepare_new(source.id(), root.retain_origins())
+        self.prepare_new(source.admission(), root.retain_origins())
     }
 
     /// Reserve custody from the enabled occurrence that lent C1 its post row.
@@ -958,7 +960,7 @@ impl RetainedOriginPublisher {
         let origins = step
             .retain_origins()
             .map_err(|_| ExpansionFailure::fault(super::model::BROKEN))?;
-        self.prepare_new(source.id(), origins)
+        self.prepare_new(source.admission(), origins)
     }
 
     /// Reuse a prior position's committed custody for the same physical row.
@@ -976,11 +978,16 @@ impl RetainedOriginPublisher {
             return Err(broken());
         };
         if parent.phase() != ObservationPhase::Parent
-            || !self.owns(BorrowedRelationKey(relation), binding.row, ordinal, bound)
+            || !self.owns(
+                BorrowedRelationKey(relation),
+                binding.admission.id(),
+                ordinal,
+                bound,
+            )
         {
             return Err(broken());
         }
-        self.prepare_new(binding.row, bound.clone())
+        self.prepare_new(binding.admission, bound.clone())
     }
 
     /// Prepare origin custody for this store's next committed position.
@@ -990,7 +997,7 @@ impl RetainedOriginPublisher {
     #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
     fn prepare_new(
         &mut self,
-        row_id: ModelRowId,
+        admission: ModelRowAdmission,
         mut origins: RetainedRowOrigins,
     ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
         let broken = || ExpansionFailure::fault(super::model::BROKEN);
@@ -999,7 +1006,7 @@ impl RetainedOriginPublisher {
         }
         if let Some(source) = &origins.committed {
             if !Arc::ptr_eq(&source.publisher, &self.identity)
-                || source.row != row_id
+                || source.admission != admission
                 || source.ordinal.0 >= self.next_ordinal
             {
                 return Err(broken());
@@ -1008,7 +1015,7 @@ impl RetainedOriginPublisher {
         let following_ordinal = self.next_ordinal.checked_add(1).ok_or_else(broken)?;
         origins.committed = Some(RetainedOriginBinding {
             publisher: Arc::clone(&self.identity),
-            row: row_id,
+            admission,
             ordinal: NativeParentOrdinal(self.next_ordinal),
         });
         Ok(PreparedOriginReservation {
@@ -1029,7 +1036,7 @@ impl RetainedOriginPublisher {
             && origins.relation == relation
             && origins.committed.as_ref().is_some_and(|binding| {
                 Arc::ptr_eq(&binding.publisher, &self.identity)
-                    && binding.row == row
+                    && binding.admission.id() == row
                     && binding.ordinal == ordinal
             })
     }

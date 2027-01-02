@@ -77,6 +77,7 @@ impl PreparedOrigins<'_> {
     }
 }
 
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn prepare_root_origins<'a>(
     publisher: &'a mut Option<RetainedOriginPublisher>,
     root: &AdmittedRoot<'_>,
@@ -91,6 +92,7 @@ fn prepare_root_origins<'a>(
     }
 }
 
+#[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn prepare_step_origins<'a>(
     publisher: &'a mut Option<RetainedOriginPublisher>,
     step: StepRef<'_>,
@@ -116,6 +118,7 @@ fn prepare_step_origins<'a>(
     }
 }
 
+#[implements("FR-1097-AC-7", "FR-1097-AC-10")]
 fn prepare_alias_origins<'a>(
     publisher: &'a mut Option<RetainedOriginPublisher>,
     parent: &ObservationContext<'_>,
@@ -235,6 +238,7 @@ impl ProductRows {
         Ok(self.lookup_source(row)?.map(|source| source.id()))
     }
 
+    #[implements("FR-1097-AC-7")]
     fn lookup_source<'row>(
         &self,
         row: RowRef<'row>,

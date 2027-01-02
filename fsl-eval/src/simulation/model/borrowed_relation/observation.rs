@@ -166,6 +166,32 @@ mod materialized_tests {
                     assert_eq!(arena.find(copied_row).unwrap(), Some(root));
                     let copied_source = arena.find_source(copied_row).unwrap().unwrap();
                     assert!(publisher.prepare_root(&loan, copied_source).is_err());
+                    // Neither a declined slot nor a rolled-back stage can
+                    // authenticate the row subsequently occupying its offset.
+                    for stage in [false, true] {
+                        let mut refused = ModelRowArena::new();
+                        let slot = refused.reserve_row_slot(row).unwrap();
+                        let aborted_id = slot.id();
+                        let mut isolated = relation.graph_origin_publisher().unwrap();
+                        let held = isolated.prepare_root(&loan, slot.source_witness())?;
+                        if stage {
+                            drop(slot.stage().unwrap());
+                        } else {
+                            drop(slot);
+                        }
+                        let replacement = refused.intern(copied_row).unwrap();
+                        assert_eq!(replacement, aborted_id);
+                        let stale = held.commit();
+                        assert!(relation
+                            .context_with_bound_origins(
+                                root_ordinal,
+                                &refused,
+                                replacement,
+                                &stale,
+                                &isolated,
+                            )
+                            .is_err());
+                    }
                     let source = arena.find_source(row).unwrap().unwrap();
                     let root_origins = publisher.prepare_root(&loan, source)?.commit();
                     let other_origins = other_publisher
@@ -191,7 +217,9 @@ mod materialized_tests {
                     )?;
                     assert!(other_publisher.prepare_alias(&parent).is_err());
                     assert!(publisher.prepare_alias(&raw).is_err());
-                    assert!(publisher.prepare_alias(&loan.observation_context()).is_err());
+                    assert!(publisher
+                        .prepare_alias(&loan.observation_context())
+                        .is_err());
                     let mut child_arena = ModelRowArena::new();
                     let mut sink = CommitGraphStep {
                         relation: &relation,
