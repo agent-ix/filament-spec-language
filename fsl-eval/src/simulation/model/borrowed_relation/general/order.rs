@@ -402,9 +402,7 @@ impl CheckedOrder {
                 .last_mut()
                 .filter(|run| run.base == base)
             {
-                relation
-                    .validate_canonical_key(post, eval)
-                    .map_err(super::super::canonical::expansion_failure)?;
+                funded_validate_post(relation, post, capacity, eval)?;
                 let result =
                     run.results
                         .accept(result_space, result_rank, result, capacity, eval)?;
@@ -1182,24 +1180,30 @@ impl Delivery<'_, '_, '_, '_> {
                         + u64::from(entry.key.end - entry.key.start),
                 )
                 .map_err(|_| allocation::<u8>())?;
-                page.admit_key_scratch(len as u64, sink)?;
-                let scratch = eval
-                    .builder()
-                    .reserve(len as u64)
-                    .map_err(ExpansionFailure::from_stop)?;
-                let mut key = Vec::new();
-                key.try_reserve_exact(len)
-                    .map_err(|_| ExpansionFailure::allocation(len))?;
-                key.extend(entry.key.bytes(self.anchor, self.bytes));
-                page.offer(
-                    key,
-                    ordinal,
-                    PageStep::Stored(index),
-                    boundary.as_ref(),
-                    eval,
-                    sink,
-                )?;
-                drop(scratch);
+                let offered = (|| {
+                    let mut usage = page.live_usage();
+                    usage.merge_workspace_bytes += len as u128;
+                    sink.resize_producer(usage)?;
+                    let _scratch = eval
+                        .builder()
+                        .reserve(len as u64)
+                        .map_err(ExpansionFailure::from_stop)?;
+                    let mut key = Vec::new();
+                    key.try_reserve_exact(len)
+                        .map_err(|_| ExpansionFailure::allocation(len))?;
+                    key.extend(entry.key.bytes(self.anchor, self.bytes));
+                    page.offer(
+                        key,
+                        ordinal,
+                        PageStep::Stored(index),
+                        boundary.as_ref(),
+                        eval,
+                        sink,
+                    )
+                })();
+                let released = sink.resize_producer(page.live_usage());
+                offered?;
+                released?;
             }
             let page_usage = page.live_usage();
             let mut items = page.items.into_sorted_vec().into_iter();

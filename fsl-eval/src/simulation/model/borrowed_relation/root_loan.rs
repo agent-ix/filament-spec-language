@@ -9,6 +9,7 @@ use crate::simulation::runtime_contract::{
     RetainedRowOrigins, RowLayout, RowLayoutError,
 };
 use filament_semantic_value::{location::ExpressionLocation, provenance::OccurrenceKey};
+use fsl_foundation::native_execution_limits::{ResidentLease, ResidentUsage};
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use ix_trace_rs::implements;
 
@@ -145,6 +146,42 @@ impl BorrowedRelation<'_, '_> {
             &mut EvalContext<'_>,
         ) -> Result<R, RowKeyExpansionError>,
     ) -> Result<R, RowKeyExpansionError> {
+        self.with_funded_root(initial, None, ctx, publish)
+    }
+
+    /// Lend the admitted root, using the same borrowed projection under the
+    /// caller's native ledger if it provides an empty lease.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    pub fn with_funded_root<R>(
+        &self,
+        initial: &ModelSimState,
+        mut lease: Option<&mut ResidentLease<'_>>,
+        ctx: &mut EvalContext<'_>,
+        publish: impl for<'loan> FnOnce(
+            AdmittedRoot<'loan>,
+            &mut EvalContext<'_>,
+        ) -> Result<R, RowKeyExpansionError>,
+    ) -> Result<R, RowKeyExpansionError> {
+        let result = self.with_root_loan(initial, lease.as_deref_mut(), ctx, publish);
+        let released = lease
+            .map(|lease| lease.resize(ResidentUsage::default()))
+            .transpose()
+            .map_err(|record| ExpansionFailure::Stopped(*record));
+        let published = result?;
+        released?;
+        Ok(published)
+    }
+
+    fn with_root_loan<R>(
+        &self,
+        initial: &ModelSimState,
+        mut lease: Option<&mut ResidentLease<'_>>,
+        ctx: &mut EvalContext<'_>,
+        publish: impl for<'loan> FnOnce(
+            AdmittedRoot<'loan>,
+            &mut EvalContext<'_>,
+        ) -> Result<R, RowKeyExpansionError>,
+    ) -> Result<R, RowKeyExpansionError> {
         if !initial.admitted_by(&self.system.observation_owner) {
             return Err(super::stop(super::BROKEN).into());
         }
@@ -154,6 +191,7 @@ impl BorrowedRelation<'_, '_> {
         }
         ctx.bounds().poll().map_err(ModelKeyError::from)?;
         let mut packed;
+        let mut usage = ResidentUsage::default();
         let row = if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits()
         {
             self.root
@@ -169,7 +207,37 @@ impl BorrowedRelation<'_, '_> {
                 }
             }
             packed = CheckedRowBuffer::new();
-            self.layout.encode_borrowed(initial, &mut packed, ctx)?;
+            if let Some(lease) = lease.as_deref_mut() {
+                use crate::simulation::runtime_contract::RowLayoutErrorCode;
+
+                let fixed = self.layout.schema().byte_len() as u128;
+                let mut refused = None;
+                let encoded = self.layout.encode_borrowed_admitted(
+                    initial,
+                    &mut packed,
+                    ctx,
+                    &mut |payload, scratch| {
+                        let next = ResidentUsage {
+                            candidate_tile_rows: 1,
+                            candidate_tile_bytes: fixed.saturating_add(payload as u128),
+                            merge_workspace_bytes: scratch as u128,
+                            ..ResidentUsage::default()
+                        };
+                        lease.resize(next).map_err(|record| {
+                            refused = Some(*record);
+                            RowLayoutError::new(RowLayoutErrorCode::Stopped)
+                        })?;
+                        usage = next;
+                        Ok(())
+                    },
+                );
+                if let Some(record) = refused {
+                    return Err(ExpansionFailure::Stopped(record).into());
+                }
+                encoded?;
+            } else {
+                self.layout.encode_borrowed(initial, &mut packed, ctx)?;
+            }
             packed
                 .try_row(self.layout.schema())
                 .map_err(crate::simulation::runtime_contract::RowLayoutError::from)?
@@ -179,7 +247,17 @@ impl BorrowedRelation<'_, '_> {
                 ModelKeyError::Unsupported("initial state outside the prepared relation").into(),
             );
         }
-        self.validate_canonical_key(row, ctx)?;
+        if let Some(lease) = lease {
+            self.write_funded_key_with_usage(
+                row,
+                ctx,
+                lease,
+                usage,
+                &mut super::canonical::Discard,
+            )?;
+        } else {
+            self.validate_canonical_key(row, ctx)?;
+        }
         let origins = if self.layout.has_reference_fields() {
             super::origins::root_origins(self.system, initial, ctx)?
         } else {
@@ -230,6 +308,69 @@ impl BorrowedRelation<'_, '_> {
 mod compile_controls {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn funded_root_fallback_keeps_candidate_capacity_through_publication() {
+        use crate::simulation::sampled::world::{initial, Model, World};
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1,
+        };
+
+        let fixture = World::new(&Model {
+            package: "test/candidate-root-fallback",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: Vec::new(),
+            fields: vec![("memo", "ix://filament/native/String".into())],
+            operations: Vec::new(),
+            body: "invariant Live using v on M::Cell at current { true }".into(),
+            initial: serde_json::json!({"memo": {"kind": "string", "text": "x".repeat(16 * 1024)}}),
+        });
+        let system = fixture.system();
+        let initial = initial(&system);
+        let relation = crate::simulation::test_route::with_ctx(|ctx| {
+            system
+                .borrowed_relation(&initial, "Live", ctx)
+                .unwrap()
+                .unwrap()
+        });
+        let mut limits = crate::simulation::test_route::limits();
+        limits.text_input_bytes -= 1;
+        let bounds = filament_exact::Bounds::new(limits, filament_exact::Cancel::new());
+        let measure = |limit| {
+            let mut ctx = crate::simulation::test_route::root(&bounds);
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                candidate_tile_rows: 1,
+                candidate_tile_bytes: limit,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
+            let result =
+                relation.with_funded_root(&initial, Some(&mut lease), &mut ctx, |root, _| {
+                    let other = budget.reserve(ResidentUsage::default()).unwrap();
+                    let remaining = other.available();
+                    assert_eq!(remaining.candidate_tile_rows, 0);
+                    let held = u128::from(limit) - remaining.candidate_tile_bytes;
+                    assert!(held >= root.row().retention_bytes().unwrap() as u128);
+                    Ok(u64::try_from(held).unwrap())
+                });
+            assert_eq!(lease.available().candidate_tile_bytes, u128::from(limit));
+            result
+        };
+        let exact = measure(1024 * 1024).unwrap();
+        assert_eq!(measure(exact).unwrap(), exact);
+        let refused = measure(exact - 1).unwrap_err();
+        let ExpansionFailure::Stopped(stop) = super::super::canonical::expansion_failure(refused)
+        else {
+            panic!("expected a typed candidate capacity stop");
+        };
+        assert_eq!(
+            NativeExecutionLimit::from_stop(&stop),
+            Some(NativeExecutionLimit::CandidateTileBytes)
+        );
+    }
 
     // The actual explorer lives above fsl-eval. Keep its fallible, lazy
     // publication shape here without adding an engine dependency.

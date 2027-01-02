@@ -3,6 +3,7 @@
 
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_foundation::diagnostic::{CatalogCode, EncodingRefusal};
+use fsl_foundation::native_execution_limits::{ResidentLease, ResidentUsage};
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::implements;
 
@@ -130,6 +131,66 @@ impl BorrowedRelation<'_, '_> {
         )
     }
 
+    /// Write the canonical key under an empty lease on the caller's native
+    /// execution ledger. The caller owns admission for its output sink.
+    /// The projection returns the lease to empty on success or refusal.
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    pub fn write_funded_canonical_key<S: Sink + ?Sized>(
+        &self,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+        lease: &mut ResidentLease<'_>,
+        output: &mut S,
+    ) -> Result<(), RowKeyExpansionError> {
+        self.write_funded_key_with_usage(row, ctx, lease, ResidentUsage::default(), output)
+    }
+
+    pub(super) fn write_funded_key_with_usage<S: Sink + ?Sized>(
+        &self,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+        lease: &mut ResidentLease<'_>,
+        base: ResidentUsage,
+        output: &mut S,
+    ) -> Result<(), RowKeyExpansionError> {
+        use std::cell::{Cell, RefCell};
+
+        let held = Cell::new(base.merge_workspace_bytes);
+        let refusal = RefCell::new(None);
+        let result = {
+            let reservation = RefCell::new(&mut *lease);
+            bounded::write_funded_row_key(
+                self.system,
+                &self.layout,
+                &self.canonical_key,
+                row,
+                ctx,
+                &|bytes| {
+                    let next = held.get().saturating_add(bytes as u128);
+                    reservation
+                        .borrow_mut()
+                        .resize(ResidentUsage {
+                            merge_workspace_bytes: next,
+                            ..base
+                        })
+                        .map_err(|record| {
+                            refusal.replace(Some(*record));
+                            ModelKeyError::Unsupported("canonical row workspace")
+                        })?;
+                    held.set(next);
+                    Ok(())
+                },
+                output,
+            )
+        };
+        let released = lease.resize(base);
+        if let Some(record) = refusal.into_inner() {
+            return Err(ExpansionFailure::Stopped(record).into());
+        }
+        result?;
+        Ok(released.map_err(|record| ExpansionFailure::Stopped(*record))?)
+    }
+
     /// Obtain the complete canonical key for a selected state.
     #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-120-AC-4")]
     pub fn canonical_key_bytes(
@@ -241,7 +302,7 @@ impl BorrowedRelation<'_, '_> {
     }
 }
 
-struct Discard;
+pub(super) struct Discard;
 
 struct KeyFragment<'a> {
     bytes: &'a mut [u8],

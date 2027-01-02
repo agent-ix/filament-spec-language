@@ -525,13 +525,17 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
         lease: ResidentLease<'a>,
         prepared: bool,
         seen: bool,
-        label: Arc<[u8]>,
+        label: Option<Arc<[u8]>>,
+        peak_merge: u64,
     }
 
     impl SuccessorSink for SelectedBudget<'_> {
         type Error = ExpansionFailure;
 
         fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+            self.peak_merge = self
+                .peak_merge
+                .max(u64::try_from(usage.merge_workspace_bytes).unwrap());
             self.lease
                 .resize(usage)
                 .map_err(|record| ExpansionFailure::Stopped(*record))
@@ -555,17 +559,19 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
             };
             assert_ne!(step.post_state().bytes(), step.parent.bytes());
             let available = self.lease.available();
-            let encoded = step.encode_transition(eval).unwrap();
-            let after_label = self.lease.available();
-            assert_eq!(encoded, self.label);
-            assert!(Arc::ptr_eq(
-                &encoded,
-                &step.encode_transition(eval).unwrap()
-            ));
-            assert!(
-                after_label.merge_workspace_bytes
-                    <= available.merge_workspace_bytes - self.label.len() as u128
-            );
+            if let Some(label) = &self.label {
+                let encoded = step.encode_transition(eval).unwrap();
+                let after_label = self.lease.available();
+                assert_eq!(&encoded, label);
+                assert!(Arc::ptr_eq(
+                    &encoded,
+                    &step.encode_transition(eval).unwrap()
+                ));
+                assert!(
+                    after_label.merge_workspace_bytes
+                        <= available.merge_workspace_bytes - label.len() as u128
+                );
+            }
             if self.prepared {
                 assert_eq!(available.staged_output_slots, 0);
                 assert_eq!(available.staged_output_bytes, 0);
@@ -645,29 +651,39 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
             let retained = step.prepared.unwrap().resident_usage();
             let label = step.encode_transition(eval).unwrap();
             for prepared in [false, true] {
-                let limits = NativeExecutionLimitsV1 {
-                    candidate_tile_rows: 1,
-                    candidate_tile_bytes: step.post_state().bytes().len() as u64,
-                    staged_output_slots: 1,
-                    staged_output_bytes: retained.staged_output_bytes as u64,
-                    merge_workspace_bytes: 1024 * 1024,
-                    ..NativeExecutionLimitsV1::default()
-                };
-                let budget = NativeExecutionBudget::new(limits);
-                let mut sink = SelectedBudget {
-                    budget: &budget,
-                    lease: budget.reserve(ResidentUsage::default()).unwrap(),
-                    prepared,
-                    seen: false,
-                    label: label.clone(),
-                };
-                let mut choice = step.bound_choice();
-                if !prepared {
-                    choice.prepared = None;
+                let mut workspace = 1024 * 1024;
+                for demand in [true, false] {
+                    let limits = NativeExecutionLimitsV1 {
+                        candidate_tile_rows: 1,
+                        candidate_tile_bytes: step.post_state().bytes().len() as u64,
+                        staged_output_slots: 1,
+                        staged_output_bytes: retained.staged_output_bytes as u64,
+                        merge_workspace_bytes: workspace,
+                        ..NativeExecutionLimitsV1::default()
+                    };
+                    let budget = NativeExecutionBudget::new(limits);
+                    let mut sink = SelectedBudget {
+                        budget: &budget,
+                        lease: budget.reserve(ResidentUsage::default()).unwrap(),
+                        prepared,
+                        seen: false,
+                        label: demand.then(|| label.clone()),
+                        peak_merge: 0,
+                    };
+                    let mut choice = step.bound_choice();
+                    if !prepared {
+                        choice.prepared = None;
+                    }
+                    let summary = relation.execute_choice(
+                        choice,
+                        self.context,
+                        eval,
+                        &mut scratch,
+                        &mut sink,
+                    )?;
+                    assert!(summary.enabled && sink.seen);
+                    workspace = sink.peak_merge;
                 }
-                let summary =
-                    relation.execute_choice(choice, self.context, eval, &mut scratch, &mut sink)?;
-                assert!(summary.enabled && sink.seen);
             }
             self.replayed = true;
             Ok(())
@@ -2119,7 +2135,14 @@ fn cold_wide_transition_label_admits_text_and_wire_before_retention() {
         measure(&wide, wide_peak - 1, false);
         measure(&wide, wide_peak, true);
 
-        let many = vec![wide[0].clone(); 16];
+        let many = (0..16)
+            .map(|_| {
+                (
+                    "argument".to_owned(),
+                    Value::string(&"x".repeat(16 * 1024), eval.bounds(), eval.builder()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
         let transition_peak = |arguments: &[(String, Value)]| {
             let label = ActionLabel {
                 system: &system,
@@ -2191,7 +2214,7 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
         }
     }
 
-    let measure = |operation: &'static str, memo: &str, limit, admitted| {
+    let measure = |operation: &'static str, memo: &str, number: &str, limit, admitted| {
         let model = Model {
             package: "test/cold-finding",
             object: "Cell",
@@ -2201,6 +2224,7 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
             fields: vec![
                 ("x", "ix://test/cold-finding/Digit".into()),
                 ("memo", "ix://filament/native/String".into()),
+                ("number", "ix://filament/native/Integer".into()),
             ],
             operations: vec![Operation {
                 name: operation,
@@ -2215,6 +2239,7 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
             initial: json!({
                 "x": {"integer": "0"},
                 "memo": {"kind": "string", "text": memo},
+                "number": {"integer": number},
             }),
         };
         let fixture = World::with_check_mode(
@@ -2264,12 +2289,191 @@ fn cold_wide_staged_finding_admits_label_before_publication() {
     };
     let wide_operation: &'static str = Box::leak("write".repeat(2048).into_boxed_str());
     let wide_post = "x".repeat(16 * 1024);
-    let narrow_peak = measure("write", "x", 16 * 1024 * 1024, true);
-    for (operation, memo) in [(wide_operation, "x"), ("write", wide_post.as_str())] {
-        measure(operation, memo, narrow_peak, false);
-        let wide_peak = measure(operation, memo, 16 * 1024 * 1024, true);
-        measure(operation, memo, wide_peak, true);
+    let wide_integer = "9".repeat(16 * 1024);
+    let narrow_peak = measure("write", "x", "1", 16 * 1024 * 1024, true);
+    for (operation, memo, number) in [
+        (wide_operation, "x", "1"),
+        ("write", wide_post.as_str(), "1"),
+        ("write", "x", wide_integer.as_str()),
+    ] {
+        measure(operation, memo, number, narrow_peak, false);
+        let wide_peak = measure(operation, memo, number, 16 * 1024 * 1024, true);
+        measure(operation, memo, number, wide_peak - 1, false);
+        measure(operation, memo, number, wide_peak, true);
     }
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn funded_row_key_preserves_wide_numeric_bytes() {
+    use fsl_foundation::native_execution_limits::{NativeExecutionBudget, NativeExecutionLimitsV1};
+
+    let integer = format!("-{}", "9".repeat(256));
+    let decimals = [
+        json!({"kind": "decimal", "coefficient": "1200", "scale": "3"}),
+        json!({"kind": "decimal", "coefficient": "0", "scale": "2"}),
+        json!({"kind": "decimal", "coefficient": "100", "scale": "0"}),
+    ];
+    let model = Model {
+        package: "test/funded-numeric-key",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![
+            ("number", "ix://filament/native/Integer".into()),
+            ("ratio", "ix://filament/native/Rational".into()),
+            ("trailing", "ix://filament/native/Decimal".into()),
+            ("zero", "ix://filament/native/Decimal".into()),
+            ("unscaled", "ix://filament/native/Decimal".into()),
+            ("ordered", "ix://filament/native/Decimal".into()),
+        ],
+        operations: Vec::new(),
+        body: "invariant Live using v on M::Cell at current { true }".into(),
+        initial: json!({
+            "number": {"integer": integer},
+            "ratio": {"kind": "rational", "numerator": "18446744073709551616", "denominator": "3"},
+            "trailing": decimals[0],
+            "zero": decimals[1],
+            "unscaled": decimals[2],
+            "ordered": {"set": decimals},
+        }),
+    };
+    let fixture = World::with_population(&model, &[], |document| {
+        fixture_object(document, &model)["fields"][5]["multiplicity"] =
+            json!({"lower": 0, "upper": 3, "ordered": false, "unique": true});
+    });
+    let system = fixture.system();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let row = relation.root().row_view().unwrap();
+        let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1::default());
+        let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
+        let mut funded = Vec::new();
+        relation
+            .write_funded_canonical_key(row, eval, &mut lease, &mut funded)
+            .unwrap();
+        assert_eq!(
+            funded,
+            system
+                .state_key_bytes_with_budget(&root, system.identity_limits(), eval)
+                .unwrap()
+        );
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn wide_row_key_denies_one_byte_below_peak() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1,
+    };
+
+    let fixture = World::new(&Model {
+        package: "test/wide-row-key",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: Vec::new(),
+        fields: vec![("number", "ix://filament/native/Integer".into())],
+        operations: Vec::new(),
+        body: "invariant Live using v on M::Cell at current { true }".into(),
+        initial: json!({"number": {"integer": format!("-{}", "9".repeat(16 * 1024))}}),
+    });
+    let system = fixture.system();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let row = relation.root().row_view().unwrap();
+        #[derive(Clone, Copy)]
+        enum Path {
+            Stage,
+            Replay,
+            Rank,
+            Validate,
+        }
+
+        let run = |path, limit, eval: &EvalContext<'_>| {
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                merge_workspace_bytes: limit,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
+            let mut peak = 0;
+            let mut usage = ResidentUsage::default();
+            let before = eval.builder().live();
+            let result = StageCapacity {
+                usage: &mut usage,
+                resize: &mut |next| {
+                    peak = peak.max(next.merge_workspace_bytes);
+                    lease
+                        .resize(next)
+                        .map_err(|stop| ExpansionFailure::Stopped(*stop))
+                },
+            }
+            .with_transient_merge(|capacity| match path {
+                Path::Stage | Path::Replay => {
+                    let (key, owner) = funded_post_key(&relation, row, capacity, eval)?;
+                    assert_eq!(key.capacity() as u64, owner.bytes());
+                    if matches!(path, Path::Stage) {
+                        capacity.add(1, u128::from(owner.bytes()))?;
+                        drop(key);
+                        drop(owner);
+                        capacity.release(1, capacity.usage.staged_output_bytes)?;
+                    }
+                    Ok(())
+                }
+                Path::Rank => {
+                    let mut fragment = [0; 32];
+                    fund_key_projection(
+                        capacity,
+                        |fund| {
+                            relation.write_canonical_key_fragment(
+                                row,
+                                eval,
+                                256,
+                                &mut fragment,
+                                fund,
+                            )
+                        },
+                        super::super::super::canonical::expansion_failure,
+                    )?;
+                    Ok(())
+                }
+                Path::Validate => funded_validate_post(&relation, row, capacity, eval),
+            });
+            assert_eq!(usage, ResidentUsage::default());
+            assert_eq!(eval.builder().live(), before);
+            assert_eq!(lease.available().merge_workspace_bytes, u128::from(limit));
+            (result, u64::try_from(peak).unwrap())
+        };
+        for path in [Path::Stage, Path::Replay, Path::Rank, Path::Validate] {
+            let (result, peak) = run(path, 16 * 1024 * 1024, eval);
+            result.unwrap();
+            let (result, _) = run(path, peak, eval);
+            result.unwrap();
+            let (result, _) = run(path, peak - 1, eval);
+            let Err(ExpansionFailure::Stopped(stop)) = result else {
+                panic!("the projection exceeded its native merge budget");
+            };
+            assert_eq!(
+                NativeExecutionLimit::from_stop(&stop),
+                Some(NativeExecutionLimit::MergeWorkspaceBytes)
+            );
+        }
+        let bounds = crate::simulation::test_route::bounds();
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
+        let limited = EvalContext::route_root_with_owner(&bounds, storage);
+        let (result, _) = run(Path::Replay, 16 * 1024 * 1024, &limited);
+        assert!(reselection::builder_pressure(&result.unwrap_err()));
+    });
 }
 
 #[test]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{DecimalText, Integer, NodeKey, Value, VariantId};
+use filament_exact::{DecimalText, Integer, NodeKey, StorageLease, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval_kernel::row_view::RowRef;
@@ -62,6 +62,15 @@ impl<'a> Scope<'a> {
     /// Grow collection buffers amortized across the projection.
     #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
+        self.reserve_with(values, extra, |_| Ok(()))
+    }
+
+    fn reserve_with<T>(
+        &self,
+        values: &mut Vec<T>,
+        extra: usize,
+        provision: impl FnOnce(usize) -> Result<(), ModelKeyError>,
+    ) -> Result<(), ModelKeyError> {
         if self.fund.is_some() {
             let needed = values
                 .len()
@@ -76,6 +85,7 @@ impl<'a> Scope<'a> {
                 .checked_mul(std::mem::size_of::<T>())
                 .ok_or(ModelKeyError::SizeOverflow)?;
             self.fund(requested)?;
+            provision(requested)?;
             return values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| EncodingRefusal::Allocation { requested }.into());
@@ -295,6 +305,37 @@ struct Output<'s, 'a> {
     scope: &'s Scope<'a>,
     bytes: Vec<u8>,
 }
+
+struct LeasedOutput<'s, 'a> {
+    output: Output<'s, 'a>,
+    lease: StorageLease,
+}
+
+impl Sink for LeasedOutput<'_, '_> {
+    fn write_bytes(&mut self, input: &[u8]) -> Result<(), Error> {
+        let Output { scope, bytes } = &mut self.output;
+        let mut write = || -> Result<(), ModelKeyError> {
+            scope.bytes(
+                bytes
+                    .len()
+                    .checked_add(input.len())
+                    .ok_or(ModelKeyError::SizeOverflow)?,
+            )?;
+            scope.poll()?;
+            let old = self.lease.bytes();
+            scope.reserve_with(bytes, input.len(), |new| {
+                self.lease
+                    .resize(old.saturating_add(filament_exact::length_amount(new)))?;
+                Ok(())
+            })?;
+            self.lease
+                .resize(filament_exact::length_amount(bytes.capacity()))?;
+            bytes.extend_from_slice(input);
+            Ok(())
+        };
+        write().map_err(|error| scope.refuse(error))
+    }
+}
 impl Sink for Output<'_, '_> {
     #[implements("FR-120-AC-42")]
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
@@ -453,6 +494,13 @@ pub(super) struct Bounded<'s, 'a> {
     produced: usize,
 }
 impl<'s, 'a> Bounded<'s, 'a> {
+    pub(in crate::simulation::model::encode) fn fund_bytes(
+        &self,
+        bytes: usize,
+    ) -> Result<(), ModelKeyError> {
+        self.scope.fund(bytes)
+    }
+
     fn new(scope: &'s Scope<'a>) -> Self {
         Self {
             scope,
@@ -642,7 +690,10 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.text(&text)
     }
 
-    fn formatted(&mut self, source: impl std::fmt::Display) -> Result<(), ModelKeyError> {
+    pub(in crate::simulation::model::encode) fn formatted(
+        &mut self,
+        source: impl std::fmt::Display,
+    ) -> Result<(), ModelKeyError> {
         use std::fmt::Write;
         struct Count<'s, 'a> {
             scope: &'s Scope<'a>,
@@ -1517,14 +1568,17 @@ pub(in crate::simulation::model) fn funded_row_key_bytes(
     row: RowRef<'_>,
     ctx: &crate::context::EvalContext<'_>,
     fund: &dyn Fn(usize) -> Result<(), ModelKeyError>,
-) -> Result<Vec<u8>, super::super::RowKeyExpansionError> {
+) -> Result<(Vec<u8>, StorageLease), super::super::RowKeyExpansionError> {
     with_funded_row_key(system, layout, prepared, row, ctx, fund, |sink| {
-        let mut output = Output {
-            scope: sink.scope,
-            bytes: Vec::new(),
+        let mut output = LeasedOutput {
+            output: Output {
+                scope: sink.scope,
+                bytes: Vec::new(),
+            },
+            lease: ctx.builder().reserve(0)?,
         };
         finish_row_key(sink, &mut output)?;
-        Ok(output.bytes)
+        Ok((output.output.bytes, output.lease))
     })
 }
 

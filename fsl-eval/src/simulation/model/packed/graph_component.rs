@@ -291,6 +291,7 @@ pub(super) fn encode(
     reference_ordinal: impl Fn(&ObjectReference) -> Option<u32>,
     bounds: &Bounds,
     builder: &StorageBudget,
+    admit: &mut impl FnMut(usize, usize) -> Result<(), RowLayoutError>,
 ) -> Result<(Vec<u8>, StorageLease), RowLayoutError> {
     bounds.poll().map_err(RowLayoutError::stopped)?;
     let count = checked_count(extents.len())?;
@@ -304,6 +305,8 @@ pub(super) fn encode(
         staged_bytes = sum_bytes(staged_bytes, array_bytes::<GraphLink>(links)?)?;
         wire_bytes = sum_bytes(wire_bytes, array_bytes::<[u8; LINK_BYTES]>(links)?)?;
     }
+    let capacity = total_bytes(present.len(), wire_bytes)?;
+    admit(capacity, staged_bytes)?;
     let _staged = reserve_bytes(builder, staged_bytes)?;
     let mut records = reserved(extents.len())?;
     for extent in extents {
@@ -329,7 +332,6 @@ pub(super) fn encode(
     if records.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(error(Code::DuplicateTarget));
     }
-    let capacity = total_bytes(present.len(), wire_bytes)?;
     let lease = reserve_bytes(builder, capacity)?;
     let mut output = reserved(capacity)?;
     output.push(VERSION);
@@ -473,6 +475,7 @@ mod tests {
                 |_| None,
                 &bounds,
                 builder,
+                &mut |_, _| Ok(()),
             )
         };
         let encoded_bytes = total_bytes(1, EXTENT_HEADER_BYTES).unwrap() as u64;
@@ -588,6 +591,7 @@ mod tests {
                 },
                 &bounds,
                 &builder,
+                &mut |_, _| Ok(()),
             )
             .unwrap()
         };

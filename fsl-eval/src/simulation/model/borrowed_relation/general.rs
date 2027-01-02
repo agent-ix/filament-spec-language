@@ -2119,6 +2119,36 @@ enum Distribution<'a, S> {
 }
 
 impl<S: SuccessorSink> Distribution<'_, S> {
+    fn merge_workspace_bytes(&self) -> u128 {
+        match self {
+            Self::Stage {
+                stage_usage: usage, ..
+            }
+            | Self::Selected { usage, .. } => usage.merge_workspace_bytes,
+            Self::Reselect { capacity, .. } => capacity.usage.merge_workspace_bytes,
+            Self::Choices(_) | Self::Direct { .. } => 0,
+        }
+    }
+
+    fn resize_merge_workspace(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
+        match self {
+            Self::Stage {
+                stage_usage: usage,
+                sink,
+                ..
+            }
+            | Self::Selected { usage, sink, .. } => {
+                let mut next = **usage;
+                next.merge_workspace_bytes = bytes;
+                sink.resize_producer(next)?;
+                **usage = next;
+                Ok(())
+            }
+            Self::Reselect { capacity, .. } => capacity.set_merge(bytes),
+            Self::Choices(_) | Self::Direct { .. } => Ok(()),
+        }
+    }
+
     fn resize_candidate(
         &mut self,
         fixed_bytes: usize,
@@ -2206,6 +2236,29 @@ impl<S: SuccessorSink> Distribution<'_, S> {
 
     fn owner_overflowed(&self) -> bool {
         matches!(self, Self::Stage { overflowed, .. } if **overflowed)
+    }
+
+    fn validate_staged_post(
+        &mut self,
+        relation: &BorrowedRelation<'_, '_>,
+        row: RowRef<'_>,
+        eval: &EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let Self::Stage {
+            stage_usage, sink, ..
+        } = self
+        else {
+            return Err(stop(BROKEN));
+        };
+        funded_validate_post(
+            relation,
+            row,
+            &mut StageCapacity {
+                usage: stage_usage,
+                resize: &mut |next| sink.resize_producer(next),
+            },
+            eval,
+        )
     }
 
     fn absorb_bulk_pressure(&mut self, failure: ExpansionFailure) -> Result<(), ExpansionFailure> {
@@ -3354,9 +3407,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     ..
                 } => {
                     if overflowed {
-                        self.relation
-                            .validate_canonical_key(post, eval)
-                            .map_err(super::canonical::expansion_failure)?;
+                        self.distribution
+                            .validate_staged_post(self.relation, post, eval)?;
                         self.summary.enabled = true;
                         if !multiple_results {
                             return Ok(());
@@ -3400,9 +3452,8 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     if let Err(failure) = staged {
                         *transition = None;
                         self.distribution.absorb_bulk_pressure(failure)?;
-                        self.relation
-                            .validate_canonical_key(post, eval)
-                            .map_err(super::canonical::expansion_failure)?;
+                        self.distribution
+                            .validate_staged_post(self.relation, post, eval)?;
                     }
                     self.distribution.record_stage_growth(before, eval);
                 }
@@ -3436,9 +3487,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     ..
                 } => {
                     let action_label = action_label(system, invocation);
-                    self.relation
-                        .validate_canonical_key(post, eval)
-                        .map_err(super::canonical::expansion_failure)?;
+                    funded_validate_post(
+                        self.relation,
+                        post,
+                        &mut StageCapacity {
+                            usage,
+                            resize: &mut |next| sink.resize_producer(next),
+                        },
+                        eval,
+                    )?;
                     let unchanged = layout
                         .equivalent_rows(self.parent, layout, post)
                         .map_err(read_failure)?;
@@ -3596,6 +3653,24 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     }
 
     fn record_findings(
+        &mut self,
+        invocation: &Invocation<'_>,
+        occurrence: ActionOccurrence,
+        candidate: Option<RowRef<'_>>,
+        partials: PartialFindings,
+        eval: &EvalContext<'_>,
+    ) -> Result<Option<RejectionReading>, ExpansionFailure> {
+        let result =
+            self.stage_findings(invocation, occurrence, candidate, partials.readings, eval);
+        let released = self
+            .distribution
+            .resize_merge_workspace(partials.merge_base);
+        let rejected = result?;
+        released?;
+        Ok(rejected)
+    }
+
+    fn stage_findings(
         &mut self,
         invocation: &Invocation<'_>,
         occurrence: ActionOccurrence,
@@ -3768,7 +3843,7 @@ fn funded_post_key(
     eval: &EvalContext<'_>,
 ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
     let base = capacity.usage.merge_workspace_bytes;
-    let bytes = fund_key_projection(
+    let (bytes, lease) = fund_key_projection(
         capacity,
         |fund| {
             super::super::encode::bounded::funded_row_key_bytes(
@@ -3782,12 +3857,27 @@ fn funded_post_key(
         },
         super::canonical::expansion_failure,
     )?;
-    let retained = bytes.capacity();
-    let lease = eval
-        .builder()
-        .reserve(filament_exact::length_amount(retained))?;
-    capacity.set_merge(base + retained as u128)?;
+    capacity.set_merge(base + bytes.capacity() as u128)?;
     Ok((bytes, lease))
+}
+
+fn funded_validate_post(
+    relation: &BorrowedRelation<'_, '_>,
+    row: RowRef<'_>,
+    capacity: &mut StageCapacity<'_>,
+    eval: &EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
+    capacity.with_transient_merge(|capacity| {
+        fund_key_projection(
+            capacity,
+            |fund| {
+                relation
+                    .write_canonical_key_fragment(row, eval, 0, &mut [], fund)
+                    .map(|_| ())
+            },
+            super::canonical::expansion_failure,
+        )
+    })
 }
 
 fn surviving_references_are_live(
@@ -3844,10 +3934,41 @@ fn surviving_references_are_live(
 enum Verdict {
     True,
     False,
-    Partial(Scratch<(String, ClauseOutcome)>),
+    Partial(PartialFindings),
+}
+
+struct PartialFindings {
+    readings: Scratch<(String, ClauseOutcome)>,
+    merge_base: u128,
+    name_bytes: u128,
 }
 
 fn evaluate<S: SuccessorSink>(
+    relation: &BorrowedRelation<'_, '_>,
+    invocation: &Invocation<'_>,
+    observations: &RowObservations<'_>,
+    pre: bool,
+    result: Option<&Value>,
+    distribution: &mut Distribution<'_, S>,
+    eval: &mut EvalContext<'_>,
+) -> Result<Verdict, ExpansionFailure> {
+    let merge_base = distribution.merge_workspace_bytes();
+    let evaluated = evaluate_clauses(
+        relation,
+        invocation,
+        observations,
+        pre,
+        result,
+        distribution,
+        eval,
+    );
+    if evaluated.is_err() {
+        distribution.resize_merge_workspace(merge_base)?;
+    }
+    evaluated
+}
+
+fn evaluate_clauses<S: SuccessorSink>(
     relation: &BorrowedRelation<'_, '_>,
     invocation: &Invocation<'_>,
     observations: &RowObservations<'_>,
@@ -3921,7 +4042,13 @@ fn evaluate<S: SuccessorSink>(
                 contracts::verdict(value.evaluation.outcome, value.evaluation.location.as_ref())
             }
         };
-        merge_verdict(&mut verdict, next, || entries[index].name.clone(), eval)?;
+        merge_verdict(
+            &mut verdict,
+            next,
+            format_args!("{}", entries[index].name),
+            distribution,
+            eval,
+        )?;
         if pre && !matches!(verdict, Verdict::True) {
             return Ok(verdict);
         }
@@ -3938,7 +4065,8 @@ fn evaluate<S: SuccessorSink>(
         merge_verdict(
             &mut verdict,
             contracts::verdict(value.outcome, value.location.as_ref()),
-            || contracts::operation_clause_name(clause),
+            format_args!("{}", BorrowedOperationClauseName(clause)),
+            distribution,
             eval,
         )?;
         if pre && !matches!(verdict, Verdict::True) {
@@ -3948,31 +4076,87 @@ fn evaluate<S: SuccessorSink>(
     Ok(verdict)
 }
 
-fn merge_verdict(
+fn merge_verdict<S: SuccessorSink>(
     outcome: &mut Verdict,
     next: contracts::ClauseEvaluationVerdict,
-    name: impl FnOnce() -> String,
+    name: std::fmt::Arguments<'_>,
+    distribution: &mut Distribution<'_, S>,
     ctx: &EvalContext<'_>,
 ) -> Result<(), ExpansionFailure> {
     use contracts::ClauseEvaluationVerdict::{False, True, Undecided};
     match next {
         True => {}
-        False => *outcome = Verdict::False,
+        False => {
+            if let Verdict::Partial(partials) = std::mem::replace(outcome, Verdict::False) {
+                let merge_base = partials.merge_base;
+                drop(partials);
+                distribution.resize_merge_workspace(merge_base)?;
+            }
+        }
         Undecided(ClauseOutcome::KernelStopped(stop)) => return Err(stop.into()),
         Undecided(ClauseOutcome::Allocation { requested, .. }) => {
             return Err(ExpansionFailure::allocation(requested))
         }
         Undecided(reason) => {
             if matches!(outcome, Verdict::True) {
-                *outcome = Verdict::Partial(Scratch::default());
+                *outcome = Verdict::Partial(PartialFindings {
+                    readings: Scratch::default(),
+                    merge_base: distribution.merge_workspace_bytes(),
+                    name_bytes: 0,
+                });
             }
             if let Verdict::Partial(partials) = outcome {
-                partials.reserve(partials.len().saturating_add(1), ctx)?;
-                partials.push((name(), reason), ctx)?;
+                let mut length = FindingNameLength(0);
+                std::fmt::write(&mut length, name).map_err(|_| stop(BROKEN))?;
+                let live = partials.merge_base + partials.name_bytes + length.0 as u128;
+                let previous = u128::from(partials.readings.retained_bytes());
+                let needed = partials.readings.len().saturating_add(1);
+                partials.readings.reserve_admitted(needed, ctx, |bytes| {
+                    distribution.resize_merge_workspace(live + previous + u128::from(bytes))
+                })?;
+                distribution.resize_merge_workspace(
+                    live + u128::from(partials.readings.retained_bytes()),
+                )?;
+                let mut text = String::new();
+                text.try_reserve_exact(length.0)
+                    .map_err(|_| ExpansionFailure::allocation(length.0))?;
+                std::fmt::write(&mut text, name).map_err(|_| stop(BROKEN))?;
+                partials.name_bytes += text.capacity() as u128;
+                partials.readings.push((text, reason), ctx)?;
             }
         }
     }
     Ok(())
+}
+
+struct FindingNameLength(usize);
+
+impl std::fmt::Write for FindingNameLength {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0 = self.0.checked_add(text.len()).ok_or(std::fmt::Error)?;
+        Ok(())
+    }
+}
+
+struct BorrowedOperationClauseName<'a>(OperationClause<'a>);
+
+impl std::fmt::Display for BorrowedOperationClauseName<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use filament_semantic_value::location::OperationClauseKind;
+
+        let clause = self.0;
+        let member = match clause.kind() {
+            OperationClauseKind::Requires => "pre",
+            OperationClauseKind::Ensures => "post",
+        };
+        // Keep the original diagnostic spelling without making the owned path.
+        write!(
+            formatter,
+            "{:?} MemberPath {{ root: Operation, segments: [Name({member:?}), Index({})] }}",
+            clause.operation(),
+            clause.position(),
+        )
+    }
 }
 
 fn observe_rejection<S: SuccessorSink>(

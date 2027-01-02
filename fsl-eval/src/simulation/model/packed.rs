@@ -1228,6 +1228,7 @@ impl PackedValueType {
         value: &Value,
         writer: &mut BitWriter,
         bounds: &Bounds,
+        admit: &mut AdmitPayloadScratch<'_>,
     ) -> Result<Option<()>, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
@@ -1247,6 +1248,23 @@ impl PackedValueType {
             ) => {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
+                }
+                if value
+                    .to_i128()
+                    .zip(lower.to_i128())
+                    .and_then(|(value, lower)| value.checked_sub(lower))
+                    .is_none()
+                {
+                    // Even a small offset can require a full temporary
+                    // magnitude when the admitted operands are wide.
+                    let bits = value.magnitude_bits().max(lower.magnitude_bits());
+                    let limbs = usize::try_from(bits.div_ceil(32))
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    admit(
+                        limbs
+                            .saturating_add(1)
+                            .saturating_mul(std::mem::size_of::<u32>()),
+                    )?;
                 }
                 let offset = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Subtract(value, lower),
@@ -1294,7 +1312,7 @@ impl PackedValueType {
             ) if value.payload_type() == &**payload_type => match value.payload() {
                 Some(value) => {
                     writer.write(2, 2);
-                    return payload.pack_no_storage(value, writer, bounds);
+                    return payload.pack_no_storage(value, writer, bounds, admit);
                 }
                 None => {
                     writer.write(1, 2);
@@ -1324,7 +1342,10 @@ impl PackedValueType {
                 writer.write(count, *length_bits);
                 for item in value.elements() {
                     bounds.poll().map_err(RowLayoutError::stopped)?;
-                    if element.pack_no_storage(item, writer, bounds)?.is_none() {
+                    if element
+                        .pack_no_storage(item, writer, bounds, admit)?
+                        .is_none()
+                    {
                         return Ok(None);
                     }
                 }
@@ -1353,6 +1374,8 @@ impl PackedValueType {
                 if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
+                let order_bytes = entries.len().saturating_mul(std::mem::size_of::<usize>());
+                admit(order_bytes)?;
                 let mut order = Vec::<usize>::new();
                 order
                     .try_reserve_exact(entries.len())
@@ -1384,13 +1407,15 @@ impl PackedValueType {
                     order.insert(insert_at, index);
                 }
                 writer.write(count, *length_bits);
-                for index in order {
+                let order_bytes = capacity_bytes(&order);
+                let mut admit_nested = |scratch: usize| admit(order_bytes.saturating_add(scratch));
+                for &index in &order {
                     bounds.poll().map_err(RowLayoutError::stopped)?;
                     if key
-                        .pack_no_storage(&entries[index].0, writer, bounds)?
+                        .pack_no_storage(&entries[index].0, writer, bounds, &mut admit_nested)?
                         .is_none()
                         || item_type
-                            .pack_no_storage(&entries[index].1, writer, bounds)?
+                            .pack_no_storage(&entries[index].1, writer, bounds, &mut admit_nested)?
                             .is_none()
                     {
                         return Ok(None);
@@ -1547,9 +1572,7 @@ fn checked_type_owner_facts(
         .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
     pending.push(value_type);
     while let Some(current) = pending.pop() {
-        bounds
-            .poll()
-            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        bounds.poll().map_err(RowLayoutError::stopped)?;
         match current {
             ValueType::Enum(shape) => {
                 let mut variants = shape.variants();
@@ -2330,6 +2353,7 @@ impl PackedLayout {
     }
 
     #[implements("FR-1097-AC-6", "FR-1097-AC-7")]
+    #[cfg(test)]
     fn payload_for_typed_value(
         &self,
         value: &Value,
@@ -2916,7 +2940,7 @@ impl PackedLayout {
                 Stop::Physical(PhysicalStop::Allocation { .. }) => {
                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                 }
-                _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                other => RowLayoutError::stopped(other),
             })?
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
     }
@@ -4694,14 +4718,23 @@ impl PackedLayout {
                                 })?;
                             }
                             _ => {
-                                admit_assembly(pending_size.total(), field_bits.div_ceil(8))?;
+                                let writer_bytes = BitWriter::byte_capacity(field_bits)
+                                    .ok_or_else(|| {
+                                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                                    })?;
+                                admit_assembly(pending_size.total(), writer_bytes)?;
                                 let mut encoded =
                                     BitWriter::with_capacity(field_bits).map_err(|_| {
                                         RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                     })?;
                                 if field
                                     .value
-                                    .pack_no_storage(value, &mut encoded, bounds)?
+                                    .pack_no_storage(value, &mut encoded, bounds, &mut |scratch| {
+                                        admit_assembly(
+                                            pending_size.total(),
+                                            writer_bytes.saturating_add(scratch),
+                                        )
+                                    })?
                                     .is_none()
                                     || encoded.failed
                                 {
@@ -6545,19 +6578,27 @@ impl PackedLayout {
         out: &mut CheckedRowBuffer,
         eval: &crate::context::EvalContext<'_>,
     ) -> Result<(), PackedLayoutEncodeError> {
+        self.encode_borrowed_admitted(state, out, eval, &mut |_, _| Ok(()))
+    }
+
+    pub(super) fn encode_borrowed_admitted(
+        &self,
+        state: &ModelSimState,
+        out: &mut CheckedRowBuffer,
+        eval: &crate::context::EvalContext<'_>,
+        admit: &mut AdmitRowPayload<'_>,
+    ) -> Result<(), PackedLayoutEncodeError> {
         use super::super::runtime_contract::RowLayout;
         out.write(|buffer, graph_lease| {
-            if self.schema.graph_component.is_none() {
-                return self.encode(state, buffer, eval.bounds());
-            }
             self.encode_packed_fields(
                 state,
                 buffer,
                 eval.bounds(),
-                Some(GraphRowWrite {
+                self.schema.graph_component.as_ref().map(|_| GraphRowWrite {
                     builder: eval.builder(),
                     lease: graph_lease,
                 }),
+                admit,
             )?;
             match buffer.try_row(self.schema.row) {
                 Ok(_) => Ok(()),
@@ -6575,6 +6616,7 @@ impl PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
         graph_write: Option<GraphRowWrite<'_>>,
+        admit: &mut AdmitRowPayload<'_>,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let fail = |code| RowLayoutError::new(code);
@@ -6599,8 +6641,14 @@ impl PackedLayout {
             // their complete encode-and-restore shape is part of this layout.
             return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
         }
+        let writer_bytes = BitWriter::byte_capacity(self.schema.bit_len)
+            .ok_or_else(|| fail(RowLayoutErrorCode::Allocation))?;
+        let mut size = RowPayloadSizes::default();
+        admit(0, writer_bytes)?;
         let mut writer = BitWriter::with_capacity(self.schema.bit_len)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        let mut admit_with_writer =
+            |payload, scratch: usize| admit(payload, writer_bytes.saturating_add(scratch));
         for key in state.state().populations.keys() {
             bounds.poll().map_err(RowLayoutError::stopped)?;
             if !self
@@ -6686,23 +6734,36 @@ impl PackedLayout {
                         (PackedValueType::Dynamic(value_type), value) => {
                             let ordinal = u32::try_from(field_index)
                                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                            let payload =
-                                self.payload_for_typed_value(value, value_type, ordinal, bounds)?;
+                            let payload = self.payload_for_typed_value_admitted(
+                                value,
+                                value_type,
+                                ordinal,
+                                bounds,
+                                &mut |scratch| admit_with_writer(size.total(), scratch),
+                            )?;
                             let loans = ClockLoans {
                                 root: &payload.bytes,
                                 clocks: &payload.clocks,
                             };
                             self.validate_payload_tree(loans, &payload.bytes, value_type)?;
+                            size.reserve_slot(
+                                out,
+                                payload.capacity_bytes(),
+                                true,
+                                &mut admit_with_writer,
+                            )?;
                             let location = self
                                 .schema
                                 .payload_issuer
-                                .push_checked_payload(out, &payload.bytes, &payload.clocks)
+                                .push_owned_checked_payload(out, payload.bytes, payload.clocks)
                                 .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
                             writer.write(location.segment().index(), 64);
                         }
                         (value_type, value) => {
                             if value_type
-                                .pack_no_storage(value, &mut writer, bounds)?
+                                .pack_no_storage(value, &mut writer, bounds, &mut |scratch| {
+                                    admit_with_writer(size.total(), scratch)
+                                })?
                                 .is_none()
                             {
                                 return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
@@ -6723,13 +6784,15 @@ impl PackedLayout {
         }
         out.try_extend_from_slice(&writer.bytes)
             .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        drop(writer);
+        admit(size.total(), 0)?;
         if let Some((component, write)) = graph {
             let present = self
                 .schema
                 .populations
                 .iter()
                 .map(|population| state.state().populations.contains_key(&population.key));
-            let (bytes, _payload) = graph_component::encode(
+            let (bytes, payload) = graph_component::encode(
                 present,
                 &state.state().extents,
                 |key| {
@@ -6742,8 +6805,14 @@ impl PackedLayout {
                 |reference| component.reference_ordinal(reference),
                 bounds,
                 write.builder,
+                &mut |capacity, scratch| admit(size.total().saturating_add(capacity), scratch),
             )?;
-            self.append_graph_component(component, out, &bytes, write)?;
+            size.reserve_slot(out, bytes.capacity(), true, admit)?;
+            self.schema
+                .payload_issuer
+                .push_owned_component(out, component.id, bytes)
+                .map_err(Self::row_error)?;
+            *write.lease = Some(payload);
         }
         self.schema
             .payload_issuer
@@ -6782,7 +6851,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         out: &mut RowBuffer,
         bounds: &Bounds,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        self.encode_packed_fields(state, out, bounds, None)
+        self.encode_packed_fields(state, out, bounds, None, &mut |_, _| Ok(()))
     }
 
     #[implements("FR-1097-AC-7")]
@@ -7203,7 +7272,7 @@ fn declaration_text_bytes(key: &DeclarationKey) -> usize {
     key.package.capacity().saturating_add(key.node.capacity())
 }
 
-fn canonical_integer_spelling(spelling: &str) -> bool {
+pub(super) fn canonical_integer_spelling(spelling: &str) -> bool {
     let digits = spelling.strip_prefix('-').unwrap_or(spelling);
     !digits.is_empty()
         && (digits == "0"
@@ -8817,11 +8886,13 @@ fn set_row_bit_slice(bytes: &mut [u8], start: usize, source: &[u8], width: usize
 }
 
 impl BitWriter {
+    fn byte_capacity(bit_capacity: usize) -> Option<usize> {
+        packed_word_count(bit_capacity)?.checked_mul(std::mem::size_of::<u64>())
+    }
+
     #[implements("FR-101-AC-21")]
     fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
-        let byte_len = packed_word_count(bit_capacity)
-            .and_then(|words| words.checked_mul(8))
-            .ok_or(())?;
+        let byte_len = Self::byte_capacity(bit_capacity).ok_or(())?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| ())?;
         bytes.resize(byte_len, 0);
