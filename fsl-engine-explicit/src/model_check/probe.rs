@@ -14,12 +14,22 @@ const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
 /// Counts from the ordered borrowed discovery path that actually ran.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct OrderedDiscoveryCounts {
+    /// Whether search, result binding, and store close all completed.
+    /// `false` receipts carry route/layout evidence only; their work totals
+    /// may be partial.
+    pub completed: bool,
     /// The chosen action producer used the prepared scalar specialization.
     pub scalar_specialized: bool,
     /// Whether a completed C3 parent visit lent steps directly in final order.
     pub direct: Option<bool>,
     /// Whether a completed C3 parent visit staged steps for ordered delivery.
     pub staged: Option<bool>,
+    /// Whether the producer selected direct packed delivery, including when
+    /// the first attempted parent did not complete.
+    pub packed_direct: bool,
+    /// Whether the producer selected staged packed delivery, including when
+    /// the first attempted parent did not complete.
+    pub packed_staged: bool,
     /// Fixed packed row stride in bytes, as reported by C3.
     pub row_stride_bytes: usize,
     /// Logical bits in each packed row, excluding stride padding.
@@ -83,6 +93,12 @@ pub(super) fn ordered_discovery_requested() -> bool {
 }
 
 pub(super) fn ordered_discovery_completed(counts: OrderedDiscoveryCounts) {
+    ORDERED_DISCOVERY.set(Some(Some(counts)));
+}
+
+/// Publish producer-known route and layout evidence as soon as the shared
+/// search starts. A later completed receipt replaces this partial snapshot.
+pub(super) fn ordered_discovery_started(counts: OrderedDiscoveryCounts) {
     ORDERED_DISCOVERY.set(Some(Some(counts)));
 }
 

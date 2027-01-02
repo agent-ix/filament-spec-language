@@ -1218,6 +1218,27 @@ fn settle_rows<
     #[cfg(feature = "engine-probe")] storage: OrderedDiscoveryStorage,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelCheckRefusal> {
+    #[cfg(feature = "engine-probe")]
+    {
+        let layout = relation.packed_layout();
+        let (packed_staged, packed_direct) = relation.packed_action_execution();
+        probe::ordered_discovery_started(OrderedDiscoveryCounts {
+            completed: false,
+            scalar_specialized: packed_staged || packed_direct,
+            direct: None,
+            staged: None,
+            packed_direct,
+            packed_staged,
+            row_stride_bytes: layout.packed_row_bytes(),
+            row_bits: layout.row_schema().bit_len(),
+            product: OrderedDiscoveryProduct::ModelRow,
+            storage,
+            workers: 1,
+            states: 0,
+            positions: 0,
+            transitions: 0,
+        });
+    }
     let search = search(
         system,
         relation,
@@ -1250,9 +1271,12 @@ fn settle_rows<
         );
         let (packed_staged, packed_direct) = relation.packed_action_execution();
         Some(OrderedDiscoveryCounts {
+            completed: true,
             scalar_specialized: packed_staged || packed_direct,
             direct: completed.as_ref().map(|summary| summary.direct),
             staged: completed.as_ref().map(|summary| summary.staged),
+            packed_direct,
+            packed_staged,
             row_stride_bytes,
             row_bits,
             product: OrderedDiscoveryProduct::ModelRow,
