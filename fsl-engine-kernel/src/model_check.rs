@@ -6,6 +6,11 @@ pub mod fair_walk;
 pub mod false_extension;
 pub mod graph;
 pub mod instance_end;
+/// One shared FIFO publication driver for graph producers.
+///
+/// The implementation lives in `fsl-eval-kernel`; this path exposes that
+/// single implementation at the engine-kernel graph boundary.
+pub use fsl_eval_kernel::model_check::ordered_frontier;
 pub mod product;
 pub mod protocol_certificate;
 pub mod reduce;
