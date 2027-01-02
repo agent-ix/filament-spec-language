@@ -43,6 +43,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_eval::execution::walk::{SampledWalkBackend, WalkChunk};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
@@ -85,9 +86,9 @@ use super::claim::{
 };
 use super::numbers::Numbers;
 use super::{
-    check_sampled, require_statistical, setup_kernel_stop, setup_stop, violating, BehaviourSampler,
-    Drawn, NegativeWeight, NotAFraction, RegenerationWalk, Sample, SampleHalt, SampledRequest,
-    StatisticalClaim, TestSubject, UnitFraction, WalkStep, Weight,
+    check_sampled_inner, require_statistical, setup_kernel_stop, setup_stop, violating,
+    BehaviourSampler, Drawn, NegativeWeight, NotAFraction, RegenerationWalk, Sample, SampleHalt,
+    SampledRequest, StatisticalClaim, TestSubject, UnitFraction, WalkStep, Weight,
 };
 use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
@@ -97,8 +98,10 @@ use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
 mod recurrence;
+mod sample_event;
 mod window;
 
+use sample_event::{EventLetters, EventProbe, MAX_EVENT_LANES};
 use window::{ReplayHalt, Replayed};
 
 /// FR-189's statistical request over a model subject.
@@ -194,7 +197,49 @@ pub fn check_statistical(
     request: StatisticalRequest<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, ctx, None, None)
+    check_statistical_inner(request, ctx, None, None, None)
+}
+
+/// Check a request while comparing eligible untimed fixed-sample event
+/// observations with an explicitly supplied diagnostic backend.
+///
+/// The native sampler owns weighted choices, predicates, trace evidence and
+/// settlement. It checks every proposed event before committing the batch.
+/// This is a qualification route. EN-4's ordinary entry point uses its native
+/// sampler, and this diagnostic does not implement the FR-1055 phase-2
+/// producer and configurable interpreter-audit subset.
+///
+/// Ineligible requests and declined batches use the native result. A failed
+/// dispatch or mismatched reply withholds the batch and refuses the run. This
+/// entry point does not select an acceleration backend automatically.
+///
+/// # Errors
+///
+/// The same refusals as [`check_statistical`], including an internal refusal
+/// when an attempted batch fails or disagrees with native interpretation.
+#[implements("FR-1073-AC-3")]
+pub fn check_statistical_with_event_diagnostic<B: SampledWalkBackend + ?Sized>(
+    request: StatisticalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    backend: &mut B,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_statistical_with_event_diagnostic_inner(request, ctx, backend, None)
+}
+
+fn check_statistical_with_event_diagnostic_inner<B: SampledWalkBackend + ?Sized>(
+    request: StatisticalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    backend: &mut B,
+    observer: Option<WorkerSampleObserver>,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    let mut dispatch =
+        |chunk: WalkChunk<'_>, cancel: &Cancel| backend.execute(chunk, cancel).map_err(|_| ());
+    let probe = matches!(
+        request.method,
+        StatisticalMethod::Okamoto | StatisticalMethod::ClopperPearson
+    )
+    .then_some(EventProbe::new(&mut dispatch));
+    check_statistical_inner(request, ctx, observer, None, probe)
 }
 
 /// The references written for one statistical run.
@@ -292,7 +337,7 @@ pub fn check_statistical_with_references(
         .map(Option::unwrap_or_default)
         .map_err(StatisticalOutputRefusal::Reference);
     };
-    let outcome = check_statistical_inner(request, ctx, None, Some(&mut write))
+    let outcome = check_statistical_inner(request, ctx, None, Some(&mut write), None)
         .map_err(StatisticalOutputRefusal::Statistical)?;
     #[cfg(feature = "engine-probe")]
     super::probe::observe(super::probe::Progress::Native {
@@ -337,8 +382,42 @@ pub fn check_statistical_with_worker_observer<F>(
 where
     F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
 {
-    let observer = Arc::new(observer);
-    let adapter: WorkerSampleObserver = Arc::new(move |trace, event| {
+    check_statistical_inner(
+        request,
+        ctx,
+        Some(worker_sample_observer(observer)),
+        None,
+        None,
+    )
+}
+
+/// Run the explicit event diagnostic while reporting native worker events.
+/// This test-support entry uses the same sample lifecycle as the native route.
+#[cfg(feature = "test-support")]
+pub fn check_statistical_with_event_diagnostic_observed<B, F>(
+    request: StatisticalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    backend: &mut B,
+    observer: F,
+) -> Result<StatisticalOutcome, StatisticalRefusal>
+where
+    B: SampledWalkBackend + ?Sized,
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    check_statistical_with_event_diagnostic_inner(
+        request,
+        ctx,
+        backend,
+        Some(worker_sample_observer(observer)),
+    )
+}
+
+#[cfg(feature = "test-support")]
+fn worker_sample_observer<F>(observer: F) -> WorkerSampleObserver
+where
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    Arc::new(move |trace, event| {
         observer(
             trace,
             match event {
@@ -347,8 +426,7 @@ where
                 WorkerSampleEvent::Finished => ModelSampleEvent::Finished,
             },
         )
-    });
-    check_statistical_inner(request, ctx, Some(adapter), None)
+    })
 }
 
 type StatisticalOutputObserver<'a> =
@@ -376,6 +454,7 @@ fn check_statistical_inner<'b>(
     ctx: &mut EvalContext<'b>,
     worker_observer: Option<WorkerSampleObserver>,
     output: Option<&mut StatisticalOutputObserver<'_>>,
+    event_probe: Option<EventProbe<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -464,6 +543,7 @@ fn check_statistical_inner<'b>(
         max_witnesses,
         timed_sampling,
     };
+    let fixed_prefix_only = event_probe.is_some();
     let mut outcome = if workers <= 1 {
         let mut model = ModelSampler {
             shared: Rc::new(RefCell::new(shared)),
@@ -471,8 +551,9 @@ fn check_statistical_inner<'b>(
             workers,
             worker_factory,
             worker_pool: None,
+            event_probe,
         };
-        check_sampled(request, &mut model, &numbers)?
+        check_sampled_inner(request, &mut model, &numbers, fixed_prefix_only)?
     } else {
         std::thread::scope(|thread_scope| {
             let mut worker_senders = Vec::new();
@@ -522,6 +603,7 @@ fn check_statistical_inner<'b>(
                                 test,
                                 seed,
                                 trace,
+                                record_event,
                             } = command;
                             if let Some(observer) = &observer {
                                 observer(trace, WorkerSampleEvent::Started);
@@ -531,8 +613,11 @@ fn check_statistical_inner<'b>(
                                     observer(trace, WorkerSampleEvent::Evaluating);
                                 }
                             };
+                            let mut letters = record_event.then(EventLetters::default);
                             let result = match shared.as_mut() {
-                                Ok(shared) => shared.sample(&test, seed, trace, &mut evaluating),
+                                Ok(shared) => {
+                                    shared.sample(&test, seed, trace, &mut evaluating, &mut letters)
+                                }
                                 Err(failure) => Err(failure.halt()),
                             };
                             let result = match (result, worker_cancel.cause()) {
@@ -548,6 +633,7 @@ fn check_statistical_inner<'b>(
                                     index,
                                     trace,
                                     result,
+                                    letters,
                                     acknowledge,
                                 })
                                 .is_err()
@@ -576,8 +662,9 @@ fn check_statistical_inner<'b>(
                     senders: worker_senders,
                     results: worker_results,
                 }),
+                event_probe,
             };
-            check_sampled(request, &mut model, &numbers)
+            check_sampled_inner(request, &mut model, &numbers, fixed_prefix_only)
         })?
     };
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
@@ -1506,12 +1593,13 @@ struct Shared<'s, 'a, 'c> {
 
 /// FR-189's sampler over a model subject: FR-188's behaviours, read by the
 /// layer-5 evaluator.
-struct ModelSampler<'s, 'a, 'c> {
+struct ModelSampler<'s, 'a, 'c, 'p> {
     shared: Rc<RefCell<Shared<'s, 'a, 'c>>>,
     worker_observer: Option<WorkerSampleObserver>,
     workers: usize,
     worker_factory: WorkerFactory<'a, 'c>,
     worker_pool: Option<WorkerPool>,
+    event_probe: Option<EventProbe<'p>>,
 }
 
 struct WorkerPool {
@@ -1521,7 +1609,14 @@ struct WorkerPool {
 
 impl WorkerPool {
     #[implements("FR-191-AC-6", "FR-191-AC-8")]
-    fn send_chunk(&self, test: &TestSubject, seed: u64, first: usize, chunk: &[u64]) -> usize {
+    fn send_chunk(
+        &self,
+        test: &TestSubject,
+        seed: u64,
+        first: usize,
+        chunk: &[u64],
+        record_event: bool,
+    ) -> usize {
         let mut sent = 0;
         for (local, trace) in chunk.iter().copied().enumerate() {
             let command = WorkerCommand::Sample {
@@ -1529,6 +1624,7 @@ impl WorkerPool {
                 test: test.clone(),
                 seed,
                 trace,
+                record_event,
             };
             if self.senders[local].send(command).is_err() {
                 // The failure belongs to this trace. The earlier traces stay
@@ -1547,6 +1643,7 @@ enum WorkerCommand {
         test: TestSubject,
         seed: u64,
         trace: u64,
+        record_event: bool,
     },
 }
 
@@ -1554,6 +1651,7 @@ struct WorkerResponse {
     index: usize,
     trace: u64,
     result: Result<Drawn, SampleHalt>,
+    letters: Option<EventLetters>,
     acknowledge: std::sync::mpsc::Sender<()>,
 }
 
@@ -1732,6 +1830,7 @@ struct Cursor {
     record: Option<std::collections::VecDeque<(SampledPosition, SampledStep)>>,
     /// Whether the reading asked for a step past the record.
     exhausted: bool,
+    letters: Option<EventLetters>,
 }
 
 impl Shared<'_, '_, '_> {
@@ -1785,6 +1884,7 @@ impl Shared<'_, '_, '_> {
             trace,
             record: None,
             exhausted: false,
+            letters: None,
         })
     }
 
@@ -1954,6 +2054,7 @@ impl<'c> Shared<'_, '_, 'c> {
         seed: u64,
         trace: u64,
         evaluating: &mut dyn FnMut(),
+        letters: &mut Option<EventLetters>,
     ) -> Result<Drawn, SampleHalt> {
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
@@ -1968,7 +2069,10 @@ impl<'c> Shared<'_, '_, 'c> {
             Err(Ended::Undecided | Ended::Contract(_)) => return Err(broken()),
         };
         evaluating();
-        self.read_untimed(binding, &mut cursor)
+        cursor.letters = letters.take();
+        let result = self.read_untimed(binding, &mut cursor);
+        *letters = cursor.letters;
+        result
     }
 
     /// FSpec FR-410 "Witness replay": read the claim on `positions`, the
@@ -1991,6 +2095,7 @@ impl<'c> Shared<'_, '_, 'c> {
             trace: 0,
             record: Some(rest.iter().cloned().zip(steps.iter().cloned()).collect()),
             exhausted: false,
+            letters: None,
         };
         let drawn = self.read_untimed(binding, &mut cursor)?;
         Ok((!cursor.exhausted).then_some(drawn))
@@ -2092,6 +2197,9 @@ impl<'c> Shared<'_, '_, 'c> {
                 Ok(truths) => truths,
                 Err(undefined) => return Ok(Read::Undefined(undefined)),
             };
+            if let Some(letters) = &mut cursor.letters {
+                letters.push(&truths);
+            }
             let monitor = self.monitor()?;
             let from = match state {
                 Some(state) => state,
@@ -2263,12 +2371,16 @@ impl<'c> Shared<'_, '_, 'c> {
     }
 }
 
-impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
+impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c, '_> {
     type Walk = ModelWalk<'s, 'a, 'c>;
 
     #[implements("FR-191-AC-8")]
     fn sample_batch_width(&self) -> usize {
-        self.workers
+        if self.event_probe.is_some() {
+            self.workers.min(MAX_EVENT_LANES)
+        } else {
+            self.workers
+        }
     }
 
     #[implements("FR-191-AC-8")]
@@ -2285,7 +2397,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         let result = self
             .shared
             .borrow_mut()
-            .sample(test, seed, trace, &mut evaluating);
+            .sample(test, seed, trace, &mut evaluating, &mut None);
         if let Some(observer) = &self.worker_observer {
             observer(trace, WorkerSampleEvent::Finished);
         }
@@ -2317,6 +2429,48 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         cancel: &Cancel,
         receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
     ) {
+        if let Some(mut probe) = self.event_probe.take() {
+            if probe.sample_batch(self, test, seed, traces, cancel, receive) {
+                self.event_probe = Some(probe);
+            }
+        } else {
+            self.sample_native_batch(
+                test,
+                seed,
+                traces,
+                cancel,
+                false,
+                &mut |trace, result, _| receive(trace, result),
+            );
+        }
+    }
+
+    fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk {
+        ModelWalk {
+            shared: Rc::clone(&self.shared),
+            test: test.clone(),
+            seed,
+            trace,
+            walk: None,
+            timed: None,
+        }
+    }
+}
+
+type ObservationReceiver<'a> =
+    dyn FnMut(u64, Result<Drawn, SampleHalt>, Option<EventLetters>) -> bool + 'a;
+
+impl ModelSampler<'_, '_, '_, '_> {
+    #[implements("FR-191-AC-6", "FR-191-AC-8")]
+    fn sample_native_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+        cancel: &Cancel,
+        record_event: bool,
+        receive: &mut ObservationReceiver<'_>,
+    ) {
         if traces.is_empty() {
             return;
         }
@@ -2336,7 +2490,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         observer(trace, WorkerSampleEvent::Evaluating);
                     }
                 };
-                let result = shared.sample(test, seed, trace, &mut evaluating);
+                let mut letters = record_event.then(EventLetters::default);
+                let result = shared.sample(test, seed, trace, &mut evaluating, &mut letters);
                 let result = match (result, cancel.cause()) {
                     (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
                     (result, _) => result,
@@ -2344,7 +2499,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 if let Some(observer) = &self.worker_observer {
                     observer(trace, WorkerSampleEvent::Finished);
                 }
-                let keep_going = receive(trace, result);
+                let keep_going = receive(trace, result, letters);
                 drop(shared);
                 if !keep_going {
                     break;
@@ -2354,7 +2509,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         }
         let Some(pool) = &self.worker_pool else {
             for trace in traces {
-                if !receive(*trace, Err(broken())) {
+                if !receive(*trace, Err(broken()), None) {
                     break;
                 }
             }
@@ -2369,13 +2524,13 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 return;
             }
             let first = chunk_index * worker_count;
-            let sent_count = pool.send_chunk(test, seed, first, chunk);
+            let sent_count = pool.send_chunk(test, seed, first, chunk, record_event);
             for local in 0..sent_count {
                 let index = first + local;
                 let response = match pool.results[local].recv() {
                     Ok(response) => response,
                     Err(_) => {
-                        let _ = receive(chunk[local], Err(broken()));
+                        let _ = receive(chunk[local], Err(broken()), None);
                         for results in &pool.results[local + 1..sent_count] {
                             if let Ok(response) = results.recv() {
                                 let _ = response.acknowledge.send(());
@@ -2386,7 +2541,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 };
                 if response.index != index || traces.get(index) != Some(&response.trace) {
                     let _ = response.acknowledge.send(());
-                    let _ = receive(chunk[local], Err(broken()));
+                    let _ = receive(chunk[local], Err(broken()), None);
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(());
@@ -2394,7 +2549,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     }
                     return;
                 }
-                let keep_going = receive(response.trace, response.result);
+                let keep_going = receive(response.trace, response.result, response.letters);
                 let acknowledged = response.acknowledge.send(()).is_ok();
                 if !keep_going || !acknowledged {
                     for results in &pool.results[local + 1..sent_count] {
@@ -2404,7 +2559,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     }
                     if keep_going && !acknowledged {
                         if let Some(trace) = chunk.get(local + 1) {
-                            let _ = receive(*trace, Err(broken()));
+                            let _ = receive(*trace, Err(broken()), None);
                         }
                     }
                     return;
@@ -2414,20 +2569,9 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 // All successfully dispatched traces have reached the merger.
                 // Report the disconnected worker only if the merger still
                 // needs its trace, then end this batch.
-                let _ = receive(trace, Err(broken()));
+                let _ = receive(trace, Err(broken()), None);
                 return;
             }
-        }
-    }
-
-    fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk {
-        ModelWalk {
-            shared: Rc::clone(&self.shared),
-            test: test.clone(),
-            seed,
-            trace,
-            walk: None,
-            timed: None,
         }
     }
 }

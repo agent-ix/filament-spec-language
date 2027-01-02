@@ -25,6 +25,10 @@ thiserror = "2.0.20"
 filament-semantic-value = { workspace = true }
 fsl-bench = { path = "../fsl-bench" }
 fsl-cst = { path = "../fsl-cst" }
+fsl-engine-statistical = { path = "../fsl-engine-statistical", features = ["test-support"] }
+fsl-replay = { path = "../fsl-replay" }
+fsl-replay-base = { workspace = true }
+serde_json = "1.0.151"
 
 [[test]]
 name = "it"

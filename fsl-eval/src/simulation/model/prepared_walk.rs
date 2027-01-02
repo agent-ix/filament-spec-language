@@ -176,7 +176,10 @@ pub fn sample_model_runs_with_walk_backend<B: SampledWalkBackend + ?Sized>(
 enum CandidateState<E: std::error::Error> {
     Unprepared,
     Native,
-    Ready { plan: WalkPlan, tile: Option<WalkTile> },
+    Ready {
+        plan: WalkPlan,
+        tile: Option<WalkTile>,
+    },
     Failed(SampledWalkError<E>),
 }
 
@@ -205,21 +208,16 @@ impl<B: SampledWalkBackend + ?Sized> SampledRunObserver for Candidates<'_, '_, B
             let mut preparation = isolated_context(ctx);
             self.state = prepare_plan(self.system, self.position_limit, &mut preparation).map_or(
                 CandidateState::Native,
-                |plan| CandidateState::Ready {
-                    plan,
-                    tile: None,
-                },
+                |plan| CandidateState::Ready { plan, tile: None },
             );
         }
         let CandidateState::Ready { plan, tile } = &mut self.state else {
             return;
         };
-        match plan.layout.dispatch(
-            self.runs,
-            traces,
-            &isolated_context(ctx),
-            self.backend,
-        ) {
+        match plan
+            .layout
+            .dispatch(self.runs, traces, &isolated_context(ctx), self.backend)
+        {
             Ok(Some(paths)) => {
                 *tile = Some(WalkTile {
                     first: trace,
@@ -271,7 +269,12 @@ fn prepare_plan(
     position_limit: u64,
     preparation: &mut EvalContext<'_>,
 ) -> Option<WalkPlan> {
-    prepare_plan_with_cache(system, position_limit, preparation.builder().bound(), preparation)
+    prepare_plan_with_cache(
+        system,
+        position_limit,
+        preparation.builder().bound(),
+        preparation,
+    )
 }
 
 fn prepare_plan_with_cache(
@@ -281,11 +284,7 @@ fn prepare_plan_with_cache(
     preparation: &mut EvalContext<'_>,
 ) -> Option<WalkPlan> {
     let mut request = system.worker_request.clone();
-    let cache_bytes = request
-        .input
-        .cache_owner()
-        .bound()
-        .min(cache_bytes);
+    let cache_bytes = request.input.cache_owner().bound().min(cache_bytes);
     request.input = request
         .input
         .with_cache_owner(StorageBudget::new(StorageClass::Cache, cache_bytes));
@@ -443,17 +442,7 @@ impl WalkLayout {
             let Some(output) = reply.map_err(SampledWalkError::Backend)? else {
                 return Ok(None);
             };
-            if output.len() != paths.len()
-                || output.iter().any(|word| {
-                    word.checked_shr((steps * WALK_RANK_BITS) as u32)
-                        .unwrap_or(0)
-                        != 0
-                        || (0..steps).any(|step| {
-                            ((word >> (step * WALK_RANK_BITS)) & RANK_MASK) as usize
-                                >= self.rank_count
-                        })
-                })
-            {
+            if !launch.valid_output(&output, self.rank_count) {
                 return Err(SampledWalkError::MalformedPaths);
             }
             for (path, word) in paths.iter_mut().zip(output) {

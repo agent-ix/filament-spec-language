@@ -1905,14 +1905,18 @@ dependencies = [
  "filament-semantic-value",
  "fsl-bench",
  "fsl-cst",
+ "fsl-engine-statistical",
  "fsl-eval",
  "fsl-foundation",
  "fsl-gpu",
  "fsl-package-base",
  "fsl-plan",
+ "fsl-replay",
+ "fsl-replay-base",
  "fsl-semantics",
  "ix-trace-rs",
  "rayon",
+ "serde_json",
  "thiserror",
 ]
 

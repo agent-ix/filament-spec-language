@@ -17,7 +17,7 @@ fn failed_send_preserves_the_earlier_in_flight_sample() {
         reference: None,
     };
 
-    let sent = pool.send_chunk(&test, 7, 0, &[0, 1]);
+    let sent = pool.send_chunk(&test, 7, 0, &[0, 1], false);
     assert_eq!(sent, 1, "the second worker has disconnected");
     let WorkerCommand::Sample { index, trace, .. } = first_worker.recv().expect("sent sample");
     assert_eq!(
