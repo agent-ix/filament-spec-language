@@ -982,7 +982,14 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
         let elapsed = started.elapsed();
         assert!(meter.visits > 0 && meter.bytes > 0);
         let (candidates, output) = expand_prepared_root(&relation, &mut ctx);
-        assert_eq!(candidates, source.operations.len() as u64);
+        // Each split postcondition keeps its full four-valued write frame.
+        // The final no-op has a single empty-frame candidate.
+        let frame_candidates: usize = source
+            .operations
+            .iter()
+            .map(|operation| 4_usize.pow(operation.modifies.len() as u32))
+            .sum();
+        assert_eq!(candidates, frame_candidates as u64);
         assert_eq!(output.steps.len(), 2, "begin and the labeled no-op");
         assert_eq!(relation.packed_action_execution(), (false, true));
         // The system now holds the action kernel. A new relation must admit
@@ -1012,7 +1019,7 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
             }
         }
         eprintln!(
-            "Commit n={size} positions={} preparation_us={} retained_code_and_tables={} visits={}",
+            "Commit n={size} positions={} candidates={candidates} preparation_us={} retained_code_and_tables={} visits={}",
             source.operations.len(),
             elapsed.as_micros(),
             meter.bytes,
