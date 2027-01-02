@@ -5,7 +5,7 @@
     feature = "test-support",
     expect(
         clippy::result_large_err,
-        reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording; these adapters and funded callbacks propagate the original 272-byte RecordingRefusal without allocating a new error carrier."
+        reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording; these adapters and retained callbacks propagate the original 272-byte RecordingRefusal without allocating a new error carrier."
     )
 )]
 
@@ -65,7 +65,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
     };
     let bounds = exec.bounds();
     let storage = exec.builder().clone();
-    let mut funds = super::conformance::NativeFunds::new(system, original, bounds, locus);
+    let mut route = super::conformance::NativeRoute::new(system, original, bounds, locus);
     assess_selected_recording_native(
         &input,
         system.protocol_name(),
@@ -88,20 +88,20 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
         },
         exec,
         |assessment, _admitted, _deciding_key, exec| {
-            super::conformance::recording_output_funded(
+            super::conformance::recording_output_with_route(
                 assessment,
                 recording_identity,
                 system,
                 original,
                 exec,
-                &mut funds,
+                &mut route,
                 locus,
             )
         },
     )
 }
 
-/// Assess original selected native recording prefixes through the same funded owner.
+/// Assess original selected native recording prefixes through the same retained owner.
 ///
 /// # Errors
 /// Preserves original admission/resource refusals; absent prefixes accompany the
@@ -142,7 +142,7 @@ pub fn recording_assessment_native_prefixes<
     };
     let bounds = exec.bounds();
     let storage = exec.builder().clone();
-    let mut funds = super::conformance::NativeFunds::new(system, original, bounds, locus);
+    let mut route = super::conformance::NativeRoute::new(system, original, bounds, locus);
     assess_selected_recording_native_prefixes(
         &input,
         system.protocol_name(),
@@ -164,13 +164,13 @@ pub fn recording_assessment_native_prefixes<
         },
         exec,
         |assessment, _admitted, _deciding_key, exec| {
-            super::conformance::recording_output_funded(
+            super::conformance::recording_output_with_route(
                 assessment,
                 recording_identity,
                 system,
                 original,
                 exec,
-                &mut funds,
+                &mut route,
                 locus,
             )
         },
