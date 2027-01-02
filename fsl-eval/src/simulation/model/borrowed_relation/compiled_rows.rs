@@ -2,8 +2,8 @@
 //! Optional specializations of the checked C3/C4 relation. The compiler
 //! supplies plans only. Ordinals, effects, labels and fallback stay with C3.
 
-use super::super::{NativeKernelCompileError as Error, NativeKernelPreparationMeter};
-use super::{bind, Arc, BorrowedRelation, ExpansionFailure, RowRef};
+use super::super::NativeKernelCompileError as Error;
+use super::{Arc, BorrowedRelation, RowRef};
 use ix_trace_rs::implements;
 use std::sync::atomic::Ordering;
 
@@ -18,9 +18,9 @@ pub enum ActionExecution {
     Mixed,
 }
 
-pub(super) const INTERPRETED: u8 = 1;
-pub(super) const COMPILED: u8 = 2;
-const BOTH: u8 = INTERPRETED | COMPILED;
+pub(super) const INTERPRETED: u16 = 1;
+pub(super) const COMPILED: u16 = 2;
+const BOTH: u16 = INTERPRETED | COMPILED;
 
 /// Installed specialization counts, separate from execution or search counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,45 +51,14 @@ impl BorrowedRelation<'_, '_> {
     /// Action lowering is already bound to each effective application.
     /// After code is installed, another compilation request is refused.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
-    pub fn compile(
-        &mut self,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Option<RowCoverage>, Error> {
+    pub fn compile(&mut self, code_bytes_limit: u64) -> Result<Option<RowCoverage>, Error> {
         let compiler = self
             .system
             .input()
             .native_kernel_compiler()
             .map(Arc::as_ref);
-        let predicates = self.predicates.compile(compiler, meter)?;
+        let predicates = self.predicates.compile(compiler, code_bytes_limit)?;
         let writes = self.general.compiled_count();
         Ok((writes != 0 || predicates != 0).then_some(RowCoverage { writes, predicates }))
-    }
-}
-
-impl bind::Action {
-    pub(super) fn frame_mask(&self, plan: &bind::Plan) -> Option<u64> {
-        self.writes
-            .iter()
-            .try_fold(0, |mask, write| Some(mask | plan.field_mask(write.target)?))
-    }
-
-    pub(super) fn read_results(
-        &self,
-        plan: &bind::Plan,
-        post: RowRef<'_>,
-        results: &mut Vec<i128>,
-    ) -> Result<(), ExpansionFailure> {
-        results.clear();
-        results.try_reserve(self.writes.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                self.writes
-                    .len()
-                    .saturating_mul(std::mem::size_of::<i128>()),
-            )
-        })?;
-        for w in &self.writes {
-            results.push(plan.scalar(post, w.target)?);
-        }
-        Ok(())
     }
 }

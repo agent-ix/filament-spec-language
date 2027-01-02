@@ -95,7 +95,7 @@ unsupported disposition, unchanged.
 - Within one explicit comparison, identical observed atom tables SHALL reuse
   their column mapping. A prepared TL plan SHALL be reused only for the same
   profile, registry and trace extent. Each trace SHALL have its own evaluation
-  state and work and storage bounds.
+  state.
 - The FSL-to-TL execution adapter SHALL prepare once from the authenticated
   package, clause occurrence, subject, profile, surrounding closure, clock and
   explicit slot-equivalence mapping. It SHALL feed each requested position
@@ -113,8 +113,7 @@ unsupported disposition, unchanged.
 - The adapter SHALL expose batch, incremental and property evaluation through
   the same prepared boundary.
 - The diagnostic adapter SHALL bound the retained carry by the trace and
-  formula reach and by the request's builder byte limit. If the carry cannot
-  fit that byte limit, the adapter SHALL report a capacity refusal.
+  formula reach.
 - A `HostStop` SHALL preserve the observed stop's type, cause and payload and
   name one category: `undefined`, `insufficient`, `unavailable`, `refusal`,
   `family-incomplete` or `interruption`.
@@ -129,7 +128,6 @@ unsupported disposition, unchanged.
 | FR-757-AC-1 | `always [0, 3] holds(c.value <= 2)` under the event-position false-extension profile lowers to the TL formula `G[0,3] p0` with `p0` naming the `holds` leaf, under `mltl.closed-trace/v1`. | Test (TC-2107) |
 | FR-757-AC-2 | On a fixed corpus of finite traces, the native and `tl-mltl` verdicts agree at every activation position; a deliberately mis-mapped atom yields a `correspondence-loss` fault naming the clause and position. | Test (TC-2107) |
 | FR-757-AC-3 | A clause that checks and that FR-527 classifies unsupported returns that disposition and no formula: `always [0 ms, 3 ms] holds(c.versionNumber <= 2)` over the ConfigVersion model timed by `time Config dense unit ms` (FR-233-AC-5), under `filament.temporal.timed/v1` with no `clock` member, so bound `model-time`, lowers to no formula and reports the `unsupported` disposition; the timed profile never lowers to a TL target (FSpec FR-250-AC-7). | Test (TC-2107) |
-| FR-757-AC-4 | A two-position carry for a prepared one-slot plan opens with a sufficient request builder byte limit. A request builder byte limit too small for the carry returns a capacity refusal identifying that setting. | Test (TC-2107) |
 
 ## Dependencies
 

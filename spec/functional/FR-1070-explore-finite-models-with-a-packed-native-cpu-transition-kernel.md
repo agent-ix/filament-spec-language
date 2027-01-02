@@ -36,16 +36,15 @@ does not replace the exact coverage of a migrated caller.
 ## Inputs
 
 FR-1070 extends FR-126's `ModelCheckRequest` for the native EN-1 provider
-with request members for preparation and resident execution:
+with a request member for generated-code preparation:
 
 ```rust
 pub native_prepare_limits: NativePreparationLimits,
-pub native_execution_limits: NativeExecutionLimitsV1,
 ```
 
 The extensions are defined here; FR-126's base request remains unchanged.
-Both members are read only after the EN-1 router selects the native provider.
-They do not affect reference-engine requests or protocol subjects.
+The member is read only after the EN-1 router selects the native provider. It
+does not affect reference-engine requests or protocol subjects.
 
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
@@ -57,10 +56,6 @@ They do not affect reference-engine requests or protocol subjects.
   `model_check.native_prepare_code_bytes`; its published default is
   67108864 bytes.
 - The request cancellation handle for native-kernel preparation.
-- The request's `native_execution_limits` value, which independently bounds
-  resident candidate-tile rows and bytes, staged-output slots and bytes, merge
-  workspace bytes, and outstanding parent/task descriptors. These limits are
-  owned by the EN-1 consumer and are local to that route.
 - An optional independent reference checker, disabled by default.
 - A published admission profile enumerating supported constructs, value
   domains, and typed refusal cases.
@@ -104,79 +99,6 @@ pub enum NativePreparationFailure {
 }
 ```
 
-The resident consumer limit fields are:
-
-```rust
-pub struct NativeExecutionLimitsV1 {
-    pub candidate_tile_rows: u64,
-    pub candidate_tile_bytes: u64,
-    pub staged_output_slots: u64,
-    pub staged_output_bytes: u64,
-    pub merge_workspace_bytes: u64,
-    pub parent_task_descriptors: u64,
-}
-```
-
-The six fields independently bound the maximum simultaneously resident
-resources named by their fields. `candidate_tile_bytes` includes pinned
-immutable parent bytes, candidate rows, variable keys, diagnostic payloads,
-and candidate records owned by candidate tiles. `staged_output_bytes` includes
-staged successors, keys, findings, and diagnostics. `merge_workspace_bytes`
-includes merge records, variable edge keys, and continuation state. Every
-retained byte is accounted to exactly one live owner while
-resident; parent bytes pinned by a suspended continuation remain charged until
-that parent closes or its staged expansion is discarded. The descriptor limit
-counts outstanding parent and task descriptors. Empty parents retire without
-retaining one descriptor per parent.
-
-These bounds SHALL be finite and independent of a parent's total fanout and
-the breadth-first level width. The consumer SHALL NOT require all successors
-of one parent or an entire level to be resident at once. Candidate preparation
-and ordered admission SHALL progress without candidate spill files while
-resident resources are sufficient; this does not replace FSL FR-126-AC-34's
-caller-selected frontier and seen-set spill route. Bounded backpressure may
-suspend a producer while the consumer drains or merges retained output;
-suspension is not a semantic stop. FR-390 owns canonical parent admission.
-Resident backpressure uses the occurrence cursor in
-[FR-1097](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
-This consumer contract adds no alternative candidate enumerator.
-
-Each resource limit SHALL bound the actual retained or scratch storage it
-names. Zero capacity SHALL NOT stop a request that needs no resource; an
-allocation that cannot fit SHALL stop before retention. A capacity stop uses
-FR-286's common `StopRecord`; it cannot become a proof, refutation, fallback,
-or permission to omit a suffix.
-
-Capacity and cancellation are route-local. The native route applies each
-resource bound at its owning allocation or retention point and may observe
-cancellation at practical progress checkpoints. It does not reproduce the
-reference route's poll position, evaluator-call count, resource charge order,
-or stop position. A value-dependent refusal does not publish the value or
-finding whose retention it refused.
-
-Once a route-local stop occurs, no result may be reported as complete. The
-route discards uncommitted private work and releases its resources. Exact
-semantic findings and canonical result order remain governed by FR-101;
-local refusal position and any partially admitted prefix are not compared
-with another route.
-
-The published defaults are `candidate_tile_rows=4096`,
-`candidate_tile_bytes=268435456`, `staged_output_slots=1024`,
-`staged_output_bytes=268435456`, `merge_workspace_bytes=67108864`, and
-`parent_task_descriptors=512` (FR-255). The row count rounds above the 4,048
-warehouse objects, staged slots round above the 864 dispatch transitions, and
-parent/task descriptors round above the 433 dispatch states. These are
-independent capacity choices; the descriptor count does not imply multiple
-descriptors per observed state. The ordinary product's maximum observed RSS
-was 251,396,096 bytes, so each 256 MiB byte ceiling rounds above that
-observation. The 64 MiB merge-workspace ceiling is a policy choice set to one
-quarter of the 256 MiB byte ceiling; there is no native-route workspace
-high-water measurement. These are published admission defaults, not a claim
-that general-route object, state, transition, trace, or RSS measurements
-directly measure native-route allocations. Each native resource remains
-independently charged at its owning retention point and can stop at its
-configured ceiling.
-
 ## Prepared plan isolation
 
 A prepared plan SHALL bind the admitted package digest, subject identity,
@@ -207,19 +129,16 @@ and a plan's own fields cannot act as the trust root for that binding.
   unless preparation proves equivalence. A preparation stop or failure
   propagates with its existing type. After admission, a stop, failure or
   partial result SHALL NOT start another execution path.
-- The scalar plan SHALL report whether it implements the selected invariant
-  through `NativeScalarPlan::supports_invariant(&self) -> bool`. The scalar
-  plan SHALL answer this capability query without evaluating the invariant.
-  The whole-plan scalar consumer SHALL require both this capability and
-  complete action coverage during preparation. Complete scalar plans default
-  to reporting invariant support.
-- While native-kernel preparation is active, the EN-1 router SHALL charge
-  `code_bytes` for the
-  exact output bytes before retaining generated executable code or immutable
+- Bind each demanded invariant reader during preparation, independently of
+  packed action coverage. The reader SHALL preserve the checked clause and
+  receiver binding and evaluate only at its demanded C4 observation.
+- While native-kernel preparation is active, the EN-1 router SHALL enforce the
+  `code_bytes` size limit against the exact output bytes before retaining
+  generated executable code or immutable
   tables. This bound is supplied through `NativePreparationLimits`, is
   configured by `model_check.native_prepare_code_bytes`, and is independent of
   `prepare.compile_steps` and `prepare.code_bytes`.
-- When native-kernel preparation reaches either configured bound, it SHALL
+- When native-kernel preparation exceeds the configured code-size bound, it SHALL
   return the typed `NativePreparationFailure::Limit` with the limit kind,
   configured bound and a `NativePreparationNeeded` value. EN-1 SHALL surface
   it as an incomplete result with FR-286's common `storage-limit` stop record
@@ -256,7 +175,7 @@ and a plan's own fields cannot act as the trust root for that binding.
 Direct, compiled and evaluated sites SHALL share FR-1097's prepared
 `ActionKernel` and C4 observation contracts. The same occurrence cursor
 supplies exhaustive expansion, grouped delivery and selected-choice execution.
-Keep the parent finding barrier and original semantic charge points across
+Keep the parent finding barrier and original semantic search-bound behavior across
 these projections. Native capability selection SHALL introduce no additional
 membership store, frontier, scheduler or settlement map. C2 owns publication
 and storage, and engines own their respective search and product policies.
@@ -282,7 +201,7 @@ restart or switch an already-started search. See
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1070-AC-1 | For every qualified finite-layout fixture, packed state encoding is injective over the declared domain. Independent exact fixtures agree with direct, compiled and mixed execution on FR-101 values, errors, verdicts, findings, canonical occurrence order and semantic search-bound stops. Native resident-capacity stops remain route-local. | Test |
+| FR-1070-AC-1 | For every qualified finite-layout fixture, packed state encoding is injective over the declared domain. Independent exact fixtures agree with direct, compiled and mixed execution on FR-101 values, errors, verdicts, findings, canonical occurrence order and semantic search-bound stops. | Test |
 | FR-1070-AC-2 | Before execution, a typed native capability decline selects exact evaluation for the affected operation or expression, with its checked identity and guarded definedness intact. Direct native preparation returns a stable typed refusal with source locus and starts no search for a declined site. Preparation or runtime failure preserves its typed result without a restart. | Test |
 | FR-1070-AC-3 | Independent replay checking is opt-in and disabled by default. When explicitly enabled, native counterexample fixtures replay through the existing runtime and check semantic verdict and ordered trace; ordinary execution does not invoke the checker or write replay evidence. | Test, Inspection |
 | FR-1070-AC-4 | Each unmoved caller reaches its existing exact implementation. At cutover, the complete caller uses the shared stepping and admission interfaces and its displaced execution path is removed. | Inspection |
@@ -291,8 +210,6 @@ restart or switch an already-started search. See
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |
 | FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |
 | FR-1070-AC-13 | The native route preserves FR-101 typed values, canonical keys and result order, state identity, transition identity, and provenance/origin references. Optional independent checking is disabled by default and is not an admission gate. | Test, Inspection |
-| FR-1070-AC-14 | Vary one parent's candidate fanout and the number of empty parents independently, including a single heavy parent and a reversed diamond. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits, including pinned parents, variable keys, diagnostics, and continuation bytes. A bounded producer may suspend while output drains and resumes without a duplicate result. Record physical execution work only when explicitly requested. Deny candidate spill and exhaust the aggregate checked descriptor budget while a minimum tile/page/merge/descriptor working set still fits. A fanout larger than one tile and total staged-output capacity completes by exceptional reselection through the same cursor, preserving original ranks, findings and canonical delivery order. Provider calls, semantic charges and draws occur only once. No case requires all successors resident at once. | Test (TC-1169) |
-| FR-1070-AC-15 | Keep candidate tiles, staged output, merge workspace and parent/task descriptors within their configured resident bounds. A zero bound with no demand after empty/horizon handling produces no stop; an allocation that cannot fit stops before retention. Capacity, cancellation and deadline stops are route-local. A stop discards uncommitted private work and publishes no partial result as complete. | Test (TC-1169) |
 | FR-1070-AC-16 | The optional phase verifier is enabled only by an explicit caller request and is disabled by default. When requested, allocation and device failures remain operational `Provider(E)` errors; they do not become CPU semantic stops. Normal route execution does not require independent checking or evidence writing. | Test, Inspection |
 | FR-1070-AC-17 | For a finite model with prepared and interpreted action or predicate sites in one admitted ordinary invariant request, including a reversed diamond with disabled and duplicate occurrences, both site classes execute through the same checked stepping interface, exact state store, and BFS FIFO and preserve the FR-101 verdict, first finding, witness, and semantic limit counts. A typed preparation decline is interpreted within that search. At a depth-k boundary the depth-k parent is not started and no enabledness or predicate read is observed. After admission, an injected provider, resource, or cancellation failure returns its typed outcome without restarting or switching to another route. | Test and Inspection |
 

@@ -48,6 +48,7 @@ pub(super) struct DriverObservation {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct OrderedDiscoveryObservation {
+    pub(super) completed: Option<bool>,
     pub(super) scalar_specialized: Option<bool>,
     pub(super) direct: Option<bool>,
     pub(super) staged: Option<bool>,
@@ -64,6 +65,7 @@ pub(super) struct OrderedDiscoveryObservation {
 impl Default for OrderedDiscoveryObservation {
     fn default() -> Self {
         Self {
+            completed: None,
             scalar_specialized: None,
             direct: None,
             staged: None,
@@ -76,6 +78,24 @@ impl Default for OrderedDiscoveryObservation {
             positions: None,
             transitions: None,
         }
+    }
+}
+
+impl OrderedDiscoveryObservation {
+    fn has_layout(&self) -> bool {
+        self.scalar_specialized.is_some()
+            && self.row_stride_bytes.is_some()
+            && self.row_bits.is_some()
+            && self.product.is_some()
+            && self.storage.is_some()
+            && self.workers.is_some()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.has_layout()
+            && self.states.is_some()
+            && self.positions.is_some()
+            && self.transitions.is_some()
     }
 }
 
@@ -101,8 +121,10 @@ pub(super) fn read_terminal_routes(
         }
         if matches!(observation.stage, Stage::NativeReturned) {
             if observation.refused.is_none()
-                || (observation.refused == Some(true)
-                    && observation.ordered_discovery.is_some())
+                || observation
+                    .ordered_discovery
+                    .as_ref()
+                    .is_some_and(|receipt| !receipt.is_valid())
                 || routes
                     .insert(observation.request_index, observation)
                     .is_some()

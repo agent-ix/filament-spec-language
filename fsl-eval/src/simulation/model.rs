@@ -24,10 +24,10 @@ mod behaviours;
 mod claim_expansions;
 mod claim_preparation;
 #[cfg(feature = "test-support")]
-pub use claim_preparation::{take_preparation_counts, PreparationCounts};
-#[cfg(feature = "test-support")]
 pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
+#[cfg(feature = "test-support")]
+pub use claim_preparation::{take_preparation_counts, PreparationCounts};
 mod clock_domain;
 mod clock_size;
 pub use clock_domain::ClockDomainRefusal;
@@ -72,7 +72,7 @@ mod input;
 pub use borrowed_relation::{
     compiled_rows, AdmittedRoot, BorrowedPredicateError, BorrowedPredicateReader, BorrowedRelation,
     BoundAtomReader, BoundPredicateReader, CanonicalKeyProjection, CompletedDelivery,
-    NativeScalarRelation, SelectedInvariantFinding,
+    SelectedInvariantFinding,
 };
 pub(super) use borrowed_relation::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
 mod native_expansion;
@@ -1790,12 +1790,11 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
-    /// Specialize a validated initial state for a pure invariant request.
+    /// Prepare checked action positions for a validated single-word row.
     fn scalar_plan<'a>(
         &'a self,
         _system: &ModelSystem<'_>,
         _root: u64,
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -1806,7 +1805,6 @@ pub trait NativeSuccessorKernel: Send + Sync {
         &'a self,
         _system: &ModelSystem<'_>,
         _root: &[u8],
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -1920,7 +1918,7 @@ pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
     fn compile_predicates(
         &self,
         _batch: Arc<predicate_kernel::NativePredicateBatch>,
-        _meter: &mut dyn NativeKernelPreparationMeter,
+        _code_bytes_limit: u64,
     ) -> Result<Option<predicate_kernel::NativeCompiledPredicates>, NativeKernelCompileError> {
         Ok(None)
     }
@@ -1929,56 +1927,8 @@ pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
     fn compile(
         &self,
         ir: Arc<native_ir::NativeModelIr>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
-}
-
-/// Caller-owned work and code-output accounting for native preparation.
-pub trait NativeKernelPreparationMeter {
-    /// Charge one bounded preparation visit.
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
-
-    /// Charge exact generated executable and immutable-table bytes before retaining them.
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
-
-    /// Check cancellation for a cached projection owned by this caller without
-    /// charging its already-admitted projection work or bytes again.
-    /// Meters that cannot separate cancellation from work accounting should
-    /// keep the default, which charges one visit.
-    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.visit()
-    }
-
-    /// Capability for an original preparation owner whose already-charged
-    /// immutable verifier projection may be reused without charging twice.
-    /// Meters for unrelated or fresh budgets should return `None`.
-    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
-        None
-    }
-}
-
-/// Explicit identity for one caller-owned preparation budget.
-///
-/// A meter may return a clone of this token on later requests that remain
-/// within the same original budget. Creating a new token denotes a different
-/// owner even when the meter's numeric limits are identical.
-#[derive(Clone, Debug)]
-pub struct NativeKernelPreparationCapability(Arc<()>);
-
-impl NativeKernelPreparationCapability {
-    /// Create a new owner capability. Retain and clone it for the lifetime of
-    /// the original preparation owner; do not mint a replacement for a fresh
-    /// budget.
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Arc::new(()))
-    }
-
-    /// Whether two capabilities identify the same original preparation owner.
-    #[must_use]
-    pub fn same_owner(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
 }
 
 /// Preparation reached a caller-owned bound or cancellation.
@@ -2053,6 +2003,29 @@ struct InstalledNativeKernel {
     model: Arc<native_ir::NativeModelIr>,
 }
 
+impl InstalledNativeKernel {
+    #[implements("FR-1070-AC-2", "FR-1070-AC-9")]
+    fn compile(
+        compiler: &dyn NativeKernelCompiler,
+        model: native_ir::NativeModelIr,
+        code_bytes_limit: u64,
+    ) -> Result<Self, NativeModelPreparationError> {
+        let model = Arc::new(model);
+        let kernel = compiler
+            .compile(Arc::clone(&model), code_bytes_limit)
+            .map_err(NativeModelPreparationError::Compile)?;
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&model, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        Ok(Self { kernel, model })
+    }
+}
+
 impl std::ops::Deref for InstalledNativeKernel {
     type Target = Arc<dyn NativeSuccessorKernel>;
 
@@ -2067,6 +2040,9 @@ pub struct ModelSystem<'a> {
     /// Optional compiled successor provider installed after complete model
     /// admission. EN-1 remains the owner of all search and replay state.
     native_successors: std::sync::OnceLock<InstalledNativeKernel>,
+    /// Action-only IR can serve checked C3 positions, but cannot answer a
+    /// complete successor request or issue invariant observations.
+    native_positions: std::sync::OnceLock<InstalledNativeKernel>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -3024,48 +3000,34 @@ impl<'a> ModelSystem<'a> {
         Self::over(request, selections, None, ctx)
     }
 
-    /// Install one completely prepared native successor provider. A model
-    /// system cannot change providers after its first installation.
-    fn install_native_successors(
-        &self,
-        kernel: Arc<dyn NativeSuccessorKernel>,
-        model: Arc<native_ir::NativeModelIr>,
-    ) -> Result<(), Arc<dyn NativeSuccessorKernel>> {
-        self.native_successors
-            .set(InstalledNativeKernel { kernel, model })
-            .map_err(|binding| binding.kernel)
-    }
-
-    /// Export and compile this exact admitted model, then install its provider
-    /// atomically. The caller supplies the request's preparation meter.
+    /// Export and compile this exact admitted model under one generated-code
+    /// size bound, then install its provider atomically.
     #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
     pub fn prepare_native_successors(
         &self,
         ctx: &EvalContext<'_>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<bool, NativeModelPreparationError> {
+        ctx.bounds().poll().map_err(|_| {
+            NativeModelPreparationError::Compile(NativeKernelCompileError::PreparationStopped)
+        })?;
         let Some(compiler) = self.input.native_kernel_compiler() else {
             return Err(NativeModelPreparationError::CompilerUnavailable);
         };
         let ir = self
-            .native_model_ir(ctx, &mut || meter.visit())
+            .native_model_ir(ctx, &mut || {
+                ctx.bounds()
+                    .poll()
+                    .map(|_| ())
+                    .map_err(|_| NativeKernelPreparationStopped)
+            })
             .map_err(NativeModelPreparationError::Export)?;
         let Some(ir) = ir else {
             return Ok(false);
         };
-        let ir = Arc::new(ir);
-        let kernel = compiler
-            .compile(Arc::clone(&ir), meter)
-            .map_err(NativeModelPreparationError::Compile)?;
-        if kernel
-            .prepared_model()
-            .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))
-        {
-            return Err(NativeModelPreparationError::Compile(
-                NativeKernelCompileError::MalformedIr,
-            ));
-        }
-        self.install_native_successors(kernel, ir)
+        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, code_bytes_limit)?;
+        self.native_successors
+            .set(binding)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
         Ok(true)
     }
@@ -3980,7 +3942,9 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .and_then(|claims| claims.preparation(&worker_request))
             .filter(|_| {
-                !initial_domain && other_models.is_none() && std::ptr::eq(only, input.model_selections)
+                !initial_domain
+                    && other_models.is_none()
+                    && std::ptr::eq(only, input.model_selections)
             });
         let claim_preparation::AdmittedRoots {
             populations,
@@ -4202,6 +4166,7 @@ impl<'a> ModelSystem<'a> {
         let mut system = Self {
             identity: input.operation_identity_limits(),
             native_successors: std::sync::OnceLock::new(),
+            native_positions: std::sync::OnceLock::new(),
             shared_expansions: None,
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,
@@ -4334,6 +4299,25 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         self.packed_layout_for(true, true, true, ctx)
+    }
+
+    /// Ordinary exact execution can encode values outside the native layout
+    /// profile through C1's checked indirect slots.
+    fn residual_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<triomphe::Arc<PackedLayout>, ExpansionFailure> {
+        if let Some(layout) = self.graph_packed_layout(ctx)? {
+            return Ok(layout);
+        }
+        let mut layout = PackedLayout::from_model_system(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout
+            .prepare_graph_component(self, ctx.bounds())
+            .map_err(borrowed_relation::observation::read_failure)?;
+        layout.probe = self.input().row_probe();
+        triomphe::Arc::try_new(layout)
+            .map_err(|_| ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()))
     }
 
     #[implements("FR-101-AC-21")]

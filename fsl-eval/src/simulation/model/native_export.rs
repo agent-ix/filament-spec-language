@@ -680,6 +680,30 @@ impl<'a> super::ModelSystem<'a> {
             invariants.push(self.native_state_clause(entry, false, &[], &layout, ctx, meter)?);
         }
 
+        self.export_native_operations(layout, invariants, ctx, meter)
+            .map(Some)
+    }
+
+    /// C3 consumes the positions and frames only. State readings, including
+    /// constraints, are prepared separately by their checked C4 owner.
+    #[implements("FR-1070-AC-2", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub(super) fn native_position_ir<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeModelIr, NativeIrExportError<E>> {
+        meter().map_err(NativeIrExportError::Meter)?;
+        let layout = self.native_state_layout(ctx, meter)?;
+        self.export_native_operations(layout, Vec::new(), ctx, meter)
+    }
+
+    fn export_native_operations<E>(
+        &self,
+        layout: NativeStateLayout,
+        invariants: Vec<NativeClause>,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeModelIr, NativeIrExportError<E>> {
         let mut operations = Vec::new();
         for application in self.applications.values().flatten() {
             meter().map_err(NativeIrExportError::Meter)?;
@@ -702,12 +726,12 @@ impl<'a> super::ModelSystem<'a> {
             )?);
         }
 
-        Ok(Some(native_ir::NativeModelIr {
+        Ok(native_ir::NativeModelIr {
             layout,
             initial: native_ir::NativeInitialStates::ReferenceGenerator,
             operations: native_operations,
             invariants,
-        }))
+        })
     }
 }
 

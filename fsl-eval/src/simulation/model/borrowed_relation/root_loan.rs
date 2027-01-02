@@ -153,12 +153,6 @@ impl BorrowedRelation<'_, '_> {
             return Err(super::stop(super::BROKEN).into());
         }
         ctx.bounds().poll().map_err(ModelKeyError::from)?;
-        if !self.layout.has_graph_component() {
-            for clause in &self.system.clauses.invariants {
-                self.system
-                    .check_package_context_population_bound(initial, clause, ctx)?;
-            }
-        }
         let mut packed;
         let row = if self.root_source.matches(initial) && self.root_limits == *ctx.bounds().limits()
         {
@@ -166,6 +160,14 @@ impl BorrowedRelation<'_, '_> {
                 .row_view()
                 .map_err(|_| super::stop(super::BROKEN))?
         } else {
+            // The admitted version and its original limits share the checked
+            // package census. Recheck changed roots and altered limits here.
+            if self.predicates.has_selected_invariant() {
+                for clause in &self.system.clauses.invariants {
+                    self.system
+                        .check_package_context_population_bound(initial, clause, ctx)?;
+                }
+            }
             packed = CheckedRowBuffer::new();
             self.layout.encode_borrowed(initial, &mut packed, ctx)?;
             packed

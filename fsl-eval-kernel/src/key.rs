@@ -227,7 +227,6 @@ impl StateKey {
 
     /// Take custody of an already allocated canonical key buffer without
     /// copying its bytes or changing its capacity.
-    #[implements("FR-1070-AC-14")]
     pub fn from_owned_canonical_bytes(bytes: Vec<u8>) -> Self {
         Self(Arc::new(StateKeyStorage::MemoryOwned(bytes)))
     }

@@ -7,9 +7,7 @@ use super::{bind_clause_locals, pure_predicate, BoundGuard};
 use fsl_eval::simulation::model::predicate_kernel::{
     CompiledPredicateKernel, NativeCompiledPredicates, NativePredicateBatch,
 };
-use fsl_eval::simulation::{
-    NativeKernelCompileError as Error, NativeKernelPreparationMeter, NativeKernelProviderFailure,
-};
+use fsl_eval::simulation::{NativeKernelCompileError as Error, NativeKernelProviderFailure};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -47,7 +45,7 @@ impl CompiledPredicateKernel for PreparedPredicates {
 #[implements("FR-1097-AC-10")]
 pub(in crate::native_model) fn compile_predicates(
     batch: Arc<NativePredicateBatch>,
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
 ) -> Result<Option<NativeCompiledPredicates>, Error> {
     let ir = &batch.model;
     let mut entries = Vec::new();
@@ -55,7 +53,6 @@ pub(in crate::native_model) fn compile_predicates(
     let mut selected = Vec::new();
     let mut compiled = vec![None; ir.invariants.len()];
     for (position, site) in batch.sites.iter().enumerate() {
-        meter.visit().map_err(|_| Error::PreparationStopped)?;
         let clause = ir.invariants.get(site.clause).ok_or(Error::MalformedIr)?;
         let object = ir
             .layout
@@ -105,10 +102,10 @@ pub(in crate::native_model) fn compile_predicates(
             })
         })
         .ok_or(Error::Backend)?;
-    meter
-        .retain_code(bytes)
-        .map_err(|_| Error::PreparationStopped)?;
-    let code = CompiledClauses::predicates(ir, meter, selected)?;
+    if bytes > code_bytes_limit {
+        return Err(Error::PreparationStopped);
+    }
+    let code = CompiledClauses::predicates(ir, code_bytes_limit, selected)?;
     Ok(Some(NativeCompiledPredicates {
         batch: Arc::clone(&batch),
         entries,

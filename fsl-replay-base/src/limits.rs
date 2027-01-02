@@ -13,7 +13,6 @@ use fsl_eval::execution::PrepareLimits;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
-use fsl_foundation::native_execution_limits::{NativeExecutionLimit, NativeExecutionLimitsV1};
 use fsl_foundation::{
     value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
@@ -206,8 +205,6 @@ pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 pub struct EngineLimits {
     /// EN-1's search and product budgets.
     pub model_check: ModelCheckLimits,
-    /// EN-1's native resident capacities, consumed only by native execution.
-    pub native_execution: NativeExecutionLimitsV1,
     /// FR-120's caller-supplied candidate bound, absent by default.
     pub expansion: Option<ExpansionLimits>,
     /// EN-1's protocol-subject live-instance bound.
@@ -261,7 +258,6 @@ impl Default for EngineLimits {
     fn default() -> Self {
         Self {
             model_check: ModelCheckLimits::default(),
-            native_execution: NativeExecutionLimitsV1::default(),
             expansion: None,
             max_live_instances: 3,
             max_store_buffer: 4,
@@ -422,7 +418,6 @@ impl SettingLimits for EngineLimits {
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
-        bounds.extend(self.native_execution.bounds());
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
             bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
         }
@@ -514,7 +509,7 @@ impl SettingLimits for EngineLimits {
             Setting::StorageCacheBytes => self.storage[1] = bound,
             Setting::StorageSessionBytes => self.storage[2] = bound,
             Setting::StorageBuilderBytes => self.storage[3] = bound,
-            _ => return self.native_execution.set_bound(setting, bound),
+            _ => return false,
         }
         true
     }
@@ -714,7 +709,6 @@ pub trait CallerLimitsExt: Sized {
 
 impl CallerLimitsExt for CallerLimits {
     #[implements("FR-255-AC-82")]
-    #[implements("FR-255-AC-83")]
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
         value: ValueLimits,
@@ -733,8 +727,7 @@ impl CallerLimitsExt for CallerLimits {
                 Setting::ReplayInputBytes
                     | Setting::FormatOutputBytes
                     | Setting::AnalysisPackingWorkspaceBytes
-            ) && !NativeExecutionLimit::SETTINGS.contains(&setting)
-            {
+            ) {
                 limits.set_bound(setting, bound);
             }
         }

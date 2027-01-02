@@ -698,14 +698,6 @@ impl ActionOccurrence {
         matches!(self.0, OccurrenceSource::General { visit, .. } if visit == session)
     }
 
-    pub(super) fn index_in(
-        self,
-        binding: u64,
-        parent_id: super::NativeParentOrdinal,
-    ) -> Option<usize> {
-        usize::try_from(self.position_in(binding, parent_id)?).ok()
-    }
-
     pub(super) fn position_in(
         self,
         binding: u64,
@@ -1290,6 +1282,9 @@ pub enum ExpansionEvent<'a> {
 /// Semantic result summary for one parent expansion.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExpansionSummary {
+    /// Number of live receiver, operation and argument bindings visited.
+    #[cfg(feature = "engine-probe")]
+    pub binding_positions: u64,
     /// Number of admitted candidate occurrences.
     pub candidates: u64,
     /// Whether any operation was enabled, including an enabled self-loop.

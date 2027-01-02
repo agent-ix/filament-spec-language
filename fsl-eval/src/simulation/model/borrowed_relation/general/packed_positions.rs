@@ -95,9 +95,6 @@ impl<'s> PreparedActions<'s> {
         let Some(executor) = plan.position_executor() else {
             return Ok(None);
         };
-        if fixed_width != 0 && !executor.supports_reselection() {
-            return Ok(None);
-        }
         let mut positions = Vec::new();
         let mut direct_order = Vec::new();
         positions
@@ -537,11 +534,19 @@ fn leaves_full_domain(clause: &NativeClause) -> bool {
             Expr::Or(left, right) => {
                 return reads_post(clause, left, 0) && reads_post(clause, right, 0);
             }
-            // A comparison of two arithmetic expressions has neither an
-            // orientable field target nor the plain operands needed to
-            // continue the defined prefix.
+            // An arithmetic expression or checked coercion in a parent guard
+            // cannot orient a field target. Keep the checked full rank space.
             Expr::Equal(left, right) => {
-                return integer_computation(clause, left) && integer_computation(clause, right);
+                let coerced = |operand: usize| {
+                    matches!(
+                        clause.nodes.get(operand).map(|node| &node.expression),
+                        Some(Expr::Coerce { .. })
+                    )
+                };
+                return (integer_computation(clause, left) && integer_computation(clause, right))
+                    || ((coerced(left) || coerced(right))
+                        && pre_only(clause, left, false, 0)
+                        && pre_only(clause, right, false, 0));
             }
             _ => return false,
         }
@@ -752,21 +757,8 @@ mod tests {
             fn key_bits(&self) -> u32 {
                 3
             }
-            fn scalar_key(&self, row: u64) -> u64 {
-                row
-            }
             fn action_count(&self) -> u32 {
                 2
-            }
-            fn visit_positions(
-                &self,
-                _: u64,
-                _: &mut dyn FnMut(u32, Option<u64>) -> bool,
-            ) -> Result<u32, NativeKernelProviderFailure> {
-                panic!("the fixed cursor must execute individual positions")
-            }
-            fn holds(&self, _: u64) -> Option<bool> {
-                Some(true)
             }
             fn action(&self, index: u32) -> Option<&NativeScalarAction> {
                 self.actions.get(index as usize).map(|(_, label)| label)
@@ -782,9 +774,6 @@ mod tests {
         }
 
         impl NativeScalarPositionExecutor for FaultingPlan {
-            fn supports_reselection(&self) -> bool {
-                true
-            }
             fn execute_position(
                 &self,
                 index: u32,
@@ -916,6 +905,8 @@ mod tests {
                 .unwrap();
             assert!(result.is_err());
             assert!(sink.provider_failed);
+            assert_eq!(relation.packed_action_execution(), (true, false));
+            assert!(!relation.scalar_specialized());
             assert_eq!(*invoked.lock().unwrap(), [0, 1]);
             assert!(relation.completed_delivery().is_none());
         });
@@ -966,8 +957,11 @@ mod tests {
                     .expect("the classic model has a native layout");
                 assert_eq!(ir.operations.len(), 6);
                 for claim in ["TypeOK", "NotSolved"] {
-                    let index = system.native_scalar_invariant_index(&ir, claim).unwrap();
-                    assert_eq!(ir.invariants[index].name, claim);
+                    let relation = system
+                        .borrowed_relation(&initial(&system), claim, eval)
+                        .unwrap()
+                        .unwrap();
+                    assert!(relation.predicates.has_selected_invariant());
                 }
                 for pour in ["pourBigToSmall", "pourSmallToBig"] {
                     let operation = ir

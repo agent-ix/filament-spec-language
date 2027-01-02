@@ -2,7 +2,6 @@
 //! Retain a checked parent's ordered events until its findings are complete.
 
 use crate::simulation::runtime_contract::{BoundChoiceGroup, ChoiceGroupEvent};
-use filament_exact::StorageLease;
 use fsl_eval_kernel::row_view::RetainedRow;
 use triomphe::Arc as TicketArc;
 
@@ -12,7 +11,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Preflight {
     findings: Vec<StagedFinding>,
-    events: Vec<(Event, StorageLease)>,
+    events: Vec<Event>,
 }
 
 /// Source-ordered disabled and partial events awaiting the parent barrier.
@@ -24,7 +23,6 @@ pub(super) struct RejectionWindow {
 struct StagedRejection {
     occurrence: ActionOccurrence,
     reason: Option<Arc<ClauseOutcome>>,
-    _lease: Option<StorageLease>,
 }
 
 impl RejectionWindow {
@@ -34,18 +32,8 @@ impl RejectionWindow {
         reason: Option<Arc<ClauseOutcome>>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let lease = reason
-            .as_deref()
-            .map(|reason| reserve(retained::arc_allocation(reason), eval))
-            .transpose()?;
-        self.events.push(
-            StagedRejection {
-                occurrence,
-                reason,
-                _lease: lease,
-            },
-            eval,
-        )
+        self.events
+            .push(StagedRejection { occurrence, reason }, eval)
     }
 
     pub(super) fn publish<S: SuccessorSink>(
@@ -65,7 +53,6 @@ struct StagedFinding {
     occurrence: ActionOccurrence,
     finding: ContractFinding,
     order: usize,
-    _lease: StorageLease,
 }
 
 pub(super) enum Event {
@@ -91,7 +78,6 @@ impl Preflight {
             .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
             .saturating_add(clause.len().saturating_mul(2))
             .saturating_add(retained::arc_allocation(outcome.as_ref()));
-        let lease = reserve(bytes, ctx)?;
         self.findings
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
@@ -113,7 +99,6 @@ impl Preflight {
                 case: None,
             },
             order: self.findings.len(),
-            _lease: lease,
         });
         Ok(())
     }
@@ -121,14 +106,13 @@ impl Preflight {
     pub(super) fn event(
         &mut self,
         event: Event,
-        ctx: &EvalContext<'_>,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        let bytes = std::mem::size_of::<(Event, StorageLease)>();
-        let lease = reserve(bytes, ctx)?;
+        let bytes = std::mem::size_of::<Event>();
         self.events
             .try_reserve_exact(1)
             .map_err(|_| ExpansionFailure::allocation(bytes))?;
-        self.events.push((event, lease));
+        self.events.push(event);
         Ok(())
     }
 
@@ -167,7 +151,7 @@ impl Preflight {
         }
         visit(ChoiceGroupEvent::PreflightComplete, eval)?;
         let mut alternatives = Vec::new();
-        for (event, _lease) in self.events {
+        for event in self.events {
             match event {
                 Event::Enabled(step) => {
                     alternatives
@@ -229,7 +213,6 @@ pub(in crate::simulation) struct StagedStep {
     limits: filament_exact::ValueLimits,
     effects: Vec<Effect>,
     origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
-    _lease: StorageLease,
 }
 
 pub(super) enum Effect {
@@ -318,7 +301,6 @@ impl StagedStep {
             .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
             .saturating_add(row_bytes);
-        let _lease = reserve(bytes, eval)?;
         let post = if unchanged {
             None
         } else {
@@ -345,7 +327,6 @@ impl StagedStep {
             limits: *eval.bounds().limits(),
             effects: copied,
             origins: origins.cloned(),
-            _lease,
         })
     }
 
@@ -447,7 +428,6 @@ impl StagedStep {
                 eval,
             )?,
         };
-        let _lease = reserve(bytes, eval)?;
         let post = retain
             .then(|| {
                 post.retain()
@@ -476,7 +456,6 @@ impl StagedStep {
             limits: *eval.bounds().limits(),
             effects,
             origins: origins.cloned(),
-            _lease,
         })
     }
 
@@ -572,13 +551,6 @@ impl StagedStep {
     ) -> bool {
         self.occurrence == occurrence && self.limits == *eval.bounds().limits()
     }
-}
-
-fn reserve(bytes: usize, ctx: &EvalContext<'_>) -> Result<StorageLease, ExpansionFailure> {
-    let bytes = u64::try_from(bytes).map_err(|_| ExpansionFailure::allocation(bytes))?;
-    ctx.builder()
-        .reserve(bytes)
-        .map_err(ExpansionFailure::from_stop)
 }
 
 #[cfg(test)]
@@ -855,11 +827,10 @@ mod tests {
 
         merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
         assert!(matches!(verdict, Verdict::False));
-        assert!(ctx.builder().reserve(bytes).is_ok());
     }
 
     #[test]
-    #[trace("FR-101-AC-1", "FR-1070-AC-14", "FR-1097-AC-9", "FR-126-AC-26")]
+    #[trace("FR-101-AC-1", "FR-1097-AC-9", "FR-126-AC-26")]
     fn compiled_and_interpreted_successors_share_the_bounded_ordered_window() {
         use filament_exact::{StorageBudget, StorageClass};
 
@@ -902,7 +873,6 @@ mod tests {
             parent: RowRef<'a>,
             preflight_complete: bool,
             rejected: usize,
-            first_edge_live: Option<u64>,
             keys: Vec<(Arc<[u8]>, Vec<u8>, NativeRowOrdinal)>,
             arguments: Vec<(u128, NativeRowOrdinal)>,
             choices: Vec<(u128, NativeRowOrdinal)>,
@@ -936,9 +906,21 @@ mod tests {
                     self.parent,
                     NativeParentOrdinal(0),
                 ));
-                assert!(step.bound_choice().prepared.is_none());
+                // Compact pages and saved occurrences both lend the same
+                // authenticated selection when reopening an ordered edge.
+                let choice = step.bound_choice();
+                assert_eq!(choice.occurrence(), step.occurrence());
+                assert!(choice
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|saved| { saved.same_selection(step.occurrence(), eval) }));
                 step.post_state().check_publication().unwrap();
-                self.first_edge_live.get_or_insert(eval.builder().live());
+                // A generated page shares label and frame data. Only the
+                // reopened step must be live for this particular observation.
+                assert!(
+                    eval.builder().live()
+                        >= filament_exact::length_amount(std::mem::size_of::<StagedStep>())
+                );
                 let ordinal = step.occurrence().ordinal();
                 self.keys.push((
                     step.encode_transition(eval).unwrap(),
@@ -982,7 +964,6 @@ mod tests {
                     parent: row,
                     preflight_complete: false,
                     rejected: 0,
-                    first_edge_live: None,
                     keys: Vec::new(),
                     arguments: Vec::new(),
                     choices: Vec::new(),
@@ -1002,13 +983,6 @@ mod tests {
                 assert_eq!(sink.rejected, 1);
                 assert_eq!(sink.keys.len(), 2 * fanout);
                 assert!(sink.keys.windows(2).all(|pair| pair[0] < pair[1]));
-                let key_bytes: usize = sink
-                    .keys
-                    .iter()
-                    .take(window)
-                    .map(|(transition, post, _)| transition.len() + post.len())
-                    .sum();
-                assert!(sink.first_edge_live.unwrap() >= filament_exact::length_amount(key_bytes));
                 for mut ranks in [sink.arguments, sink.choices] {
                     ranks.sort_unstable();
                     assert_eq!(

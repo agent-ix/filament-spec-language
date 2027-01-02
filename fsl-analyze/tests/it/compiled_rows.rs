@@ -10,7 +10,7 @@ use fsl_eval::simulation::{
     model::{
         compiled_rows::RowCoverage,
         predicate_kernel::{NativeCompiledPredicates, NativePredicateBatch},
-        ModelSystem, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+        ModelSystem,
     },
     runtime_contract::{ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink},
     ExpansionFailure, NativeIrNodeIdentity, NativeIrUnsupported, NativeKernelCompileError,
@@ -53,15 +53,7 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for Executed {
     }
 }
 
-struct Meter;
-impl NativeKernelPreparationMeter for Meter {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-    fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-}
+const NATIVE_CODE_BYTES_LIMIT: u64 = u64::MAX;
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
@@ -171,7 +163,7 @@ fn parameterized_packed_step_reads_the_selected_native_invariant() {
         .unwrap()
         .unwrap();
     relation
-        .prepare_invariant(initial, &mut eval, &mut Meter)
+        .prepare_invariant(initial, &mut eval, NATIVE_CODE_BYTES_LIMIT)
         .unwrap();
     let before = reads.0.load(Ordering::Relaxed);
     assert!(relation
@@ -303,7 +295,7 @@ impl SuccessorSink for Output {
 fn compare(model: fsl_bench::world::Model, states: usize) {
     compare_with(model, states, false, |relation, _, _| {
         relation
-            .compile(&mut Meter)
+            .compile(NATIVE_CODE_BYTES_LIMIT)
             .unwrap()
             .expect("compiled plan")
     });
@@ -449,7 +441,7 @@ fn commit_compiles_every_operation_and_the_property() {
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let coverage = compare_with(source, 18, false, |relation, _, model| {
         assert_all_actions_compiled(relation, model.operations.len());
-        relation.compile(&mut Meter).unwrap().unwrap()
+        relation.compile(NATIVE_CODE_BYTES_LIMIT).unwrap().unwrap()
     });
     assert!(coverage.predicates > 0);
 }
@@ -554,7 +546,7 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
         fn compile(
             &self,
             _: Arc<NativeModelIr>,
-            _: &mut dyn NativeKernelPreparationMeter,
+            _: u64,
         ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
             panic!("ordinary discovery does not compile a whole-model provider")
         }
@@ -562,14 +554,10 @@ fn public_commit_settles_with_compiled_actions_and_predicates() {
         fn compile_predicates(
             &self,
             _: Arc<NativePredicateBatch>,
-            meter: &mut dyn NativeKernelPreparationMeter,
+            _: u64,
         ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
             self.cancel.cancel(filament_exact::CancelCause::Requested);
-            if self.retain {
-                meter
-                    .retain_code(1)
-                    .map_err(|_| NativeKernelCompileError::PreparationStopped)?;
-            }
+            let _ = self.retain;
             Ok(None)
         }
     }
@@ -706,7 +694,7 @@ fn a_residual_operation_does_not_displace_the_compiled_assignment() {
             locus.node,
             NativeIrNodeIdentity::Declaration((*choose).clone())
         );
-        relation.compile(&mut Meter).unwrap().unwrap()
+        relation.compile(NATIVE_CODE_BYTES_LIMIT).unwrap().unwrap()
     });
 }
 
@@ -779,9 +767,204 @@ fn public_ordered_product_reports_mixed_action_dispatch() {
     assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }
 
+fn packed_test_root() -> TestRoot {
+    TestRoot::with_limits(
+        fsl_foundation::setting::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    )
+}
+
+fn expand_prepared_root(
+    relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
+    ctx: &mut EvalContext<'_>,
+) -> (u64, Output) {
+    #[derive(Default)]
+    struct EnabledOnly(Output);
+    impl SuccessorSink for EnabledOnly {
+        type Error = ExpansionFailure;
+
+        fn observes_disabled(&self) -> bool {
+            false
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            self.0.observe(event, eval)
+        }
+    }
+    let mut output = EnabledOnly::default();
+    let summary = relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            relation.expand(
+                row,
+                &context,
+                ctx,
+                &mut ExpansionScratch::new(&mut []),
+                &mut output,
+            )
+        })
+        .unwrap()
+        .unwrap();
+    (summary.candidates, output.0)
+}
+
 #[test]
-#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
-fn ordinary_invariant_fixed_stride_replays_bounded_pages() {
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn prepared_positions_ignore_disabled_frame_size_but_charge_real_candidates() {
+    let mut source = fsl_bench::mc::ring(1, 64, false, "");
+    source.body = concat!(
+        "pre Closed using v on M::Cell::step { self.v = 1 }\n",
+        "post Update using v on M::Cell::step { self.v = 2 }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v = 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = packed_test_root();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.limits.expansion.max_candidates = 1;
+    simulation.input = simulation
+        .input
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(simulation, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    relation
+        .prepare_invariant(initial, &mut ctx, NATIVE_CODE_BYTES_LIMIT)
+        .unwrap();
+    let (candidates, output) = expand_prepared_root(&relation, &mut ctx);
+    assert_eq!(candidates, 1);
+    assert!(output.steps.is_empty());
+    assert_eq!(relation.packed_action_execution(), (true, false));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn prepared_word_and_fixed_stride_preserve_the_cross_word_write() {
+    for (wide, force_stride) in [(false, false), (false, true), (true, false)] {
+        let mut model = fsl_bench::mc::ring(1, 3, false, "");
+        model.body = concat!(
+            "post Advance using v on M::Cell::step { self.v = 2 }\n",
+            "invariant TypeSafety using v on M::Cell at current { self.v != 1 }\n",
+        )
+        .into();
+        if wide {
+            let prefix = model.int("Prefix");
+            model.integers.push(("Prefix".into(), 0, (1_i64 << 62) - 1));
+            model.fields.insert(0, ("pad".into(), prefix));
+            model.objects[0].1.insert(0, ("pad".into(), 9));
+        }
+        let world =
+            fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
+                .unwrap();
+        let root = packed_test_root();
+        let mut ctx = root.exec();
+        let mut request = world.simulation();
+        request.input = request
+            .input
+            .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        let system = ModelSystem::new(request, &mut ctx).unwrap();
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        if wide {
+            let ir = system
+                .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
+                .unwrap()
+                .unwrap();
+            let field = ir.layout.objects[0].variants[0]
+                .fields
+                .iter()
+                .find(|field| field.name == "v")
+                .unwrap();
+            assert_eq!((field.bit_offset, field.bit_width), (63, 2));
+        }
+        let mut relation = system
+            .borrowed_relation(initial, "TypeSafety", &mut ctx)
+            .unwrap()
+            .unwrap();
+        if force_stride {
+            relation
+                .prepare_fixed_stride(initial, &mut ctx, NATIVE_CODE_BYTES_LIMIT)
+                .unwrap();
+        } else {
+            relation
+                .prepare_invariant(initial, &mut ctx, NATIVE_CODE_BYTES_LIMIT)
+                .unwrap();
+        }
+        let reference = system
+            .interpreted_borrowed_relation(initial, "TypeSafety", &mut ctx)
+            .unwrap()
+            .unwrap();
+        let (count, output) = expand_prepared_root(&relation, &mut ctx);
+        let (expected, oracle) = expand_prepared_root(&reference, &mut ctx);
+        assert_eq!(count, expected);
+        assert_eq!(output.steps.len(), 1);
+        assert_eq!(output.steps, oracle.steps);
+        let delivery = relation.completed_delivery().unwrap();
+        assert_eq!(delivery.row_bits, if wide { 65 } else { 3 });
+        assert_eq!(delivery.row_stride_bytes, if wide { 16 } else { 8 });
+        let staged = wide || force_stride;
+        assert_eq!((delivery.staged, delivery.direct), (staged, !staged));
+        assert_eq!(relation.packed_action_execution(), (staged, !staged));
+    }
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn commit_preparation_preserves_checked_positions_and_delivery() {
+    for size in [2, 12, 14] {
+        let source = fixture(Family::TwoPhaseCommit, size, Variant::Split);
+        let world =
+            fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+                .unwrap();
+        let root = packed_test_root();
+        let mut ctx = root.exec();
+        let mut simulation = world.simulation();
+        simulation.input = simulation
+            .input
+            .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+        let system = ModelSystem::new(simulation, &mut ctx).unwrap();
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        let mut relation = system
+            .borrowed_relation(initial, "TypeSafety", &mut ctx)
+            .unwrap()
+            .unwrap();
+        relation
+            .prepare_invariant(initial, &mut ctx, NATIVE_CODE_BYTES_LIMIT)
+            .unwrap();
+
+        let (candidates, output) = expand_prepared_root(&relation, &mut ctx);
+        let frame_candidates: usize = source
+            .operations
+            .iter()
+            .map(|operation| 4_usize.pow(operation.modifies.len() as u32))
+            .sum();
+        assert_eq!(candidates, frame_candidates as u64);
+        assert_eq!(output.steps.len(), 2, "begin and the labeled no-op");
+        let delivery = relation
+            .completed_delivery()
+            .expect("one exhaustive expansion");
+        assert!(delivery.direct || delivery.staged);
+        assert_eq!(
+            relation.packed_action_execution(),
+            (delivery.staged, delivery.direct),
+            "the exhaustive expansion must have run prepared writes"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn ordinary_invariant_fixed_stride_preserves_delivery_under_builder_limits() {
     use filament_exact::{Cancel, StorageBudget, StorageClass};
     use fsl_eval::simulation::model::NativeExecutionProbe;
     use fsl_foundation::setting::default_value_limits;
@@ -872,7 +1055,7 @@ fn ordinary_invariant_fixed_stride_replays_bounded_pages() {
         .unwrap()
         .unwrap();
     relation
-        .prepare_fixed_stride(initial, &mut eval, &mut Meter)
+        .prepare_fixed_stride(initial, &mut eval, NATIVE_CODE_BYTES_LIMIT)
         .unwrap();
 
     let visit = |budget| {
@@ -903,12 +1086,12 @@ fn ordinary_invariant_fixed_stride_replays_bounded_pages() {
     assert_eq!(checked.operations.load(Ordering::Relaxed), 17);
     assert_eq!(checked.replays.load(Ordering::Relaxed), 0);
     let paged = visit(StorageBudget::new(StorageClass::Builder, 512));
-    assert!(checked.operations.load(Ordering::Relaxed) > 17);
-    assert_eq!(checked.replays.load(Ordering::Relaxed), 1);
+    assert_eq!(checked.operations.load(Ordering::Relaxed), 17);
+    assert_eq!(checked.replays.load(Ordering::Relaxed), 0);
     assert_eq!(paged, unbounded);
     let minimum = visit(StorageBudget::new(StorageClass::Builder, 64));
-    assert!(checked.operations.load(Ordering::Relaxed) > 17);
-    assert_eq!(checked.replays.load(Ordering::Relaxed), 1);
+    assert_eq!(checked.operations.load(Ordering::Relaxed), 17);
+    assert_eq!(checked.replays.load(Ordering::Relaxed), 0);
     assert_eq!(minimum, unbounded);
     assert_eq!(relation.packed_action_execution(), (true, false));
     assert!(relation.completed_delivery().unwrap().staged);
@@ -923,14 +1106,14 @@ impl NativeKernelCompiler for Rebound {
     fn compile(
         &self,
         _: Arc<NativeModelIr>,
-        _: &mut dyn NativeKernelPreparationMeter,
+        _: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
         panic!("borrowed preparation must not compile the whole-model provider")
     }
     fn compile_predicates(
         &self,
         batch: Arc<NativePredicateBatch>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
         match self {
             Self::Foreign => fsl_jit::NativeModelCompiler.compile_predicates(
@@ -938,11 +1121,11 @@ impl NativeKernelCompiler for Rebound {
                     model: batch.model.clone(),
                     sites: batch.sites.clone(),
                 }),
-                meter,
+                code_bytes_limit,
             ),
             Self::Swapped => {
                 let mut rows = fsl_jit::NativeModelCompiler
-                    .compile_predicates(batch, meter)?
+                    .compile_predicates(batch, code_bytes_limit)?
                     .unwrap();
                 let mut compiled = rows
                     .entries
@@ -996,7 +1179,7 @@ fn rejected_binding(source: fsl_bench::world::Model, compiler: Rebound) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        relation.compile(&mut Meter),
+        relation.compile(NATIVE_CODE_BYTES_LIMIT),
         Err(NativeKernelCompileError::MalformedIr)
     );
 }
@@ -1105,25 +1288,13 @@ fn commit_twelve_exports_layout_and_prepares_checked_conversions() {
         .unwrap()
         .unwrap();
     assert_all_actions_compiled(&relation, source.operations.len());
-    let coverage = relation.compile(&mut Meter).unwrap().unwrap();
+    let coverage = relation.compile(NATIVE_CODE_BYTES_LIMIT).unwrap().unwrap();
     assert!(coverage.predicates > 0);
 }
 
 #[test]
 #[trace("FR-1097-AC-9")]
-fn a_declined_table_allocation_leaves_the_interpreter_installed() {
-    struct Refuse {
-        bytes: u64,
-    }
-    impl NativeKernelPreparationMeter for Refuse {
-        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-            Ok(())
-        }
-        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.bytes = bytes;
-            Err(NativeKernelPreparationStopped)
-        }
-    }
+fn a_generated_artifact_over_the_plain_size_bound_leaves_the_interpreter_installed() {
     let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
@@ -1140,12 +1311,10 @@ fn a_declined_table_allocation_leaves_the_interpreter_installed() {
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    let mut refusal = Refuse { bytes: 0 };
     assert_eq!(
-        relation.compile(&mut refusal),
+        relation.compile(0),
         Err(NativeKernelCompileError::PreparationStopped)
     );
-    assert!(refusal.bytes > 0);
     assert!(relation
         .root()
         .with_row_view(|row| relation.holds(row, &mut ctx))
@@ -1174,7 +1343,7 @@ fn ordered_effects_include_unchanged_fields_in_small_and_spilled_frames() {
         // First step changes only v. At the second state every write is a no-op.
         compare_with(source, 2, false, |relation, _, _| {
             assert_all_actions_compiled(relation, 1);
-            relation.compile(&mut Meter).unwrap().unwrap()
+            relation.compile(NATIVE_CODE_BYTES_LIMIT).unwrap().unwrap()
         });
     }
 }
@@ -1242,7 +1411,7 @@ fn prepared_assignment_never_publishes_a_value_outside_ordinary_limits() {
         .interpreted_borrowed_relation(initial, "TypeSafety", &mut ctx)
         .unwrap()
         .unwrap();
-    compiled.compile(&mut Meter).unwrap().unwrap();
+    compiled.compile(NATIVE_CODE_BYTES_LIMIT).unwrap().unwrap();
     assert_all_actions_compiled(&compiled, 1);
     let tight = TestRoot::with_limits(
         filament_exact::ValueLimits {

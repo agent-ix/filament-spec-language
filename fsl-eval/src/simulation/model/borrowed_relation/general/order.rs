@@ -2,7 +2,7 @@
 //! Builder-bounded checked occurrences awaiting canonical delivery.
 
 use super::*;
-use filament_exact::{Integer, StorageLease};
+use filament_exact::Integer;
 use fsl_eval_kernel::row_view::RowField;
 use fsl_semantics::model::object_environment::ReferenceOriginIndices;
 use std::collections::BinaryHeap;
@@ -22,7 +22,7 @@ pub(super) struct CheckedOrder {
     groups: Scratch<Group>,
     compact: Scratch<CompactStep>,
     retained: Scratch<Option<TicketArc<StagedStep>>>,
-    anchor: Option<(Vec<u8>, StorageLease)>,
+    anchor: Option<Vec<u8>>,
     key_bytes: Scratch<u8>,
 }
 
@@ -58,7 +58,6 @@ struct Group {
     fields: Option<Scratch<Field>>,
     runs: Scratch<MembershipRun>,
     checked_base: Option<u128>,
-    _key_lease: StorageLease,
 }
 
 struct Field {
@@ -261,7 +260,6 @@ impl CheckedOrder {
         binding: u128,
         base: u128,
         frame: &mut Frame<'_>,
-        results: &mut Option<InvocationResults<'_>>,
     ) -> Result<(), ExpansionFailure> {
         if let Some(group) = self
             .groups
@@ -276,7 +274,6 @@ impl CheckedOrder {
                 .filter(|run| run.base == base)
             {
                 run.frame.take_domains(frame)?;
-                run.results.finish(results)?;
             }
         }
         Ok(())
@@ -361,9 +358,7 @@ impl CheckedOrder {
                 relation
                     .validate_canonical_key(post, eval)
                     .map_err(super::super::canonical::expansion_failure)?;
-                let result = run
-                    .results
-                    .accept(result_space, result_rank, result, eval)?;
+                let result = run.results.accept(result_space, result_rank, result)?;
                 return run.frame.accept(choice, result, eval);
             }
         }
@@ -435,10 +430,6 @@ impl CheckedOrder {
             }
         }
         let group = index(self.groups.len())?;
-        let _key_lease = eval
-            .builder()
-            .reserve(transition.len() as u64)
-            .map_err(ExpansionFailure::from_stop)?;
         self.groups.push(
             Group {
                 binding,
@@ -446,7 +437,6 @@ impl CheckedOrder {
                 fields: None,
                 runs: Scratch::default(),
                 checked_base: None,
-                _key_lease,
             },
             eval,
         )?;
@@ -460,13 +450,9 @@ impl CheckedOrder {
         key: Vec<u8>,
         eval: &EvalContext<'_>,
     ) -> Result<KeySlice, ExpansionFailure> {
-        let Some((anchor, _)) = self.anchor.as_ref() else {
+        let Some(anchor) = self.anchor.as_ref() else {
             let prefix = index(key.len())?;
-            let lease = eval
-                .builder()
-                .reserve(key.capacity() as u64)
-                .map_err(ExpansionFailure::from_stop)?;
-            self.anchor = Some((key, lease));
+            self.anchor = Some(key);
             return Ok(KeySlice {
                 prefix,
                 suffix: 0,
@@ -505,10 +491,7 @@ impl CheckedOrder {
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
-        let anchor = self
-            .anchor
-            .as_ref()
-            .map_or(&[][..], |(key, _)| key.as_slice());
+        let anchor = self.anchor.as_ref().map_or(&[][..], Vec::as_slice);
         let groups = &self.groups;
         let bytes = &self.key_bytes;
         self.entries.as_mut_slice().sort_unstable_by(|left, right| {
@@ -588,7 +571,7 @@ mod tests {
                 .iter()
                 .map(|key| order.store_key(key.to_vec(), ctx).unwrap())
                 .collect();
-            let anchor = &order.anchor.as_ref().unwrap().0;
+            let anchor = order.anchor.as_ref().unwrap();
             for (left, expected) in slices.iter().zip(keys) {
                 assert!(left
                     .bytes(anchor, &order.key_bytes)
@@ -765,7 +748,7 @@ impl Delivery<'_, '_, '_, '_> {
         )
     }
 
-    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[implements("FR-1097-AC-9")]
     fn publish_pages<S: SuccessorSink>(
         &mut self,
         same_label: &[usize],
@@ -940,7 +923,6 @@ struct PageItem {
     key: Vec<u8>,
     ordinal: u128,
     step: PageStep,
-    lease: StorageLease,
 }
 
 impl PageItem {
@@ -969,23 +951,12 @@ impl Eq for PageItem {}
 struct CheckedPage {
     items: BinaryHeap<PageItem>,
     slots: usize,
-    key_bytes: u64,
-    budget: u64,
-    backing: StorageLease,
     more: bool,
 }
 
 impl CheckedPage {
     fn new(eval: &EvalContext<'_>) -> Result<Self, ExpansionFailure> {
-        let free = eval.builder().bound().saturating_sub(eval.builder().live());
-        // Leave the other half available for row construction and key encoding.
-        let budget = free / 2;
-        let slot = std::mem::size_of::<PageItem>() as u64;
-        let slots = (budget / slot).clamp(1, WINDOW_EDGES as u64) as usize;
-        let backing = eval
-            .builder()
-            .reserve(slots as u64 * slot)
-            .map_err(ExpansionFailure::from_stop)?;
+        let slots = WINDOW_EDGES;
         let mut items = BinaryHeap::new();
         items
             .try_reserve_exact(slots)
@@ -993,9 +964,6 @@ impl CheckedPage {
         Ok(Self {
             items,
             slots,
-            key_bytes: 0,
-            budget,
-            backing,
             more: false,
         })
     }
@@ -1006,7 +974,7 @@ impl CheckedPage {
         ordinal: u128,
         step: PageStep,
         boundary: Option<&PageItem>,
-        eval: &EvalContext<'_>,
+        _eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let order = (key.as_slice(), ordinal);
         if boundary.is_some_and(|item| order <= item.order()) {
@@ -1015,34 +983,17 @@ impl CheckedPage {
         if self.more && self.items.peek().is_some_and(|item| order >= item.order()) {
             return Ok(());
         }
-        let bytes = key.capacity() as u64;
-        while !self.items.is_empty()
-            && (self.items.len() == self.slots
-                || self
-                    .backing
-                    .bytes()
-                    .saturating_add(self.key_bytes)
-                    .saturating_add(bytes)
-                    > self.budget)
-        {
+        while !self.items.is_empty() && self.items.len() == self.slots {
             self.more = true;
             if self.items.peek().is_some_and(|item| order >= item.order()) {
                 return Ok(());
             }
             let evicted = self.items.pop().ok_or_else(|| stop(BROKEN))?;
-            self.key_bytes -= evicted.lease.bytes();
         }
-        let lease = eval
-            .builder()
-            .reserve(bytes)
-            .map_err(ExpansionFailure::from_stop)?;
-        self.key_bytes += bytes;
-        self.items.push(PageItem {
-            key,
-            ordinal,
-            step,
-            lease,
-        });
+        self.items
+            .try_reserve(1)
+            .map_err(|_| allocation::<PageItem>())?;
+        self.items.push(PageItem { key, ordinal, step });
         Ok(())
     }
 }

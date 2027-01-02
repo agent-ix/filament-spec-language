@@ -1548,13 +1548,12 @@ impl PackedLayout {
             .and_then(|ordinal| u32::try_from(ordinal).ok())
     }
 
-    fn from_model_system(
+    pub(super) fn from_model_system(
         system: &ModelSystem<'_>,
         bounds: &Bounds,
     ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
-        let stopped = || RowLayoutError::new(RowLayoutErrorCode::Stopped);
         let allocation = || RowLayoutError::new(RowLayoutErrorCode::Allocation);
         let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidSchema);
 
@@ -1565,20 +1564,20 @@ impl PackedLayout {
         let mut bit_len = 0usize;
         let mut has_reference_fields = false;
         for population in &system.populations {
-            bounds.poll().map_err(|_| stopped())?;
+            bounds.poll().map_err(RowLayoutError::stopped)?;
             let objects = system.universes.get(&population.key).ok_or_else(invalid)?;
             let mut packed_objects = Vec::new();
             packed_objects
                 .try_reserve_exact(objects.len())
                 .map_err(|_| allocation())?;
             for object_name in objects {
-                bounds.poll().map_err(|_| stopped())?;
+                bounds.poll().map_err(RowLayoutError::stopped)?;
                 let mut variants = Vec::new();
                 variants
                     .try_reserve_exact(population.member_types.len())
                     .map_err(|_| allocation())?;
                 for type_key in &population.member_types {
-                    bounds.poll().map_err(|_| stopped())?;
+                    bounds.poll().map_err(RowLayoutError::stopped)?;
                     let declared = system.fields.get(type_key).ok_or_else(invalid)?;
                     let mut fields = Vec::new();
                     fields
@@ -1586,7 +1585,7 @@ impl PackedLayout {
                         .map_err(|_| allocation())?;
                     let mut variant_bits = 0usize;
                     for field in declared.iter() {
-                        bounds.poll().map_err(|_| stopped())?;
+                        bounds.poll().map_err(RowLayoutError::stopped)?;
                         has_reference_fields |=
                             checked_type_has_references(&field.value_type, system.types, bounds)?;
                         let value = match &*field.value_type {
@@ -5315,34 +5314,6 @@ impl PackedLayout {
             data: PackedStateData::Fixed(writer.bytes),
             schema: SharedArc::clone(&self.schema),
         }))
-    }
-
-    /// The scalar route needs only the root word. Do not intern a temporary
-    /// row or turn a failed reservation into an unsupported model.
-    #[implements("FR-1070-AC-1")]
-    pub(super) fn scalar_root(
-        &self,
-        state: &ModelState,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Option<u64>, Stop> {
-        if self.packed_row_bytes() != 8
-            || !state.extents.is_empty()
-            || state.populations.len() != self.schema.populations.len()
-        {
-            return Ok(None);
-        }
-        bounds.poll()?;
-        let _lease = storage.reserve(8)?;
-        let Some(writer) = self.encode_row(state, bounds, storage, true)? else {
-            return Ok(None);
-        };
-        Ok(writer
-            .bytes
-            .as_slice()
-            .try_into()
-            .ok()
-            .map(u64::from_le_bytes))
     }
 
     #[implements("FR-101-AC-21", "FR-1070-AC-1")]

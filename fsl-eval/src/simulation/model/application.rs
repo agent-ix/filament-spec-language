@@ -1382,7 +1382,13 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Remember the application `at` of the observed state `identity`.
-    fn remember(&self, identity: &ObservedIdentity, at: AppliedAt, kind: AppliedKind, charged: u64) {
+    fn remember(
+        &self,
+        identity: &ObservedIdentity,
+        at: AppliedAt,
+        kind: AppliedKind,
+        charged: u64,
+    ) {
         let Some(identity) = identity else {
             return;
         };

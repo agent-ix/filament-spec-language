@@ -28,12 +28,12 @@ pub use fsl_engine_kernel::model_check::scripted;
 #[cfg(test)]
 #[path = "scripted_tests.rs"]
 mod scripted_tests;
+/// Shared FIFO discovery driver, re-exported for existing explicit clients.
+pub use fsl_engine_kernel::model_check::ordered_frontier;
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::{
     fair_summary, fair_walk, false_extension, graph, instance_end, product, reduce, scc,
 };
-/// Shared FIFO discovery driver, re-exported for existing explicit clients.
-pub use fsl_engine_kernel::model_check::ordered_frontier;
 mod discovery_outcome;
 mod hyper;
 mod initial;

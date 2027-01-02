@@ -409,16 +409,8 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     fn prepared(&self, route: &str, visits: u64, bytes: u64);
     /// Physical steps and materializations for diagnostics only.
     fn expanded(&self, steps: u64, successors: usize);
-    /// One packed parent expanded, including duplicate successors.
-    fn scalar_expanded(&self, _successors: u64) {}
-    /// One compiled pure state predicate evaluated.
-    fn scalar_observed(&self) {}
     /// A checked scalar plan is ready, after label and key validation.
     fn scalar_ready(&self, _actions: u32, _key_bits: u32) {}
-    /// Actual action positions tested, including disabled guards.
-    fn scalar_attempts(&self, _positions: u32) {}
-    /// Actual exact membership lookups, including initial rows and duplicates.
-    fn scalar_probes(&self, _count: u64) {}
     /// Entered a transition identity encoder (cache hits excluded).
     fn transition_serialized(&self) {}
     /// Entered the packed model row decoder.

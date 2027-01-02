@@ -502,9 +502,7 @@ fn copy_runtime_path(
             ValuePathStep::OptionValue => ValuePathStep::OptionValue,
             ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
             ValuePathStep::Index(index) => ValuePathStep::Index(*index),
-            ValuePathStep::MapKey(key) => {
-                ValuePathStep::MapKey(key.checked_copy(exec.bounds())?)
-            }
+            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(exec.bounds())?),
             ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
         });
     }

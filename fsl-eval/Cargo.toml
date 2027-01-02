@@ -21,7 +21,7 @@ vstd = "verus_keep_ghost"
 # uses the same Apache TL source identities as the analysis adapter.
 # Match the adapter's AdvanceInput layout in standalone builds. This caller
 # selects a closed extent and never requests a lasso.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "9316cbbe1512e46d8c71f353e194f522958ede9a", features = ["infinite-trace"] }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "2bf418653f69699fd8d8949518392eac06a676ae", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax", rev = "9e73795cf1b4b48c26a1b12078285ce504f750e1", default-features = false, features = ["alloc", "serde"] }
 # The structural node identity wire form (`fsl_foundation::node_wire`) is
 # `serde_json::Value`; `model::encode` writes and reads it, and several

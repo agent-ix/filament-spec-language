@@ -42,10 +42,7 @@ enum CheckedDomain {
     Scalar(Domain),
     Listed(Scratch<ScalarResult>),
     Shared(TicketArc<SharedDomain>),
-    Selected {
-        domain: Option<Domain>,
-        _lease: StorageLease,
-    },
+    Selected { domain: Option<Domain> },
 }
 
 impl CheckedDomain {
@@ -65,13 +62,10 @@ impl CheckedDomain {
                 len: *len,
             }),
             value if matches!(domain, lowering::FrameDomain::Selected(_)) => {
-                let Some(lease) = reserve_selected(value, eval)? else {
+                if !reserve_selected(value)? {
                     return Ok(None);
-                };
-                Self::Selected {
-                    domain: None,
-                    _lease: lease,
                 }
+                Self::Selected { domain: None }
             }
             Domain::Listed(list) => {
                 let mut scalars = Scratch::default();
@@ -90,16 +84,15 @@ impl CheckedDomain {
 
     fn nth(&self, index: u128, eval: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
         match self {
-            Self::Scalar(domain)
-            | Self::Selected {
+            Self::Scalar(domain) => domain.nth(index, eval).map_err(construction_stop),
+            Self::Selected {
                 domain: Some(domain),
-                ..
             } => domain.nth(index, eval).map_err(construction_stop),
+            Self::Selected { domain: None } => Err(stop(BROKEN)),
             Self::Shared(owner) => owner.domain.nth(index, eval).map_err(construction_stop),
             Self::Listed(list) => Ok(list
                 .get(usize::try_from(index).map_err(|_| stop(BROKEN))?)
                 .and_then(|scalar| scalar.value())),
-            Self::Selected { domain: None, .. } => Err(stop(BROKEN)),
         }
     }
 }
@@ -370,7 +363,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ix_trace_rs::trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    #[ix_trace_rs::trace("FR-1097-AC-9")]
     fn alternating_boolean_choices_fit_two_kibibytes_of_descriptor_storage() {
         let bounds = crate::simulation::test_route::bounds();
         let storage =

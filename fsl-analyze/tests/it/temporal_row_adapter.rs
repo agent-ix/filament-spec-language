@@ -58,8 +58,6 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
             max_atom_slots: 2,
             max_work: 64,
         },
-        max_work: 64,
-        max_plan_bytes: 4096,
     };
     let adapter = TemporalRowAdapter::prepare(
         &prepared,

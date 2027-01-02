@@ -3,18 +3,10 @@
 
 use super::super::super::ModelFinding;
 use super::*;
-use filament_exact::{StorageClass, StorageLease};
-use fsl_foundation::stop_record::{storage_setting, StopCause};
 use std::{cmp::Ordering, collections::BinaryHeap};
 use triomphe::Arc as TicketArc;
 
 mod rank;
-
-pub(super) fn builder_pressure(failure: &ExpansionFailure) -> bool {
-    matches!(failure, ExpansionFailure::Stopped(record)
-        if record.cause == StopCause::StorageLimit
-        && record.setting == Some(storage_setting(StorageClass::Builder)))
-}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Phase {
@@ -29,19 +21,6 @@ struct Key {
     post: Option<Vec<u8>>,
     clause: Option<String>,
     source: u128,
-}
-
-impl Key {
-    fn bytes(&self) -> u64 {
-        filament_exact::length_amount(
-            self.transition
-                .as_ref()
-                .map_or(0, |value| {
-                    super::super::super::retained::arc_allocation(value.as_ref())
-                })
-                .saturating_add(self.clause.as_ref().map_or(0, String::capacity)),
-        )
-    }
 }
 
 impl TransitionLabel for Key {
@@ -66,10 +45,6 @@ enum Event {
 struct Selected {
     key: Key,
     event: Event,
-    weight: u64,
-    key_lease: StorageLease,
-    post_lease: Option<StorageLease>,
-    _event_lease: Option<StorageLease>,
 }
 
 impl PartialEq for Selected {
@@ -91,11 +66,8 @@ impl Ord for Selected {
 
 pub(super) struct Reselection {
     pub(super) phase: Phase,
-    after: Option<(Key, StorageLease, Option<StorageLease>)>,
+    after: Option<Key>,
     selected: BinaryHeap<Selected>,
-    backing: Option<StorageLease>,
-    capacity: u64,
-    weight: u64,
     more: bool,
     source_finding: u128,
     distinguish_results: bool,
@@ -103,7 +75,6 @@ pub(super) struct Reselection {
     slot_limit: usize,
     key_only: bool,
     target: bool,
-    capture_pressure: bool,
     rank_only: bool,
     rank_watermark: Option<u128>,
     rank_request: Option<rank::Request>,
@@ -116,9 +87,6 @@ impl Reselection {
             phase,
             after: None,
             selected: BinaryHeap::new(),
-            backing: None,
-            capacity: 0,
-            weight: 0,
             more: false,
             source_finding: 0,
             distinguish_results: false,
@@ -126,7 +94,6 @@ impl Reselection {
             slot_limit: order::WINDOW_EDGES,
             key_only: false,
             target: false,
-            capture_pressure: false,
             rank_only: false,
             rank_watermark: None,
             rank_request: None,
@@ -134,34 +101,26 @@ impl Reselection {
         }
     }
 
-    pub(super) fn start_page(&mut self, eval: &EvalContext<'_>) {
-        let free = eval.builder().bound().saturating_sub(eval.builder().live());
-        self.capacity = free / 2;
-        self.weight = 0;
+    pub(super) fn start_page(&mut self, _eval: &EvalContext<'_>) {
         self.more = false;
         self.source_finding = 0;
         self.source_successor = 0;
-        self.capture_pressure = false;
     }
 
     pub(super) fn downshift(&mut self) -> bool {
         if self.key_only || (self.selected.is_empty() && self.after.is_some()) {
             self.rank_only = true;
-            if let Some((key, _, _)) = self.after.take() {
-                self.rank_watermark = Some(key.source);
-            }
+            self.rank_watermark = self.after.take().map(|key| key.source);
             self.target = false;
             self.selected = BinaryHeap::new();
-            self.backing = None;
             return true;
         }
-        if (self.selected.is_empty() && !self.capture_pressure) || self.target {
+        if self.selected.is_empty() || self.target {
             return false;
         }
         let slots = self.selected.len();
         self.selected = BinaryHeap::new();
-        self.backing = None;
-        self.slot_limit = (slots / 2).max(1);
+        self.slot_limit = slots.max(1);
         self.key_only = slots <= 1;
         true
     }
@@ -170,7 +129,7 @@ impl Reselection {
         if !self.key_only || self.selected.is_empty() {
             return false;
         }
-        self.rank_watermark = self.after.take().map(|(key, _, _)| key.source);
+        self.rank_watermark = self.after.take().map(|key| key.source);
         self.source_finding = 0;
         self.source_successor = 0;
         self.target = true;
@@ -280,99 +239,32 @@ impl Reselection {
 
     fn capture_target(
         &mut self,
-        bytes: usize,
-        charge_event: bool,
-        eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let mut item = self.selected.peek_mut().ok_or_else(|| stop(BROKEN))?;
         if matches!(item.event, Event::KeyOnly) {
-            item._event_lease = charge_event
-                .then(|| eval.builder().reserve(filament_exact::length_amount(bytes)))
-                .transpose()
-                .map_err(ExpansionFailure::from_stop)?;
             item.event = capture(&item.key)?;
         }
         Ok(())
     }
 
-    fn reserve_slots(
-        &mut self,
-        slots: usize,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let previous = self.backing.as_ref().map_or(0, StorageLease::bytes);
-        let peak = previous.saturating_add(selected_slots_bytes(slots));
-        let backing = match &mut self.backing {
-            Some(backing) => {
-                backing.resize(peak).map_err(ExpansionFailure::from_stop)?;
-                backing
-            }
-            slot @ None => slot.insert(
-                eval.builder()
-                    .reserve(peak)
-                    .map_err(ExpansionFailure::from_stop)?,
-            ),
-        };
-        if self
-            .selected
-            .try_reserve_exact(slots - self.selected.len())
-            .is_err()
-        {
-            backing
-                .resize(previous)
-                .map_err(ExpansionFailure::from_stop)?;
-            return Err(allocation::<Selected>());
-        }
-        backing
-            .resize(selected_slots_bytes(self.selected.capacity()))
-            .map_err(ExpansionFailure::from_stop)
+    fn reserve_slots(&mut self, slots: usize) -> Result<(), ExpansionFailure> {
+        self.selected
+            .try_reserve_exact(slots.saturating_sub(self.selected.len()))
+            .map_err(|_| allocation::<Selected>())
     }
 
-    fn fit(
-        &mut self,
-        key: &Key,
-        bytes: u64,
-        pending: u64,
-        eval: &EvalContext<'_>,
-    ) -> Result<bool, ExpansionFailure> {
-        loop {
-            if self.selected.is_empty() {
-                // The first remaining event may use a lone slot and more
-                // than the usual page allowance.
-                self.selected = BinaryHeap::new();
-                self.backing = None;
-                if let Err(failure) = self.reserve_slots(1, eval) {
-                    self.capture_pressure = builder_pressure(&failure);
-                    return Err(failure);
-                }
-                return Ok(true);
-            }
-            let len = self.selected.len();
-            let slots = self.selected.capacity();
-            let payload = self.weight.saturating_add(bytes);
-            let free = || eval.builder().bound().saturating_sub(eval.builder().live());
-            if len < self.slot_limit
-                && payload.saturating_add(selected_slots_bytes(slots.max(len + 1))) <= self.capacity
-                && pending <= free()
-            {
-                if len < slots {
-                    return Ok(true);
-                }
-                match self.reserve_slots(len + 1, eval) {
-                    Ok(()) if pending <= free() => return Ok(true),
-                    Ok(()) => {}
-                    Err(failure) if builder_pressure(&failure) => {}
-                    Err(failure) => return Err(failure),
-                }
-            }
-            self.more = true;
-            if self.selected.peek().is_some_and(|last| *key >= last.key) {
-                return Ok(false);
-            }
-            let removed = self.selected.pop().ok_or_else(|| stop(BROKEN))?;
-            self.weight -= removed.weight;
+    fn fit(&mut self, key: &Key) -> Result<bool, ExpansionFailure> {
+        if self.selected.len() < self.slot_limit {
+            self.reserve_slots(self.selected.len() + 1)?;
+            return Ok(true);
         }
+        self.more = true;
+        if self.selected.peek().is_some_and(|last| *key >= last.key) {
+            return Ok(false);
+        }
+        self.selected.pop().ok_or_else(|| stop(BROKEN))?;
+        Ok(true)
     }
 
     fn post_key(
@@ -380,76 +272,32 @@ impl Reselection {
         relation: &BorrowedRelation<'_, '_>,
         row: RowRef<'_>,
         eval: &EvalContext<'_>,
-    ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-        relation.leased_canonical_key(row, eval).map_err(|failure| {
-            self.capture_pressure = builder_pressure(&failure);
-            failure
-        })
+    ) -> Result<Vec<u8>, ExpansionFailure> {
+        relation
+            .canonical_key_bytes(row, eval)
+            .map_err(super::super::canonical::expansion_failure)
     }
 
     fn offer(
         &mut self,
         key: Key,
-        event_bytes: usize,
-        charge_event: bool,
-        post_lease: Option<StorageLease>,
-        eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        if self
-            .after
-            .as_ref()
-            .is_some_and(|(after, _, _)| key <= *after)
-        {
+        if self.after.as_ref().is_some_and(|after| key <= *after) {
             return Ok(());
         }
         if self.more && self.selected.peek().is_some_and(|item| key >= item.key) {
             return Ok(());
         }
-        let key_bytes = key.bytes();
-        let event_bytes = if self.key_only {
-            0
-        } else {
-            filament_exact::length_amount(event_bytes)
-        };
-        let pending = key_bytes.saturating_add(event_bytes);
-        let weight = pending.saturating_add(post_lease.as_ref().map_or(0, StorageLease::bytes));
-        if !self.fit(&key, weight, pending, eval)? {
+        if !self.fit(&key)? {
             return Ok(());
         }
-        let key_lease = eval.builder().reserve(key_bytes).map_err(|stop| {
-            let failure = ExpansionFailure::from_stop(stop);
-            self.capture_pressure = builder_pressure(&failure);
-            failure
-        })?;
-        let retained = charge_event
-            .then(|| eval.builder().reserve(event_bytes))
-            .transpose()
-            .map_err(ExpansionFailure::from_stop)
-            .and_then(|lease| {
-                let event = if self.key_only {
-                    Event::KeyOnly
-                } else {
-                    capture(&key)?
-                };
-                Ok((lease, event))
-            });
-        let (_event_lease, event) = match retained {
-            Ok(retained) => retained,
-            Err(failure) => {
-                self.capture_pressure = builder_pressure(&failure);
-                return Err(failure);
-            }
+        let event = if self.key_only {
+            Event::KeyOnly
+        } else {
+            capture(&key)?
         };
-        self.weight = self.weight.saturating_add(weight);
-        self.selected.push(Selected {
-            key,
-            event,
-            weight,
-            key_lease,
-            post_lease,
-            _event_lease,
-        });
+        self.selected.push(Selected { key, event });
         Ok(())
     }
 
@@ -482,43 +330,25 @@ impl Reselection {
         if target == Some(false) {
             return Ok(());
         }
-        let bytes = StagedStep::capture_bytes(
-            invocation,
-            parent,
-            post,
-            &effects,
-            result.as_ref(),
-            origins,
-            eval,
-        )?;
         let capture = || {
             let unchanged = relation
                 .layout
                 .equivalent_rows(parent, &relation.layout, post)
                 .map_err(read_failure)?;
             let step = StagedStep::capture(
-                invocation,
-                occurrence,
-                choice,
-                parent,
-                post,
-                unchanged,
-                result,
-                effects,
-                origins,
-                Some(bytes),
-                eval,
+                invocation, occurrence, choice, parent, post, unchanged, result, effects, origins,
+                None, eval,
             )?;
             Ok(Event::Successor(
                 TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())?,
             ))
         };
         if self.rank_request.is_some() {
-            self.rank_reply = Some(rank::Reply::Captured(capture()?, None));
+            self.rank_reply = Some(rank::Reply::Captured(capture()?));
             return Ok(());
         }
         if target == Some(true) {
-            return self.capture_target(bytes, false, eval, |_| capture());
+            return self.capture_target(|_| capture());
         }
         let transition =
             match transition {
@@ -529,14 +359,14 @@ impl Reselection {
                     })?)
                     .clone(),
             };
-        let (post_key, post_lease) = self.post_key(relation, post, eval)?;
+        let post_key = self.post_key(relation, post, eval)?;
         let key = Key {
             transition: Some(transition),
             post: Some(post_key),
             clause: None,
             source,
         };
-        self.offer(key, bytes, false, Some(post_lease), eval, |_| capture())
+        self.offer(key, |_| capture())
     }
 
     pub(super) fn finding(
@@ -568,60 +398,23 @@ impl Reselection {
         let transition = label
             .transition(eval)
             .map_err(|error| super::super::canonical::expansion_failure(error.into()))?;
-        let (post, post_lease) = match candidate.filter(|_| target.is_none()) {
-            Some(row) => {
-                let (bytes, lease) = self.post_key(relation, row, eval)?;
-                (Some(bytes), Some(lease))
-            }
-            None => (None, None),
+        let post = match candidate.filter(|_| target.is_none()) {
+            Some(row) => Some(self.post_key(relation, row, eval)?),
+            None => None,
         };
-        let candidate_bytes = match target {
-            Some(true) => self
-                .selected
-                .peek()
-                .and_then(|item| item.key.post.as_deref()),
-            _ => post.as_deref(),
-        };
-        let bytes = transition
-            .retained_bytes()
-            .saturating_add(super::super::super::retained::arc_allocation(
-                reason.as_ref(),
-            ))
-            .saturating_add(clause.capacity());
         if self.rank_request.is_some() {
-            let lease = match post_lease {
-                Some(mut lease) => {
-                    let owned = bytes.saturating_add(state_key_control_bytes());
-                    lease
-                        .resize(
-                            lease
-                                .bytes()
-                                .saturating_add(filament_exact::length_amount(owned)),
-                        )
-                        .map_err(ExpansionFailure::from_stop)?;
-                    lease
-                }
-                None => eval
-                    .builder()
-                    .reserve(filament_exact::length_amount(bytes))
-                    .map_err(ExpansionFailure::from_stop)?,
-            };
             let candidate = post.map(crate::simulation::StateKey::from_owned_canonical_bytes);
-            self.rank_reply = Some(rank::Reply::Captured(
-                Event::Finding {
-                    occurrence,
-                    finding: ModelFinding::ContractUndetermined {
-                        transition,
-                        candidate,
-                        clause,
-                        evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
-                    },
+            self.rank_reply = Some(rank::Reply::Captured(Event::Finding {
+                occurrence,
+                finding: ModelFinding::ContractUndetermined {
+                    transition,
+                    candidate,
+                    clause,
+                    evaluation: super::super::super::SharedClauseOutcome::from_reading(reason),
                 },
-                Some(lease),
-            ));
+            }));
             return Ok(());
         }
-        let bytes = bytes.saturating_add(candidate_bytes.map_or(0, state_key_bytes));
         let transition_key = if self.rank_request.is_none() && target.is_none() {
             Some(
                 label
@@ -647,10 +440,6 @@ impl Reselection {
                 .post
                 .as_ref()
                 .map(|post| {
-                    let _copy = eval
-                        .builder()
-                        .reserve(filament_exact::length_amount(post.len()))
-                        .map_err(ExpansionFailure::from_stop)?;
                     let mut copied = Vec::new();
                     copied
                         .try_reserve_exact(post.len())
@@ -672,9 +461,9 @@ impl Reselection {
             })
         };
         if target == Some(true) {
-            return self.capture_target(bytes, true, eval, capture);
+            return self.capture_target(capture);
         }
-        self.offer(key, bytes, true, post_lease, eval, capture)
+        self.offer(key, capture)
     }
 
     pub(super) fn reject(
@@ -693,19 +482,10 @@ impl Reselection {
             }
             Some(rank::Request::Capture { source: selected }) => {
                 if source == selected {
-                    let lease = reason
-                        .as_ref()
-                        .map(|value| {
-                            eval.builder().reserve(filament_exact::length_amount(
-                                super::super::super::retained::arc_allocation(value.as_ref()),
-                            ))
-                        })
-                        .transpose()
-                        .map_err(ExpansionFailure::from_stop)?;
-                    self.rank_reply = Some(rank::Reply::Captured(
-                        Event::Rejection { occurrence, reason },
-                        lease,
-                    ));
+                    self.rank_reply = Some(rank::Reply::Captured(Event::Rejection {
+                        occurrence,
+                        reason,
+                    }));
                 }
                 return Ok(());
             }
@@ -718,14 +498,11 @@ impl Reselection {
             clause: None,
             source,
         };
-        let bytes = reason.as_ref().map_or(0, |reason| {
-            super::super::super::retained::arc_allocation(reason.as_ref())
-        });
         let capture = |_: &Key| Ok(Event::Rejection { occurrence, reason });
         match self.target_matches(key.source) {
             Some(false) => Ok(()),
-            Some(true) => self.capture_target(bytes, true, eval, capture),
-            None => self.offer(key, bytes, true, None, eval, capture),
+            Some(true) => self.capture_target(capture),
+            None => self.offer(key, capture),
         }
     }
 
@@ -749,9 +526,8 @@ impl Reselection {
                 eval,
                 sink,
             )?;
-            self.after = Some((item.key, item.key_lease, item.post_lease));
+            self.after = Some(item.key);
         }
-        self.backing = None;
         self.target = false;
         Ok((self.more, finding))
     }
@@ -776,7 +552,7 @@ impl Reselection {
             else {
                 return Ok(finding);
             };
-            let Some(rank::Reply::Captured(event, _lease)) =
+            let Some(rank::Reply::Captured(event)) =
                 self.scan_rank(rank::Request::Capture { source }, eval, &mut scan)?
             else {
                 return Err(stop(BROKEN).into());
@@ -842,21 +618,6 @@ fn publish_event<S: SuccessorSink>(
     Ok(false)
 }
 
-fn selected_slots_bytes(slots: usize) -> u64 {
-    filament_exact::length_amount(slots.saturating_mul(std::mem::size_of::<Selected>()))
-}
-
-fn state_key_bytes(bytes: &[u8]) -> usize {
-    state_key_control_bytes().saturating_add(super::super::super::retained::arc_allocation(bytes))
-}
-
-fn state_key_control_bytes() -> usize {
-    let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
-    header
-        .extend(crate::simulation::StateKey::storage_layout())
-        .map_or(usize::MAX, |(layout, _)| layout.pad_to_align().size())
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct PackedOutcome {
     pub(super) phase: NativeScalarPositionOutcome,
@@ -883,14 +644,10 @@ impl PackedCustody {
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let mut custody = Self::default();
-        if let Some(plan) =
-            plan.filter(|plan| custody_fits::<Option<PackedOutcome>>(plan.supported_count(), eval))
-        {
-            if let Err(failure) = custody.outcomes.resize(plan.supported_count(), None, eval) {
-                if !builder_pressure(&failure) {
-                    return Err(failure);
-                }
-            }
+        if let Some(plan) = plan {
+            custody
+                .outcomes
+                .resize(plan.supported_count(), None, eval)?;
         }
         let count = fund_pre
             .then(|| {
@@ -899,24 +656,19 @@ impl PackedCustody {
                 })
             })
             .flatten();
-        if let Some(count) = count.filter(|&count| custody_fits::<PreOutcome>(count, eval)) {
-            match custody.pre.reserve(count, eval) {
-                Ok(()) => {
-                    for action in &actions.actions {
-                        for &clause in &action.application.clauses.pre {
-                            custody.pre.push(
-                                PreOutcome {
-                                    binding: action.bindings.start,
-                                    clause,
-                                    result: None,
-                                },
-                                eval,
-                            )?;
-                        }
-                    }
+        if let Some(count) = count {
+            custody.pre.reserve(count, eval)?;
+            for action in &actions.actions {
+                for &clause in &action.application.clauses.pre {
+                    custody.pre.push(
+                        PreOutcome {
+                            binding: action.bindings.start,
+                            clause,
+                            result: None,
+                        },
+                        eval,
+                    )?;
                 }
-                Err(failure) if builder_pressure(&failure) => {}
-                Err(failure) => return Err(failure),
             }
         }
         Ok(custody)
@@ -965,98 +717,58 @@ impl PackedCustody {
     }
 }
 
-fn custody_fits<T>(count: usize, eval: &EvalContext<'_>) -> bool {
-    let free = eval.builder().bound().saturating_sub(eval.builder().live());
-    let bytes = count.max(4).saturating_mul(std::mem::size_of::<T>());
-    filament_exact::length_amount(bytes) <= free / 2
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::StorageBudget;
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn bounded_page_reclaims_slots_only_for_an_earlier_wide_event() {
-        let slot = selected_slots_bytes(1);
-        let bounds = crate::simulation::test_route::bounds();
-        let storage = StorageBudget::new(StorageClass::Builder, 16 * slot);
-        let eval = EvalContext::route_root_with_owner(&bounds, storage);
-        let _scratch = eval.builder().reserve(2 * slot).unwrap();
-        let mut projection = Reselection::new(Phase::Rejections);
-        projection.start_page(&eval);
-        let offer = |projection: &mut Reselection, source, bytes| {
-            projection
-                .offer(
-                    Key {
-                        transition: None,
-                        post: None,
-                        clause: None,
-                        source,
-                    },
-                    bytes,
-                    true,
-                    None,
-                    &eval,
-                    |_| {
-                        Ok(Event::Rejection {
-                            occurrence: ActionOccurrence::general(
-                                0,
-                                NativeParentOrdinal(0),
-                                0,
-                                NativeRowOrdinal(source),
-                            ),
-                            reason: None,
-                        })
-                    },
-                )
-                .unwrap();
-        };
-        for source in 2..7 {
-            offer(&mut projection, source, 0);
-        }
-        let wide = usize::try_from(12 * slot).unwrap();
-        offer(&mut projection, 7, wide);
-        assert_eq!(projection.selected.len(), 5);
-        assert!(projection.more);
-        offer(&mut projection, 1, wide);
-        assert_eq!(projection.selected.len(), 1);
-        assert_eq!(projection.selected.peek().unwrap().key.source, 1);
-        assert_eq!(eval.builder().live(), 15 * slot);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let mut projection = Reselection::new(Phase::Rejections);
+            projection.start_page(eval);
+            let offer = |projection: &mut Reselection, source| {
+                projection
+                    .offer(
+                        Key {
+                            transition: None,
+                            post: None,
+                            clause: None,
+                            source,
+                        },
+                        |_| {
+                            Ok(Event::Rejection {
+                                occurrence: ActionOccurrence::general(
+                                    0,
+                                    NativeParentOrdinal(0),
+                                    0,
+                                    NativeRowOrdinal(source),
+                                ),
+                                reason: None,
+                            })
+                        },
+                    )
+                    .unwrap();
+            };
+            for source in 2..7 {
+                offer(&mut projection, source);
+            }
+            offer(&mut projection, 7);
+            assert_eq!(projection.selected.len(), 5);
+            assert!(projection.more);
+            offer(&mut projection, 1);
+            assert_eq!(projection.selected.len(), 1);
+            assert_eq!(projection.selected.peek().unwrap().key.source, 1);
+        });
     }
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
-    fn first_slot_pressure_with_a_wide_key_can_continue_by_rank() {
-        let slot = selected_slots_bytes(1);
-        let bounds = crate::simulation::test_route::bounds();
-        let storage = StorageBudget::new(StorageClass::Builder, 2 * slot);
-        let eval = EvalContext::route_root_with_owner(&bounds, storage);
+    #[trace("FR-1097-AC-9")]
+    fn explicit_rank_mode_is_available_for_large_pages() {
         let mut projection = Reselection::new(Phase::Successors);
-        for _ in 0..2 {
-            projection.start_page(&eval);
-            let key = eval.builder().reserve(2 * slot - slot / 2).unwrap();
-            let failure = projection
-                .offer(
-                    Key {
-                        transition: None,
-                        post: None,
-                        clause: None,
-                        source: 0,
-                    },
-                    0,
-                    false,
-                    Some(key),
-                    &eval,
-                    |_| panic!("the first slot cannot fit alongside the provisional key"),
-                )
-                .unwrap_err();
-            assert!(builder_pressure(&failure));
-            assert!(projection.downshift());
-        }
+        projection.key_only = true;
+        assert!(projection.downshift());
         assert!(projection.rank_only());
-        assert_eq!(eval.builder().live(), 0);
     }
 }

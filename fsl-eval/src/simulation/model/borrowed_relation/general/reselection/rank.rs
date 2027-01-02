@@ -30,7 +30,7 @@ pub(super) enum Request {
 pub(super) enum Reply {
     Position(u128),
     Fragment(Fragment),
-    Captured(Event, Option<StorageLease>),
+    Captured(Event),
 }
 
 pub(super) struct Fragment {
@@ -137,7 +137,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
+    #[trace("FR-1097-AC-9")]
     fn rank_order_crosses_fragment_boundaries_and_preserves_ties() {
         let common = [b'a'; FRAGMENT_BYTES * 3];
         let mut late = common.to_vec();

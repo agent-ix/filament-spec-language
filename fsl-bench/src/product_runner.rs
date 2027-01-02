@@ -130,17 +130,20 @@ pub struct ProductRouteEvidence {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProductOrderedDiscoveryEvidence {
+    /// Whether discovery completed exhaustively. `None` is a legacy complete
+    /// v1 receipt; false receipts carry truthful prefix totals.
+    pub completed: Option<bool>,
     /// Whether scalar-specialized iteration was selected.
     pub scalar_specialized: Option<bool>,
-    /// Whether completed rows were delivered directly.
+    /// Whether any attempted or completed row visit used direct delivery.
     pub direct: Option<bool>,
-    /// Whether completed rows were delivered through staging.
+    /// Whether any attempted or completed row visit used staged delivery.
     pub staged: Option<bool>,
     /// Delivery mode reported by the producer (`direct`, `staged`, or `mixed`).
     pub delivery: Option<ProductOrderedDelivery>,
-    /// Stride of a completed relation row in bytes.
+    /// Stride of a relation row in bytes.
     pub row_stride_bytes: Option<u64>,
-    /// Number of meaningful bits in a completed relation row.
+    /// Number of meaningful bits in a relation row.
     pub row_bits: Option<u64>,
     /// Product identity reported by the producer.
     pub product: Option<ProductOrderedProduct>,
@@ -148,11 +151,11 @@ pub struct ProductOrderedDiscoveryEvidence {
     pub storage: Option<ProductOrderedStorage>,
     /// Worker count reported by the producer.
     pub workers: Option<u64>,
-    /// Number of discovered states reported by the producer.
+    /// C2 positions retained at the reported prefix.
     pub states: Option<u64>,
-    /// Number of discovered positions reported by the producer.
+    /// Candidate positions from completed C3 expansion summaries.
     pub positions: Option<u64>,
-    /// Number of discovered transitions reported by the producer.
+    /// Successfully published transitions at the reported prefix.
     pub transitions: Option<u64>,
 }
 
@@ -1266,6 +1269,7 @@ fn product_route_evidence(
             let ordered_discovery = observation
                 .and_then(|route| route.ordered_discovery.as_ref())
                 .map(|probe| ProductOrderedDiscoveryEvidence {
+                    completed: probe.completed,
                     scalar_specialized: probe.scalar_specialized,
                     direct: probe.direct,
                     staged: probe.staged,

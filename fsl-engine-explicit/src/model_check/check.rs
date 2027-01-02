@@ -95,7 +95,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Stop, StorageLease};
+use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::evidence::EvidenceMode;
@@ -174,6 +174,8 @@ use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
+
+pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 use smallvec::SmallVec;
 
 mod lanes;
@@ -186,7 +188,7 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{CandidateAdmission, GraphIdentityStore, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
-use super::native_prepare::{NativePreparationError, NativePreparationLimits, PreparationMeter};
+use super::native_prepare::{NativePreparationError, NativePreparationLimits};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
@@ -652,7 +654,6 @@ fn product_key_error(error: ExactKeyAccessError) -> StoreError {
 }
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
-pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 
 /// Why the run ended before its frontier emptied.
 enum Finish {
@@ -1035,6 +1036,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         stutter_closure,
         evidence,
         retained,
+        NativePreparationLimits::default(),
         packing_workspace_bytes,
         accounting,
         &mut execution_class,
@@ -1049,6 +1051,7 @@ pub fn check_model_retaining_system_with_accounting_and_route<'a>(
     stutter_closure: bool,
     evidence: EvidenceMode,
     retained: &Budget,
+    native_prepare_limits: NativePreparationLimits,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     execution_class: &mut Option<ExecutedRouteClass>,
@@ -1065,7 +1068,7 @@ pub fn check_model_retaining_system_with_accounting_and_route<'a>(
         evidence,
         retained,
         packing_workspace_bytes,
-        NativePreparationLimits::default(),
+        native_prepare_limits,
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
@@ -1116,6 +1119,7 @@ pub fn check_model_with_stutter_closure_with_accounting_and_route(
         stutter_closure,
         evidence,
         retained,
+        NativePreparationLimits::default(),
         packing_workspace_bytes,
         accounting,
         execution_class,
@@ -1153,7 +1157,7 @@ fn check_model_with_probe<'a>(
     packing_workspace_bytes: Option<u64>,
     native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1259,7 +1263,6 @@ fn decide_model<'a>(
         })?;
         return Ok(bind_exact_run(request, evidence, run));
     }
-    let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
     let run = first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
@@ -1269,7 +1272,7 @@ fn decide_model<'a>(
             listed,
             retained,
             packing_workspace_bytes,
-            &mut native_meter,
+            native_limits,
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
@@ -1288,12 +1291,11 @@ fn bind_exact_run<'a>(
 ) -> ModelCheckRun<'a> {
     let eligible = run.system.is_some() && request.fingerprint.is_none() && !evidence.is_checked();
     if eligible && run.binding.is_none() {
-        run.binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
-            RunSettlementBinding {
+        run.binding =
+            ModelCheckRequest::check_item(&request.item, None).map(|claim| RunSettlementBinding {
                 claim,
                 selected_witness: false,
-            }
-        });
+            });
     }
     run.settlement_subject = Some(if eligible && run.binding.is_some() {
         RunSettlementSubject::Bound(request.subject)
@@ -1567,7 +1569,7 @@ fn restat(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-127-AC-23")]
-fn check_safety<'a>(
+fn check_safety<'a, 'capture>(
     request: &ModelCheckRequest<'a>,
     evidence: EvidenceMode,
     cap: Option<usize>,
@@ -1575,9 +1577,9 @@ fn check_safety<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
-    native_meter: &mut PreparationMeter<'_>,
+    native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     execution_class: &mut Option<ExecutedRouteClass>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -1708,6 +1710,11 @@ fn check_safety<'a>(
                 stats: admission_stats(),
             });
         }
+        #[cfg(feature = "engine-probe")]
+        let request_index = accounting
+            .as_deref()
+            .and_then(|accounting| accounting.as_ref().ok())
+            .map(ItemAccounting::request_index);
         let (outcome, selected_binding) = ordered_discovery::decide_safety(
             request,
             &system,
@@ -1715,16 +1722,14 @@ fn check_safety<'a>(
             &instances,
             limits,
             evidence,
-            native_meter,
+            native_limits,
             retained,
+            accounting,
             execution_class,
             #[cfg(feature = "engine-probe")]
-            accounting
-                .as_deref()
-                .and_then(|accounting| accounting.as_ref().ok())
-                .map(ItemAccounting::request_index),
+            request_index,
             ctx,
-            || Run {
+            |accounting| Run {
                 accounting,
                 evidence,
                 system: &system,
@@ -5567,14 +5572,6 @@ where
         Ok(())
     }
 
-    fn retained_capacity_stop(&self) -> Halt {
-        Self::stopped(
-            ModelCheckLimit::AnalysisRetainedBytes,
-            self.resident.ceiling().unwrap_or(u64::MAX),
-        )
-        .into()
-    }
-
     fn allocation_refusal(requested: u64) -> Halt {
         EncodingRefusal::Allocation {
             requested: usize::try_from(requested).unwrap_or(usize::MAX),
@@ -6904,14 +6901,6 @@ where
             self.fingerprint,
             path_specific_violation.then_some(u64::try_from(self.nodes.len()).unwrap_or(u64::MAX)),
         );
-        let retained_bytes = query
-            .exact_len()
-            .map_err(product_key_error)
-            .map_err(product_store_error)?
-            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        if !self.resident.reserve_capacity(retained_bytes) {
-            return Err(self.retained_capacity_stop());
-        }
         let at: usize = self.nodes.len();
         self.nodes
             .try_reserve(1)

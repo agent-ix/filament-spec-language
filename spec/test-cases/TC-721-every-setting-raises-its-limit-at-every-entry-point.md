@@ -17,7 +17,7 @@ the settings operation refuses a malformed `--limit` operand before any
 stage runs, and that an
 unconfigured limit takes its default.
 
-Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24, FR-255-AC-25 and FR-255-AC-51; FR-644-AC-15 to FR-644-AC-19.
+Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24, FR-255-AC-25, FR-255-AC-51 and FR-255-AC-71; FR-644-AC-15 to FR-644-AC-19.
 Step 18 verifies FR-255-AC-82.
 
 ## Test Procedure
@@ -29,7 +29,7 @@ Step 18 verifies FR-255-AC-82.
    for each stage that replay runs, and the settings operation with
    `<name>=<value>`. Skip rows marked `TBD(measurement; draft-only)` in this
    default sweep; they have no published caller default and are not admitted
-   until calibration, as specified by FR-1070 and FR-255-AC-83.
+   until calibration, as specified by FR-1070.
 2. Call the settings operation with `s9.nodes=1`, with `s3.nodes=ten`, with
    `s3.nodes=-1`, and with `s3.nodes=5` and `s3.nodes=6` together.
 3. Compile a unit with no limit configured and read the checked package's
@@ -89,9 +89,9 @@ Step 18 verifies FR-255-AC-82.
     5.
 15. Run `examples/protocol-recommendation/analyze.json` without a ceiling,
     then with `model_check.spill_memory_ceiling_bytes=1`. Its `Review` item
-    requests `global-conformance` with `deadlock-freedom`. Repeat with
-    TC-3245's `Bounded` temporal search before `Review`.
-    Trace this step to TC-721 and FR-255-AC-71.
+    requests `global-conformance` with `deadlock-freedom`. Repeat with TC-3245's
+    `Bounded` temporal search before `Review`. Trace this step to TC-721 and
+    FR-255-AC-71.
 16. Through the original-result reader, read a mixed recording result with
     ordinary items at its measured storage allowance S and at S − 1. Exercise
     requested cancellation and deadline on both the original and read-back
@@ -168,7 +168,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
   Rows marked draft-only have no default and do not admit a caller route until
-  calibration qualifies their values; FR-255-AC-83 covers those native limits.
+  calibration qualifies their values.
 - Step 13: a targetless monitor charges no preparation work or storage. With a
   target, the exact measured work and storage bounds admit preparation, each
   one-short bound refuses before reading records with `stage_limit_exceeded`

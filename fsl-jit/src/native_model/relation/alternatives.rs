@@ -2,10 +2,11 @@
 //! Necessary conditions for a successful frame. A disjunction is a union
 //! of constraints on the original frame digits, never a list of new events.
 use super::{
-    allocation_failed, meter_table, position, target, Binding, Comparison, CompileError, Domain,
-    Expr, NativeClause, NativeFrameAction, NativeFrameObject, NativeKernelPreparationMeter,
-    NativeOperation, Position, Right, RunError, Target, TargetObject,
+    allocation_failed, position, target, Binding, Comparison, CompileError, Domain, Expr,
+    NativeClause, NativeFrameAction, NativeFrameObject, NativeOperation, Position, Right, RunError,
+    Target, TargetObject,
 };
+use crate::native_model::compile::check_artifact_size;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::ExpansionFailure;
 use ix_trace_rs::implements;
@@ -23,15 +24,12 @@ pub(super) enum Term {
 pub(super) fn prepare(
     clause: &NativeClause,
     pre: &[bool],
-    meter: &mut dyn NativeKernelPreparationMeter,
+    code_bytes_limit: u64,
     retain: &mut impl FnMut(usize),
 ) -> Result<Box<[Term]>, CompileError> {
     // Hoist only total scalar expressions on the live receiver. Export has
     // already proved every coercion contains its operand's entire domain.
     for node in &clause.nodes {
-        meter
-            .visit()
-            .map_err(|_| CompileError::PreparationStopped)?;
         match node.expression {
             Expr::Field { object, .. } => {
                 if let Some(object) = object {
@@ -70,9 +68,6 @@ pub(super) fn prepare(
         }
         let mut pending = vec![root];
         while let Some(index) = pending.pop() {
-            meter
-                .visit()
-                .map_err(|_| CompileError::PreparationStopped)?;
             if std::mem::replace(&mut visited[index], true) {
                 return Ok(Box::default());
             }
@@ -95,7 +90,7 @@ pub(super) fn prepare(
         }
         terms.push(Term::End);
     }
-    meter_table::<Term>(meter, terms.len())?;
+    check_artifact_size::<Term>(code_bytes_limit, terms.capacity())?;
     for term in &terms {
         match term {
             Term::Guard(index)

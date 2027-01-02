@@ -3,7 +3,6 @@
 
 use super::super::super::domain::Space;
 use super::*;
-use filament_exact::StorageLease;
 use filament_semantic_value::admission::PathStep;
 use std::{alloc::Layout, sync::atomic::AtomicUsize};
 use triomphe::Arc as TicketArc;
@@ -15,7 +14,6 @@ pub(super) enum FixedDomain {
 
 pub(super) struct SharedDomain {
     pub(super) domain: Domain,
-    _lease: StorageLease,
 }
 
 impl Deref for FixedDomain {
@@ -46,29 +44,14 @@ impl FixedDomain {
         };
         // Sharing needs a retained storage reservation. An inline domain
         // still serves the original frame if sharing cannot be admitted.
-        let Ok(lease) = eval.builder().reserve(bytes as u64) else {
-            return Ok(Self::Inline(domain));
-        };
-        let owner = TicketArc::try_new(SharedDomain {
-            domain,
-            _lease: lease,
-        })
-        .map_err(|_| allocation::<SharedDomain>())?;
+        let owner = TicketArc::try_new(SharedDomain { domain })
+            .map_err(|_| allocation::<SharedDomain>())?;
         Ok(Self::Shared(owner))
     }
 }
 
-pub(super) fn reserve_selected(
-    domain: &Domain,
-    eval: &EvalContext<'_>,
-) -> Result<Option<StorageLease>, ExpansionFailure> {
-    let Some(bytes) = footprint(domain, 0) else {
-        return Ok(None);
-    };
-    eval.builder()
-        .reserve(bytes as u64)
-        .map(Some)
-        .map_err(ExpansionFailure::from_stop)
+pub(super) fn reserve_selected(domain: &Domain) -> Result<bool, ExpansionFailure> {
+    Ok(footprint(domain, 0).is_some())
 }
 
 // Count owned descriptor arrays and nested boxes. Node keys, reference

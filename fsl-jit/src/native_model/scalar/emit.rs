@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Visit ordered action positions directly on a packed predecessor.
+//! Execute a checked action position directly on an immutable packed predecessor.
 
 use super::{
     read_bits, write_lane, Action, ArithmeticComparison, PackedArithmeticField, Plan,
@@ -16,36 +16,7 @@ enum Position {
     Enabled(u64),
 }
 
-/// Lend each visited position in prepared order, including disabled positions.
-/// An enabled self-loop lends the predecessor word. Returning false from `emit`
-/// counts the current position and stops before evaluating the next guard.
-#[implements("FR-1070-AC-1")]
-pub(super) fn visit(
-    plan: &Plan<'_>,
-    parent: u64,
-    emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
-) -> Result<u32, NativeKernelProviderFailure> {
-    if !plan.complete {
-        return Err(NativeKernelProviderFailure::Backend);
-    }
-    let bytes = parent.to_le_bytes();
-    for (index, slot) in plan.actions.iter().enumerate() {
-        let action = slot
-            .effect
-            .as_ref()
-            .ok_or(NativeKernelProviderFailure::Backend)?;
-        let index = index as u32;
-        let post = match successor(plan, action, parent, &bytes)? {
-            Position::Enabled(row) => Some(row),
-            Position::PreconditionFalse | Position::PostconditionFalse => None,
-        };
-        if !emit(index, post) {
-            return Ok(index + 1);
-        }
-    }
-    Ok(plan.actions.len() as u32)
-}
-
+#[implements("FR-1070-AC-1", "FR-1097-AC-9")]
 pub(super) fn execute_position(
     plan: &Plan<'_>,
     index: u32,
@@ -210,15 +181,12 @@ fn arithmetic_bits(field: &PackedArithmeticField, value: i128) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        ActionSlot, Bits, BoundGuard, PreparedArithmeticArm, PreparedArithmeticWrite,
+        ActionSlot, Bits, BoundGuard, FieldCopy, PreparedArithmeticArm, PreparedArithmeticWrite,
     };
     use super::*;
     use crate::NativeModelCompiler;
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
-    use fsl_eval::simulation::model::{
-        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-    };
     use fsl_eval::simulation::{
         NativeClause, NativeExpression, NativeExpressionNode, NativeInitialStates,
         NativeIrNodeIdentity, NativeLiteral, NativeModelIr, NativeScalarPlan, NativeSourceLocus,
@@ -230,18 +198,6 @@ mod tests {
     #[test]
     #[trace("FR-1070-AC-1", "FR-1097-AC-9")]
     fn prepared_position_reports_rejection_phase_and_writes_only_enabled_rows() {
-        struct Meter;
-
-        impl NativeKernelPreparationMeter for Meter {
-            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-
-            fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
-                Ok(())
-            }
-        }
-
         let declaration = DeclarationKey {
             package: "test/packed-position".into(),
             node: "ix://test/packed-position/Reject".into(),
@@ -285,7 +241,7 @@ mod tests {
                         root: 0,
                     }],
                 },
-                &mut Meter,
+                u64::MAX,
             )
             .unwrap();
         let parent = (1_u64 << 63) | 1;
@@ -320,7 +276,21 @@ mod tests {
                 slot(
                     2,
                     Action {
-                        write: Bits { mask: 3, value: 2 },
+                        write: Bits { mask: 3, value: 0 },
+                        copies: vec![
+                            FieldCopy {
+                                source_mask: 1,
+                                source_shift: 0,
+                                destination_shift: 1,
+                                bias: 0,
+                            },
+                            FieldCopy {
+                                source_mask: 2,
+                                source_shift: 1,
+                                destination_shift: 0,
+                                bias: 0,
+                            },
+                        ],
                         ..Action::default()
                     },
                 ),
@@ -334,13 +304,8 @@ mod tests {
                 ),
             ],
             labels: vec![],
-            invariant: Some(0),
-            locals: vec![],
-            complete: true,
-            shift: 0,
             bits: 64,
         };
-        assert!(plan.supports_invariant());
         let executor = plan.position_executor().unwrap();
         let parent = parent.to_le_bytes();
         let mut post = [0xff; 8];
@@ -383,31 +348,9 @@ mod tests {
         );
         assert_eq!(post, parent);
 
-        let mut positions = Vec::new();
-        assert_eq!(
-            plan.visit_positions(u64::from_le_bytes(parent), &mut |index, row| {
-                positions.push((index, row));
-                index < 3
-            })
-            .unwrap(),
-            4
-        );
-        assert_eq!(
-            positions,
-            [
-                (0, None),
-                (1, None),
-                (2, Some((1_u64 << 63) | 2)),
-                (3, Some(u64::from_le_bytes(parent)))
-            ]
-        );
-
-        plan.invariant = None;
-        assert!(!plan.supports_invariant());
         assert!(plan.position_executor().unwrap().supports_position(2));
 
         plan.actions[2].effect = None;
-        plan.complete = false;
         let executor = plan.position_executor().unwrap();
         assert_eq!(plan.action_count(), 5);
         assert_eq!(plan.action_binding(2), Some((2, 0, 0)));
@@ -419,12 +362,6 @@ mod tests {
             Err(NativeKernelProviderFailure::Backend)
         );
         assert_eq!(post, parent);
-        assert_eq!(
-            plan.visit_positions(u64::from_le_bytes(parent), &mut |_, _| panic!(
-                "sparse table cannot visit a whole plan"
-            )),
-            Err(NativeKernelProviderFailure::Backend)
-        );
     }
 
     fn left_field() -> PackedArithmeticField {

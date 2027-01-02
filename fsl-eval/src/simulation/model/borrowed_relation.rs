@@ -3,7 +3,6 @@
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod atoms;
-mod bind;
 pub use atoms::{
     BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
 };
@@ -14,14 +13,11 @@ mod conditions;
 mod general;
 pub use general::CompletedDelivery;
 pub(in crate::simulation) use general::{FixedStageWorkspace, FrameArmWorkspace, StagedStep};
-mod membership;
 pub(super) mod observation;
 mod origins;
-mod results;
 mod root_loan;
 pub use root_loan::{AdmittedRoot, SelectedInvariantFinding};
 mod scalar;
-pub use scalar::NativeScalarRelation;
 mod scratch;
 
 use super::{
@@ -43,7 +39,7 @@ use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
-    atomic::{AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicU16, AtomicU64, Ordering},
     Arc,
 };
 
@@ -85,17 +81,22 @@ pub struct BorrowedRelation<'s, 'm> {
     canonical_key: super::packed::PreparedRowKey,
     general: general::PreparedActions<'s>,
     predicates: conditions::CurrentPredicates,
-    selected_invariant: Option<&'s str>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     root_origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
     root_source: super::sim_state::StateVersion,
     root_limits: filament_exact::ValueLimits,
     binding: u64,
-    action_execution: AtomicU8,
+    action_execution: AtomicU16,
 }
 
 impl<'m> ModelSystem<'m> {
+    // A single staged base can vary its fields. Separate roots and a
+    // domain generator can introduce other initial memberships.
+    pub(in crate::simulation::model) fn single_initial_membership(&self) -> bool {
+        !self.initial_domain && self.initial_base.len() == 1
+    }
+
     /// Bind the selected invariant and every operation over the admitted row
     /// schema, choosing an implementation independently at each checked site.
     #[implements("FR-1097-AC-9", "FR-1097-AC-10")]
@@ -105,7 +106,7 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, Some(invariant), ctx, true)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, true, false)
     }
 
     /// Prepare the same C3 relation with exact interpreted action frames.
@@ -115,7 +116,36 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, Some(invariant), ctx, false)
+        self.prepare_borrowed_relation(root, Some(invariant), ctx, false, false)
+    }
+
+    /// Prepare an ordinary invariant on the exact checked relation when the
+    /// native layout or provider declines it. The schema can carry both
+    /// missing populations and relationship extents on every admitted root.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn residual_borrowed_relation<'s>(
+        &'s self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<BorrowedRelation<'s, 'm>, ExpansionFailure> {
+        let relation = self
+            .prepare_borrowed_relation(root, Some(invariant), ctx, false, true)
+            .map_err(|error| match error {
+                NativeIrExportError::Model(error) | NativeIrExportError::Meter(error) => error,
+                NativeIrExportError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ) => stop.into(),
+                NativeIrExportError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Recorded(stop),
+                ) => ExpansionFailure::Stopped(stop),
+                _ => residual_unavailable(),
+            })?
+            .ok_or_else(residual_unavailable)?;
+        if !relation.predicates.has_selected_invariant() {
+            return Err(stop(BROKEN));
+        }
+        Ok(relation)
     }
 
     /// Prepare the shared row producer for a discrete property product.
@@ -126,7 +156,7 @@ impl<'m> ModelSystem<'m> {
         root: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        self.prepare_borrowed_relation(root, None, ctx, true)
+        self.prepare_borrowed_relation(root, None, ctx, true, false)
     }
 
     fn prepare_borrowed_relation<'s>(
@@ -135,22 +165,28 @@ impl<'m> ModelSystem<'m> {
         invariant: Option<&str>,
         ctx: &mut EvalContext<'_>,
         compile_actions: bool,
+        residual: bool,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        let supported = if invariant.is_some() {
+        let supported = if invariant.is_some() && !residual {
             self.input().permits_untimed_native_invariant()
         } else {
             self.input().permits_untimed_row_product()
         };
         if !root.admitted_by(&self.observation_owner)
             || !supported
-            || (invariant.is_some() && !self.member_bounds.is_empty())
+            || (invariant.is_some() && !residual && !self.member_bounds.is_empty())
+            || (invariant.is_some() && !residual && !self.single_initial_membership())
             || invariant.is_some_and(|name| {
-                self.has_constraint(name)
+                (!residual && self.has_constraint(name))
                     || self
                         .clauses
                         .invariants
                         .iter()
-                        .filter(|c| c.name == name)
+                        .filter(|c| {
+                            c.name == name
+                                && (!residual
+                                    || self.input().state_clauses[c.source_index].invariant)
+                        })
                         .count()
                         != 1
             })
@@ -186,7 +222,9 @@ impl<'m> ModelSystem<'m> {
                 });
             }
         }
-        let layout = if invariant.is_none() {
+        let layout = if residual {
+            self.residual_packed_layout(ctx).map(Some)
+        } else if invariant.is_none() {
             self.graph_packed_layout(ctx)
         } else {
             self.packed_layout(ctx)
@@ -208,6 +246,7 @@ impl<'m> ModelSystem<'m> {
         // A package census bounds every later observation, including objects
         // created after initialization.
         if invariant.is_some()
+            && !residual
             && (!self.single_initial_membership()
                 || self.applications.values().flatten().any(|app| {
                     let effect = app.declaration.effect();
@@ -232,9 +271,6 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         let predicates = conditions::CurrentPredicates::prepare(self, &layout, invariant, ctx)?;
-        let selected_invariant = invariant
-            .and_then(|name| self.scalar_invariant(name))
-            .map(|(_, claim)| claim.name.as_str());
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
@@ -242,16 +278,22 @@ impl<'m> ModelSystem<'m> {
             layout,
             general,
             predicates,
-            selected_invariant,
             root_anchor,
             root_origins,
             root_source,
             root_limits: *ctx.bounds().limits(),
             root,
             binding,
-            action_execution: AtomicU8::new(0),
+            action_execution: AtomicU16::new(0),
         }))
     }
+}
+
+fn residual_unavailable() -> ExpansionFailure {
+    stop(filament_semantic_value::catalog::CatalogCode::new(
+        "unsupported_projection",
+        "borrowed-relation",
+    ))
 }
 
 impl<'s> BorrowedRelation<'s, '_> {
@@ -262,9 +304,9 @@ impl<'s> BorrowedRelation<'s, '_> {
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        self.prepare_invariant_positions(first_root, eval, meter, false)
+        self.prepare_invariant_positions(first_root, eval, code_bytes_limit, false)
     }
 
     /// Prepare staged fixed-stride position delivery for the selected invariant.
@@ -273,72 +315,67 @@ impl<'s> BorrowedRelation<'s, '_> {
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        self.prepare_invariant_positions(first_root, eval, meter, true)
+        self.prepare_invariant_positions(first_root, eval, code_bytes_limit, true)
     }
 
     fn prepare_invariant_positions(
         &mut self,
         first_root: &ModelSimState,
         eval: &mut EvalContext<'_>,
-        meter: &mut dyn super::NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
         force_stride: bool,
     ) -> Result<Option<compiled_rows::RowCoverage>, super::FusedPrepareError> {
-        use super::{
-            native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
-        };
+        use super::{FusedPrepareError, NativeModelPreparationError};
         let broken = || FusedPrepareError::Binding(stop(BROKEN).into());
-        let invariant = self.selected_invariant.ok_or_else(broken)?;
-        if !first_root.admitted_by(&self.system.observation_owner)
+        if !self.predicates.has_selected_invariant()
+            || !first_root.admitted_by(&self.system.observation_owner)
             || !self.root_source.matches(first_root)
         {
             return Err(broken());
         }
-        let coverage = self.compile(meter).map_err(|error| {
-            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
-        })?;
-        if !self
-            .system
-            .prepare_packed_provider(first_root, invariant, eval, meter)?
-        {
-            return Ok(coverage);
-        }
-        let root = self.root.row_view().map_err(|_| broken())?;
-        let fixed = force_stride || root.bytes().len() != 8;
-        let plan = if fixed {
-            self.system
-                .prepare_fixed_position_plan(first_root, root.bytes(), invariant, eval)
-        } else {
-            self.system
-                .prepare_scalar_plan(first_root, invariant, eval, true)
-        };
-        check_fused_preparation(meter)?;
-        let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
-            return Ok(coverage);
-        };
-        if plan.position_executor().is_none() {
-            return Ok(coverage);
-        }
-        if !fixed && root.bytes() != plan.root().to_le_bytes() {
-            return Err(broken());
-        }
-        let model = &self
-            .system
-            .native_successors
-            .get()
-            .ok_or_else(broken)?
-            .model;
-        if !self.system.native_scalar_matches(model) {
-            return Err(broken());
-        }
-        let preparation_stopped = |_| {
+        eval.bounds().poll().map_err(|stop| {
             FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
                 super::NativeKernelCompileError::PreparationStopped,
             ))
+        })?;
+        let coverage = self.compile(code_bytes_limit).map_err(|error| {
+            FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
+        })?;
+        let root = self.root.row_view().map_err(|_| broken())?;
+        if root.bytes().is_empty() {
+            return Ok(coverage);
+        }
+        let Some(provider) = self
+            .system
+            .prepare_packed_provider(eval, code_bytes_limit)?
+        else {
+            return Ok(coverage);
         };
-        for _ in 0..plan.action_count() {
-            meter.visit().map_err(preparation_stopped)?;
+        let fixed = force_stride || root.bytes().len() != 8;
+        let plan = if fixed {
+            provider.fixed_position_plan(self.system, root.bytes(), eval)
+        } else {
+            let word = u64::from_le_bytes(root.bytes().try_into().map_err(|_| broken())?);
+            provider.scalar_plan(self.system, word, eval)
+        };
+        let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
+            return Ok(coverage);
+        };
+        if fixed {
+            if plan.fixed_root() != Some(root.bytes()) {
+                return Err(broken());
+            }
+        } else if plan.root().to_le_bytes().as_slice() != root.bytes() {
+            return Err(broken());
+        }
+        if plan.position_executor().is_none() {
+            return Ok(coverage);
+        }
+        let model = &provider.model;
+        if !self.system.native_scalar_matches(model) {
+            return Err(broken());
         }
         scalar::verify_action_order(self.system, model, plan.as_ref(), eval, true)
             .map_err(FusedPrepareError::Binding)?;
@@ -349,14 +386,14 @@ impl<'s> BorrowedRelation<'s, '_> {
         else {
             return Ok(coverage);
         };
-        if !ModelSystem::retain_fused_plan(positions.plan.as_ref(), meter)? {
+        if !ModelSystem::retain_fused_plan(positions.plan.as_ref(), code_bytes_limit)? {
             return Ok(coverage);
         }
-        meter
-            .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
-            .map_err(preparation_stopped)?;
-        check_fused_preparation(meter)?;
+        let ready = (positions.plan.action_count(), positions.plan.key_bits());
         self.general.install_packed_positions(positions);
+        if let Some(probe) = self.system.input().native_probe() {
+            probe.scalar_ready(ready.0, ready.1);
+        }
         Ok(coverage)
     }
 }
@@ -630,6 +667,8 @@ impl BorrowedRelation<'_, '_> {
             sink.preflight_complete(eval)?;
             StagedStep::publish(&prepared, self, row, context, eval, sink)?;
             return Ok(ExpansionSummary {
+                #[cfg(feature = "engine-probe")]
+                binding_positions: 1,
                 candidates: 1,
                 enabled: true,
                 finding: false,
@@ -653,103 +692,26 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
         self.general.label(self.system, index, ctx)
     }
-}
 
-impl bind::Action {
-    fn field_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        results: &[i128],
-        values: &'a mut Vec<filament_exact::FieldValue>,
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        values.clear();
-        values.try_reserve(results.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                results
-                    .len()
-                    .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-            )
-        })?;
-        for (assignment, &result) in self.writes.iter().zip(results) {
-            values.push(
-                assignment
-                    .domain
-                    .field_value(result, &object.variants[0].fields[assignment.field].domain)?,
-            );
+    /// Reopen a retained action label under its original parent row and
+    /// ordinal. This reads the checked binding without executing its frame.
+    #[implements("FR-1097-AC-9")]
+    pub fn retained_label_at(
+        &self,
+        occurrence: ActionOccurrence,
+        parent: NativeParentOrdinal,
+        row: RowRef<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
+        if !row.issued_by_layout() || !self.admits_row(row) {
+            return Err(stop(BROKEN).into());
         }
-        self.prepared_updates(model, values)
+        let index = occurrence
+            .position_in(self.binding, parent)
+            .ok_or_else(|| stop(BROKEN))?;
+        self.general
+            .label_at(self.system, &self.layout, row, index, ctx)
     }
-
-    fn prepared_updates<'a>(
-        &'a self,
-        model: &'a NativeModelIr,
-        values: &'a [filament_exact::FieldValue],
-    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
-        let object = &model.layout.objects[self.object];
-        let receiver = &model.layout.references[self.reference].reference;
-        let updates = self
-            .writes
-            .iter()
-            .zip(values.iter())
-            .map(move |(assignment, value)| RowUpdate::Field {
-                population: &object.identity.population,
-                object: receiver,
-                field: &object.variants[0].fields[assignment.field].declaration,
-                value,
-            });
-        FieldUpdates::collect(updates)
-    }
-}
-
-enum FieldUpdates<'a> {
-    Inline([RowUpdate<'a>; 4], usize),
-    Owned(Vec<RowUpdate<'a>>),
-}
-
-impl<'a> FieldUpdates<'a> {
-    fn collect(
-        mut updates: impl ExactSizeIterator<Item = RowUpdate<'a>>,
-    ) -> Result<Self, ExpansionFailure> {
-        let count = updates.len();
-        if (1..=4).contains(&count) {
-            let mut inline = [updates.next().ok_or_else(|| stop(BROKEN))?; 4];
-            for (slot, update) in inline[1..].iter_mut().zip(updates) {
-                *slot = update;
-            }
-            return Ok(Self::Inline(inline, count));
-        }
-        let mut owned = Vec::new();
-        owned.try_reserve_exact(count).map_err(|_| {
-            ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()))
-        })?;
-        owned.extend(updates);
-        Ok(Self::Owned(owned))
-    }
-
-    fn as_slice(&self) -> &[RowUpdate<'a>] {
-        match self {
-            Self::Inline(rows, count) => &rows[..*count],
-            Self::Owned(rows) => rows,
-        }
-    }
-}
-
-fn checked_write(
-    layout: &PackedLayout,
-    parent: RowRef<'_>,
-    effects: &[RowUpdate<'_>],
-    out: &mut CheckedRowBuffer,
-    eval: &EvalContext<'_>,
-) -> Result<(), ExpansionFailure> {
-    checked_write_sequence(
-        layout,
-        parent,
-        effects.iter().copied(),
-        effects.len(),
-        out,
-        eval,
-    )
 }
 
 fn checked_write_sequence<'a>(

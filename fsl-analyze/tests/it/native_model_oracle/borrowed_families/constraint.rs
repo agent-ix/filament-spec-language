@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::{
         CompiledPredicateKernel, NativeCompiledPredicates, NativePredicateBatch,
         PredicateCapability, PredicateDecline, PredicateOccurrence,
     },
-    ModelSystem, NativeKernelPreparationMeter, NativeKernelPreparationStopped, PredicateReading,
+    ModelSystem, PredicateReading,
 };
 use fsl_eval::simulation::runtime_contract::{ExpansionEvent, ObservationPhase, SuccessorSink};
 use fsl_eval::simulation::{
@@ -20,34 +20,6 @@ use fsl_eval::simulation::{
 use ix_trace_rs::trace;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{atomic::Ordering, Arc};
-
-struct Meter;
-
-impl NativeKernelPreparationMeter for Meter {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-
-    fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-}
-
-struct ZeroCode;
-
-impl NativeKernelPreparationMeter for ZeroCode {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-
-    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        if bytes == 0 {
-            Ok(())
-        } else {
-            Err(NativeKernelPreparationStopped)
-        }
-    }
-}
 
 fn holds(value: ConstraintValue) -> bool {
     match value {
@@ -179,7 +151,7 @@ fn borrowed_current_predicates_preserve_partial_readings_and_findings() {
             .expect("an uncommon current predicate remains on the borrowed route");
         if compile {
             assert!(
-                relation.compile(&mut Meter).unwrap().unwrap().predicates >= 2,
+                relation.compile(u64::MAX).unwrap().unwrap().predicates >= 2,
                 "independent scalar clauses should compile beside partial clauses"
             );
         }
@@ -358,12 +330,12 @@ fn compiled_predicate_checks_the_observation_value_limits() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        relation.compile(&mut ZeroCode),
+        relation.compile(0),
         Err(NativeKernelCompileError::PreparationStopped),
     );
-    assert!(relation.compile(&mut Meter).unwrap().unwrap().predicates > 0);
+    assert!(relation.compile(u64::MAX).unwrap().unwrap().predicates > 0);
     assert_eq!(
-        relation.compile(&mut ZeroCode),
+        relation.compile(0),
         Err(NativeKernelCompileError::AlreadyPrepared),
     );
     let ordinary = system
@@ -521,7 +493,7 @@ fn check_declaration_predicates(request: fsl_eval::simulation::model::ModelSimul
         .borrowed_relation(initial, "Safe", &mut ctx)
         .unwrap()
         .unwrap();
-    assert_eq!(relation.compile(&mut Meter).unwrap().unwrap().predicates, 1);
+    assert_eq!(relation.compile(u64::MAX).unwrap().unwrap().predicates, 1);
     let mut state = Vec::new();
     let mut declarations = Vec::new();
     relation.visit_predicate_capabilities(|occurrence, _, phase, capability| {
@@ -660,7 +632,7 @@ impl NativeKernelCompiler for FaultingProvider {
     fn compile_predicates(
         &self,
         batch: Arc<NativePredicateBatch>,
-        _: &mut dyn NativeKernelPreparationMeter,
+        _: u64,
     ) -> Result<Option<NativeCompiledPredicates>, NativeKernelCompileError> {
         Ok(Some(NativeCompiledPredicates {
             batch: Arc::clone(&batch),
@@ -675,7 +647,7 @@ impl NativeKernelCompiler for FaultingProvider {
     fn compile(
         &self,
         _: Arc<NativeModelIr>,
-        _: &mut dyn NativeKernelPreparationMeter,
+        _: u64,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
         panic!("this fixture prepares predicate code only")
     }
@@ -707,7 +679,7 @@ fn compiled_predicate_provider_failure_is_distinct_from_a_false_reading() {
             .borrowed_relation(initial, "Safe", &mut ctx)
             .unwrap()
             .unwrap();
-        assert!(relation.compile(&mut Meter).unwrap().unwrap().predicates > 0);
+        assert!(relation.compile(u64::MAX).unwrap().unwrap().predicates > 0);
         let mut readings = Vec::new();
         let stopped = relation
             .root()

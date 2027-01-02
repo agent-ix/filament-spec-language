@@ -17,8 +17,7 @@ use super::super::super::{
     },
     state_predicate::reading_from_verdict,
     ClauseInfo, ClauseOutcome, ConstraintValue, ModelFinding, ModelSystem,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, PackedLayout,
-    PredicateReading, SelectedAnchor,
+    NativeKernelCompileError, NativeKernelCompiler, PackedLayout, PredicateReading, SelectedAnchor,
 };
 use super::super::{
     observation::{read_failure, RowObservations},
@@ -55,6 +54,10 @@ struct Clause {
 }
 
 impl CurrentPredicates {
+    pub(in super::super) fn has_selected_invariant(&self) -> bool {
+        self.selected.is_some()
+    }
+
     #[implements("FR-1097-AC-10")]
     pub(in super::super) fn prepare(
         system: &ModelSystem<'_>,
@@ -132,7 +135,13 @@ impl CurrentPredicates {
                     .map_err(NativeIrExportError::Model)?;
                 bound.push((receiver, selection));
             }
-            if entry.invariant && invariant == Some(clause.name.as_str()) {
+            if entry.invariant
+                && invariant == Some(clause.name.as_str())
+                && entry.name == clause.name
+                && entry.operation.is_none()
+                && entry.observation == filament_checked::model::observation::Observation::Current
+                && entry.identity == clause.identity
+            {
                 selected = Some(index);
             }
             if !entry.invariant && entry.operation.is_none() {
@@ -176,7 +185,7 @@ impl CurrentPredicates {
     pub(in super::super) fn compile(
         &mut self,
         compiler: Option<&dyn NativeKernelCompiler>,
-        meter: &mut dyn NativeKernelPreparationMeter,
+        code_bytes_limit: u64,
     ) -> Result<usize, NativeKernelCompileError> {
         if self.code.is_some() {
             return Err(NativeKernelCompileError::AlreadyPrepared);
@@ -184,7 +193,7 @@ impl CurrentPredicates {
         let (Some(batch), Some(compiler)) = (&self.batch, compiler) else {
             return Ok(0);
         };
-        let compiled = preparation::checked_entries(batch, compiler, meter)?;
+        let compiled = preparation::checked_entries(batch, compiler, code_bytes_limit)?;
         let mut count = 0;
         let entries = compiled
             .as_ref()
