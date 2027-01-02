@@ -2936,7 +2936,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         let (extent, candidates) = if record {
             (
                 clause_extent(clause),
-                self.registry.restrict_to_timing(
+                self.registry.restrict_to_options_and_timing(
                     fsl_route::request::requirement_candidates(
                         &fsl_semantics::source::claim_requirements_over(
                             clause.claim(),
@@ -2946,6 +2946,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                         self.registry,
                         named.as_ref(),
                     ),
+                    &backend_options,
                     clause_subject.facts().timed(),
                 ),
             )
@@ -2975,7 +2976,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             options: options(selection, backend_options),
             form: item_form,
         };
-        let unrouted = selection.unrouted()
+        let unrouted = (if record {
+            selection.unrouted_routing_options(true, false)
+        } else {
+            selection.unrouted()
+        })
             || (selection.reductions.is_some() && kind != Capability::TemporalSatisfaction)
             || reads_no_clocks(selection)
             || temporal
