@@ -69,6 +69,8 @@ struct Successors<'a, Publish> {
     parent: PendingState,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
+    #[cfg(feature = "engine-probe")]
+    published_transitions: &'a mut Option<u64>,
     selected: &'a mut Option<PendingFinding>,
     preflight_done: bool,
 }
@@ -375,6 +377,8 @@ struct DiscoveryRun {
     exit: DiscoveryExit,
     stats: RunStats,
     #[cfg(feature = "engine-probe")]
+    published_transitions: Option<u64>,
+    #[cfg(feature = "engine-probe")]
     positions: Option<u64>,
 }
 
@@ -638,6 +642,10 @@ where
         // transitions examined by the search, not just retained graph edges.
         self.stats.product_edges += 1;
         let discovery = (self.publish)(step, eval)?;
+        #[cfg(feature = "engine-probe")]
+        if let Some(transitions) = self.published_transitions.as_mut() {
+            *transitions = transitions.saturating_add(1);
+        }
         let CheckedStepDiscovery::New(id, finding) = discovery else {
             return Ok(());
         };
@@ -666,6 +674,8 @@ struct BorrowedProducer<'run, 'relation, 'system, 'model, B> {
     scratch: ExpansionScratch<'run>,
     selected: Option<PendingFinding>,
     stats: RunStats,
+    #[cfg(feature = "engine-probe")]
+    published_transitions: Option<u64>,
     exit: DiscoveryExit,
     depth: usize,
     level_end: usize,
@@ -781,6 +791,8 @@ impl<
                     parent,
                     limits: self.limits,
                     stats: &mut self.stats,
+                    #[cfg(feature = "engine-probe")]
+                    published_transitions: &mut self.published_transitions,
                     selected: &mut self.selected,
                     preflight_done: false,
                 };
@@ -852,6 +864,8 @@ impl<'system, B> BorrowedProducer<'_, '_, 'system, '_, B> {
             exit,
             stats: self.stats,
             #[cfg(feature = "engine-probe")]
+            published_transitions: self.published_transitions,
+            #[cfg(feature = "engine-probe")]
             positions,
         })
     }
@@ -877,6 +891,8 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
         scratch: ExpansionScratch::new(&mut []),
         selected: None,
         stats: RunStats::default(),
+        #[cfg(feature = "engine-probe")]
+        published_transitions: probe::ordered_discovery_requested().then_some(0),
         exit: DiscoveryExit::Exhausted,
         depth: 0,
         level_end: 0,
@@ -892,7 +908,7 @@ fn search<'relation, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<
             storage,
             producer.store.store().backend_len(),
             producer.positions,
-            producer.stats.product_edges,
+            producer.published_transitions,
         ));
     }
     explored?;
@@ -905,7 +921,7 @@ fn discovery_prefix(
     storage: OrderedDiscoveryStorage,
     states: usize,
     positions: Option<u64>,
-    transitions: u64,
+    transitions: Option<u64>,
 ) -> OrderedDiscoveryCounts {
     let delivery = relation.entered_delivery();
     let (packed_staged, packed_direct) = relation.packed_action_execution();
@@ -929,7 +945,7 @@ fn discovery_prefix(
         workers: 1,
         states: u64::try_from(states).ok(),
         positions,
-        transitions: Some(transitions),
+        transitions,
     }
 }
 
@@ -1412,7 +1428,7 @@ fn settle_rows<
             storage,
             adapter.store().backend_len(),
             Some(positions),
-            run.stats.product_edges,
+            run.published_transitions,
         );
         probe::ordered_discovery_started(receipt);
         Some(receipt)

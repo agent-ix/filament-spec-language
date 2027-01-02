@@ -375,6 +375,7 @@ its row (FR-315 "Size limits").
 | `model_check.max_live_instances` | `max_live_instances` | EN-1 protocol subjects | `ModelCheckRequest` max_live_instances | 3 instances | FR-209 |
 | `model_check.max_store_buffer` | `max_store_buffer` | EN-1 weak memory | `ModelCheckRequest` max_store_buffer | 4 entries | FR-225 |
 | `model_check.max_messages` | `max_messages` | EN-1 weak memory and protocol channels: the live messages per location after garbage collection under `ra`, and each channel's occupancy, counted per channel | `ModelCheckRequest` max_messages | 4 messages | FR-225 |
+| `model_check.spill_memory_ceiling_bytes` | `spill_memory_bytes` | EN-1 resident frontier and seen-set memory ceiling | `ModelCheckRequest.spill_memory_ceiling_bytes` | unset (in-memory) | FR-126 |
 | `model_check.native_prepare_code_bytes` | `native_prepare_code_bytes` | EN-1 native kernel generated code and immutable-table bytes | FR-1070 extension: `ModelCheckRequest.native_prepare_limits.code_bytes` | 67108864 bytes | FR-1070 |
 | `expansion.max_candidates` | `max_candidates` | model-subject expansion; independent local per-expansion ceiling | `ExpansionLimits.max_candidates`, including `AnalyzeLimits.expansion.max_candidates` | `AnalyzeLimits::published` publishes 200000 candidate units; a caller may set the value through the caller-limit interface; native analyze probability items retain their 1000000 default (FR-741, FR-641) | FR-120, FR-281 |
 | `simulation.max_steps` | `max_steps` | simulation and model-based test traces | `SimulationLimits` max_steps; a `simulation` item's `max_steps` | 16777216 steps | FR-634, FR-752 |
@@ -509,7 +510,7 @@ observation, identity, I2-read, value-size and storage settings:
 `library.single_artifact_bytes`, `intake.input_bytes`, and
 `replay.input_bytes`. It SHALL also accept the limits consumed by analysis
 items: `emit.output_bytes`, `expansion.max_candidates`,
-`simulation.max_steps`, all eleven existing `model_check.*` settings, all thirteen
+`simulation.max_steps`, all twelve existing `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `task_product.max_steps`,
@@ -559,7 +560,7 @@ effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
 work. The preparation settings are accepted but unused without a target; with
 a target they bound plan preparation. If `items` requests provider-routed analysis,
-monitor also accepts all eleven existing `model_check.*` settings, all thirteen `exact_prob.*`, all
+monitor also accepts all twelve existing `model_check.*` settings, all thirteen `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
 `analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`,
@@ -609,11 +610,18 @@ other `certificate_check.*` settings, `schedule.max_demand_points`, `hybrid.*`,
 `model_check.max_walk_steps`, `model_check.max_witness_set`,
 `model_check.max_relation_tuples`, `model_check.max_live_instances`,
 `model_check.max_store_buffer`, `model_check.max_messages`,
+`model_check.spill_memory_ceiling_bytes`,
 `prepare.*`, `simulation.max_steps`,
 `expansion.max_candidates`, `temporal_evidence.*`, `progress.covered_positions`
 and `monitor.*`. `replay.input_bytes` is the reader bound and no `stage_limits`
 entry. Replay does not render output or explore a state graph. The `replay`
 command's own settings listing is the narrower set of FR-255 AC-24.
+
+`model_check.spill_memory_ceiling_bytes` applies to each exact state-key
+search in an `analyze` or provider-routed `monitor` request, including
+protocol searches. An `analyze` request with no such search refuses the
+setting before dispatch as `invalid-request` (FR-255-AC-71); a `monitor`
+request without routed analysis refuses it as operation-unavailable.
 
 A limit an analysis item states in its own `limits` or engine member and the
 same setting the caller passes through the caller-limit interface are one
@@ -636,7 +644,7 @@ settings bound each retained-storage owner. The thirteen `temporal_evidence.*` n
 `temporal_evidence.evaluation_steps`, `temporal_evidence.lineage`,
 `temporal_evidence.visited`, `temporal_evidence.request_bytes`,
 `temporal_evidence.result_bytes`, and `temporal_evidence.member_bytes`. The
-eleven `model_check.*` settings are the eleven remaining model-check rows in the
+twelve `model_check.*` settings are the twelve remaining model-check rows in the
 engine table. For every
 accepted setting, the implementation SHALL map the name to exactly that
 bound and preserve all omitted bounds at their operation defaults. The
@@ -655,12 +663,13 @@ search that reaches the bound where the claim is not already held settles
 
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
-- The eleven `model_check.*` names are `model_check.max_states`,
+- The twelve `model_check.*` names are `model_check.max_states`,
   `model_check.max_transitions`, `model_check.max_automaton_states`,
   `model_check.witness_samples`, `model_check.max_walk_steps`,
   `model_check.max_witness_set`, `model_check.max_relation_tuples`,
   `model_check.max_live_instances`, `model_check.max_store_buffer`,
-  `model_check.max_messages`, `model_check.native_prepare_code_bytes`.
+  `model_check.max_messages`, `model_check.spill_memory_ceiling_bytes`,
+  `model_check.native_prepare_code_bytes`.
 - The thirteen `exact_prob.*` names are `exact_prob.max_states`,
   `exact_prob.max_transitions`, `exact_prob.max_automaton_states`,
   `exact_prob.max_iterations`, `exact_prob.precision_bits`,
@@ -777,7 +786,7 @@ projection is bounded by its owner's byte limit.
 | Bound owner | Stop cause | Settings |
    | --- | --- | --- |
 | Semantic value-size bounds | `value-limit` | `value.*`, `supplied.numeric_magnitude_bits`, `s3.rational_bits`, `s3.decimal_scale`, `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`, `exact_prob.precision_bits`, `exact_prob.max_precision_bits`, `exact_prob.max_rational_bits`, `exact_prob.max_clock_scale`, `exact_prob.max_clock_cap`, `hybrid.max_coefficient_bits` |
-| Retained, working or produced-output byte bounds | `storage-limit` | `storage.*`, `analysis.retained_bytes`, `i2.native_join_storage`, `i2.read_storage_bytes`, `monitor.preparation_storage`, `prepare.code_bytes`, `model_check.native_prepare_code_bytes`, `generate.output_bytes`, `emit.use_location_storage`, `plan_search.max_state_key_bytes`, `zone_check.max_zone_bytes`, `certificate_check.max_working_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_memory`, `export_evidence.max_output` |
+| Retained, working or produced-output byte bounds | `storage-limit` | `storage.*`, `analysis.retained_bytes`, `i2.native_join_storage`, `i2.read_storage_bytes`, `monitor.preparation_storage`, `prepare.code_bytes`, `model_check.native_prepare_code_bytes`, `model_check.spill_memory_ceiling_bytes`, `generate.output_bytes`, `emit.use_location_storage`, `plan_search.max_state_key_bytes`, `zone_check.max_zone_bytes`, `certificate_check.max_working_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_memory`, `export_evidence.max_output` |
 | Supplied or document input-byte bounds | `input-limit` | `extraction.source_bytes`, `s1.input_bytes`, `s3.input_bytes`, `intake.input_bytes`, `observation.input_bytes`, `identity.input_bytes`, `i2.input_bytes`, `replay.input_bytes`, `dependency.source_bytes`, `library.artifact_bytes`, `library.single_artifact_bytes`, `temporal_evidence.request_bytes`, `temporal_evidence.member_bytes`, `certificate_check.max_certificate_bytes`, `export_evidence.max_artifact` |
 | Discrete stage, engine and reader counts | `search-limit` | The remaining settings whose table limit kind is a record, node, edge, candidate, trial, state, transition, visit, sample, draw, iteration, witness, activation or test count, including `model.sequence_maximum`, `exact_prob.max_clocks`, `temporal_evidence.history_span`, `output.projected_nodes` and `progress.covered_positions` |
 | Live-frame bound | `live-frames` | `evaluation.live_occurrences` |
@@ -955,7 +964,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-7 | The settings operation exposes the eight value-size limits with finite defaults; each is `TBD(measurement)` until the QSL-4938 measured table lands, and no default is `u64::MAX`. A caller override changes only the selected setting. | Test (TC-921) |
 | FR-255-AC-8 | Every retained-storage owner reserves its finite byte bound before growth and releases reserved bytes when the value is dropped. Mandatory checker storage stops on denial; an optional cache skips or evicts; spilled keys remain included in logical retained bytes. | Test (TC-921) |
 | FR-255-AC-9 | Setting names are unique across value, storage, stage and engine limits and match the FSL setting-name grammar. A reached limit reports the owning setting, bound and needed size or count. | Test (TC-1161) |
-| FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161) |
+| FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; a ceiling of 1024 bytes that stops after spill names `spill_memory_bytes`, value 1024 and `model_check.spill_memory_ceiling_bytes`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161, TC-3245) |
 | FR-255-AC-14 | The settings operation given `smt_encoding.max_constants=8` returns `SmtEncodingLimits` with `max_constants` 8 and its other five members at their defaults, and given `smt.max_solver_steps=1000` and `smt.max_solver_time=5` returns `SmtRunLimits` with those values; given no operand it returns both at the engine table's defaults; given `smt.max_solver_time=0` or `smt_encoding.max_monitor_states=0` it returns a usage refusal naming the operand. A replay request's `stage_limits` entry `smt_encoding.max_constants` at 8 refuses at decode, naming the entry: a replay encodes no SMT query, so it consumes no `smt_encoding.*` setting ("Lifecycle caller-limit coverage"). FR-315-AC-40's `max_constants` 7 refusal names the row's limit name and setting, and FR-182-AC-14's solver stops name `max_solver_steps` with `smt.max_solver_steps` and `max_solver_time` with `smt.max_solver_time`. | Test (TC-1250) |
 | FR-255-AC-15 | The outer configuration defaults I2 logical storage to 16777216 (`i2.native_join_storage`) and strict-reader heap bytes to 268435456 (`i2.read_storage_bytes`). Library `V2ReadLimits` construction requires an explicit logical-storage ceiling. | Test (TC-721) |
 | FR-255-AC-16 | The library, replay `stage_limits`, and settings operation bind `i2.native_join_storage` and `i2.read_storage_bytes` independently to `V2ReadLimits.storage` and `V2ReadLimits.read_storage_bytes`. `handoff.native_join.storage` supplies the handoff allowance. | Test (TC-721) |
@@ -1013,6 +1022,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-68 | For an output storage denial, the typed failure retains its owner setting, byte bound and needed size. The wire stop contains the shared stop fields and publishes no partial answer. | Test (TC-720) |
 | FR-255-AC-69 | Replay claim binding counts population and member visits against its stage-local search bound and stops before the first visit beyond the bound, without debiting an evaluation or kernel counter. | Test |
 | FR-255-AC-70 | With one universe of at least three keys, population admission counts attempted key visits against its own finite `admission.*` stage bound and stops before copying a key beyond that bound. It does not debit a kernel or shared work counter. | Test |
+| FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
 | FR-255-AC-72 | For checked navigation and completion on a document without imports, the output owner reserves each output byte against `emit.output_bytes` before retention. A zero byte bound stops at the first byte reservation with a storage stop carrying the setting and needed size; no cumulative work limit participates, and a stale receipt exposes no denial or applicable payload. | Test (TC-720) |
 | FR-255-AC-73 | The settings operation lists `storage.checker_bytes` 1073741824, `storage.cache_bytes` 268435456, `storage.session_bytes` 268435456 and `storage.builder_bytes` 1073741824, each a finite default that is not `u64::MAX`; a caller override changes only the selected setting, and none of the four names appears under an unrelated operation's limits. | Test (TC-3312) |
 | FR-255-AC-74 | The certificate checker reserves its retained and working bytes against `storage.checker_bytes` before growing and releases them when the retained value is dropped, on success, failure and cancellation alike. A certificate whose retained data needs more than the bound returns FR-286's common `StopRecord` with cause `storage-limit`, setting `storage.checker_bytes`, the configured bound and the exact bytes needed, never an allocation failure and never a rejection of a valid certificate as invalid. An analysis item whose checker stops this way settles `incomplete` with `limit-reached`, limit `checker_bytes`, setting `storage.checker_bytes` and the configured bound, and the request's other items still run. | Test (TC-3312) |
