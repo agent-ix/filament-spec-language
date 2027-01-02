@@ -15,6 +15,7 @@ use fsl_analyze::monitor_session::{
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_semantic_value::checking::CheckMode;
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
@@ -938,7 +939,7 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
 fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     let world = world_source(&format!(
         "{UNIT}\n\
-         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(e.level < 2) }}"
+         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(r.level < 2) }}"
     ));
     let cancel = Cancel::new();
     let limits = MonitorLimits {
@@ -1013,7 +1014,7 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
 #[test]
 #[trace("FR-501-AC-20", "FR-643-AC-29")]
 fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
-    let world = world_source(&format!(
+    let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          profile w = \"{STAMPED}\";\n\
@@ -1021,8 +1022,9 @@ fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
          type Zero = Int[0, 0];\n\
          function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n\
          function refusingCount using v(n: Integer): Zero pure {{ count<Zero>(m in ints(sequence[n]): m > 0) }}\n\
-         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(e.level >= 2 and refusingCount(e.level) = 0) }}"
-    ));
+         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(r.level >= 2 and refusingCount(r.level) = 0) }}"
+    );
+    let world = world_source_mode(&source, Some(CheckMode::Kernel));
     let cancel = Cancel::new();
     let request = || MonitorOpen {
         clauses: clauses(&["RefusalProbe"]),
