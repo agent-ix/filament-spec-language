@@ -136,7 +136,7 @@ fn graph_row_preserves_listed_relationship_extents() {
         let mut eval = route.exec();
         let system = ModelSystem::new(subject.simulation, &mut eval).unwrap();
         let roots = system.initial_states(&eval).unwrap();
-        let [initial] = roots.as_slice() else {
+        let [initial] = roots else {
             panic!("expected one admitted initial state");
         };
         let relation = system
