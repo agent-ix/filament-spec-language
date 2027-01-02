@@ -263,162 +263,52 @@ fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
-fn native_fairness_regression_request(ws: &Workspace, program: &str) -> std::path::PathBuf {
-    let spec = include_str!("native_model_oracle/fixtures/tank.semantic-ir.json")
-        .replace("example/tank", "example/tank-spec");
-    ws.write("tank-spec.semantic-ir.json", spec.as_bytes());
-    ws.write(
-        "tank.semantic-ir.json",
-        include_str!("native_model_oracle/fixtures/tank.semantic-ir.json").as_bytes(),
-    );
-    ws.write(
-        "tank-0.json",
-        include_str!("native_model_oracle/fixtures/tank-0.json").as_bytes(),
-    );
-    ws.write("native-refinement-finding.fsl", program.as_bytes());
-    ws.write(
-        "analyze.json",
-        json!({"format": "native-analyze/1", "request": {
-            "models": [
-                {"format": "semantic-ir/2.0.0", "source": {"file": "tank-spec.semantic-ir.json",
-                    "authority": "example", "identity": "example:engines/tank-spec",
-                    "document": "model", "formal_revision": 1}},
-                {"format": "semantic-ir/2.0.0", "source": {"file": "tank.semantic-ir.json",
-                    "authority": "example", "identity": "example:engines/tank",
-                    "document": "model", "formal_revision": 1}}
-            ],
-            "program": {"source": {"file": "native-refinement-finding.fsl", "authority": "example",
-                "identity": "example:tests/native-refinement-finding", "document": "nativefinding",
-                "formal_revision": 1}},
-            "documents": [{"file": "tank-0.json"}],
-            "items": [{"claim": "TankRefinesSpec", "kind": "refinement",
-                "temporal": {"item_kind": "refinement"}}],
-            "deadline_ms": 20000
-        }}).to_string().as_bytes(),
-    )
-}
-
-// Focused and independently authored to exercise native refinement finding retention.
-const NATIVE_FAIRNESS_REGRESSION_RULE: &str = r#"language "ix:native" edition "1-draft";
-profile v = "filament.model.complete/v1";
-profile inf = "filament.temporal.infinite-trace/v1";
-model Spec = "example/tank-spec";
-model K = "example/tank";
-pre SpecFillBelowTop using v on Spec::Tank::fill { self.level < 3 }
-post SpecFillAddsOne using v on Spec::Tank::fill { self.level = pre(self.level) + 1 }
-pre SpecDrainAboveZero using v on Spec::Tank::drain { self.level > 0 }
-post SpecDrainSubtractsOne using v on Spec::Tank::drain { self.level = pre(self.level) - 1 }
-pre FillBelowTop using v on K::Tank::fill { self.level < 3 }
-post FillAddsOne using v on K::Tank::fill { self.level = pre(self.level) + 1 }
-pre DrainAlways using v on K::Tank::drain { true }
-post DrainFlips using v on K::Tank::drain { self.level = 3 - pre(self.level) }
-refinement TankRefinesSpec using inf abstract Spec concrete K {
-  population Spec::tanks from K::tanks;
-  object Spec::Tank from K::Tank { level = self.level; }
-  step K::Tank::fill -> Spec::Tank::fill(self);
-  step K::Tank::drain -> Spec::Tank::drain(self);
-  assume fair weak each K::Tank::drain;
-  ensure fair strong each Spec::Tank::drain;
-}
-"#;
-
+/// Reversing the counter puts the abstract object at its upper bound
+/// while the concrete object can still increment. The first edge must
+/// refute safety before any infinite-trace obligation is considered.
 #[trace("TC-1590", "FR-286-AC-14")]
 #[test]
-fn native_strong_fairness_refinement_finding_is_retained_at_the_public_entry() {
-    let ws = Workspace::new("family-refinement-strong-fairness-native-finding");
-    let run = analyze(&native_fairness_regression_request(
-        &ws,
-        NATIVE_FAIRNESS_REGRESSION_RULE,
-    ));
-    let document = run.document();
-    assert_eq!(run.exit, 10, "{document}");
-    let item = &document["items"][0];
-    assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["record"]["settled_by"], "result", "{item}");
-    let history = &item["counterexample"];
-    assert_eq!(history["initial_state"], 0, "{history}");
-    assert_eq!(history["trace_position"], 1, "{history}");
-    assert_eq!(history["loop"], json!([]), "{history}");
-    assert_eq!(
-        history["refinement_failure"]["kind"],
-        "AbstractStepRejected",
-        "{item}"
-    );
-    assert_eq!(
-        item["counterexample"]["refinement_failure"]["cause"]["clause"],
-        "SpecDrainAboveZero",
-        "{item}"
-    );
-    assert_eq!(
-        item["counterexample"]["prefix"].as_array().map(Vec::len),
-        Some(1),
-        "{item}"
-    );
-    assert_eq!(
-        item["counterexample"]["prefix"][0]["transition"]["operation"],
-        "ix://example/tank/Tank/drain",
-        "the native finding must retain the concrete drain operation: {item}"
-    );
-    let post = crate::analyze_cli_support::decoded_state(
-        &item["counterexample"]["prefix"][0]["post_state"],
-    );
-    assert_eq!(
-        post["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]
-            ["value"]["value"],
-        "3",
-        "the concrete drain jumps 0 -> 3, so the abstract drain is rejected: {item}"
-    );
-}
-
-#[trace("TC-1590", "FR-286-AC-14")]
-#[test]
-fn strong_fairness_refinement_controls_separate_fairness_from_drain_mapping() {
-    let no_fairness = NATIVE_FAIRNESS_REGRESSION_RULE
-        .replace("  assume fair weak each K::Tank::drain;\n", "")
-        .replace("  ensure fair strong each Spec::Tank::drain;\n", "");
-    let bad_drain_without_fairness = Workspace::new("family-refinement-no-fairness-bad-drain");
-    let run = analyze(&native_fairness_regression_request(
-        &bad_drain_without_fairness,
-        &no_fairness,
-    ));
-    let item = &run.document()["items"][0];
+fn strong_fairness_refinement_preserves_the_native_disabled_step() {
+    let ws = Workspace::new("family-refinement-native-edge");
+    let fair = "assume fair weak each M::Counter::inc;\nensure fair strong each Spec::Counter::inc;\n";
+    let body = refinement("Reversed", "3 - self.value", fair)
+        + &refinement("Forward", "self.value", fair)
+        + &refinement("ReversedPlain", "3 - self.value", "")
+        + &refinement("ForwardPlain", "self.value", "");
+    let items = ["Reversed", "Forward", "ReversedPlain", "ForwardPlain"].map(|claim| {
+        // Start the specification at the image of the concrete state, so
+        // the first divergence is the step, even for the reversed mapping.
+        json!({"claim": claim, "kind": "refinement",
+            "temporal": {"item_kind": "refinement", "abstract_subject": null}})
+    });
+    let run = analyze(&refinement_request(&ws, &body, json!(items)));
     assert_eq!(run.exit, 10, "{}", run.document());
-    assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["record"]["settled_by"], "result", "{item}");
-    assert_eq!(item["counterexample"]["trace_position"], 1, "{item}");
-    assert_eq!(item["counterexample"]["loop"], json!([]), "{item}");
-    assert_eq!(
-        item["counterexample"]["refinement_failure"]["cause"]["clause"],
-        "SpecDrainAboveZero",
-        "{item}"
-    );
-
-    let matched_drain = NATIVE_FAIRNESS_REGRESSION_RULE
-        .replace(
-            "pre DrainAlways using v on K::Tank::drain { true }",
-            "pre DrainAboveZero using v on K::Tank::drain { self.level > 0 }",
-        )
-        .replace(
-            "post DrainFlips using v on K::Tank::drain { self.level = 3 - pre(self.level) }",
-            "post DrainSubtractsOne using v on K::Tank::drain { self.level = pre(self.level) - 1 }",
+    assert_eq!(results(&run, 4), ["refuted", "proved", "refuted", "proved"]);
+    for index in [0, 2] {
+        let item = run.item(index);
+        assert_eq!(item["record"]["settled_by"], "result", "{item}");
+        let witness = &item["counterexample"];
+        assert_eq!(witness["initial_state"], 0, "{witness}");
+        assert_eq!(witness["trace_position"], 1, "{witness}");
+        assert_eq!(witness["loop"], json!([]), "{witness}");
+        let failure = &witness["refinement_failure"];
+        assert_eq!(failure["kind"], "AbstractStepRejected", "{failure}");
+        assert_eq!(failure["cause"]["clause"], "SpecCanInc", "{failure}");
+        let prefix = witness["prefix"].as_array().expect("concrete prefix");
+        assert_eq!(prefix.len(), 1, "{witness}");
+        assert_eq!(
+            prefix[0]["transition"]["operation"],
+            "ix://test/counter/Counter/inc",
+            "{witness}"
         );
-    let matched_with_fairness = Workspace::new("family-refinement-matched-drain-fairness");
-    let run = analyze(&native_fairness_regression_request(
-        &matched_with_fairness,
-        &matched_drain,
-    ));
-    assert_eq!(run.exit, 0, "{}", run.document());
-    assert_eq!(label(&run.document()["items"][0]), "proved");
-
-    let matched_without_fairness = Workspace::new("family-refinement-matched-drain-no-fairness");
-    let run = analyze(&native_fairness_regression_request(
-        &matched_without_fairness,
-        &matched_drain
-            .replace("  assume fair weak each K::Tank::drain;\n", "")
-            .replace("  ensure fair strong each Spec::Tank::drain;\n", ""),
-    ));
-    assert_eq!(run.exit, 0, "{}", run.document());
-    assert_eq!(label(&run.document()["items"][0]), "proved");
+        let post = crate::analyze_cli_support::decoded_state(&prefix[0]["post_state"]);
+        assert_eq!(
+            post["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]
+                ["value"]["value"],
+            "1",
+            "the concrete counter advanced from zero to one: {witness}"
+        );
+    }
 }
 
 /// FSpec FR-368: an `abstract_subject` whose `identity` is not the
