@@ -92,9 +92,9 @@ impl<'s> PreparedActions<'s> {
         if total != u128::from(count) {
             return Ok(None);
         }
-        if plan.position_executor().is_none() {
+        let Some(executor) = plan.position_executor() else {
             return Ok(None);
-        }
+        };
         let mut positions = Vec::new();
         let mut direct_order = Vec::new();
         positions

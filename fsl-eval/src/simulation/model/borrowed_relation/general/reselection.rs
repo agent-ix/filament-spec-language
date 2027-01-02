@@ -144,6 +144,17 @@ impl Reselection {
         self.capture_pressure = false;
     }
 
+    pub(super) fn resident_usage(&self, mut base: ResidentUsage) -> ResidentUsage {
+        base.staged_output_slots += self.selected.capacity() as u128;
+        base.staged_output_bytes += u128::from(selected_slots_bytes(self.selected.capacity()));
+        base.staged_output_bytes += u128::from(self.weight);
+        if let Some((_, key, post)) = &self.after {
+            base.merge_workspace_bytes +=
+                u128::from(key.bytes()) + u128::from(post.as_ref().map_or(0, StorageLease::bytes));
+        }
+        base
+    }
+
     pub(super) fn downshift(&mut self) -> bool {
         if self.key_only || (self.selected.is_empty() && self.after.is_some()) {
             self.rank_only = true;
@@ -282,16 +293,21 @@ impl Reselection {
         &mut self,
         bytes: usize,
         charge_event: bool,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let mut item = self.selected.peek_mut().ok_or_else(|| stop(BROKEN))?;
         if matches!(item.event, Event::KeyOnly) {
+            capacity.add(0, bytes as u128)?;
             item._event_lease = charge_event
                 .then(|| eval.builder().reserve(filament_exact::length_amount(bytes)))
                 .transpose()
                 .map_err(ExpansionFailure::from_stop)?;
             item.event = capture(&item.key)?;
+            self.weight = self
+                .weight
+                .saturating_add(filament_exact::length_amount(bytes));
         }
         Ok(())
     }
@@ -299,21 +315,25 @@ impl Reselection {
     fn reserve_slots(
         &mut self,
         slots: usize,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let previous = self.backing.as_ref().map_or(0, StorageLease::bytes);
+        let old_slots = self.selected.capacity() as u128;
+        let prior = *capacity.usage;
+        capacity.add(slots as u128, u128::from(selected_slots_bytes(slots)))?;
         let peak = previous.saturating_add(selected_slots_bytes(slots));
-        let backing = match &mut self.backing {
-            Some(backing) => {
-                backing.resize(peak).map_err(ExpansionFailure::from_stop)?;
-                backing
-            }
-            slot @ None => slot.insert(
-                eval.builder()
-                    .reserve(peak)
-                    .map_err(ExpansionFailure::from_stop)?,
-            ),
+        let admission = match &mut self.backing {
+            Some(backing) => backing.resize(peak),
+            slot @ None => eval.builder().reserve(peak).map(|lease| {
+                slot.insert(lease);
+            }),
         };
+        if let Err(stop) = admission {
+            capacity.restore(prior)?;
+            return Err(ExpansionFailure::from_stop(stop));
+        }
+        let backing = self.backing.as_mut().ok_or_else(|| stop(BROKEN))?;
         if self
             .selected
             .try_reserve_exact(slots - self.selected.len())
@@ -326,7 +346,11 @@ impl Reselection {
         }
         backing
             .resize(selected_slots_bytes(self.selected.capacity()))
-            .map_err(ExpansionFailure::from_stop)
+            .map_err(ExpansionFailure::from_stop)?;
+        let mut settled = prior;
+        settled.staged_output_slots += self.selected.capacity() as u128 - old_slots;
+        settled.staged_output_bytes += u128::from(backing.bytes() - previous);
+        capacity.restore(settled)
     }
 
     fn fit(
@@ -334,18 +358,25 @@ impl Reselection {
         key: &Key,
         bytes: u64,
         pending: u64,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<bool, ExpansionFailure> {
         loop {
             if self.selected.is_empty() {
                 // The first remaining event may use a lone slot and more
                 // than the usual page allowance.
+                let mut settled = *capacity.usage;
+                settled.staged_output_slots -= self.selected.capacity() as u128;
+                settled.staged_output_bytes -=
+                    u128::from(selected_slots_bytes(self.selected.capacity()));
                 self.selected = BinaryHeap::new();
                 self.backing = None;
-                if let Err(failure) = self.reserve_slots(1, eval) {
+                capacity.restore(settled)?;
+                if let Err(failure) = self.reserve_slots(1, capacity, eval) {
                     self.capture_pressure = builder_pressure(&failure);
                     return Err(failure);
                 }
+                capacity.add(0, u128::from(bytes))?;
                 return Ok(true);
             }
             let len = self.selected.len();
@@ -356,14 +387,23 @@ impl Reselection {
                 && payload.saturating_add(selected_slots_bytes(slots.max(len + 1))) <= self.capacity
                 && pending <= free()
             {
-                if len < slots {
-                    return Ok(true);
-                }
-                match self.reserve_slots(len + 1, eval) {
-                    Ok(()) if pending <= free() => return Ok(true),
-                    Ok(()) => {}
-                    Err(failure) if builder_pressure(&failure) => {}
-                    Err(failure) => return Err(failure),
+                let room = if len < slots {
+                    true
+                } else {
+                    match self.reserve_slots(len + 1, capacity, eval) {
+                        Ok(()) => pending <= free(),
+                        Err(failure) if builder_pressure(&failure) || output_pressure(&failure) => {
+                            false
+                        }
+                        Err(failure) => return Err(failure),
+                    }
+                };
+                if room {
+                    match capacity.add(0, u128::from(bytes)) {
+                        Ok(()) => return Ok(true),
+                        Err(failure) if output_pressure(&failure) => {}
+                        Err(failure) => return Err(failure),
+                    }
                 }
             }
             self.more = true;
@@ -372,6 +412,10 @@ impl Reselection {
             }
             let removed = self.selected.pop().ok_or_else(|| stop(BROKEN))?;
             self.weight -= removed.weight;
+            let mut settled = *capacity.usage;
+            settled.staged_output_bytes -= u128::from(removed.weight);
+            drop(removed);
+            capacity.restore(settled)?;
         }
     }
 
@@ -379,12 +423,15 @@ impl Reselection {
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         row: RowRef<'_>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
-        relation.leased_canonical_key(row, eval).map_err(|failure| {
-            self.capture_pressure = builder_pressure(&failure);
-            failure
-        })
+        relation
+            .leased_canonical_key(row, eval, |bytes| capacity.reserve_merge(u128::from(bytes)))
+            .map_err(|failure| {
+                self.capture_pressure = builder_pressure(&failure);
+                failure
+            })
     }
 
     fn offer(
@@ -393,6 +440,32 @@ impl Reselection {
         event_bytes: usize,
         charge_event: bool,
         post_lease: Option<StorageLease>,
+        capacity: &mut StageCapacity<'_>,
+        eval: &EvalContext<'_>,
+        capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let merge_bytes = post_lease.as_ref().map_or(0, StorageLease::bytes);
+        let result = self.offer_inner(
+            key,
+            event_bytes,
+            charge_event,
+            post_lease,
+            capacity,
+            eval,
+            capture,
+        );
+        let released = capacity.release_merge(u128::from(merge_bytes));
+        result?;
+        released
+    }
+
+    fn offer_inner(
+        &mut self,
+        key: Key,
+        event_bytes: usize,
+        charge_event: bool,
+        post_lease: Option<StorageLease>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
         capture: impl FnOnce(&Key) -> Result<Event, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
@@ -414,7 +487,7 @@ impl Reselection {
         };
         let pending = key_bytes.saturating_add(event_bytes);
         let weight = pending.saturating_add(post_lease.as_ref().map_or(0, StorageLease::bytes));
-        if !self.fit(&key, weight, pending, eval)? {
+        if !self.fit(&key, weight, pending, capacity, eval)? {
             return Ok(());
         }
         let key_lease = eval.builder().reserve(key_bytes).map_err(|stop| {
@@ -466,6 +539,7 @@ impl Reselection {
         result: Option<Value>,
         effects: FrameEffects<'_>,
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = if self.distinguish_results {
@@ -514,11 +588,12 @@ impl Reselection {
             ))
         };
         if self.rank_request.is_some() {
+            capacity.add(1, bytes as u128)?;
             self.rank_reply = Some(rank::Reply::Captured(capture()?, None));
             return Ok(());
         }
         if target == Some(true) {
-            return self.capture_target(bytes, false, eval, |_| capture());
+            return self.capture_target(bytes, false, capacity, eval, |_| capture());
         }
         let transition =
             match transition {
@@ -529,14 +604,16 @@ impl Reselection {
                     })?)
                     .clone(),
             };
-        let (post_key, post_lease) = self.post_key(relation, post, eval)?;
+        let (post_key, post_lease) = self.post_key(relation, post, capacity, eval)?;
         let key = Key {
             transition: Some(transition),
             post: Some(post_key),
             clause: None,
             source,
         };
-        self.offer(key, bytes, false, Some(post_lease), eval, |_| capture())
+        self.offer(key, bytes, false, Some(post_lease), capacity, eval, |_| {
+            capture()
+        })
     }
 
     pub(super) fn finding(
@@ -547,6 +624,7 @@ impl Reselection {
         candidate: Option<RowRef<'_>>,
         clause: String,
         reason: Arc<ClauseOutcome>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = self.source_finding;
@@ -570,7 +648,7 @@ impl Reselection {
             .map_err(|error| super::super::canonical::expansion_failure(error.into()))?;
         let (post, post_lease) = match candidate.filter(|_| target.is_none()) {
             Some(row) => {
-                let (bytes, lease) = self.post_key(relation, row, eval)?;
+                let (bytes, lease) = self.post_key(relation, row, capacity, eval)?;
                 (Some(bytes), Some(lease))
             }
             None => (None, None),
@@ -589,6 +667,15 @@ impl Reselection {
             ))
             .saturating_add(clause.capacity());
         if self.rank_request.is_some() {
+            let merge_bytes = post_lease.as_ref().map_or(0, StorageLease::bytes);
+            capacity.add(
+                1,
+                bytes as u128
+                    + post_lease
+                        .as_ref()
+                        .map_or(0, |lease| u128::from(lease.bytes()))
+                    + u128::from(post_lease.is_some()) * state_key_control_bytes() as u128,
+            )?;
             let lease = match post_lease {
                 Some(mut lease) => {
                     let owned = bytes.saturating_add(state_key_control_bytes());
@@ -619,6 +706,7 @@ impl Reselection {
                 },
                 Some(lease),
             ));
+            capacity.release_merge(u128::from(merge_bytes))?;
             return Ok(());
         }
         let bytes = bytes.saturating_add(candidate_bytes.map_or(0, state_key_bytes));
@@ -672,15 +760,16 @@ impl Reselection {
             })
         };
         if target == Some(true) {
-            return self.capture_target(bytes, true, eval, capture);
+            return self.capture_target(bytes, true, capacity, eval, capture);
         }
-        self.offer(key, bytes, true, post_lease, eval, capture)
+        self.offer(key, bytes, true, post_lease, capacity, eval, capture)
     }
 
     pub(super) fn reject(
         &mut self,
         occurrence: ActionOccurrence,
         reason: Option<Arc<ClauseOutcome>>,
+        capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         let source = occurrence.ordinal().0;
@@ -693,6 +782,10 @@ impl Reselection {
             }
             Some(rank::Request::Capture { source: selected }) => {
                 if source == selected {
+                    let bytes = reason
+                        .as_deref()
+                        .map_or(0, super::super::super::retained::arc_allocation);
+                    capacity.add(1, bytes as u128)?;
                     let lease = reason
                         .as_ref()
                         .map(|value| {
@@ -724,8 +817,8 @@ impl Reselection {
         let capture = |_: &Key| Ok(Event::Rejection { occurrence, reason });
         match self.target_matches(key.source) {
             Some(false) => Ok(()),
-            Some(true) => self.capture_target(bytes, true, eval, capture),
-            None => self.offer(key, bytes, true, None, eval, capture),
+            Some(true) => self.capture_target(bytes, true, capacity, eval, capture),
+            None => self.offer(key, bytes, true, None, capacity, eval, capture),
         }
     }
 
@@ -751,6 +844,7 @@ impl Reselection {
             )?;
             self.after = Some((item.key, item.key_lease, item.post_lease));
         }
+        self.weight = 0;
         self.backing = None;
         self.target = false;
         Ok((self.more, finding))
@@ -766,18 +860,24 @@ impl Reselection {
         mut scan: impl FnMut(
             &mut Self,
             &mut EvalContext<'_>,
+            &mut S,
         ) -> Result<ExpansionSummary, ExpansionFailure>,
     ) -> Result<bool, S::Error> {
         let mut finding = false;
         loop {
             let Some(source) = rank::choose(self.phase, self.rank_watermark, |request| {
-                self.scan_rank(request, eval, &mut scan)
+                self.scan_rank(request, eval, |projection, eval| {
+                    scan(projection, eval, sink)
+                })
             })?
             else {
                 return Ok(finding);
             };
-            let Some(rank::Reply::Captured(event, _lease)) =
-                self.scan_rank(rank::Request::Capture { source }, eval, &mut scan)?
+            let Some(rank::Reply::Captured(event, _lease)) = self.scan_rank(
+                rank::Request::Capture { source },
+                eval,
+                |projection, eval| scan(projection, eval, sink),
+            )?
             else {
                 return Err(stop(BROKEN).into());
             };
@@ -790,10 +890,7 @@ impl Reselection {
         &mut self,
         request: rank::Request,
         eval: &mut EvalContext<'_>,
-        scan: &mut impl FnMut(
-            &mut Self,
-            &mut EvalContext<'_>,
-        ) -> Result<ExpansionSummary, ExpansionFailure>,
+        scan: impl FnOnce(&mut Self, &mut EvalContext<'_>) -> Result<ExpansionSummary, ExpansionFailure>,
     ) -> Result<Option<rank::Reply>, ExpansionFailure> {
         self.rank_request = Some(request);
         self.source_finding = 0;
@@ -1006,6 +1103,56 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn native_pressure_keeps_the_first_reselection_slot() {
+        use fsl_foundation::native_execution_limits::{
+            NativeExecutionBudget, NativeExecutionLimitsV1,
+        };
+        crate::simulation::test_route::with_ctx(|eval| {
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                staged_output_slots: 1,
+                staged_output_bytes: selected_slots_bytes(1),
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut lease = budget.reserve(ResidentUsage::default()).unwrap();
+            let mut admitted = ResidentUsage::default();
+            let mut resize = |usage| {
+                lease
+                    .resize(usage)
+                    .map_err(|stop| ExpansionFailure::Stopped(*stop))
+            };
+            let mut capacity = StageCapacity {
+                usage: &mut admitted,
+                resize: &mut resize,
+            };
+            let mut projection = Reselection::new(Phase::Rejections);
+            projection.start_page(eval);
+            for source in [3, 2, 4] {
+                projection
+                    .reject(
+                        ActionOccurrence::general(
+                            1,
+                            NativeParentOrdinal(0),
+                            1,
+                            NativeRowOrdinal(source),
+                        ),
+                        None,
+                        &mut capacity,
+                        eval,
+                    )
+                    .unwrap();
+            }
+            assert!(projection.more);
+            assert_eq!(projection.selected.peek().unwrap().key.source, 2);
+            assert_eq!(capacity.usage.staged_output_slots, 1);
+            assert_eq!(
+                capacity.usage.staged_output_bytes,
+                u128::from(selected_slots_bytes(1))
+            );
+        });
+    }
+
+    #[test]
     #[trace("FR-1097-AC-9", "FR-1070-AC-14")]
     fn bounded_page_reclaims_slots_only_for_an_earlier_wide_event() {
         let slot = selected_slots_bytes(1);
@@ -1015,7 +1162,13 @@ mod tests {
         let _scratch = eval.builder().reserve(2 * slot).unwrap();
         let mut projection = Reselection::new(Phase::Rejections);
         projection.start_page(&eval);
-        let offer = |projection: &mut Reselection, source, bytes| {
+        let mut usage = ResidentUsage::default();
+        let mut resize = |_| Ok(());
+        let mut capacity = StageCapacity {
+            usage: &mut usage,
+            resize: &mut resize,
+        };
+        let mut offer = |projection: &mut Reselection, source, bytes| {
             projection
                 .offer(
                     Key {
@@ -1027,6 +1180,7 @@ mod tests {
                     bytes,
                     true,
                     None,
+                    &mut capacity,
                     &eval,
                     |_| {
                         Ok(Event::Rejection {
@@ -1063,9 +1217,14 @@ mod tests {
         let storage = StorageBudget::new(StorageClass::Builder, 2 * slot);
         let eval = EvalContext::route_root_with_owner(&bounds, storage);
         let mut projection = Reselection::new(Phase::Successors);
+        let mut capacity = StageCapacity {
+            usage: &mut ResidentUsage::default(),
+            resize: &mut |_| Ok(()),
+        };
         for _ in 0..2 {
             projection.start_page(&eval);
             let key = eval.builder().reserve(2 * slot - slot / 2).unwrap();
+            capacity.reserve_merge(u128::from(key.bytes())).unwrap();
             let failure = projection
                 .offer(
                     Key {
@@ -1077,6 +1236,7 @@ mod tests {
                     0,
                     false,
                     Some(key),
+                    &mut capacity,
                     &eval,
                     |_| panic!("the first slot cannot fit alongside the provisional key"),
                 )

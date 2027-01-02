@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retain the already selected result independently of its C1 row.
 
-use super::super::rank_domain::reserve_selected;
 use super::frame::ScalarResult;
 use super::*;
 
@@ -27,10 +26,6 @@ enum ResultProjection {
     #[default]
     Unselected,
     Constants,
-    Domain {
-        domain: Option<Domain>,
-        _lease: StorageLease,
-    },
     Save,
 }
 
@@ -54,22 +49,10 @@ impl CheckedResults {
         if matches!(self.projection, ResultProjection::Unselected) {
             self.projection = match source {
                 InvocationResults::Constants(_) => ResultProjection::Constants,
-                InvocationResults::Enumerated(domain) => {
-                    match reserve_selected(domain, capacity, eval)? {
-                        Some(lease) => ResultProjection::Domain {
-                            domain: None,
-                            _lease: lease,
-                        },
-                        None => ResultProjection::Save,
-                    }
-                }
                 _ => ResultProjection::Save,
             };
         }
-        if matches!(
-            self.projection,
-            ResultProjection::Constants | ResultProjection::Domain { .. }
-        ) {
+        if matches!(self.projection, ResultProjection::Constants) {
             return Ok(ResultChoice::Rank(rank));
         }
         let value = result.ok_or_else(|| stop(BROKEN))?;
@@ -85,19 +68,6 @@ impl CheckedResults {
         let index = self.saved.len();
         capacity.push(&mut self.saved, SavedValue { value, _lease }, false, eval)?;
         Ok(ResultChoice::Saved(index))
-    }
-
-    pub(super) fn finish(
-        &mut self,
-        source: &mut Option<InvocationResults<'_>>,
-    ) -> Result<(), ExpansionFailure> {
-        if let ResultProjection::Domain { domain, .. } = &mut self.projection {
-            let Some(InvocationResults::Enumerated(selected)) = source.take() else {
-                return Err(stop(BROKEN));
-            };
-            *domain = Some(selected);
-        }
-        Ok(())
     }
 
     pub(super) fn value(
@@ -117,16 +87,6 @@ impl CheckedResults {
                         .and_then(|frame| frame.results.as_ref())
                         .and_then(|constants| constants.get(rank))
                         .ok_or_else(|| stop(BROKEN))?
-                }
-                ResultProjection::Domain {
-                    domain: Some(domain),
-                    ..
-                } => {
-                    return domain
-                        .nth(rank, eval)
-                        .map_err(construction_stop)?
-                        .map(Some)
-                        .ok_or_else(|| stop(BROKEN));
                 }
                 _ => return Err(stop(BROKEN)),
             },

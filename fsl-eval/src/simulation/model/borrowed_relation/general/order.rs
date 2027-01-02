@@ -206,6 +206,10 @@ fn bind_fields(
 }
 
 impl CheckedOrder {
+    pub(super) fn holds_runs(&self) -> bool {
+        self.groups.iter().any(|group| !group.runs.is_empty())
+    }
+
     // A structural proof for an unconditional scalar frame. This
     // descriptor can regenerate checked row/key projections without an
     // evaluator, while the parent cursor retains its original attempt charge.
@@ -266,7 +270,6 @@ impl CheckedOrder {
         binding: u128,
         base: u128,
         frame: &mut Frame<'_>,
-        results: &mut Option<InvocationResults<'_>>,
     ) -> Result<(), ExpansionFailure> {
         if let Some(group) = self
             .groups
@@ -281,7 +284,6 @@ impl CheckedOrder {
                 .filter(|run| run.base == base)
             {
                 run.frame.take_domains(frame)?;
-                run.results.finish(results)?;
             }
         }
         Ok(())
@@ -377,10 +379,9 @@ impl CheckedOrder {
                 return run.frame.accept(choice, result, capacity, eval);
             }
         }
-        let key = relation
-            .canonical_key_bytes(post, eval)
-            .map_err(super::super::canonical::expansion_failure)?;
-        let key = self.store_key(key, capacity, eval)?;
+        let (key, lease) = relation
+            .leased_canonical_key(post, eval, |bytes| capacity.add(0, u128::from(bytes)))?;
+        let key = self.store_key(key, Some(lease), capacity, eval)?;
         let needed = self.entries.len() + 1;
         capacity.reserve(&mut self.entries, needed, true, eval)?;
         let choice_word = u64::try_from(choice).ok().filter(|_| {
@@ -497,16 +498,21 @@ impl CheckedOrder {
     fn store_key(
         &mut self,
         key: Vec<u8>,
+        lease: Option<StorageLease>,
         capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<KeySlice, ExpansionFailure> {
         let Some((anchor, _)) = self.anchor.as_ref() else {
             let prefix = index(key.len())?;
-            capacity.add(0, key.capacity() as u128)?;
-            let lease = eval
-                .builder()
-                .reserve(key.capacity() as u64)
-                .map_err(ExpansionFailure::from_stop)?;
+            let lease = match lease {
+                Some(lease) => lease,
+                None => {
+                    capacity.add(0, key.capacity() as u128)?;
+                    eval.builder()
+                        .reserve(key.capacity() as u64)
+                        .map_err(ExpansionFailure::from_stop)?
+                }
+            };
             self.anchor = Some((key, lease));
             return Ok(KeySlice {
                 prefix,
@@ -528,6 +534,12 @@ impl CheckedOrder {
         capacity.reserve(&mut self.key_bytes, needed, false, eval)?;
         for &byte in differing {
             self.key_bytes.push(byte, eval)?;
+        }
+        if let Some(lease) = lease {
+            let bytes = lease.bytes();
+            drop(lease);
+            drop(key);
+            capacity.release(0, u128::from(bytes))?;
         }
         Ok(KeySlice {
             prefix: index(prefix)?,
@@ -604,7 +616,7 @@ impl CheckedOrder {
                 released?;
             } else {
                 for entry in entries {
-                    delivery.publish_saved(entry, eval, sink)?;
+                    delivery.publish_saved(entry, usage, eval, sink)?;
                 }
             }
         }
@@ -725,7 +737,11 @@ mod tests {
             let keys: [&[u8]; 5] = [b"aabbzz", b"aab", b"\xffzz", b"aabczz", b"aabbzz"];
             let slices: Vec<_> = keys
                 .iter()
-                .map(|key| order.store_key(key.to_vec(), &mut capacity, ctx).unwrap())
+                .map(|key| {
+                    order
+                        .store_key(key.to_vec(), None, &mut capacity, ctx)
+                        .unwrap()
+                })
                 .collect();
             let anchor = &order.anchor.as_ref().unwrap().0;
             for (left, expected) in slices.iter().zip(keys) {
@@ -751,6 +767,7 @@ impl CompactStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let post = relation
@@ -771,6 +788,7 @@ impl CompactStep {
             parent,
             post,
             context,
+            admit,
             eval,
         )
     }
@@ -786,6 +804,7 @@ impl Group {
         parent: RowRef<'_>,
         post: RowRef<'_>,
         context: &ObservationContext<'_>,
+        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<TicketArc<StagedStep>, ExpansionFailure> {
         let (binding, parent_id, visit, _) = context.relation.ok_or_else(|| stop(BROKEN))?;
@@ -835,6 +854,7 @@ impl Group {
             projection.origins,
             effects,
             count,
+            admit,
             eval,
         )?;
         TicketArc::try_new(step).map_err(|_| allocation::<StagedStep>())
@@ -876,17 +896,20 @@ impl Delivery<'_, '_, '_, '_> {
     fn publish_saved<S: SuccessorSink>(
         &mut self,
         entry: &Entry,
+        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let group = &self.groups[entry.group as usize];
-        let step = if entry.saved & COMPACT_BIT != 0 {
+        let reconstructed = entry.saved & COMPACT_BIT != 0;
+        let step = if reconstructed {
             self.compact[(entry.saved & !COMPACT_BIT) as usize].reopen(
                 group,
                 self.relation,
                 self.parent,
                 self.context,
+                |bytes| admit_reconstructed(usage, bytes, sink),
                 eval,
             )?
         } else {
@@ -894,7 +917,7 @@ impl Delivery<'_, '_, '_, '_> {
                 .take()
                 .ok_or_else(|| stop(BROKEN))?
         };
-        StagedStep::publish_labeled(
+        let result = StagedStep::publish_labeled(
             &step,
             self.relation,
             self.parent,
@@ -902,7 +925,16 @@ impl Delivery<'_, '_, '_, '_> {
             group,
             eval,
             sink,
-        )
+        );
+        drop(step);
+        if reconstructed {
+            let released = sink.resize_producer(usage);
+            result?;
+            released?;
+            Ok(())
+        } else {
+            result
+        }
     }
 
     #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
@@ -946,7 +978,7 @@ impl Delivery<'_, '_, '_, '_> {
                 if let Some(step) = only {
                     // The semantic pass validated this row's key. A singleton
                     // label group has no post-key or occurrence tie to order.
-                    return self.publish_generated(step, &mut values, out, eval, sink);
+                    return self.publish_generated(step, &mut values, out, self.usage, eval, sink);
                 }
                 return Ok(());
             }
@@ -960,10 +992,10 @@ impl Delivery<'_, '_, '_, '_> {
                         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                         let row =
                             run.row(choice, self.relation, self.parent, &mut values, out, eval)?;
-                        let key = self
-                            .relation
-                            .canonical_key_bytes(row, eval)
-                            .map_err(super::super::canonical::expansion_failure)?;
+                        let (key, scratch) =
+                            self.relation.leased_canonical_key(row, eval, |bytes| {
+                                page.admit_key_scratch(bytes, sink)
+                            })?;
                         let absolute = run
                             .base
                             .checked_add(u128::from(choice))
@@ -982,6 +1014,7 @@ impl Delivery<'_, '_, '_, '_> {
                             eval,
                             sink,
                         )?;
+                        drop(scratch);
                     }
                 }
             }
@@ -990,7 +1023,21 @@ impl Delivery<'_, '_, '_, '_> {
                 let Some(ordinal) = self.saved_ordinal(entry)? else {
                     continue;
                 };
-                let key = try_collect(entry.key.bytes(self.anchor, self.bytes))?;
+                let len = usize::try_from(
+                    u64::from(entry.key.prefix)
+                        + u64::from(entry.key.suffix)
+                        + u64::from(entry.key.end - entry.key.start),
+                )
+                .map_err(|_| allocation::<u8>())?;
+                page.admit_key_scratch(len as u64, sink)?;
+                let scratch = eval
+                    .builder()
+                    .reserve(len as u64)
+                    .map_err(ExpansionFailure::from_stop)?;
+                let mut key = Vec::new();
+                key.try_reserve_exact(len)
+                    .map_err(|_| ExpansionFailure::allocation(len))?;
+                key.extend(entry.key.bytes(self.anchor, self.bytes));
                 page.offer(
                     key,
                     ordinal,
@@ -999,7 +1046,9 @@ impl Delivery<'_, '_, '_, '_> {
                     eval,
                     sink,
                 )?;
+                drop(scratch);
             }
+            let page_usage = page.live_usage();
             let mut items = page.items.into_sorted_vec().into_iter();
             let Some(last) = items.next_back() else {
                 return Ok(());
@@ -1007,8 +1056,12 @@ impl Delivery<'_, '_, '_, '_> {
             for item in items.chain(std::iter::once(last)) {
                 eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 match item.step {
-                    PageStep::Stored(index) => self.publish_saved(&stored[index], eval, sink)?,
-                    step => self.publish_generated(step, &mut values, out, eval, sink)?,
+                    PageStep::Stored(index) => {
+                        self.publish_saved(&stored[index], page_usage, eval, sink)?
+                    }
+                    step => {
+                        self.publish_generated(step, &mut values, out, page_usage, eval, sink)?
+                    }
                 }
                 boundary = Some(item);
             }
@@ -1023,6 +1076,7 @@ impl Delivery<'_, '_, '_, '_> {
         step: PageStep,
         values: &mut Scratch<FieldValue>,
         out: &mut CheckedRowBuffer,
+        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -1053,9 +1107,10 @@ impl Delivery<'_, '_, '_, '_> {
             self.parent,
             post,
             self.context,
+            |bytes| admit_reconstructed(usage, bytes, sink),
             eval,
         )?;
-        StagedStep::publish_labeled(
+        let result = StagedStep::publish_labeled(
             &step,
             self.relation,
             self.parent,
@@ -1063,8 +1118,22 @@ impl Delivery<'_, '_, '_, '_> {
             group,
             eval,
             sink,
-        )
+        );
+        drop(step);
+        let released = sink.resize_producer(usage);
+        result?;
+        released?;
+        Ok(())
     }
+}
+
+fn admit_reconstructed(
+    mut usage: ResidentUsage,
+    bytes: usize,
+    sink: &mut impl SuccessorSink,
+) -> Result<(), ExpansionFailure> {
+    usage.staged_output_bytes += bytes as u128;
+    sink.resize_producer(usage)
 }
 
 #[derive(Clone, Copy)]
@@ -1119,6 +1188,22 @@ struct CheckedPage {
 }
 
 impl CheckedPage {
+    fn live_usage(&self) -> ResidentUsage {
+        let mut usage = self.usage;
+        usage.staged_output_bytes += u128::from(self.key_bytes);
+        usage
+    }
+
+    fn admit_key_scratch(
+        &self,
+        bytes: u64,
+        sink: &mut impl SuccessorSink,
+    ) -> Result<(), ExpansionFailure> {
+        let mut usage = self.live_usage();
+        usage.merge_workspace_bytes += u128::from(bytes);
+        sink.resize_producer(usage)
+    }
+
     fn new(
         eval: &EvalContext<'_>,
         mut usage: ResidentUsage,

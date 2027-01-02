@@ -1872,6 +1872,114 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
 }
 
 #[test]
+#[trace("FR-1097-AC-9", "FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+fn residual_first_result_uses_checked_order_for_declared_and_inferred_domains() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimitsV1, ResidentLease,
+    };
+
+    for declared in [false, true] {
+        let model = Model {
+            package: "test/residual-first-result",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Range", 2, 10)],
+            fields: vec![("ready", BOOLEAN.to_owned())],
+            operations: vec![Operation {
+                name: "pick",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            }],
+            body: "invariant TypeOK using v on M::Cell at current { true }
+                   post Pick using v on M::Cell::pick { result = 10 or result = 2 }"
+                .to_owned(),
+            initial: json!({"ready": {"boolean": true}}),
+        };
+        let range = model.ident("Range");
+        let result_type = if declared {
+            range.as_str()
+        } else {
+            "ix://filament/native/Integer"
+        };
+        let world = World::with_queries(&model, &[("pick", result_type)]);
+        let system = world.system();
+        let initial = initial(&system);
+
+        #[derive(Default)]
+        struct Values<'a>(Vec<i128>, Option<ResidentLease<'a>>);
+        impl SuccessorSink for Values<'_> {
+            type Error = ExpansionFailure;
+            fn observes_disabled(&self) -> bool {
+                false
+            }
+            fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+                if let Some(lease) = &mut self.1 {
+                    lease
+                        .resize(usage)
+                        .map_err(|stop| ExpansionFailure::Stopped(*stop))?;
+                }
+                Ok(())
+            }
+            fn producer_room(&self) -> Option<ResidentUsage> {
+                self.1.as_ref().map(ResidentLease::available)
+            }
+            fn observe(
+                &mut self,
+                event: ExpansionEvent<'_>,
+                _: &mut EvalContext<'_>,
+            ) -> Result<(), Self::Error> {
+                let (ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step)) = event
+                else {
+                    panic!("checked results should be defined");
+                };
+                let Some(Value::Integer(value)) = step.exact_result else {
+                    panic!("expected the exact integer result");
+                };
+                self.0.push(value.to_i128().unwrap());
+                Ok(())
+            }
+        }
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .residual_borrowed_relation(&initial, "TypeOK", eval)
+                .unwrap();
+            let root = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                staged_output_slots: 1,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut first = Values(
+                Vec::new(),
+                Some(budget.reserve(ResidentUsage::default()).unwrap()),
+            );
+            relation
+                .expand(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut first,
+                )
+                .unwrap();
+            let mut all = Values::default();
+            relation
+                .expand_all_results(
+                    root,
+                    &context,
+                    eval,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut all,
+                )
+                .unwrap();
+            assert_eq!(all.0.len(), 2);
+            assert_eq!(first.0, all.0[..1]);
+        });
+    }
+}
+
+#[test]
 #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
 fn bounded_reselection_preserves_non_boolean_result_ranks() {
     const ROWS: u64 = 4096;
@@ -1881,7 +1989,10 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
         population: "cells",
         key: "a",
         integers: vec![("Digit", 0, ROWS as i64 - 1), ("Bit", 0, 1)],
-        fields: vec![("x", "ix://test/bounded-integer-result-drain/Digit".to_owned())],
+        fields: vec![(
+            "x",
+            "ix://test/bounded-integer-result-drain/Digit".to_owned(),
+        )],
         operations: vec![Operation {
             name: "write",
             parameters: Vec::new(),
@@ -1996,7 +2107,9 @@ fn bounded_reselection_preserves_non_boolean_result_ranks() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("integer result drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("integer result drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, ROWS);
         assert!(summary.enabled && !summary.finding);
         assert_eq!(sink.edges.len(), ROWS as usize);
@@ -2077,7 +2190,10 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
             _: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
             let event = match event {
-                ExpansionEvent::Finding { occurrence, finding } => {
+                ExpansionEvent::Finding {
+                    occurrence,
+                    finding,
+                } => {
                     let ModelFinding::ContractUndetermined {
                         candidate: Some(candidate),
                         ..
@@ -2121,7 +2237,9 @@ fn bounded_reselection_preserves_ordered_findings_and_rejections() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("diagnostic drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("diagnostic drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, ROWS);
         assert!(summary.finding && summary.enabled);
         sink.0
@@ -2287,7 +2405,9 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
                 &mut ExpansionScratch::new(&mut []),
                 &mut sink,
             )
-            .unwrap_or_else(|error| panic!("wide-key drain with {budget} builder bytes: {error:?}"));
+            .unwrap_or_else(|error| {
+                panic!("wide-key drain with {budget} builder bytes: {error:?}")
+            });
         assert_eq!(summary.candidates, 10);
         assert!(summary.enabled && !summary.finding);
         assert_eq!(sink.edges.len(), 8);
@@ -2296,7 +2416,9 @@ fn wide_canonical_keys_drain_at_rank_only_builder_pressure() {
     };
     let roomy = run(1024 * 1024);
     for group in roomy.chunks_exact(4) {
-        assert!(group.iter().all(|edge| edge.transition == group[0].transition));
+        assert!(group
+            .iter()
+            .all(|edge| edge.transition == group[0].transition));
         let mut choices: Vec<_> = group.iter().map(|edge| edge.choice).collect();
         choices.sort_unstable();
         assert_eq!(choices, [0, 1, 2, 3]);

@@ -2,8 +2,15 @@
 //! Resident custody of the fixed-stride output page and its candidate row.
 
 use super::*;
+use fsl_foundation::native_execution_limits::NativeExecutionLimit;
 
 type Occurrence = (u128, u128);
+
+pub(super) fn output_pressure(failure: &ExpansionFailure) -> bool {
+    matches!(failure, ExpansionFailure::Stopped(record)
+        if matches!(NativeExecutionLimit::from_stop(record),
+            Some(NativeExecutionLimit::StagedOutputSlots | NativeExecutionLimit::StagedOutputBytes)))
+}
 
 /// The staged parent shares the coordinator's existing producer lease.
 /// Growth admits the complete replacement while the old allocation is live.
@@ -26,6 +33,25 @@ impl StageCapacity<'_> {
         (self.resize)(next)?;
         *self.usage = next;
         Ok(())
+    }
+
+    pub(super) fn release(&mut self, slots: u128, bytes: u128) -> Result<(), ExpansionFailure> {
+        let mut next = *self.usage;
+        next.staged_output_slots -= slots;
+        next.staged_output_bytes -= bytes;
+        self.restore(next)
+    }
+
+    pub(super) fn reserve_merge(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
+        let mut next = *self.usage;
+        next.merge_workspace_bytes += bytes;
+        self.restore(next)
+    }
+
+    pub(super) fn release_merge(&mut self, bytes: u128) -> Result<(), ExpansionFailure> {
+        let mut next = *self.usage;
+        next.merge_workspace_bytes -= bytes;
+        self.restore(next)
     }
 
     pub(super) fn reserve<T>(

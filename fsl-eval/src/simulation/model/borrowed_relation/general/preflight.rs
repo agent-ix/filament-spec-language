@@ -329,6 +329,7 @@ impl StagedStep {
         origins: Option<&fsl_semantics::model::object_environment::ReferenceOriginIndices>,
         effects: impl Iterator<Item = Result<Effect, ExpansionFailure>>,
         effect_count: usize,
+        admit: impl FnOnce(usize) -> Result<(), ExpansionFailure>,
         eval: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
         let row_bytes = if unchanged {
@@ -338,9 +339,31 @@ impl StagedStep {
                 .ok_or_else(|| allocation::<RetainedRow>())?
         };
         let bytes = std::mem::size_of::<Self>()
+            .saturating_add(std::mem::size_of::<std::sync::atomic::AtomicUsize>())
             .saturating_add(effect_count.saturating_mul(std::mem::size_of::<Effect>()))
             .saturating_add(std::mem::size_of_val(arguments.as_slice()))
-            .saturating_add(row_bytes);
+            .saturating_add(row_bytes)
+            .saturating_add(if effect_count == 0 {
+                0
+            } else {
+                post.retention_bytes()
+                    .ok_or_else(|| allocation::<RetainedRow>())?
+            });
+        let bytes = arguments.iter().try_fold(bytes, |total, (name, value)| {
+            Ok::<_, ExpansionFailure>(
+                total
+                    .saturating_add(name.capacity())
+                    .saturating_add(value_payload(value, eval)?),
+            )
+        })?;
+        let bytes = bytes.saturating_add(
+            result
+                .as_ref()
+                .map(|value| value_payload(value, eval))
+                .transpose()?
+                .unwrap_or(0),
+        );
+        admit(bytes)?;
         let _lease = reserve(bytes, eval)?;
         let post = if unchanged {
             None

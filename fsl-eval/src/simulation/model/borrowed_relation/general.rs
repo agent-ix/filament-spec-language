@@ -54,7 +54,7 @@ mod order;
 mod packed_positions;
 mod preflight;
 mod producer_capacity;
-use producer_capacity::StageCapacity;
+use producer_capacity::{output_pressure, StageCapacity};
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -506,11 +506,6 @@ impl<'s> PreparedApplication<'s> {
             }
         };
         if let PreparedAction::Interpreted { kernel, decline } = &implementation {
-            if let Some(ty) = application.declaration.result() {
-                if system.value_domain(ty, references, ctx)?.is_none() {
-                    return decline_action(decline);
-                }
-            }
             // The interpreter still needs an exact row domain for every write
             // or a checked defining assignment that supplies its value.
             for candidate in references {
@@ -1133,6 +1128,19 @@ impl BorrowedRelation<'_, '_> {
                 Err(StageStop::Provider(failure)) => return Err(failure),
             }
         };
+        if !overflowed
+            && order.holds_runs()
+            && sink
+                .producer_room()
+                .is_some_and(|room| room.staged_output_slots == 0 || room.staged_output_bytes == 0)
+        {
+            order = order::CheckedOrder::default();
+            findings = preflight::Preflight::default();
+            rejections = preflight::RejectionWindow::default();
+            usage = base_usage;
+            sink.resize_producer(usage)?;
+            overflowed = true;
+        }
         if overflowed {
             use reselection::Phase;
             let phases = [
@@ -1147,7 +1155,14 @@ impl BorrowedRelation<'_, '_> {
                 }
                 loop {
                     let mut scan = |projection: &mut reselection::Reselection,
-                                    eval: &mut EvalContext<'_>| {
+                                    eval: &mut EvalContext<'_>,
+                                    sink: &mut S| {
+                        let mut usage = projection.resident_usage(base_usage);
+                        sink.resize_producer(usage)?;
+                        let mut capacity = StageCapacity {
+                            usage: &mut usage,
+                            resize: &mut |usage| sink.resize_producer(usage),
+                        };
                         self.traverse_general(
                             parent,
                             context,
@@ -1157,6 +1172,7 @@ impl BorrowedRelation<'_, '_> {
                                 packed: &packed,
                                 projection,
                                 observes_disabled,
+                                capacity: &mut capacity,
                             },
                             owner,
                         )
@@ -1167,7 +1183,7 @@ impl BorrowedRelation<'_, '_> {
                         break;
                     }
                     projection.start_page(eval);
-                    match scan(&mut projection, eval) {
+                    match scan(&mut projection, eval, sink) {
                         Ok(_) => {}
                         Err(failure)
                             if reselection::builder_pressure(&failure)
@@ -1178,7 +1194,7 @@ impl BorrowedRelation<'_, '_> {
                         Err(failure) => return Err(failure.into()),
                     }
                     if projection.begin_target() {
-                        match scan(&mut projection, eval) {
+                        match scan(&mut projection, eval, sink) {
                             Ok(_) => {}
                             Err(failure)
                                 if reselection::builder_pressure(&failure)
@@ -1466,10 +1482,8 @@ struct Invocation<'a> {
 
 enum InvocationResults<'a> {
     Unit,
-    Empty,
     Constants(&'a frames::OrderedValues),
     Ordered(frames::OrderedValues),
-    Enumerated(Domain),
 }
 
 impl<'a> InvocationResults<'a> {
@@ -1483,81 +1497,68 @@ impl<'a> InvocationResults<'a> {
         let Some(ty) = action.application.declaration.result() else {
             return Ok(Self::Unit);
         };
-        if matches!(policy, ResultPolicy::AllResults) {
-            if let Some(domain) = system.value_domain(ty, references, eval)? {
-                let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
-                return Ok(Self::Ordered(ordered));
-            }
-            if let Some(constants) = action
-                .prepared_frame()
-                .and_then(|frame| frame.results.as_ref())
-            {
-                return Ok(Self::Constants(constants));
-            }
-            let application = action.application;
-            let values = if let Some(package) = system.source_package() {
-                system.finite_native_result_values(
-                    package,
-                    &application.declaring,
-                    &application.name,
-                    ty,
-                    eval,
-                )?
+        let domain =
+            if matches!(policy, ResultPolicy::FirstResult) && action.prepared_frame().is_some() {
+                if let Some(constants) = action
+                    .prepared_frame()
+                    .and_then(|frame| frame.results.as_ref())
+                {
+                    return Ok(Self::Constants(constants));
+                }
+                system.lowered_value_domain(ty, references, eval)?
             } else {
-                system
-                    .finite_package_result_values(
-                        &application.declaring,
-                        &application.name,
-                        ty,
-                        eval,
-                    )
-                    .map_err(|failure| match failure.into_stop() {
-                        Ok(record) => ExpansionFailure::Stopped(record),
-                        Err(super::super::PendingPackageForm::Allocation { requested_bytes }) => {
-                            ExpansionFailure::allocation(requested_bytes)
-                        }
-                        Err(super::super::PendingPackageForm::Fault(code)) => {
-                            ExpansionFailure::fault(code)
-                        }
-                        Err(_) => stop(BROKEN),
-                    })?
+                system.value_domain(ty, references, eval)?
             };
-            let values = values.ok_or_else(|| stop(BROKEN))?;
-            return Ok(Self::Ordered(values.into_ordered(system.typing(), eval)?));
-        }
-        // The checked finite result space also belongs to a lowered action
-        // whose frame uses interpretation under a different value limit.
-        if let Some(prepared) = action.prepared_frame() {
-            if let Some(constants) = prepared.results.as_ref() {
-                return Ok(Self::Constants(constants));
-            }
-            let Some(domain) = system.lowered_value_domain(ty, references, eval)? else {
-                return Ok(Self::Empty);
-            };
+        if let Some(domain) = domain {
             let ordered = frames::ordered_domain_results(&domain, system.typing(), eval)?;
             return Ok(Self::Ordered(ordered));
         }
-        Ok(system
-            .value_domain(ty, references, eval)?
-            .map_or(Self::Empty, Self::Enumerated))
+        if let Some(constants) = action
+            .prepared_frame()
+            .and_then(|frame| frame.results.as_ref())
+        {
+            return Ok(Self::Constants(constants));
+        }
+        let application = action.application;
+        let values = if let Some(package) = system.source_package() {
+            system.finite_native_result_values(
+                package,
+                &application.declaring,
+                &application.name,
+                ty,
+                eval,
+            )?
+        } else {
+            system
+                .finite_package_result_values(&application.declaring, &application.name, ty, eval)
+                .map_err(|failure| match failure.into_stop() {
+                    Ok(record) => ExpansionFailure::Stopped(record),
+                    Err(super::super::PendingPackageForm::Allocation { requested_bytes }) => {
+                        ExpansionFailure::allocation(requested_bytes)
+                    }
+                    Err(super::super::PendingPackageForm::Fault(code)) => {
+                        ExpansionFailure::fault(code)
+                    }
+                    Err(_) => stop(BROKEN),
+                })?
+        };
+        let values = values.ok_or_else(|| stop(BROKEN))?;
+        Ok(Self::Ordered(values.into_ordered(system.typing(), eval)?))
     }
 
-    fn len(&self, eval: &EvalContext<'_>) -> Result<u128, ExpansionFailure> {
+    fn len(&self) -> u128 {
         match self {
-            Self::Unit => Ok(1),
-            Self::Empty => Ok(0),
-            Self::Constants(values) => Ok(values.len() as u128),
-            Self::Ordered(values) => Ok(values.len() as u128),
-            Self::Enumerated(domain) => domain.len(eval).map_err(construction_stop),
+            Self::Unit => 1,
+            Self::Constants(values) => values.len() as u128,
+            Self::Ordered(values) => values.len() as u128,
         }
     }
 
     fn value(&self, rank: u128, eval: &EvalContext<'_>) -> Result<Option<Value>, ExpansionFailure> {
         let values = match self {
-            Self::Unit | Self::Empty => return Ok(None),
+            Self::Unit => return Ok(None),
             Self::Constants(values) => *values,
             Self::Ordered(values) => values,
-            Self::Enumerated(domain) => return domain.nth(rank, eval).map_err(construction_stop),
         };
         let rank = usize::try_from(rank).map_err(|_| stop(BROKEN))?;
         values
@@ -1673,6 +1674,7 @@ enum Distribution<'a, S> {
         packed: &'a reselection::PackedCustody,
         projection: &'a mut reselection::Reselection,
         observes_disabled: bool,
+        capacity: &'a mut StageCapacity<'a>,
     },
     Selected {
         sink: &'a mut S,
@@ -1681,7 +1683,7 @@ enum Distribution<'a, S> {
     },
 }
 
-impl<S> Distribution<'_, S> {
+impl<S: SuccessorSink> Distribution<'_, S> {
     fn has_packed_custody(&self) -> bool {
         match self {
             Self::Stage { packed, .. } => packed.enabled(),
@@ -1735,7 +1737,7 @@ impl<S> Distribution<'_, S> {
     }
 
     fn absorb_bulk_pressure(&mut self, failure: ExpansionFailure) -> Result<(), ExpansionFailure> {
-        if !reselection::builder_pressure(&failure) {
+        if !reselection::builder_pressure(&failure) && !output_pressure(&failure) {
             return Err(failure);
         }
         if !matches!(self, Self::Stage { .. }) {
@@ -2721,12 +2723,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     }
                 }
                 if let Distribution::Stage { order, .. } = &mut self.distribution {
-                    order.finish_frame(
-                        invocation.rank,
-                        frame_base,
-                        &mut frame,
-                        &mut checked_results,
-                    )?;
+                    order.finish_frame(invocation.rank, frame_base, &mut frame)?;
                 }
             }
         }
@@ -2762,7 +2759,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 self.result_policy,
             )?),
         };
-        let count = results.len(eval)?;
+        let count = results.len();
         let candidate = self.occurrence(ordinal);
         let mut rejected = None;
         let mut accepted = false;
@@ -2895,7 +2892,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     }
                     self.distribution.record_stage_growth(before, eval);
                 }
-                Distribution::Reselect { projection, .. } => {
+                Distribution::Reselect {
+                    projection,
+                    capacity,
+                    ..
+                } => {
                     if projection.phase == reselection::Phase::Successors {
                         projection.successor(
                             self.relation,
@@ -2909,6 +2910,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             selected_result,
                             effects,
                             observations.origins.as_ref(),
+                            capacity,
                             eval,
                         )?;
                     }
@@ -2990,9 +2992,13 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 }
                 Ok(())
             }
-            Distribution::Reselect { projection, .. } => {
+            Distribution::Reselect {
+                projection,
+                capacity,
+                ..
+            } => {
                 if projection.phase == reselection::Phase::Rejections {
-                    projection.reject(occurrence, reason, eval)?;
+                    projection.reject(occurrence, reason, capacity, eval)?;
                 }
                 Ok(())
             }
@@ -3150,7 +3156,11 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                     }
                     self.distribution.record_stage_growth(before, eval);
                 }
-                Distribution::Reselect { projection, .. } => {
+                Distribution::Reselect {
+                    projection,
+                    capacity,
+                    ..
+                } => {
                     projection.finding(
                         self.relation,
                         occurrence.disabled(),
@@ -3158,6 +3168,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         candidate,
                         clause,
                         outcome.clone(),
+                        capacity,
                         eval,
                     )?;
                 }
@@ -3229,7 +3240,7 @@ enum Verdict {
     Partial(Scratch<(String, ClauseOutcome)>),
 }
 
-fn evaluate<S>(
+fn evaluate<S: SuccessorSink>(
     relation: &BorrowedRelation<'_, '_>,
     invocation: &Invocation<'_>,
     observations: &RowObservations<'_>,

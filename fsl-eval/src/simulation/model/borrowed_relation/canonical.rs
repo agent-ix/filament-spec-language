@@ -146,6 +146,7 @@ impl BorrowedRelation<'_, '_> {
         &self,
         row: RowRef<'_>,
         ctx: &EvalContext<'_>,
+        admit: impl FnOnce(u64) -> Result<(), ExpansionFailure>,
     ) -> Result<(Vec<u8>, StorageLease), ExpansionFailure> {
         let mut length = KeyLength(0);
         bounded::write_row_key(
@@ -157,7 +158,9 @@ impl BorrowedRelation<'_, '_> {
             &mut length,
         )
         .map_err(expansion_failure)?;
-        let mut lease = ctx.builder().reserve(length_amount(length.0))?;
+        let needed = length_amount(length.0);
+        admit(needed)?;
+        let mut lease = ctx.builder().reserve(needed)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(length.0)
