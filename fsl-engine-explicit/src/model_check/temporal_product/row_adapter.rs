@@ -109,6 +109,7 @@ pub enum TemporalRowError {
 }
 
 /// The reads requested by the product's policy for one visit.
+#[derive(Clone, Copy)]
 pub enum TemporalPositionRead<'a> {
     /// Test an activation and initialize its captures when it activates.
     Activation,

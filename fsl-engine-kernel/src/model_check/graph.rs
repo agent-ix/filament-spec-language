@@ -142,26 +142,6 @@ impl<'step, T, S> RetainedSuccessor<'step, T, S> {
     }
 }
 
-/// Issue the ordered materialized successor loans for the active C2 parent.
-/// A client progresses the property while borrowing each original successor.
-/// Zero or more owned product branches may then use that same loan.
-#[implements("FR-1097-AC-9", "FR-1097-AC-11")]
-pub fn materialized_steps<'step, K, B, T, S>(
-    store: &ExactStateStore<K, B>,
-    parent: ProductStateId,
-    successors: &'step [(T, S)],
-) -> Result<impl Iterator<Item = RetainedSuccessor<'step, T, S>>, StoreError>
-where
-    B: super::store::ExactKeyBackend<K>,
-{
-    if store.queued_at(0)? != Some(parent) {
-        return Err(StoreError::new(StoreErrorCode::UnknownId));
-    }
-    Ok(successors.iter().enumerate().map(move |(occurrence, (transition, child))| {
-        RetainedSuccessor::issue(parent, transition, child, occurrence, None)
-    }))
-}
-
 /// Drive one FIFO breadth-first frontier. A route step expands the next
 /// frontier item (or ordered batch), admits its candidates, and returns
 /// `false` when its frontier is empty or the run has stopped.
