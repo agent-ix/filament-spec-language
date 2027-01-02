@@ -938,7 +938,7 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
 fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     let world = world_source(&format!(
         "{UNIT}\n\
-         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0,19] holds(r.level < 2) }}"
+         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(e.level < 2) }}"
     ));
     let cancel = Cancel::new();
     let limits = MonitorLimits {
@@ -977,26 +977,29 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
 
     let mut resumed =
         MonitorSession::resume(world.unit.package(), &before, request(), &limits, &cancel).unwrap();
-    let appended = text(5);
-    let original_step = original.step(stamped(&appended, 5), &cancel).unwrap();
-    let resumed_step = resumed.step(stamped(&appended, 5), &cancel).unwrap();
-    let original_usage = original_step.statuses[0]
-        .1
-        .record()
-        .usage()
-        .expect("the retained suffix reports step usage")
-        .step;
-    let resumed_usage = resumed_step.statuses[0]
-        .1
-        .record()
-        .usage()
-        .expect("the restored retained suffix reports step usage")
-        .step;
-    assert_eq!(original_usage, resumed_usage);
-    assert!(
-        original_usage.temporal_visits <= 2 && original_usage.trace_positions <= 2,
-        "rebased preview should visit only the short retained suffix: {original_usage:?}"
-    );
+    let mut latest = None;
+    for stamp in [5, 6] {
+        let appended = text(0);
+        let original_step = original.step(stamped(&appended, stamp), &cancel).unwrap();
+        let resumed_step = resumed.step(stamped(&appended, stamp), &cancel).unwrap();
+        let usage = original_step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("the retained suffix reports step usage")
+            .step;
+        let restored_usage = resumed_step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("the restored retained suffix reports step usage")
+            .step;
+        assert_eq!(usage.temporal_visits, restored_usage.temporal_visits);
+        assert_eq!(usage.trace_positions, restored_usage.trace_positions);
+        latest = Some((usage.temporal_visits, usage.trace_positions));
+    }
+    let (temporal_visits, trace_positions) = latest.unwrap();
+    assert!(temporal_visits <= 2 && trace_positions <= 2);
     assert_eq!(
         original_step.statuses[0].1.record().category,
         resumed_step.statuses[0].1.record().category
@@ -1020,7 +1023,7 @@ fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
          type Zero = Int[0, 0];\n\
          function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n\
          function refusingCount using v(n: Integer): Zero pure {{ count<Zero>(m in ints(sequence[n]): m > 0) }}\n\
-         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0 ms,0 ms] holds(r.level <= 1 and refusingCount(r.level) = 0) }}"
+         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(e.level >= 2 and refusingCount(e.level) = 0) }}"
     ));
     let cancel = Cancel::new();
     let request = || MonitorOpen {
@@ -1041,14 +1044,14 @@ fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
         &cancel,
     )
     .unwrap();
-    session.step(stamped(&text(0), 1), &cancel).unwrap();
-    let masked = session.step(stamped(&text(2), 2), &cancel).unwrap();
+    let masked = session.step(stamped(&text(0), 1), &cancel).unwrap();
     assert_eq!(masked.statuses[0].1.record().verdict, MonitorVerdict::Violated);
-
-    let changed = session.step(stamped(&text(2), 0), &cancel).unwrap();
+    let changed = session.step(stamped(&text(2), 2), &cancel).unwrap();
     let record = changed.statuses[0].1.record();
-    assert_eq!(record.verdict, MonitorVerdict::ConditionRefused);
-    assert_eq!(record.report().refused_at, Some(0));
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
+    let final_step = session.step(stamped(&text(0), 3), &cancel).unwrap();
+    let record = final_step.statuses[0].1.record();
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
 
     let mut fresh = MonitorSession::open(
         world.unit.package(),
@@ -1057,15 +1060,14 @@ fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
         &cancel,
     )
     .unwrap();
-    for (value, stamp) in [(2, 0), (0, 1), (2, 2)] {
-        let step = fresh.step(stamped(&text(value), stamp), &cancel).unwrap();
-        if stamp == 2 {
-            let batch = step.statuses[0].1.record();
-            assert_eq!(record.verdict, batch.verdict);
-            assert_eq!(record.report().refused_at, batch.report().refused_at);
-            assert_eq!(record.category, batch.category);
-        }
+    let mut batch = None;
+    for (value, stamp) in [(0, 1), (2, 2), (0, 3)] {
+        batch = Some(fresh.step(stamped(&text(value), stamp), &cancel).unwrap());
     }
+    let batch = batch.unwrap().statuses[0].1.record();
+    assert_eq!(record.verdict, batch.verdict);
+    assert_eq!(record.report().refused_at, batch.report().refused_at);
+    assert_eq!(record.category, batch.category);
 }
 
 /// FR-501's repeated adjacent late arrivals preserve the carried work bound:

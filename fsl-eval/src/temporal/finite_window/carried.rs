@@ -400,18 +400,15 @@ impl WindowState {
         let mut journal = 0;
         let mut stopped = false;
         let ahead = self.ahead;
-        let settled = |anchor: usize, can_preview: bool| {
-            if self.provisional && can_preview {
+        let settled = |anchor: usize| {
+            if self.provisional {
                 Ok(true)
             } else {
                 run.settled(anchor, ahead).map_err(TemporalRefusal::Fault)
             }
         };
         for finished in &done {
-            // Once an earlier activation is false, later activations can
-            // expose a condition refusal that the batch evaluator had not
-            // reached. Do not freeze that unread suffix into a preview.
-            if !settled(finished.anchor, !prior.has_false())? {
+            if !settled(finished.anchor)? {
                 break;
             }
             prior
@@ -426,17 +423,26 @@ impl WindowState {
             (None, _) => run.current,
         };
         // Anchors skipped by a false guard between them.
-        while cursor < next && settled(cursor, !prior.has_false())? {
+        while cursor < next && settled(cursor)? {
             cursor = cursor.saturating_add(1);
         }
         let permanent = cursor == run.current
             && !matches!(&tail, Tail::Done | Tail::Incomplete(_))
-            && settled(run.current, !prior.has_false())?;
+            && settled(run.current)?;
         if permanent {
             stopped = true;
             journal = run.journal.len();
         }
         let seed = run.seed_at(journal);
+
+        // A false activation can mask a refusal in a later activation. Keep
+        // the current provisional answer, but discard this preview so the
+        // next append replays the unread suffix with the ordinary evaluator.
+        if prior.has_false()
+            && matches!(&tail, Tail::Incomplete(_) | Tail::FamilyIncomplete(_))
+        {
+            self.provisional = false;
+        }
 
         // Freeze the positions no later activation reads.
         let frontier = if self.provisional {
