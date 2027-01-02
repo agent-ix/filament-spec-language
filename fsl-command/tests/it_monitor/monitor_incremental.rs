@@ -15,7 +15,7 @@ use fsl_analyze::monitor_session::{
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_semantic_value::checking::CheckMode;
+use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
