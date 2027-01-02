@@ -11,7 +11,7 @@ pub use window::{
     run_bounded_with_domain_column, run_bounded_with_windows,
 };
 
-use filament_exact::{Bounds, CancelCause, Location, NodeKey, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, CancelCause, Location, NodeKey, Stop};
 use fsl_engine_mutation::{CellStop, ValueObservation};
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits};
 
@@ -91,8 +91,6 @@ pub struct CampaignLimits {
 pub struct CampaignResources<'a> {
     /// Shared value bounds and cancellation handle.
     pub bounds: &'a Bounds,
-    /// Aggregate live storage budget for the campaign and its report.
-    pub storage: &'a StorageBudget,
     /// Logical work and allocation limits.
     pub limits: CampaignLimits,
     /// Selected width. Width one executes the same work serially.
@@ -114,8 +112,6 @@ pub enum CampaignRefusal {
     OriginalSignature,
     /// An allocation would be unrepresentable or the allocator refused it.
     Allocation,
-    /// The lifetime aggregate storage budget refused a reservation.
-    Storage(Stop),
     /// The bounded worker team could not be started.
     Workers,
 }
@@ -295,7 +291,6 @@ pub struct CampaignReport<'p> {
     pub sensitivity: Option<(usize, usize)>,
     /// Actual and logical work.
     pub work: CampaignWork,
-    _storage: StorageLease,
 }
 
 /// Assess an admitted source-checked finite campaign.
@@ -305,8 +300,8 @@ pub struct CampaignReport<'p> {
 /// Native interpretation establishes comparison and replay evidence.
 ///
 /// # Errors
-/// Invalid campaign shape, an unsupported original signature, or failure
-/// admitting bounded storage and the worker team.
+/// Invalid campaign shape, an unsupported original signature, or allocation
+/// failure while preparing the campaign.
 pub fn run_bounded<'p, B>(
     request: BoundedCampaign<'p>,
     backend: &B,
