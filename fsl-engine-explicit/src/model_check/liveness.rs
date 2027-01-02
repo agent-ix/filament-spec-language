@@ -357,7 +357,6 @@ pub(super) fn check<'a>(
             RunRequest {
                 evidence,
                 max_depth: request.max_depth,
-                workers: request.workers,
                 fingerprint: request.fingerprint,
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 partial_order: request.reductions.partial_order,
@@ -577,7 +576,6 @@ where
         RunRequest {
             evidence: options.evidence,
             max_depth,
-            workers: options.workers,
             fingerprint: options.fingerprint,
             spill_memory_ceiling_bytes: options.spill_memory_ceiling_bytes,
             partial_order: options.partial_order,
@@ -708,9 +706,8 @@ fn decide_bindings<S: LiveSubject>(
         certify: bound.certify,
     };
     if let Some(execution_class) = execution_class {
-        *execution_class = Some(
-            fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General,
-        );
+        *execution_class =
+            Some(fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass::General);
     }
     run.decide(totals, accounting, ctx)
 }
@@ -909,10 +906,7 @@ fn retained<'l, S: LiveSubject>(
 ) -> Result<Exploration<S>, ModelCheckRefusal> {
     let identity = run.request.limits.identity;
     let cancel = ctx.bounds().cancel().clone();
-    // Each expansion evaluates under the route's context, so none is
-    // prefetched ahead of the exploration's own sequential expansion.
-    let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _, _>::new(
-        |_: &LassoSystem<'l, S>, _: &[LState<S::State>], _: usize| {},
+    let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _>::new(
         move || cancel.poll() && cancel.cause().is_some(),
         |state: &LState<S::State>| product.encoded_key(state, identity),
         |state: &LState<S::State>, key_len: usize| product.admit(run.retained, state, key_len),
@@ -927,7 +921,6 @@ fn retained<'l, S: LiveSubject>(
             fingerprint: run.request.fingerprint,
             spill_memory_ceiling_bytes: run.spill,
         },
-        run.request.workers,
         hooks,
         accounting,
         ctx,
@@ -1603,7 +1596,6 @@ impl Totals {
 struct RunRequest<'p> {
     evidence: EvidenceMode,
     max_depth: Option<usize>,
-    workers: usize,
     fingerprint: Option<super::FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
     /// Whether partial-order reduction is selected (FR-156).
@@ -1977,43 +1969,6 @@ fn cache_successor_keys(
 }
 
 #[cfg(test)]
-mod prefetch_window_tests {
-    use super::prefetch_window;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn overlapping_worker_windows_reuse_expansions_within_worker_bound() {
-        let mut prefetched = BTreeMap::new();
-        let mut expanded = Vec::new();
-
-        prefetch_window(&mut prefetched, [(1, 10), (2, 20), (3, 30)], 3, |states| {
-            expanded.extend(states.iter().copied());
-            states.into_iter().map(|state| state + 1).collect()
-        });
-        assert_eq!(prefetched.len(), 3);
-        assert!(prefetched.len() <= 3);
-
-        prefetch_window(&mut prefetched, [(2, 20), (3, 30), (4, 40)], 3, |states| {
-            expanded.extend(states.iter().copied());
-            states.into_iter().map(|state| state + 1).collect()
-        });
-        assert_eq!(prefetched.len(), 3);
-        assert!(prefetched.len() <= 3);
-
-        prefetch_window(&mut prefetched, [(3, 30), (4, 40), (5, 50)], 3, |states| {
-            expanded.extend(states.iter().copied());
-            states.into_iter().map(|state| state + 1).collect()
-        });
-        assert_eq!(prefetched.len(), 3);
-        assert!(prefetched.len() <= 3);
-        assert_eq!(expanded, [10, 20, 30, 40, 50]);
-        assert_eq!(prefetched.get(&3), Some(&31));
-        assert_eq!(prefetched.get(&4), Some(&41));
-        assert_eq!(prefetched.get(&5), Some(&51));
-    }
-}
-
-#[cfg(test)]
 mod cache_budget_tests {
     use super::{cache_product_key, cache_successor_keys, ByteCache, PropertyKey, StateKey};
 
@@ -2208,42 +2163,6 @@ struct LassoSystem<'r, S: LiveSubject> {
 }
 
 type RawExpansionKey = StateKey;
-
-/// Expand missing entries from the current worker window, retaining cached
-/// entries only while their keys remain in that window.
-// An expansion evaluates under the route's context, so the product no longer
-// prefetches; only `prefetch_window_tests` still reads this.
-#[cfg(test)]
-#[implements("FR-126-AC-3")]
-fn prefetch_window<K, State, Value>(
-    prefetched: &mut BTreeMap<K, Value>,
-    candidates: impl IntoIterator<Item = (K, State)>,
-    workers: usize,
-    expand: impl FnOnce(Vec<State>) -> Vec<Value>,
-) where
-    K: Clone + Ord,
-{
-    let worker_batch = workers.max(1);
-    let window: Vec<_> = candidates.into_iter().take(worker_batch).collect();
-    let window_keys: BTreeSet<_> = window.iter().map(|(key, _)| key.clone()).collect();
-    prefetched.retain(|key, _| window_keys.contains(key));
-
-    let mut jobs = Vec::new();
-    let mut scheduled = BTreeSet::new();
-    for (key, state) in window {
-        if !prefetched.contains_key(&key) && scheduled.insert(key.clone()) {
-            jobs.push((key, state));
-        }
-    }
-    if jobs.is_empty() {
-        return;
-    }
-    let (keys, states): (Vec<_>, Vec<_>) = jobs.into_iter().unzip();
-    let values = expand(states);
-    debug_assert_eq!(keys.len(), values.len());
-    prefetched.extend(keys.into_iter().zip(values));
-    debug_assert!(prefetched.len() <= worker_batch);
-}
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
     #[implements("FR-101-AC-2")]

@@ -27,9 +27,9 @@ pub use fsl_engine_explicit::model_check::{
 pub(crate) use fsl_engine_explicit::model_check::{
     check_model_relation_input_with_accounting, check_model_retaining_system_with_accounting,
     check_model_retaining_system_with_accounting_and_route,
-    check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting,
+    check_model_with_stutter_closure_with_accounting,
     check_model_with_stutter_closure_with_accounting_and_route,
-    check_single_existential_capturing,
+    check_protocol_finalizing_with_accounting, check_single_existential_capturing,
     check_state_graph_with_accounting, digitisable,
 };
 #[cfg(feature = "test-support")]
@@ -56,6 +56,7 @@ pub mod digital;
 mod hyper;
 pub use hyper::check_hyper;
 pub(crate) use hyper::check_hyper_capturing_reductions;
+pub(crate) mod temporal_product;
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;

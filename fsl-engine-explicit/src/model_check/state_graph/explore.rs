@@ -31,7 +31,8 @@
 //! with the canonical breadth-first path to it.
 
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation;
@@ -66,42 +67,38 @@ use super::{
     cancelled, expansion_stop, kernel_halt, stopped, Budgets, ExploredStateGraph, GraphEdge,
     GraphNode, GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
-use crate::model_check::check::{key_refusal, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
+use crate::model_check::check::{
+    key_refusal, product_store_error, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES,
+};
+use crate::model_check::graph::GraphIdentityStore;
 use crate::model_check::initial::{admit_initial, Refused};
+use fsl_eval_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::FingerprintOptions;
+use fsl_engine_kernel::model_check::runtime_contract::{
+    CheckedStepDiscovery, Insertion, StoreError, StoreErrorCode, StoreProductStateId,
+};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
-use fsl_replay_base::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
-
-/// Lookup-only access to the seen set for the POR C3 freshness preflight.
-/// This interface deliberately has no insertion operation.
-trait PorFreshnessLookup {
-    fn is_fresh(&mut self, identity: &[u8]) -> Result<bool, SpillStorageError>;
-}
-
-impl PorFreshnessLookup for SeenSet {
-    fn is_fresh(&mut self, identity: &[u8]) -> Result<bool, SpillStorageError> {
-        Ok(self.get(identity)?.is_none())
-    }
-}
+use fsl_replay_base::model_check::spill::SeenSetBackend;
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// Read every successor's current freshness before ample-set selection.
 /// This C3 preflight cannot admit or store candidates.
 fn por_c3_freshness_preflight<'a>(
-    known: &mut impl PorFreshnessLookup,
+    store: &GraphIdentityStore,
     successors: impl IntoIterator<Item = (&'a ModelTransition, &'a [u8])>,
 ) -> Result<BTreeMap<ModelTransition, bool>, ModelCheckRefusal> {
     let mut freshness = BTreeMap::new();
     for (transition, identity) in successors {
-        let fresh = known
-            .is_fresh(identity)
-            .map_err(ModelCheckRefusal::SpillStorage)?;
+        let fresh = store
+            .lookup_bytes(identity)
+            .map_err(product_store_error)?
+            .is_none();
         freshness.insert(transition.clone(), fresh);
     }
     Ok(freshness)
@@ -117,7 +114,7 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(usize, ModelSimState)>,
+    nodes: Vec<(usize, (StateKey, ModelSimState))>,
     /// Final graph.initial slots. Equal declarations form a circular list
     /// until the sorted representative receives its discovery index.
     declarations: Vec<StateGraphNodeIndex>,
@@ -161,7 +158,7 @@ impl Initial {
                 let key = system
                     .canonical_state_key(&state, ctx)
                     .map_err(|refused| Keying::Refused(key_refusal(refused)))?;
-                Ok((key, state))
+                Ok((key.clone(), (key, state)))
             },
             |index, first| {
                 if index == first && observed.is_some() {
@@ -284,13 +281,28 @@ struct Walk {
     /// graph.
     transitions: usize,
     /// Transition identities shared by retained edges and parent links.
-    transition_ids: BTreeMap<Vec<u8>, Vec<usize>>,
-    queue: Frontier,
-    scratch: Option<Scratch>,
+    transition_ids: HashMap<Arc<[u8]>, Vec<usize>>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
     reduced: bool,
     partial_order_reduced: bool,
+}
+
+struct GraphProducer<'run, 'r, 'a, 'v> {
+    exploration: &'run Exploration<'r, 'a, 'v>,
+    store: GraphIdentityStore,
+    initial: Option<Initial>,
+    walk: Walk,
+    accounting: Option<&'run mut Result<ItemAccounting, AccountingError>>,
+}
+
+struct PreparedNode {
+    state: RetainedModelState,
+    key: StateKey,
+    identity: Option<Vec<u8>>,
+    depth: usize,
+    parent: Option<ParentLink>,
+    root: usize,
 }
 
 enum RetainedModelState {
@@ -495,34 +507,145 @@ impl Walk {
         )
     }
 
-    fn insert(
-        &mut self,
-        state: RetainedModelState,
-        key: fsl_eval::simulation::StateKey,
-        identity: Option<Vec<u8>>,
-        depth: usize,
-        parent: Option<ParentLink>,
-        root: usize,
-    ) -> Result<usize, SpillStorageError> {
-        let node = self.graph.nodes.len();
+    fn reserve_node(&mut self) -> Result<(), StoreError> {
+        reserve_slot(&mut self.graph.nodes)?;
+        reserve_slot(&mut self.graph.outgoing)?;
+        reserve_slot(&mut self.graph.parent)?;
+        reserve_slot(&mut self.graph.root)?;
+        reserve_slot(&mut self.states)
+    }
+
+    fn publish_node(&mut self, id: StoreProductStateId, node: PreparedNode) {
+        debug_assert_eq!(id.index(), self.graph.nodes.len());
         self.graph.nodes.push(GraphNode {
-            key: identity.is_none().then_some(key),
-            identity: identity.clone(),
-            depth: widen(depth),
+            key: node.identity.is_none().then_some(node.key),
+            identity: node.identity,
+            depth: widen(node.depth),
             labels: Vec::new(),
         });
         self.graph.outgoing.push(Vec::new());
-        self.graph.parent.push(parent);
-        self.graph.root.push(root);
-        self.states.push(Some(state));
-        self.queue.push_back(node, &mut self.scratch)?;
-        Ok(node)
+        self.graph.parent.push(node.parent);
+        self.graph.root.push(node.root);
+        self.states.push(Some(node.state));
+    }
+}
+
+impl OrderedProducer<EvalContext<'_>> for GraphProducer<'_, '_, '_, '_> {
+    type Frontier = GraphIdentityStore;
+    type Error = ModelCheckRefusal;
+
+    fn admit_roots(&mut self, ctx: &mut EvalContext<'_>) -> Result<bool, Self::Error> {
+        let Initial {
+            nodes,
+            mut declarations,
+            ..
+        } = self
+            .initial
+            .take()
+            .ok_or_else(|| fault("state-graph-roots-are-admitted-once"))?;
+        let exploration = self.exploration;
+        let walk = &mut self.walk;
+        for (index, (key, state)) in nodes {
+            let digest = exploration
+                .fingerprint
+                .map(|options| fingerprint(options, key.as_bytes()));
+            let identity = digest.as_deref().unwrap_or_else(|| key.as_bytes());
+            let mut staged = None;
+            let mut packing_stop = None;
+            let discovery = self.store.discover_root_bytes(identity, || {
+                walk.reserve_node()?;
+                let root = if exploration.fingerprint.is_some() {
+                    reserve_slot(&mut walk.roots)?;
+                    Some(state.clone())
+                } else {
+                    None
+                };
+                let state =
+                    RetainedModelState::retain(exploration.system, state, ctx).map_err(|stop| {
+                        packing_stop = Some(stop);
+                        StoreError::new(StoreErrorCode::UnknownId)
+                    })?;
+                let owned_identity = copy_key(identity)?;
+                let digest = digest.as_ref().map(|digest| copy_key(digest)).transpose()?;
+                staged = Some((
+                    PreparedNode {
+                        state,
+                        key: key.clone(),
+                        identity: digest,
+                        depth: 0,
+                        parent: None,
+                        root: index,
+                    },
+                    root,
+                ));
+                Ok(owned_identity)
+            });
+            if let Some(stop) = packing_stop {
+                let halt = expansion_stop(stop, exploration.budgets, ctx)?;
+                super::capture_stop(self.accounting.as_deref_mut(), &halt);
+                walk.halt_queued();
+                walk.graph.end = halt.into_end(ctx)?;
+                return Ok(false);
+            }
+            let id = match discovery.map_err(product_store_error)? {
+                Insertion::Existing(id) => id,
+                Insertion::New(id) => {
+                    let (node, root) = staged.expect("a new C2 root has a prepared graph node");
+                    walk.publish_node(id, node);
+                    if let Some(root) = root {
+                        walk.roots.push(root);
+                    }
+                    id
+                }
+            };
+            let mut current = index;
+            loop {
+                let next = declarations[current].index();
+                declarations[current] = StateGraphNodeIndex(id.index());
+                if next == index {
+                    break;
+                }
+                current = next;
+            }
+        }
+        walk.graph.initial = declarations;
+        Ok(true)
+    }
+
+    fn frontier(&mut self) -> &mut Self::Frontier {
+        &mut self.store
+    }
+
+    fn publish_parent(
+        &mut self,
+        parent: StoreProductStateId,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Error> {
+        match self.exploration.visit(
+            &mut self.walk,
+            parent,
+            &mut self.store,
+            self.accounting.as_deref_mut(),
+            ctx,
+        )? {
+            Ok(()) => Ok(true),
+            Err(halt) => {
+                super::capture_stop(self.accounting.as_deref_mut(), &halt);
+                self.walk.halt(parent.index());
+                self.walk.graph.end = halt.into_end(ctx)?;
+                Ok(false)
+            }
+        }
+    }
+
+    fn store_error(error: StoreError) -> Self::Error {
+        product_store_error(error)
     }
 }
 
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
-    #[implements("FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-34")]
+    #[implements("FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-34", "FR-1097-AC-16")]
     #[implements("FR-621-AC-37")]
     pub(super) fn run(
         &self,
@@ -535,7 +658,7 @@ impl Exploration<'_, '_, '_> {
         >,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Explored, ModelCheckRefusal> {
-        let mut walk = Walk {
+        let walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
             roots: Vec::new(),
@@ -546,9 +669,7 @@ impl Exploration<'_, '_, '_> {
                 .map_or(0, |_| widen(initial.declarations.len())),
             path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
             transitions: 0,
-            transition_ids: BTreeMap::new(),
-            queue: Frontier::new(self.spill_memory_ceiling_bytes),
-            scratch: None,
+            transition_ids: HashMap::new(),
             deadlock: None,
             horizon_cut: false,
             reduced: !self.symmetry.is_trivial(),
@@ -570,97 +691,26 @@ impl Exploration<'_, '_, '_> {
             }
             Ok(())
         });
-        walk.graph.fingerprint = self.fingerprint;
-        let Initial {
-            nodes,
-            mut declarations,
-            ..
-        } = initial;
-        let mut known = SeenSet::new();
-        let result = (|| -> Result<(), ModelCheckRefusal> {
-            for (index, state) in nodes {
-                let key = self
-                    .system
-                    .canonical_state_key(&state, ctx)
-                    .map_err(key_refusal)?;
-                let digest = self
-                    .fingerprint
-                    .map(|options| fingerprint(options, key.as_bytes()));
-                let identity = digest.as_deref().unwrap_or_else(|| key.as_bytes());
-                let node = if let Some(existing) = known
-                    .get(identity)
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                {
-                    existing
-                } else {
-                    if self.fingerprint.is_some() {
-                        walk.roots.push(state.clone());
-                    }
-                    let retained = match RetainedModelState::retain(self.system, state, ctx) {
-                        Ok(retained) => retained,
-                        // Packing a root stopped: the run stops before any
-                        // node is expanded.
-                        Err(stop) => {
-                            let halt = expansion_stop(stop, self.budgets, ctx)?;
-                            super::capture_stop(accounting.as_deref_mut(), &halt);
-                            walk.halt_queued();
-                            walk.graph.end = halt.into_end(ctx)?;
-                            return Ok(());
-                        }
-                    };
-                    let node = walk
-                        .insert(retained, key.clone(), digest.clone(), 0, None, index)
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
-                    known
-                        .insert(
-                            identity,
-                            node,
-                            self.spill_memory_ceiling_bytes,
-                            &mut walk.scratch,
-                        )
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
-                    node
-                };
-                let mut current = index;
-                loop {
-                    let next = declarations[current].index();
-                    declarations[current] = StateGraphNodeIndex(node);
-                    if next == index {
-                        break;
-                    }
-                    current = next;
-                }
-            }
-            walk.graph.initial = declarations;
-            drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
-                let Some(at) = walk
-                    .queue
-                    .pop_front()
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                else {
-                    return Ok(false);
-                };
-                match self.visit(&mut walk, at, &mut known, accounting.as_deref_mut(), ctx)? {
-                    Ok(()) => Ok(true),
-                    Err(halt) => {
-                        super::capture_stop(accounting.as_deref_mut(), &halt);
-                        walk.halt(at);
-                        walk.graph.end = halt.into_end(ctx)?;
-                        Ok(false)
-                    }
-                }
-            })?;
-            Ok(())
-        })();
-        let cleanup = known
-            .close()
-            .and(walk.queue.close())
-            .and(walk.scratch.as_mut().map_or(Ok(()), Scratch::remove));
+        let mut store = GraphIdentityStore::with_backend(
+            self.limits.limits.max_states,
+            SeenSetBackend::new(self.spill_memory_ceiling_bytes),
+        );
+        store.start_queue(self.spill_memory_ceiling_bytes);
+        let mut producer = GraphProducer {
+            exploration: self,
+            store,
+            initial: Some(initial),
+            walk,
+            accounting,
+        };
+        producer.walk.graph.fingerprint = self.fingerprint;
+        let result = ordered_frontier::explore(&mut producer, ctx);
+        let cleanup = producer.store.close().map_err(product_store_error);
         if !matches!(result, Err(ModelCheckRefusal::SpillStorage(_))) {
-            cleanup.map_err(ModelCheckRefusal::SpillStorage)?;
+            cleanup?;
         }
         result?;
-        self.finish(walk, ctx)
+        self.finish(producer.walk, ctx)
     }
 
     /// Label and expand node `at`.
@@ -677,8 +727,8 @@ impl Exploration<'_, '_, '_> {
     fn visit(
         &self,
         walk: &mut Walk,
-        at: usize,
-        known: &mut SeenSet,
+        parent: StoreProductStateId,
+        store: &mut GraphIdentityStore,
         mut accounting: Option<
             &mut Result<
                 fsl_replay_base::outcome::accounting::ItemAccounting,
@@ -687,6 +737,7 @@ impl Exploration<'_, '_, '_> {
         >,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
+        let at = parent.index();
         if let Some(halt) = cancelled(ctx) {
             return Ok(Err(halt));
         }
@@ -841,8 +892,8 @@ impl Exploration<'_, '_, '_> {
                 .system
                 .canonical_state_key(&state, ctx)
                 .map_err(key_refusal)?;
-            let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
-            successors.push((order, key, identity, transition, state, permutation));
+            let digest = self.record_fingerprint(key.as_bytes(), walk, accounting.as_deref_mut());
+            successors.push((order, key, digest, transition, state, permutation));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
@@ -853,10 +904,13 @@ impl Exploration<'_, '_, '_> {
                 .collect();
             enabled.sort();
             let freshness = por_c3_freshness_preflight(
-                known,
-                successors
-                    .iter()
-                    .map(|(_, _, identity, transition, _, _)| (transition, identity.as_slice())),
+                store,
+                successors.iter().map(|(_, key, digest, transition, _, _)| {
+                    (
+                        transition,
+                        digest.as_deref().unwrap_or_else(|| key.as_bytes()),
+                    )
+                }),
             )?;
             let fresh =
                 |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
@@ -874,7 +928,7 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (order, key, identity, transition, state, permutation) in successors {
+        for (order, key, digest, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
@@ -887,84 +941,90 @@ impl Exploration<'_, '_, '_> {
                     widen(self.limits.limits.max_transitions),
                 )));
             }
-            let edge = walk.transitions;
-            let admission = admit_candidate(
-                known,
-                &identity,
-                walk.graph.nodes.len(),
-                self.limits.limits.max_states,
-                false,
-                || state,
-            )
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-            let existing_target = match &admission {
-                CandidateAdmission::Existing(node) => Some(*node),
-                CandidateAdmission::New(_)
-                | CandidateAdmission::ExistingAndNew(_, _)
-                | CandidateAdmission::OverLimit => None,
-            };
+            let identity = digest.as_deref().unwrap_or_else(|| key.as_bytes());
             // Path-only deadlock runs need a transition only for a state's
-            // first-discovery parent link. Do not retain distinct identities
-            // for back, self, or other non-tree edges.
-            let transition_id = if !walk.path_only || existing_target.is_none() {
-                Some(intern_transition(&mut *walk, &transition, &order))
-            } else {
-                None
-            };
-            let target = match admission {
-                CandidateAdmission::Existing(node) => node,
-                CandidateAdmission::OverLimit => {
+            // first predecessor. A hit counts as an occurrence.
+            if walk.path_only
+                && store
+                    .lookup_bytes(identity)
+                    .map_err(product_store_error)?
+                    .is_some()
+            {
+                walk.transitions += 1;
+                continue;
+            }
+            let edge = walk.transitions;
+            let transition = PreparedTransition::reserve(walk, transition, order)
+                .map_err(product_store_error)?;
+            let transition_id = transition.id;
+            if !walk.path_only {
+                reserve_slot(&mut walk.graph.edges).map_err(product_store_error)?;
+                reserve_slot(&mut walk.graph.outgoing[at]).map_err(product_store_error)?;
+            }
+            let mut halted = None;
+            let discovery =
+                store.discover_successor_by(parent, Some(transition_id), identity, || {
+                    match self.retain_successor(key.as_bytes().len(), ctx) {
+                        Ok(None) => {}
+                        Ok(Some(halt)) => {
+                            halted = Some(Ok(halt));
+                            return Err(StoreError::new(StoreErrorCode::UnknownId));
+                        }
+                        Err(refusal) => {
+                            halted = Some(Err(refusal));
+                            return Err(StoreError::new(StoreErrorCode::UnknownId));
+                        }
+                    }
+                    let state =
+                        RetainedModelState::retain(self.system, state, ctx).map_err(|stop| {
+                            halted = Some(expansion_stop(stop, self.budgets, ctx));
+                            StoreError::new(StoreErrorCode::UnknownId)
+                        })?;
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: StateGraphNodeIndex(at),
+                            transition: transition_id,
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
+                    walk.reserve_node()?;
+                    Ok((
+                        copy_key(identity)?,
+                        PreparedNode {
+                            state,
+                            key: key.clone(),
+                            identity: digest.as_ref().map(|digest| copy_key(digest)).transpose()?,
+                            depth: depth.saturating_add(1),
+                            parent: Some(parent),
+                            root,
+                        },
+                    ))
+                });
+            if let Some(halt) = halted {
+                return halt.map(Err);
+            }
+            let target = match discovery {
+                Ok(CheckedStepDiscovery::Existing(id)) => id,
+                Ok(CheckedStepDiscovery::New(id, node)) => {
+                    walk.publish_node(id, node);
+                    id
+                }
+                Err(error) if error.code == StoreErrorCode::Bound => {
                     return Ok(Err(stopped(
                         ModelCheckLimit::MaxStates,
                         widen(self.limits.limits.max_states),
                     )));
                 }
-                CandidateAdmission::New(state) => {
-                    if let Some(halt) = self.retain_successor(key.as_bytes().len(), ctx)? {
-                        return Ok(Err(halt));
-                    }
-                    let retained = match RetainedModelState::retain(self.system, state, ctx) {
-                        Ok(retained) => retained,
-                        Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
-                    };
-                    let parent = if walk.path_only {
-                        ParentLink::Path {
-                            source: StateGraphNodeIndex(at),
-                            transition: transition_id.expect("new path node has a transition"),
-                        }
-                    } else {
-                        ParentLink::Edge(edge)
-                    };
-                    let node = walk
-                        .insert(
-                            retained,
-                            key.clone(),
-                            self.fingerprint.map(|_| identity.clone()),
-                            depth.saturating_add(1),
-                            Some(parent),
-                            root,
-                        )
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
-                    known
-                        .insert(
-                            &identity,
-                            node,
-                            self.spill_memory_ceiling_bytes,
-                            &mut walk.scratch,
-                        )
-                        .map_err(ModelCheckRefusal::SpillStorage)?;
-                    node
-                }
-                CandidateAdmission::ExistingAndNew(_, _) => {
-                    return Err(fault("state-graph-does-not-retain-existing-candidates"));
-                }
+                Err(error) => return Err(product_store_error(error)),
             };
+            transition.commit(walk);
             walk.transitions += 1;
             if !walk.path_only {
                 walk.graph.edges.push(GraphEdge {
                     source: StateGraphNodeIndex(at),
-                    transition: transition_id.expect("retained edge has a transition"),
-                    target: StateGraphNodeIndex(target),
+                    transition: transition_id,
+                    target: StateGraphNodeIndex(target.index()),
                     permutation: (!self.symmetry.is_trivial()).then_some(permutation),
                 });
                 walk.graph.outgoing[at].push(edge);
@@ -1015,9 +1075,8 @@ impl Exploration<'_, '_, '_> {
     }
 
     /// Charge a successor the expansion returned to the run's
-    /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key. The node and
-    /// index share the key's immutable byte allocation.
+    /// `analysis.retained_bytes` allowance before C2 admits it (FR-255
+    /// "Retained bytes"): the fixed entry overhead and its key.
     #[implements("FR-255-AC-44")]
     fn retain_successor(
         &self,
@@ -1091,14 +1150,8 @@ impl Exploration<'_, '_, '_> {
     }
 
     #[implements("FR-126-AC-33")]
-    fn identity(&self, key: &[u8]) -> Vec<u8> {
-        self.fingerprint
-            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
-    }
-
-    #[implements("FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
-    fn record_identity(
+    fn record_fingerprint(
         &self,
         key: &[u8],
         walk: &mut Walk,
@@ -1108,18 +1161,17 @@ impl Exploration<'_, '_, '_> {
                 fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
-    ) -> Vec<u8> {
-        if let Some(options) = self.fingerprint {
-            walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
-            super::capture_accounting(accounting, |record| {
-                record.set_fingerprint(
-                    options.bits.get(),
-                    &options.seed.bytes(),
-                    walk.fingerprint_key_inputs,
-                )
-            });
-        }
-        self.identity(key)
+    ) -> Option<Vec<u8>> {
+        let options = self.fingerprint?;
+        walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
+        super::capture_accounting(accounting, |record| {
+            record.set_fingerprint(
+                options.bits.get(),
+                &options.seed.bytes(),
+                walk.fingerprint_key_inputs,
+            )
+        });
+        Some(fingerprint(options, key))
     }
 
     /// The deadlock-freedom item's outcome, as FR-126 decides it.
@@ -1228,27 +1280,98 @@ impl Exploration<'_, '_, '_> {
                     stats,
                 },
             },
-        }).with_evidence_mode(self.evidence))
+        })
+        .with_evidence_mode(self.evidence))
     }
 }
 
-fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
-    if let Some(candidates) = walk.transition_ids.get(key) {
-        if let Some(id) = candidates
-            .iter()
-            .copied()
-            .find(|id| walk.graph.transitions[*id] == *transition)
-        {
-            return id;
+struct PreparedTransition {
+    id: usize,
+    new: Option<NewTransition>,
+}
+
+struct NewTransition {
+    transition: ModelTransition,
+    key: Arc<[u8]>,
+    new_bucket: Option<Vec<usize>>,
+}
+
+impl PreparedTransition {
+    fn reserve(
+        walk: &mut Walk,
+        transition: ModelTransition,
+        key: Arc<[u8]>,
+    ) -> Result<Self, StoreError> {
+        let id = walk.graph.transitions.len();
+        let new_bucket = if let Some(candidates) = walk.transition_ids.get_mut(key.as_ref()) {
+            if let Some(existing) = candidates
+                .iter()
+                .copied()
+                .find(|&candidate| walk.graph.transitions[candidate] == transition)
+            {
+                return Ok(Self {
+                    id: existing,
+                    new: None,
+                });
+            }
+            reserve_slot(candidates)?;
+            None
+        } else {
+            walk.transition_ids.try_reserve(1).map_err(|_| {
+                StoreError::allocation(std::mem::size_of::<(Arc<[u8]>, Vec<usize>)>())
+            })?;
+            let mut bucket = Vec::new();
+            reserve_slot(&mut bucket)?;
+            bucket.push(id);
+            Some(bucket)
+        };
+        reserve_slot(&mut walk.graph.transitions)?;
+        Ok(Self {
+            id,
+            new: Some(NewTransition {
+                transition,
+                key,
+                new_bucket,
+            }),
+        })
+    }
+
+    /// Publish the staged action only after its occurrence was admitted.
+    fn commit(self, walk: &mut Walk) {
+        let Some(NewTransition {
+            transition,
+            key,
+            new_bucket,
+        }) = self.new
+        else {
+            return;
+        };
+        walk.graph.transitions.push(transition);
+        match new_bucket {
+            Some(bucket) => {
+                walk.transition_ids.insert(key, bucket);
+            }
+            None => walk
+                .transition_ids
+                .get_mut(&key)
+                .expect("the prepared transition bucket is retained")
+                .push(self.id),
         }
     }
-    let id = walk.graph.transitions.len();
-    walk.graph.transitions.push(transition.clone());
-    walk.transition_ids
-        .entry(key.to_vec())
-        .or_default()
-        .push(id);
-    id
+}
+
+fn reserve_slot<T>(storage: &mut Vec<T>) -> Result<(), StoreError> {
+    storage
+        .try_reserve(1)
+        .map_err(|_| StoreError::allocation(std::mem::size_of::<T>()))
+}
+
+fn copy_key(key: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(key.len())
+        .map_err(|_| StoreError::allocation(key.len()))?;
+    copy.extend_from_slice(key);
+    Ok(copy)
 }
 
 fn retained_successor_bytes(key_len: usize) -> u64 {

@@ -421,11 +421,19 @@ pub use fsl_eval::simulation::runtime_contract::ExpansionScratch as ProductScrat
 /// A state identity combining a retained model row and property state.
 pub type Position<P, Rows = ModelRowId> = super::product::ProductState<Rows, P>;
 
-/// Receives ordered property states, including a successful zero-state result.
-pub trait ProductPositionSink<P, E> {
-    /// Publish one property state in canonical product order.
+/// Receives ordered initial positions and their separate product payloads.
+pub trait ProductPositionSink<P, Payload, E> {
+    /// Offer one initial state with its payload in canonical product order.
     #[implements("FR-1097-AC-11")]
-    fn emit(&mut self, state: P) -> Result<(), E>;
+    fn emit(&mut self, state: P, payload: Payload) -> Result<(), E>;
+}
+
+impl<P, Payload, E, F: FnMut(P, Payload) -> Result<(), E>> ProductPositionSink<P, Payload, E>
+    for F
+{
+    fn emit(&mut self, state: P, payload: Payload) -> Result<(), E> {
+        self(state, payload)
+    }
 }
 
 /// Successor edges have a separate payload from the deduplicated position.
@@ -434,12 +442,39 @@ pub trait ProductEdgeSink<P, Edge, Error> {
     fn emit(&mut self, state: P, edge: Edge) -> Result<(), Error>;
 }
 
+/// Synthetic edge data emitted only after the raw parent expansion completes.
+pub enum ProductStutter<E> {
+    /// Infinite repetition at a terminal position.
+    Terminal(E),
+    /// The requested stutter closure of a nonterminal position.
+    Closure(E),
+}
+
+impl<P, Edge, Error, F: FnMut(P, Edge) -> Result<(), Error>> ProductEdgeSink<P, Edge, Error> for F {
+    fn emit(&mut self, state: P, edge: Edge) -> Result<(), Error> {
+        self(state, edge)
+    }
+}
+
 /// Property product that advances from the actual borrowed model step.
 pub trait RowProduct: Send + Sync {
-    /// Complete property state included in product identity.
+    /// Complete property state included in product identity. Equality must
+    /// distinguish every difference that can affect a later product branch.
     type State: Eq + Hash + Send + Sync;
-    /// Product-specific transition metadata, excluded from state identity.
+    /// Product-specific root and edge payload, excluded from state identity.
     type Edge;
+    /// Product-owned metadata for the current semantic visit, such as its
+    /// position, progress, activation, and closure.
+    type Visit<'a>
+    where
+        Self: 'a;
+    /// Checked C4 reader and its evaluation loan for the current callback.
+    type Reader<'a, 'bounds>
+    where
+        Self: 'a,
+        'bounds: 'a;
+    /// Raw enabled identities gathered before any property branch is filtered.
+    type Enabled: Default;
     /// A terminal or acceptance reading for this property.
     type Reading;
     /// Ordered, owner-validated steps issued by this prepared product.
@@ -449,41 +484,70 @@ pub trait RowProduct: Send + Sync {
     /// Typed failure that preserves the consumer's semantic outcome.
     type Error: std::error::Error + Send + Sync + 'static;
 
-    /// Emit zero or more initial property states for a borrowed root.
+    /// Emit zero or more initial property states and their payloads for a borrowed root.
     #[implements("FR-1097-AC-11")]
-    fn initial<S: ProductPositionSink<Self::State, Self::Error>>(
+    fn initial<S, E>(
         &self,
-        root: fsl_eval::simulation::runtime_contract::Observation<'_>,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
+        reader: &mut Self::Reader<'_, '_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
-    ) -> Result<(), Self::Error>;
+    ) -> Result<(), E>
+    where
+        S: ProductPositionSink<Self::State, Self::Edge, E>,
+        E: From<Self::Error>;
 
     /// Classify a live position against its bound observation.
     fn classify(
         &self,
         state: &Self::State,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
+        reader: &mut Self::Reader<'_, '_>,
     ) -> Result<Self::Reading, Self::Error>;
 
+    /// Record a successful action before product branching. A producer
+    /// self-loop and an action with zero property successors both count.
+    fn record_enabled(
+        &self,
+        step: StepRef<'_>,
+        enabled: &mut Self::Enabled,
+    ) -> Result<(), Self::Error>;
+
     /// Complete raw enabledness before product-specific deadlock or stutter handling.
-    fn finish_parent<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+    fn finish_parent<S, E>(
         &self,
         state: &Self::State,
+        reading: &Self::Reading,
+        visit: &Self::Visit<'_>,
         summary: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
+        enabled: &Self::Enabled,
         sink: &mut S,
-    ) -> Result<(), Self::Error>;
+    ) -> Result<(), E>
+    where
+        S: ProductEdgeSink<Self::State, ProductStutter<Self::Edge>, E>,
+        E: From<Self::Error>;
 
     /// Advance and emit zero or more successor property states in order.
     #[implements("FR-1097-AC-11")]
-    fn advance<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the row, product visit, and checked reader carry independent inputs"
+    )]
+    fn advance<S, E>(
         &self,
         state: &Self::State,
         steps: Self::Steps<'_>,
         context: &ObservationContext<'_>,
+        visit: &Self::Visit<'_>,
+        reader: &mut Self::Reader<'_, '_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
-    ) -> Result<(), Self::Error>;
+    ) -> Result<(), E>
+    where
+        S: ProductEdgeSink<Self::State, Self::Edge, E>,
+        E: From<Self::Error>;
 }
 
 #[cfg(test)]
@@ -535,43 +599,76 @@ mod compile_controls {
             impl RowProduct for $name {
                 type State = $state;
                 type Edge = ();
+                type Visit<'a> = &'a [u64];
+                type Reader<'a, 'bounds>
+                    = ()
+                where
+                    'bounds: 'a;
+                type Enabled = ();
                 type Reading = ();
                 type Steps<'a> = &'a [StepRef<'a>];
                 fn classify(
                     &self,
                     _: &Self::State,
                     _: &ObservationContext<'_>,
+                    _: &Self::Visit<'_>,
+                    _: &mut (),
                 ) -> Result<(), Self::Error> {
                     Ok(())
                 }
-                fn finish_parent<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+                fn record_enabled(
+                    &self,
+                    _: StepRef<'_>,
+                    _: &mut Self::Enabled,
+                ) -> Result<(), Self::Error> {
+                    Ok(())
+                }
+                fn finish_parent<S, E>(
                     &self,
                     _: &Self::State,
+                    _: &Self::Reading,
+                    _: &Self::Visit<'_>,
                     _: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
+                    _: &Self::Enabled,
                     _: &mut S,
-                ) -> Result<(), Self::Error> {
+                ) -> Result<(), E>
+                where
+                    S: ProductEdgeSink<Self::State, ProductStutter<Self::Edge>, E>,
+                    E: From<Self::Error>,
+                {
                     Ok(())
                 }
                 type Error = std::convert::Infallible;
 
-                fn initial<S: ProductPositionSink<Self::State, Self::Error>>(
+                fn initial<S, E>(
                     &self,
-                    _root: fsl_eval::simulation::runtime_contract::Observation<'_>,
                     _context: &ObservationContext<'_>,
+                    _visit: &Self::Visit<'_>,
+                    _reader: &mut (),
                     _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
-                ) -> Result<(), Self::Error> {
+                ) -> Result<(), E>
+                where
+                    S: ProductPositionSink<Self::State, Self::Edge, E>,
+                    E: From<Self::Error>,
+                {
                     Ok(())
                 }
 
-                fn advance<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+                fn advance<S, E>(
                     &self,
                     _state: &Self::State,
                     _steps: Self::Steps<'_>,
                     _context: &ObservationContext<'_>,
+                    _visit: &Self::Visit<'_>,
+                    _reader: &mut (),
                     _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
-                ) -> Result<(), Self::Error> {
+                ) -> Result<(), E>
+                where
+                    S: ProductEdgeSink<Self::State, Self::Edge, E>,
+                    E: From<Self::Error>,
+                {
                     Ok(())
                 }
             }
