@@ -1184,12 +1184,20 @@ impl BorrowedRelation<'_, '_> {
             }
         } else {
             drop(packed);
+            usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
             if finding_bearing {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            let published =
-                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
+            let published = order.publish(
+                self,
+                parent,
+                context,
+                &mut scratch.successor,
+                eval,
+                sink,
+                usage,
+            );
             scratch.successor.clear_graph_component();
             published?;
         }
