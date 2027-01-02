@@ -1050,6 +1050,12 @@ fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
     let final_step = session.step(stamped(&text(0), 3), &cancel).unwrap();
     let record = final_step.statuses[0].1.record();
     assert_eq!(record.verdict, MonitorVerdict::Violated);
+    assert!(
+        record
+            .usage()
+            .is_some_and(|usage| usage.step.temporal_visits > 0),
+        "the third append re-reads the previously masked refusing activation"
+    );
 
     let observations = [(0, 1), (2, 2), (0, 3)]
         .into_iter()
