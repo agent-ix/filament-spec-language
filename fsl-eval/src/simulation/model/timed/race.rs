@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: one exact timed race and the ordered tie steps it takes.
 
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::Workload;
@@ -271,17 +271,17 @@ pub fn sample_timed_from(
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     let start = key_of(system, initial, ctx)?;
-    let mut state = initial.clone();
-    let mut stamp = boxed(Numbers::of(ctx).zero()?, ctx)?;
     let mut steps = Vec::new();
-    let mut run = TimedBehaviour::new(state.clone(), ctx)?;
+    let mut run = TimedBehaviour::new(initial.clone(), ctx)?;
     let mut window_end = None;
-    if opens.starts(&state) {
+    if opens.starts(initial) {
         window_end = Some(boxed(Numbers::of(ctx).copy(within)?, ctx)?);
     }
     let ticking = system.tick_period();
     let positions = |steps: &Vec<SampledStep>| u64::try_from(steps.len()).unwrap_or(u64::MAX);
     let end = 'run: loop {
+        let state = run.last().state();
+        let stamp = run.last().stamp();
         if ticking.is_some() {
             let step_at = StepAt {
                 seed: at.seed,
@@ -291,10 +291,10 @@ pub fn sample_timed_from(
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
             let Some((step, guarded, next, advance)) =
-                tick_step(system, &state, workload, step_at, ctx)?
+                tick_step(system, state, workload, step_at, ctx)?
             else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
-                    let mut stutter = Numbers::of(ctx).add(&stamp, period)?;
+                    let mut stutter = Numbers::of(ctx).add(stamp, period)?;
                     while Numbers::of(ctx).order(&stutter, end)? != Ordering::Greater {
                         if u64::try_from(run.positions().len()).unwrap_or(u64::MAX)
                             > max_sample_steps
@@ -302,13 +302,13 @@ pub fn sample_timed_from(
                             return Err(TimedSampleStop::MaxSampleSteps);
                         }
                         let next = Numbers::of(ctx).add(&stutter, period)?;
-                        run.push(state.clone(), boxed(stutter, ctx)?, None);
+                        run.push(run.last().state().clone(), boxed(stutter, ctx)?, None);
                         stutter = next;
                     }
                 }
                 break SampleEnd::Complete;
             };
-            let next_stamp = boxed(Numbers::of(ctx).add(&stamp, &advance)?, ctx)?;
+            let next_stamp = boxed(Numbers::of(ctx).add(stamp, &advance)?, ctx)?;
             if let Some(end) = &window_end {
                 if Numbers::of(ctx).order(&next_stamp, end)? == Ordering::Greater {
                     break SampleEnd::Crossing(Box::new(step));
@@ -318,11 +318,12 @@ pub fn sample_timed_from(
                 return Err(TimedSampleStop::MaxSampleSteps);
             }
             steps.push(step);
-            state = next;
-            stamp = next_stamp;
-            run.push(state.clone(), stamp.clone(), Some(guarded));
-            if window_end.is_none() && opens.starts(&state) {
-                window_end = Some(boxed(Numbers::of(ctx).add(&stamp, within)?, ctx)?);
+            run.push(next, next_stamp, Some(guarded));
+            if window_end.is_none() && opens.starts(run.last().state()) {
+                window_end = Some(boxed(
+                    Numbers::of(ctx).add(run.last().stamp(), within)?,
+                    ctx,
+                )?);
             }
             continue;
         }
@@ -331,14 +332,19 @@ pub fn sample_timed_from(
             choice: 0,
             ..at
         };
-        let race = sample_timed_race(system, &state, workload, point, q, ctx)?;
+        // The initial key or last accepted post key describes this exact state.
+        let predecessor = steps.last().map_or(&start, |step| &step.post_state);
+        let race =
+            sample_timed_race_at_key(system, state, Some(predecessor), workload, point, q, ctx)?;
         if let Some(choice) = &race.scheduler_choice {
             return Err(free_delay(choice)?.into());
         }
         let mut advanced = false;
         for race_step in race.steps {
-            let next_stamp = boxed(Numbers::of(ctx).add(&stamp, &race_step.delay)?, ctx)?;
-            let rewards = step_rewards(system, &state, &race_step.transition, ctx)?;
+            let state = run.last().state();
+            let stamp = run.last().stamp();
+            let next_stamp = boxed(Numbers::of(ctx).add(stamp, &race_step.delay)?, ctx)?;
+            let rewards = step_rewards(system, state, &race_step.transition, ctx)?;
             let passes = match &window_end {
                 Some(end) => Numbers::of(ctx).order(&next_stamp, end)? == Ordering::Greater,
                 None => false,
@@ -349,29 +355,37 @@ pub fn sample_timed_from(
             let post_state = key_of(system, &race_step.state, ctx)?;
             let step = SampledStep {
                 transition: TransitionId::Operation(race_step.transition),
-                delay: Some(race_step.delay.clone()),
+                delay: Some(race_step.delay),
                 post_state,
                 draws: race_step.draws,
                 random: StorageBox::admitted(Vec::new(), ctx.bounds(), ctx.builder())?,
-                probability: race_step.probability.clone(),
+                probability: race_step.probability,
                 rewards: StorageBox::admitted(rewards, ctx.bounds(), ctx.builder())?,
             };
             if passes {
                 break 'run SampleEnd::Crossing(Box::new(step));
             }
             steps.push(step);
-            state = race_step.state;
-            stamp = next_stamp;
-            run.push(state.clone(), stamp.clone(), Some(race_step.guarded));
-            if window_end.is_none() && opens.starts(&state) {
-                window_end = Some(boxed(Numbers::of(ctx).add(&stamp, within)?, ctx)?);
+            run.push(race_step.state, next_stamp, Some(race_step.guarded));
+            if window_end.is_none() && opens.starts(run.last().state()) {
+                window_end = Some(boxed(
+                    Numbers::of(ctx).add(run.last().stamp(), within)?,
+                    ctx,
+                )?);
             }
             advanced = true;
         }
         if !advanced {
             // `quiescent_end` admits its own reads: `opens` admits its
             // readings itself, and a turn does not nest.
-            break quiescent_end(system, &state, &stamp, window_end.as_deref(), opens, ctx)?;
+            break quiescent_end(
+                system,
+                run.last().state(),
+                run.last().stamp(),
+                window_end.as_deref(),
+                opens,
+                ctx,
+            )?;
         }
     };
     Ok(TimedSample {
@@ -712,6 +726,21 @@ pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     workload: &Workload,
+    at: ChoicePoint,
+    q: u32,
+    ctx: &mut EvalContext<'_>,
+) -> Result<TimedRace, TimedRaceStop> {
+    sample_timed_race_at_key(system, state, None, workload, at, q, ctx)
+}
+
+// When supplied, the key was produced by this system for this exact
+// predecessor before the sampling loop published it.
+#[implements("FR-254-AC-10", "FSpec-FR-420-AC-8")]
+fn sample_timed_race_at_key(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    predecessor: Option<&StateKey>,
+    workload: &Workload,
     mut at: ChoicePoint,
     q: u32,
     ctx: &mut EvalContext<'_>,
@@ -728,7 +757,13 @@ pub fn sample_timed_race(
             scheduler_choice: None,
         });
     }
-    let key = key_of(system, state, ctx)?;
+    let key = match predecessor {
+        Some(key) => {
+            ctx.bounds().poll()?;
+            Cow::Borrowed(key)
+        }
+        None => Cow::Owned(key_of(system, state, ctx)?),
+    };
     let mut candidates = Vec::new();
     let mut stochastic_draws = Vec::new();
     let mut free_delays = Vec::new();
@@ -744,7 +779,7 @@ pub fn sample_timed_race(
                 .any(|interval| interval.upper().is_none())
         {
             return Err(TimedRaceStop::NotStochastic {
-                state: key,
+                state: key.into_owned(),
                 identity: window.transition.transition().clone(),
             });
         }
@@ -756,7 +791,7 @@ pub fn sample_timed_race(
             Err(TimedDelayRefusal::Internal(fault)) => return Err(TimedRaceStop::Internal(fault)),
             Err(TimedDelayRefusal::UnboundedUniform | TimedDelayRefusal::GridExponent { .. }) => {
                 return Err(TimedRaceStop::NotStochastic {
-                    state: key,
+                    state: key.into_owned(),
                     identity: window.transition.transition().clone(),
                 });
             }
@@ -798,7 +833,7 @@ pub fn sample_timed_race(
             probability: probability.clone(),
             idle: false,
             scheduler_choice: Some(TimedSchedulerChoice {
-                state: key,
+                state: key.into_owned(),
                 draws: stochastic_draws,
                 free_delays,
                 probability,
