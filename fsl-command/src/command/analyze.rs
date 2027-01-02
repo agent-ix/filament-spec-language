@@ -1999,13 +1999,13 @@ pub fn analyze_with_providers_and_limits(
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_providers_and_limits_observing_routes(
-        path, limits, caller, negotiate, providers, options, cancel, None,
+        path, limits, caller, negotiate, providers, options, cancel, None, None,
     )
 }
 
 /// [`analyze_with_providers_and_limits`] with passive observation of route
-/// dispatch. The callback runs only for routes that reach the shared producer;
-/// requests interrupted before admission retain the same settled result as the
+/// dispatch and native phases. The route callback runs only for routes that
+/// reach the shared producer. Requests interrupted before admission retain the same settled result as the
 /// unobserved entry point and produce no route callback.
 ///
 /// # Errors
@@ -2022,6 +2022,7 @@ pub fn analyze_with_providers_and_limits_observing_routes(
     options: &ProviderOptions,
     cancel: &Cancel,
     observer: Option<super::AnalyzeRouteObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let registered = providers.clone();
     with_analyze_execution_or(
@@ -2032,8 +2033,8 @@ pub fn analyze_with_providers_and_limits_observing_routes(
         providers,
         options,
         cancel,
-        None,
-        |execution| execution.execute_with_route_observer(observer, None),
+        phases,
+        |execution| execution.execute_with_route_observer(observer, phases),
         |bytes, cause, ledger| {
             settle_unadmitted_analyze(bytes, cause, ledger, registered, options, caller, cancel)
                 .map(Ok)

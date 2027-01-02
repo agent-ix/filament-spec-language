@@ -66,7 +66,7 @@ pub use monitor::{
     monitor, monitor_with_target_preparer, MonitorEvent, MonitorPreparation, MonitorProviders,
     MonitorSummary, TargetPreparer,
 };
-pub use output::NativeResult;
+pub use output::{NativeResult, RequestRouteEvidence};
 pub use overrides::{accepted_settings, RunRoute};
 pub use prove::{
     prove, prove_with_admission_observer, prove_with_limits, prove_with_providers,
@@ -8697,7 +8697,11 @@ fn execute_prepared_clause_with_phases(
                 ClauseRunPhase::Preparation => AnalyzePhase::Preparation,
                 ClauseRunPhase::LassoEvaluation => AnalyzePhase::Evaluation,
             };
-            observe(AnalyzePhaseObservation { phase, elapsed });
+            observe(AnalyzePhaseObservation {
+                phase,
+                elapsed,
+                exact_product: None,
+            });
         }),
         (None, None) => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
     }

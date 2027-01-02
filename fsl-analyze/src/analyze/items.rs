@@ -292,6 +292,7 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
                     phases(super::AnalyzePhaseObservation {
                         phase: super::AnalyzePhase::IndependentChecking,
                         elapsed,
+                        exact_product: None,
                     });
                 }
             };

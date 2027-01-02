@@ -19,7 +19,47 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
+pub struct NativeResult {
+    document: NativeResultDocument,
+    #[serde(skip)]
+    recording_session: Option<std::rc::Rc<()>>,
+    #[serde(skip)]
+    route: Option<RequestRouteEvidence>,
+}
+
+/// An executed public command route reported by its result producer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequestRouteEvidence {
+    /// The exact probabilistic adapter constructed a native product.
+    ExactProbabilityProduct,
+    /// A guided model suite reached its bounded concrete coverage result.
+    GuidedModelSuite,
+    /// The native MonitorSession consumed the input stream.
+    MonitorSession,
+    /// The native MonitorSession consumed a timestamped input stream.
+    TimestampedMonitorSession,
+}
+
+impl RequestRouteEvidence {
+    /// Method used by the command to produce the result.
+    pub const fn method(self) -> &'static str {
+        match self {
+            Self::ExactProbabilityProduct => "exact_probability_product",
+            Self::GuidedModelSuite => "guided_model_suite",
+            Self::MonitorSession => "monitor_session",
+            Self::TimestampedMonitorSession => "timestamped_monitor_session",
+        }
+    }
+
+    /// Owner of the method's retained working data.
+    pub const fn storage(self) -> &'static str {
+        match self {
+            Self::ExactProbabilityProduct => "product_state_edge_vectors",
+            Self::GuidedModelSuite => "bounded_coverage_catalog",
+            Self::MonitorSession | Self::TimestampedMonitorSession => "clause_state_journal",
+        }
+    }
+}
 
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
@@ -118,7 +158,21 @@ impl Drop for NativeResultDocument {
 
 impl NativeResult {
     fn ordinary(document: Value) -> Self {
-        Self(NativeResultDocument::Ordinary(document), None)
+        Self::observed(document, None)
+    }
+
+    fn observed(value: Value, route: Option<RequestRouteEvidence>) -> Self {
+        Self {
+            document: NativeResultDocument::Ordinary(value),
+            recording_session: None,
+            route,
+        }
+    }
+
+    /// Executed route available to a diagnostic consumer, separate from the result JSON.
+    #[implements("NFR-141-AC-35")]
+    pub fn route_evidence(&self) -> Option<RequestRouteEvidence> {
+        self.route
     }
     /// The native result document's canonical RFC 8785 bytes.
     #[implements("FR-286-AC-26", "FR-286-AC-32")]
@@ -159,8 +213,9 @@ impl NativeResult {
         &mut self,
         claim_names: &std::collections::BTreeSet<String>,
     ) {
-        self.1 = None;
-        let document = self.0.ordinary_mut();
+        self.recording_session = None;
+        self.route = None;
+        let document = self.document.ordinary_mut();
         let Some(items) = document.get_mut("items").and_then(Value::as_array_mut) else {
             return;
         };
@@ -217,8 +272,8 @@ impl NativeResult {
     }
 
     /// The FR-644 `filament.monitor-run/1` document.
-    pub(super) fn monitor_document(document: Value) -> Self {
-        Self::ordinary(document)
+    pub(super) fn monitor_document(document: Value, route: Option<RequestRouteEvidence>) -> Self {
+        Self::observed(document, route)
     }
 
     /// The FR-931 `native-tl-lowering-result/1` document.
@@ -249,11 +304,20 @@ impl NativeResult {
         ctx: &fsl_eval::context::EvalContext<'_>,
         projected: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::Result<Self> {
-        use super::wire::model_based_test_result::BoundedModelResultWriteError;
+        use super::wire::model_based_test_result::{
+            BoundedModelResultWriteError, GuidedSuiteStatus,
+        };
+
+        let route = document
+            .model_based_test
+            .guided
+            .as_ref()
+            .filter(|guided| guided.status == GuidedSuiteStatus::Bounded)
+            .map(|_| RequestRouteEvidence::GuidedModelSuite);
 
         document
             .to_json_bounded(ctx.bounds(), projected, ctx.builder())
-            .map(Self::ordinary)
+            .map(|value| Self::observed(value, route))
             .map_err(|error| match error {
                 BoundedModelResultWriteError::Stopped(stop) => super::ctx_stop(ctx, stop),
                 BoundedModelResultWriteError::ProjectedNodes(failure) => {
@@ -279,23 +343,27 @@ impl NativeResult {
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
     ) -> Self {
-        Self(NativeResultDocument::Original(document), Some(session))
+        Self {
+            document: NativeResultDocument::Original(document),
+            recording_session: Some(session),
+            route: None,
+        }
     }
 
     #[implements("FR-621-AC-42")]
     pub(in crate::command) fn is_original_analyze_result(&self, session: &std::rc::Rc<()>) -> bool {
-        self.1
+        self.recording_session
             .as_ref()
             .is_some_and(|owner| std::rc::Rc::ptr_eq(owner, session))
     }
 
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
-        self.0.value()
+        self.document.value()
     }
 
     pub(super) fn into_value(mut self) -> Value {
-        match &mut self.0 {
+        match &mut self.document {
             NativeResultDocument::Ordinary(value) | NativeResultDocument::Bounded { value, .. } => {
                 std::mem::take(value)
             }
@@ -1293,13 +1361,14 @@ fn clause_result(
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
-        value: NativeResult(
-            NativeResultDocument::Bounded {
+        value: NativeResult {
+            document: NativeResultDocument::Bounded {
                 value,
                 _storage: storage,
             },
-            None,
-        ),
+            recording_session: None,
+            route: None,
+        },
         outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),

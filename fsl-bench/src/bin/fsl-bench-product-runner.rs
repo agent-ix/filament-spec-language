@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compare live complete requests and qualify release scorecards.
 
+use fsl_bench::product_runner::early::run_early_request;
 use fsl_bench::product_runner::scorecard::evaluate_release_scorecard;
 use fsl_bench::product_runner::{
     compare_product_requests, observe_product_request, run_tlc_reference, ProductCommand,
@@ -11,6 +12,8 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[path = "fsl-bench-product-runner/early_fixtures.rs"]
+mod early_fixtures;
 #[path = "fsl-bench-product-runner/safety_fixtures.rs"]
 mod safety_fixtures;
 
@@ -19,6 +22,8 @@ fn usage() -> ! {
         "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code> [baseline-class candidate-class]\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code> [expected-class]\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\nexpected-class: any | general | compiled | mixed"
     );
     eprintln!("       fsl-bench-product-runner gate <scorecard.json>");
+    eprintln!("       fsl-bench-product-runner early <request-manifest.json>");
+    eprintln!("       fsl-bench-product-runner early-fixtures <new-directory>");
     eprintln!("       fsl-bench-product-runner safety-fixtures <new-directory>");
     std::process::exit(2);
 }
@@ -36,6 +41,25 @@ fn main() {
     }
     if arguments.first().is_some_and(|argument| argument == "gate") {
         run_scorecard(&arguments[1..]);
+    }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "early")
+    {
+        run_early(&arguments[1..]);
+    }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "early-fixtures")
+    {
+        let [_, directory] = arguments.as_slice() else {
+            usage()
+        };
+        if let Err(error) = early_fixtures::write(&PathBuf::from(directory)) {
+            eprintln!("product runner could not write the early fixtures: {error}");
+            std::process::exit(2);
+        }
+        return;
     }
     if arguments
         .first()
@@ -102,6 +126,21 @@ fn run_scorecard(arguments: &[std::ffi::OsString]) -> ! {
         eprintln!("product runner could not read the release scorecard: {error}");
         std::process::exit(2);
     });
+    finish(&report, report.qualified);
+}
+
+#[implements("NFR-141-AC-35")]
+fn run_early(arguments: &[std::ffi::OsString]) -> ! {
+    let [path] = arguments else {
+        usage();
+    };
+    let report = std::fs::File::open(path)
+        .and_then(|file| serde_json::from_reader(file).map_err(io::Error::from))
+        .and_then(run_early_request)
+        .unwrap_or_else(|error| {
+            eprintln!("product runner could not collect the early request: {error}");
+            std::process::exit(2);
+        });
     finish(&report, report.qualified);
 }
 

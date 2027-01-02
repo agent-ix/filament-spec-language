@@ -6673,6 +6673,17 @@ pub struct AnalyzePhaseObservation {
     pub phase: AnalyzePhase,
     /// Time elapsed until the owner returned or refused.
     pub elapsed: std::time::Duration,
+    /// Completed work at the end of native exact product construction.
+    pub exact_product: Option<ExactProductWork>,
+}
+
+/// Counts read from the completed product's owning vectors.
+#[derive(Clone, Copy, Debug)]
+pub struct ExactProductWork {
+    /// Number of retained product states.
+    pub states: usize,
+    /// Number of retained product edges.
+    pub transitions: usize,
 }
 
 /// Opt-in phase observer. Callbacks must leave execution controls unchanged.
@@ -6684,6 +6695,7 @@ pub struct AnalyzePhaseInterval<'a> {
     start: std::time::Instant,
     excluded: std::time::Duration,
     observer: AnalyzePhaseObserver<'a>,
+    exact_product: Option<ExactProductWork>,
 }
 
 impl AnalyzePhase {
@@ -6697,11 +6709,19 @@ impl AnalyzePhase {
             start: std::time::Instant::now(),
             excluded: std::time::Duration::ZERO,
             observer,
+            exact_product: None,
         })
     }
 }
 
 impl AnalyzePhaseInterval<'_> {
+    fn complete_exact_product(&mut self, product: &crate::exact_probabilistic::ProbProduct) {
+        self.exact_product = Some(ExactProductWork {
+            states: product.states.len(),
+            transitions: product.edges.len(),
+        });
+    }
+
     /// Exclude a separately observed subphase from this interval's elapsed
     /// time. The excluded duration must come from a direct clock around that
     /// subphase; this keeps phase observations disjoint.
@@ -6716,6 +6736,7 @@ impl Drop for AnalyzePhaseInterval<'_> {
         (self.observer)(AnalyzePhaseObservation {
             phase: self.phase,
             elapsed: self.start.elapsed().saturating_sub(self.excluded),
+            exact_product: self.exact_product,
         });
     }
 }

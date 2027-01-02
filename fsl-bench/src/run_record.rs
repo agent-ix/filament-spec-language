@@ -305,18 +305,12 @@ impl WorkCounters {
                 }
             },
             materializations: unavailable("the explicit probe does not expose materializations"),
-            logical_charges: Metric::NotMeasured {
-                reason: "the pre-denial stored-state counter is not a complete logical-charge receipt"
-                    .to_owned(),
-            },
+            logical_charges: unavailable("the explicit probe does not report logical charges"),
             workers_used: unavailable("the probe snapshot has no worker receipt"),
             allocation_requests: unavailable("allocation instrumentation is separate"),
             peak_live_allocation_bytes: unavailable("allocation instrumentation is separate"),
             process_peak_rss_bytes: unavailable("process RSS is sampled separately"),
-            stored_state_bytes: Metric::NotMeasured {
-                reason: "the probe counts bytes before candidate denial and misses liveness retained sites"
-                    .to_owned(),
-            },
+            stored_state_bytes: unavailable("the explicit probe has no retained-storage receipt"),
             evidence_bytes: unavailable("the model-check probe has no evidence writer count"),
         }
     }
@@ -596,23 +590,26 @@ mod tests {
 
     #[cfg(feature = "engine-probe")]
     #[test]
-    fn explicit_probe_does_not_promote_pre_denial_bytes_to_storage_or_charges() {
+    fn explicit_probe_reports_state_counts_without_storage_or_charges() {
         let snapshot = fsl_engine_explicit::model_check::ModelCheckProbeSnapshot {
-            stored_state_bytes: 64,
+            distinct_model_keys: 5,
+            product_states: 8,
             ..Default::default()
         };
         let work = WorkCounters::from_explicit_engine_probe(snapshot);
+        assert_eq!(work.distinct_states, Metric::Observed { value: 5 });
+        assert_eq!(work.product_states, Metric::Observed { value: 8 });
         let Metric::NotMeasured {
             reason: logical_charge_reason,
         } = work.logical_charges
         else {
-            panic!("pre-denial bytes do not establish logical charges");
+            panic!("the explicit probe does not establish logical charges");
         };
         let Metric::NotMeasured {
             reason: stored_bytes_reason,
         } = work.stored_state_bytes
         else {
-            panic!("pre-denial bytes are not a retained-storage receipt");
+            panic!("the explicit probe does not establish retained storage");
         };
         assert_ne!(logical_charge_reason, stored_bytes_reason);
     }

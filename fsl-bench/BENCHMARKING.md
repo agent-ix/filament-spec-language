@@ -765,6 +765,44 @@ outside the process intervals.
 
 ## Complete product request rows
 
+### Early public requests
+
+Run `fsl-bench-product-runner early <request-manifest.json>` with benchmark
+Driver builds. An early manifest names `row_id`, `command`,
+`dependencies`, `expected_exit`, `verdicts`, `completed_work`,
+`first_witness`, `method`, `storage`, `candidate`, `baseline` and
+`timeout_ms`. The command has `operation` (`analyze`, `run` or
+`monitor`) and a frozen `request`. Monitor also has a frozen stream
+`input`. Run accepts a guided model-test result or a completed batch
+Monitor result. Every frozen file specifies `path` and `sha256`.
+Each build specifies its frozen
+`executable` and `lockfile` and its full `driver_revision`.
+
+Use JSON Pointer and an expected JSON value for each entry in
+`verdicts` and `completed_work` and for `first_witness`, `method`
+and `storage`. Verdicts cover every terminal item or clause. Work and first
+witness refer to the terminal result for Run and Monitor. The exact Analyze
+product reports its state and transition counts in the diagnostic receipt at
+`/work/states` and `/work/transitions`. The runner requires that this invocation
+reproduce the plain output byte for byte and return the same exit status.
+The route receipt also supplies `/method` and `/storage`. Driver reports
+the guided suite and the ordinary Monitor session when their result producers
+confirm execution. Analyze reports the exact probability product when its
+construction was observed for the sole completed native item. A
+`violation` row requires `first_witness`. A `success` row can set it
+to null. A null baseline measures one candidate process. A baseline
+runs three counterbalanced pairs. Missing route evidence or incomplete
+plain output leaves the row unqualified and keeps the process evidence.
+
+`fsl-bench-product-runner early-fixtures <new-directory>` writes the
+sparse-chain Analyze, full guided mutex Run and cold-chain Monitor
+controls at two sizes, with a planted fault at each size. The Monitor
+variants include a separate stride-128 progress control. Include the files
+referenced by the request in `dependencies`, with the separately listed
+Monitor stream counted only once.
+
+### Product scorecard
+
 Use `fsl-bench-product-runner` for a cold request through two public Driver
 executables. Build each Driver revision from its own workspace with
 `cargo build --locked --profile benchmark -j 4 -p fsl-cli --bin fsl` and

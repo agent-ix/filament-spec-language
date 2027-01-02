@@ -643,6 +643,7 @@ fn written(summary: &ProtocolSummary<'_>, name: &str, counts: &Counts) -> Monito
     let category = summary.terminal.value().category();
     MonitorSummary {
         value,
+        route: None,
         outcome: fsl_replay::OutcomeDocument::new(
             fsl_replay::Operation::Monitor,
             Some(fsl_replay::OutcomeStage::S6a),

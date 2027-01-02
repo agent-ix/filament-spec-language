@@ -1248,6 +1248,7 @@ fn a_cancelled_run_settles_every_item_incomplete() {
                 &ProviderOptions::default(),
                 &cancel,
                 Some(&mut |_| observed_routes += 1),
+                None,
             )
             .expect("a pre-admission interruption settles through the shared command path");
         let observed_outcome =
