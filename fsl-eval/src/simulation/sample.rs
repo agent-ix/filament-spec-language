@@ -104,13 +104,32 @@ impl Sampler for PinnedSampler {
     }
 }
 
-/// [`sample`]'s result: the trace, `None` for a system with no initial
-/// state, or the first encoding refusal reached.
-/// An owned expansion, or an immutable model-memo entry. Sampling only
-/// takes the chosen successor; an unchosen adjacency is never deep-copied.
+/// An owned expansion or an immutable walk-memo row. Only the trace label
+/// and key must outlive the draw from a shared row.
 pub(crate) trait SampleExpansionSource<T, S, F> {
     fn view(&self) -> &Expanded<T, S, F>;
-    fn take(self, index: usize) -> Option<OrderedSuccessor<T, S>>;
+    fn select(self, index: usize, ordinal: usize)
+        -> (SampleState<T, S, F>, SimulationTraceStep<T>);
+}
+
+/// Keep a memoized successor alive until the next draw without copying its model payload.
+pub(crate) enum SampleState<T, S, F> {
+    Owned(S),
+    Shared(std::sync::Arc<Expanded<T, S, F>>, usize),
+}
+
+impl<T, S, F> SampleState<T, S, F> {
+    fn state(&self) -> &S {
+        match self {
+            Self::Owned(state) => state,
+            Self::Shared(row, index) => {
+                let Expanded::Successors { successors, .. } = row.as_ref() else {
+                    unreachable!("only complete expansions can be drawn")
+                };
+                &successors[*index].state
+            }
+        }
+    }
 }
 
 /// What the observer saw at a sampled state: its complete ordered successors,
@@ -198,24 +217,44 @@ impl<T, S, F> SampleExpansionSource<T, S, F> for Expanded<T, S, F> {
         self
     }
 
-    fn take(self, index: usize) -> Option<OrderedSuccessor<T, S>> {
-        match self {
-            Self::Successors { mut successors, .. } => Some(successors.swap_remove(index)),
-            Self::Stopped(_) => None,
-        }
+    fn select(
+        self,
+        index: usize,
+        ordinal: usize,
+    ) -> (SampleState<T, S, F>, SimulationTraceStep<T>) {
+        let Self::Successors { mut successors, .. } = self else {
+            unreachable!("only complete expansions can be drawn")
+        };
+        let chosen = successors.swap_remove(index);
+        let step = SimulationTraceStep {
+            transition: chosen.transition,
+            ordinal,
+            key: chosen.key,
+        };
+        (SampleState::Owned(chosen.state), step)
     }
 }
 
-impl<T: Clone, S: Clone, F> SampleExpansionSource<T, S, F> for std::sync::Arc<Expanded<T, S, F>> {
+impl<T: Clone, S, F> SampleExpansionSource<T, S, F> for std::sync::Arc<Expanded<T, S, F>> {
     fn view(&self) -> &Expanded<T, S, F> {
         self
     }
 
-    fn take(self, index: usize) -> Option<OrderedSuccessor<T, S>> {
-        match self.as_ref() {
-            Expanded::Successors { successors, .. } => successors.get(index).cloned(),
-            Expanded::Stopped(_) => None,
-        }
+    fn select(
+        self,
+        index: usize,
+        ordinal: usize,
+    ) -> (SampleState<T, S, F>, SimulationTraceStep<T>) {
+        let Expanded::Successors { successors, .. } = self.as_ref() else {
+            unreachable!("only complete expansions can be drawn")
+        };
+        let chosen = &successors[index];
+        let step = SimulationTraceStep {
+            transition: chosen.transition.clone(),
+            ordinal,
+            key: chosen.key.clone(),
+        };
+        (SampleState::Shared(self, index), step)
     }
 }
 
@@ -337,27 +376,28 @@ fn sample_from_sorted_initial<
     };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
-    let mut current = chosen.state;
-    let mut current_key = chosen.key.clone();
+    let mut position = SampleState::Owned(chosen.state);
     let initial_key = chosen.key;
 
-    let mut steps = Vec::new();
+    let mut steps: Vec<SimulationTraceStep<S::TransitionId>> = Vec::new();
     let mut findings = Vec::new();
     let outcome = loop {
-        if end(&current, &current_key) {
+        let current = position.state();
+        let current_key = steps.last().map_or(&initial_key, |step| &step.key);
+        if end(current, current_key) {
             break SampleOutcome::Completed(StopReason::Reached);
         }
-        let expanded = expansion(&current, &current_key, ctx)?;
+        let expanded = expansion(current, current_key, ctx)?;
         let successors = match expanded.view() {
             Expanded::Successors {
                 successors,
                 findings: state_findings,
             } => {
-                push_findings(&mut findings, &current_key, steps.len(), state_findings);
+                push_findings(&mut findings, current_key, steps.len(), state_findings);
                 let observation = SampleObservation {
                     step: steps.len(),
-                    state: &current,
-                    key: &current_key,
+                    state: current,
+                    key: current_key,
                     expansion: SampleExpansion::Complete {
                         successors: SampleSuccessors(successors),
                         findings: state_findings,
@@ -375,7 +415,7 @@ fn sample_from_sorted_initial<
                 }
                 // When reading the state's findings stops too, that stop is
                 // the one the trace reports.
-                let stop = match system.findings_at_stop(&current, ctx) {
+                let stop = match system.findings_at_stop(current, ctx) {
                     Ok(state_findings) => {
                         if let Ok(state_findings) =
                             fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
@@ -395,8 +435,8 @@ fn sample_from_sorted_initial<
                 };
                 let observation = SampleObservation {
                     step: steps.len(),
-                    state: &current,
-                    key: &current_key,
+                    state: current,
+                    key: current_key,
                     expansion: SampleExpansion::Stopped(stop.clone()),
                     incoming: steps.last(),
                 };
@@ -421,16 +461,9 @@ fn sample_from_sorted_initial<
             .iter()
             .filter(|earlier| earlier.transition == successors[index].transition)
             .count();
-        let chosen = expanded
-            .take(index)
-            .expect("the drawn index addresses an expanded successor");
-        current = chosen.state;
-        current_key = chosen.key.clone();
-        steps.push(SimulationTraceStep {
-            transition: chosen.transition,
-            ordinal,
-            key: chosen.key,
-        });
+        let (next, step) = expanded.select(index, ordinal);
+        position = next;
+        steps.push(step);
     };
 
     Ok(Some(match outcome {
