@@ -165,7 +165,6 @@ where
     #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
     pub fn discover_prepared<P, E, M>(
         &mut self,
-        root: &AdmittedRoot<'root>,
         remainder_fingerprint: u64,
         root_transition_metadata: M,
         mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
@@ -183,8 +182,8 @@ where
     where
         P: PreparedProductCommit,
     {
-        if !std::ptr::eq(self.root, root)
-            || root.discovery_key() != self.relation
+        let root = self.root;
+        if root.discovery_key() != self.relation
             || self.producer.discovery_key() != self.relation
         {
             return Err(DiscoveryError::Store(StoreError::new(
@@ -475,9 +474,7 @@ where
     where
         P: PreparedProductCommit,
     {
-        let root = self.root;
         self.discover_prepared(
-            root,
             remainder_fingerprint,
             root_transition_metadata,
             equals_retained,
@@ -501,17 +498,15 @@ where
     /// Exact equality and both prepared callbacks are handled by the shared
     /// C2 typed index; the miss callback runs only after C2 reserves capacity.
     #[implements("FR-1097-AC-8", "FR-1097-AC-11", "FR-203-AC-14")]
-    pub fn discover_alias_prepared<P, E>(
+    pub fn discover_prepared_alias<P, E>(
         &mut self,
-        remainder_fingerprint: u64,
-        mut equals_retained: impl FnMut(StoreProductStateId) -> Result<bool, E>,
+        fingerprint: impl FnOnce(ModelRowId) -> u64,
+        mut equals_retained: impl FnMut(StoreProductStateId, ModelRowId) -> Result<bool, E>,
         ctx: &mut EvalContext<'_>,
         on_existing: impl FnOnce(StoreProductStateId, ModelRowId) -> Result<P, E>,
         on_miss: impl FnOnce(
             StoreProductStateId,
             ModelRowId,
-            RowRef<'p>,
-            ObservationContext<'p>,
             &mut EvalContext<'_>,
         ) -> Result<P, E>,
     ) -> Result<CheckedStepDiscovery<P::Output>, DiscoveryError<E>>
@@ -538,8 +533,6 @@ where
         let mut retained_limit = None;
         let mut charge = 0;
         let parent = self.parent;
-        let parent_row = self.parent_row;
-        let parent_context = self.parent_context;
         let bounds = ctx.bounds().clone();
         let mut cancellation: Option<Stop> = None;
         let row_ids = RefCell::new(&mut *self.row_ids);
@@ -551,12 +544,12 @@ where
         let result = store
             .discover_synthetic_step_prepared_by_fingerprint(
                 parent,
-                product_fingerprint(row_id, remainder_fingerprint),
+                fingerprint(row_id),
                 |id| {
                     if row_ids.borrow().get(id.index()).copied() != Some(row_id) {
                         Ok(false)
                     } else {
-                        equals_retained(id)
+                        equals_retained(id, row_id)
                     }
                 },
                 |id| {
@@ -578,7 +571,7 @@ where
                     })?;
                     let origins = prepare_origins(origin_publisher, row_id, origins)
                         .map_err(ExactStoreError::Store)?;
-                    let product = on_miss(id, row_id, parent_row, parent_context, ctx)
+                    let product = on_miss(id, row_id, ctx)
                         .map_err(ExactStoreError::Projection)?;
                     Ok(PreparedC1ProductCommit::new(product, row_id, origins))
                 },
@@ -2142,9 +2135,19 @@ mod typed_step_tests {
             let product = Product::default();
             let alias = store
                 .with_parent(step, |_, _, publisher| {
-                    publisher.discover_alias_prepared(
-                        29,
-                        |_id| Ok::<_, ()>(false),
+                    publisher.discover_prepared_alias(
+                        |row| {
+                            assert_eq!(row, step_row);
+                            29
+                        },
+                        |_, row| {
+                            Ok::<_, ()>(
+                                product
+                                    .state
+                                    .get()
+                                    .is_some_and(|(_, retained, _)| retained == row),
+                            )
+                        },
                         ctx,
                         |_id, _row| {
                             Ok(Commit {
@@ -2152,7 +2155,7 @@ mod typed_step_tests {
                                 new_state: None,
                             })
                         },
-                        |_, row, _, _, _| {
+                        |_, row, _| {
                             Ok(Commit {
                                 product: &product,
                                 new_state: Some((row, 3)),
