@@ -988,7 +988,7 @@ impl RetainedOriginPublisher {
     /// A previously bound token is accepted only as an alias of the same
     /// committed row from an earlier position in this publisher.
     #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
-    pub fn prepare_new(
+    fn prepare_new(
         &mut self,
         row_id: ModelRowId,
         mut origins: RetainedRowOrigins,
