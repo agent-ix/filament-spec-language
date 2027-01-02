@@ -374,6 +374,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
     pub fn evaluate_lasso(
         &self,
         proof: &CompleteLoopObservation<'_, Request, ProtocolTransition>,
+        letters: &crate::simulation::model::ClauseLetters<'_, '_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalOutcome, TemporalRefusal> {
         let refused = || TemporalRefusal::LassoUnderBoundedProfile {
@@ -383,7 +384,10 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
             return Err(refused());
         };
         let entry = usize::try_from(prefix).map_err(|_| refused())?;
-        if !std::ptr::eq(proof.original_request, self.request)
+        if !letters
+            .prepared_clause()
+            .is_some_and(|prepared| std::ptr::addr_eq(prepared, self.prepared))
+            || !std::ptr::eq(proof.original_request, self.request)
             || !self
                 .edges()
                 .get(entry..)
@@ -394,7 +398,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         }
         let mut letters = ProtocolReplayLetters {
             walk: self,
-            letters: self.prepared.reader(),
+            letters,
             captures: std::collections::BTreeMap::new(),
             activation: None,
         };
@@ -404,7 +408,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
 
 struct ProtocolReplayLetters<'a, 'r, 'm, M: MemoryModel, Request> {
     walk: &'a CheckedProtocolWalk<'r, 'm, M, Request>,
-    letters: crate::simulation::model::ClauseLetters<'a, 'r>,
+    letters: &'a crate::simulation::model::ClauseLetters<'a, 'r>,
     captures: std::collections::BTreeMap<u64, Vec<Value>>,
     activation: Option<u64>,
 }

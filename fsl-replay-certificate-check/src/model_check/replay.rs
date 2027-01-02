@@ -2556,7 +2556,7 @@ impl<Request> ProtocolReplay<'_, Request> {
                             .with_zero_count_loop(lasso.entry, ctx, |proof, ctx| {
                                 settle_formula_outcome(
                                     payload,
-                                    walk.evaluate_lasso(&proof, ctx),
+                                    walk.evaluate_lasso(&proof, formula.letters, ctx),
                                     states,
                                 )
                             })
