@@ -27,3 +27,16 @@ gain on a representative recorded trace corpus.
 Select both a short corpus and a large corpus representative of a recorded
 campaign. Establish the deployment result using the actual admitted corpus
 and evidence. A packed timing fixture can screen sizes and transfer cost.
+
+Before adopting an offline CPU batch route, compare complete native and
+candidate results for a four-row corpus, a 259-row corpus, and long homogeneous
+32-position corpora, plus tied-order and fallback cases. Use at least 11
+paired warm observations per corpus and worker width. The candidate must
+retain zero per-row discrepancies and a warm median no greater than two-thirds
+of the matched serial baseline median for every batch-selected corpus/width;
+otherwise the selector retains the native route for that corpus/width and
+records the measured boundary. Report reading, validation, sorting,
+progression, evidence, and serialization inside each complete-result timing.
+Measure the serial and batch paths over the same start and completion boundary,
+exclude parity assertions and other comparison work from both, and retain all
+paired raw observations alongside the medians.

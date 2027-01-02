@@ -15,6 +15,7 @@ use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
@@ -163,6 +164,27 @@ pub enum ClauseRunBatchOutcome {
     Reports(Vec<ClauseRunReport>),
     /// The shared compile refused before any selection ran.
     CompileRefusal(Box<ClauseRunReport>),
+}
+
+/// One independently evaluated result from a shared clause compilation.
+pub struct ClauseRunBatchItem {
+    /// The selection's native report.
+    pub report: ClauseRunReport,
+    /// The original selection needed by the output and correction owners.
+    pub selection: ClauseRunSelection,
+}
+
+/// Result of a shared clause compilation while preserving each selection.
+pub enum ClauseRunBatchSelectionOutcome {
+    /// The one shared compile succeeded and every request was evaluated.
+    Reports(Vec<ClauseRunBatchItem>),
+    /// The shared compile refused before any selection ran.
+    CompileRefusal {
+        /// The one shared compile refusal.
+        report: Box<ClauseRunReport>,
+        /// The selections which did not run.
+        selections: Vec<ClauseRunSelection>,
+    },
 }
 
 /// FR-109's disposition: one record per non-`Evaluate` stage, or the S6a
@@ -2409,15 +2431,94 @@ struct CompiledProgramContext {
     emit: fsl_package_base::EmitLimits,
 }
 
-/// Compile the common program once, then independently evaluate each
-/// selection against that checked graph. Callers must supply requests that
-/// share source, package, dependency, clock and limit inputs; only provisions,
-/// accounting and selection may differ.
-pub fn run_clause_batch(
-    requests: Vec<ClauseRunRequest>,
-) -> Result<ClauseRunBatchOutcome, ClauseRunBatchRefusal> {
+#[derive(Clone)]
+struct ClauseCompilationKey {
+    identity: SourceIdentity,
+    path: String,
+    bytes: Vec<u8>,
+    language: Option<String>,
+    package_name: String,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: fsl_replay_spine::spine::DependencyInput,
+    limits: fsl_replay_spine::spine::SpineLimits,
+    clocks: fsl_replay_spine::spine::RequestClocks,
+}
+
+impl ClauseCompilationKey {
+    fn from_request(request: &ClauseRunRequest) -> Self {
+        let unit = request.source.unit();
+        Self {
+            identity: unit.identity.clone(),
+            path: unit.path.to_owned(),
+            bytes: unit.bytes.to_vec(),
+            language: unit.language.map(str::to_owned),
+            package_name: request.package_name.clone(),
+            packages: request.packages.clone(),
+            dependencies: request.dependencies.clone(),
+            limits: request.limits,
+            clocks: request.clocks.clone(),
+        }
+    }
+
+    fn matches(&self, request: &ClauseRunRequest) -> bool {
+        let unit = request.source.unit();
+        &self.identity == unit.identity
+            && self.path == unit.path
+            && self.bytes == unit.bytes
+            && self.language.as_deref() == unit.language
+            && self.package_name == request.package_name
+            && self.packages == request.packages
+            && self.dependencies == request.dependencies
+            && self.limits == request.limits
+            && self.clocks == request.clocks
+    }
+}
+
+/// One shared native compilation for independently settled clause rows.
+pub struct PreparedClauseBatch {
+    compiled: CompiledClauseProgram,
+    compilation_key: ClauseCompilationKey,
+}
+
+impl PreparedClauseBatch {
+    /// Evaluate one admitted row against the shared checked program.
+    #[implements("FR-1076-AC-4")]
+    pub fn run(
+        &self,
+        request: &ClauseRunRequest,
+    ) -> Result<ClauseRunReport, ClauseRunBatchRefusal> {
+        if !self.compilation_key.matches(request) {
+            return Err(ClauseRunBatchRefusal::DifferentCompilation);
+        }
+        Ok(run_compiled_clause_selection(
+            &self.compiled,
+            request,
+            &request.cancel,
+        ))
+    }
+}
+
+/// Shared compilation result, leaving row evaluation and settlement to callers.
+pub enum ClauseBatchPreparation {
+    /// The common checked program is ready for independent row execution.
+    Prepared(PreparedClauseBatch),
+    /// Shared compilation refused before any row was evaluated.
+    CompileRefusal(Box<ClauseRunReport>),
+}
+
+/// Prepare compatible clause requests once for bounded, independently
+/// cancellable row execution.
+///
+/// # Errors
+/// Returns when the inputs do not share source, dependency, clock and limit
+/// inputs. A compile refusal is a native result and is returned in the inner
+/// result.
+#[implements("FR-1076-AC-4")]
+pub fn prepare_clause_batch(
+    requests: &[&ClauseRunRequest],
+) -> Result<ClauseBatchPreparation, ClauseRunBatchRefusal> {
     let Some(first) = requests.first() else {
-        return Ok(ClauseRunBatchOutcome::Reports(Vec::new()));
+        return Err(ClauseRunBatchRefusal::EmptySource);
     };
     if first.source.unit().bytes.is_empty() {
         return Err(ClauseRunBatchRefusal::EmptySource);
@@ -2435,17 +2536,123 @@ pub fn run_clause_batch(
             ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
         )
     });
-    // The shared compile runs under the first request's cancel; each item
-    // runs under its own.
-    let compiled = match compile_clause_program(first, needs_temporal, &first.cancel) {
-        Ok(compiled) => compiled,
-        Err(report) => return Ok(ClauseRunBatchOutcome::CompileRefusal(report)),
+    match compile_clause_program(first, needs_temporal, &first.cancel) {
+        Ok(compiled) => Ok(ClauseBatchPreparation::Prepared(PreparedClauseBatch {
+            compiled,
+            compilation_key: ClauseCompilationKey::from_request(first),
+        })),
+        Err(report) => Ok(ClauseBatchPreparation::CompileRefusal(report)),
+    }
+}
+
+/// Compile the common program once, then independently evaluate each
+/// selection against that checked graph. Callers must supply requests that
+/// share source, package, dependency, clock and limit inputs; only provisions,
+/// accounting and selection may differ.
+#[implements("FR-1076-AC-4")]
+pub fn run_clause_batch(
+    requests: Vec<ClauseRunRequest>,
+) -> Result<ClauseRunBatchOutcome, ClauseRunBatchRefusal> {
+    match run_clause_batch_with_selection(requests)? {
+        ClauseRunBatchSelectionOutcome::Reports(items) => Ok(ClauseRunBatchOutcome::Reports(
+            items.into_iter().map(|item| item.report).collect(),
+        )),
+        ClauseRunBatchSelectionOutcome::CompileRefusal { report, .. } => {
+            Ok(ClauseRunBatchOutcome::CompileRefusal(report))
+        }
+    }
+}
+
+/// Compile compatible native clause requests once, then evaluate each row
+/// independently and retain its own selection for settlement.
+///
+/// # Errors
+/// Returns when request metadata cannot share a compilation. A compile-stage
+/// refusal is returned as a batch outcome because it is a native row result.
+pub fn run_clause_batch_with_selection(
+    requests: Vec<ClauseRunRequest>,
+) -> Result<ClauseRunBatchSelectionOutcome, ClauseRunBatchRefusal> {
+    if requests.is_empty() {
+        return Ok(ClauseRunBatchSelectionOutcome::Reports(Vec::new()));
+    }
+    let request_refs = requests.iter().collect::<Vec<_>>();
+    let reports = run_clause_batch_borrowed(&request_refs, NonZeroUsize::MIN)?;
+    let reports = match reports {
+        Ok(reports) => reports,
+        Err(report) => {
+            let selections = requests
+                .into_iter()
+                .map(|request| request.selection)
+                .collect();
+            return Ok(ClauseRunBatchSelectionOutcome::CompileRefusal { report, selections });
+        }
     };
-    let reports = requests
-        .iter()
-        .map(|request| run_compiled_clause_selection(&compiled, request, &request.cancel))
-        .collect();
-    Ok(ClauseRunBatchOutcome::Reports(reports))
+    let selections = requests
+        .into_iter()
+        .map(|request| request.selection)
+        .collect::<Vec<_>>();
+    Ok(ClauseRunBatchSelectionOutcome::Reports(
+        reports
+            .into_iter()
+            .zip(selections)
+            .map(|(report, selection)| ClauseRunBatchItem { report, selection })
+            .collect(),
+    ))
+}
+
+/// Compile compatible requests once and evaluate each request independently
+/// while leaving the caller's row inputs available for publication or native
+/// fallback.
+///
+/// # Errors
+/// The outer result rejects incompatible compile metadata. The inner result
+/// carries a shared compile refusal or all per-row native reports.
+#[implements("FR-1076-AC-4")]
+pub fn run_clause_batch_borrowed(
+    requests: &[&ClauseRunRequest],
+    workers: NonZeroUsize,
+) -> Result<Result<Vec<ClauseRunReport>, Box<ClauseRunReport>>, ClauseRunBatchRefusal> {
+    let prepared = match prepare_clause_batch(requests)? {
+        ClauseBatchPreparation::Prepared(prepared) => prepared,
+        ClauseBatchPreparation::CompileRefusal(report) => return Ok(Err(report)),
+    };
+    let workers = workers.min(NonZeroUsize::new(requests.len()).unwrap_or(NonZeroUsize::MIN));
+    let chunk_size = requests.len().div_ceil(workers.get());
+    let prepared = &prepared;
+    let mut indexed = std::thread::scope(|scope| -> Result<Vec<_>, ClauseRunBatchRefusal> {
+        let handles: Vec<_> = requests
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk, requests)| {
+                scope.spawn(move || {
+                    requests
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, request)| {
+                            prepared
+                                .run(request)
+                                .map(|report| (chunk * chunk_size + offset, report))
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            })
+            .collect();
+        let chunks = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("clause batch worker panicked"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(chunks.into_iter().flatten().collect())
+    })?;
+    indexed.sort_unstable_by_key(|(index, _)| *index);
+    Ok(Ok(indexed.into_iter().map(|(_, report)| report).collect()))
+}
+
+/// Whether two requests share the checked program and profile/clock inputs
+/// required by [`run_clause_batch_with_selection`]. Selection and per-row
+/// provisions may differ.
+#[implements("FR-1076-AC-4")]
+pub fn clause_batch_compatible(left: &ClauseRunRequest, right: &ClauseRunRequest) -> bool {
+    same_clause_compilation(left, right)
 }
 
 fn same_clause_compilation(left: &ClauseRunRequest, right: &ClauseRunRequest) -> bool {

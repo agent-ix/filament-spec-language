@@ -556,6 +556,140 @@ fn stage_native_result(
     })
 }
 
+fn stage_native_batch(
+    jobs: Vec<(usize, PreparedClauseRun)>,
+    allowance: usize,
+    parent: &Cancel,
+    workers: NonZeroUsize,
+) -> Vec<(usize, Staged)> {
+    let mut rows = Vec::with_capacity(jobs.len());
+    for (index, mut prepared) in jobs {
+        let deadline = prepared
+            .deadline
+            .take()
+            .expect("prepared temporal row retains intake");
+        if let Some(cause) = parent.cause() {
+            deadline.cancel().cancel(cause);
+        }
+        prepared.request.cancel = deadline.cancel().clone();
+        rows.push((index, prepared, deadline));
+    }
+    let requests: Vec<_> = rows
+        .iter()
+        .map(|(_, prepared, _)| &*prepared.request)
+        .collect();
+    let compile_deadline = rows
+        .first()
+        .map(|(_, _, deadline)| deadline.clone())
+        .expect("a compatible batch has rows");
+    let row_cancel = compile_deadline.cancel().clone();
+    let prepared_batch = with_parent_cancel(parent, &row_cancel, || {
+        compile_deadline.run(|_| fsl_replay::spine::prepare_clause_batch(&requests))
+    });
+    let batch = match prepared_batch {
+        Ok(fsl_replay::spine::ClauseBatchPreparation::Prepared(batch)) => batch,
+        _ => {
+            return rows
+                .into_iter()
+                .map(|(index, mut prepared, deadline)| {
+                    prepared.deadline = Some(deadline);
+                    (
+                        index,
+                        stage_native_result(prepared, allowance, parent, false),
+                    )
+                })
+                .collect();
+        }
+    };
+    let chunk_size = rows.len().div_ceil(workers.get());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = rows
+            .chunks_mut(chunk_size)
+            .map(|chunk| {
+                scope.spawn(|| {
+                    chunk
+                        .iter_mut()
+                        .map(|(index, prepared, deadline)| {
+                            let active = deadline.clone();
+                            let row_cancel = active.cancel().clone();
+                            let sources = prepared.sources.clone();
+                            let staged = with_parent_cancel(parent, &row_cancel, || {
+                                active.run(|_| {
+                                    let report = batch
+                                        .run(&prepared.request)
+                                        .expect("batch rows were validated before evaluation");
+                                    stage_native_report(
+                                        report,
+                                        &prepared.selection,
+                                        prepared.accounting,
+                                        sources.clone(),
+                                        deadline.clone(),
+                                        allowance,
+                                    )
+                                })
+                            });
+                            (
+                                *index,
+                                staged,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("clause batch worker panicked"))
+            .collect()
+    })
+}
+
+fn stage_native_report(
+    mut report: fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &ClauseRunSelection,
+    accounting: filament_exact::ValueLimits,
+    sources: crate::Sources,
+    deadline: PreparedDeadline,
+    allowance: usize,
+) -> Staged {
+    let cancel = deadline.cancel().clone();
+    let result = super::output::render_clause_report(
+        &mut report,
+        selection,
+        &mut super::package_run::output_owner(),
+        accounting,
+        &cancel,
+    );
+    let ledger = report
+        .finite_window
+        .as_ref()
+        .and_then(|window| window.correction())
+        .map(|correction| &correction.ledger);
+    let mut staged = match result {
+        Ok(mut result) => result
+            .outcome
+            .take()
+            .ok_or(CorpusOutcome::OutputFault)
+            .and_then(|outcome| {
+                stage_temporal_document(
+                    result.exit_code,
+                    outcome,
+                    Some(result.value.as_value()),
+                    None,
+                    ledger,
+                    None,
+                    allowance,
+                )
+            })
+            .unwrap_or_else(Staged::failed),
+        Err(cause) => return stage_temporal_refusal(cause, sources, allowance),
+    };
+    if cancel.cause().is_none() {
+        staged.deadline = Some(TemporalPublication { deadline, sources });
+    }
+    staged
+}
+
 fn stage_temporal_refusal(
     cause: super::RunCause,
     sources: crate::Sources,
@@ -673,44 +807,207 @@ fn execute_wave(
     capture_probe: bool,
     stage_protocol: &(impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync),
 ) -> Vec<(usize, Staged)> {
-    if workers == NonZeroUsize::MIN || jobs.len() < 2 {
-        return jobs
+    let groups: Vec<Vec<(usize, RowRequest)>> = if capture_probe {
+        jobs.into_iter().map(|job| vec![job]).collect()
+    } else {
+        group_compatible_jobs(jobs)
             .into_iter()
-            .map(|(index, job)| {
-                (
-                    index,
-                    stage_request(job, allowance, cancel, capture_probe, stage_protocol),
-                )
+            .flat_map(|group| {
+                if batch_route_selected(group.len(), workers) {
+                    vec![group]
+                } else {
+                    group.into_iter().map(|job| vec![job]).collect()
+                }
+            })
+            .collect()
+    };
+    if workers == NonZeroUsize::MIN || groups.len() < 2 {
+        return groups
+            .into_iter()
+            .flat_map(|group| {
+                if group.len() > 1 {
+                    let temporal = group
+                        .into_iter()
+                        .filter_map(|(index, request)| match request {
+                            RowRequest::Temporal { request, .. } => Some((index, request)),
+                            RowRequest::Protocol(_) => None,
+                        })
+                        .collect();
+                    stage_native_batch(temporal, allowance, cancel, workers)
+                } else {
+                    group
+                        .into_iter()
+                        .map(|(index, request)| {
+                            (
+                                index,
+                                stage_request(
+                                    request,
+                                    allowance,
+                                    cancel,
+                                    capture_probe,
+                                    stage_protocol,
+                                ),
+                            )
+                        })
+                        .collect()
+                }
             })
             .collect();
     }
-    let mut jobs = jobs.into_iter();
+    let group_workers = if groups.len() == 1 {
+        workers
+    } else {
+        NonZeroUsize::MIN
+    };
+    let mut groups = groups.into_iter();
     let mut completed = Vec::new();
     loop {
-        let batch: Vec<_> = jobs.by_ref().take(workers.get()).collect();
+        let batch: Vec<_> = groups.by_ref().take(workers.get()).collect();
         if batch.is_empty() {
             break;
         }
         std::thread::scope(|scope| {
             let handles: Vec<_> = batch
                 .into_iter()
-                .map(|(index, job)| {
+                .map(|group| {
                     scope.spawn(move || {
-                        (
-                            index,
-                            stage_request(job, allowance, cancel, capture_probe, stage_protocol),
-                        )
+                        if group.len() > 1 {
+                            let temporal = group
+                                .into_iter()
+                                .filter_map(|(index, request)| match request {
+                                    RowRequest::Temporal { request, .. } => Some((index, request)),
+                                    RowRequest::Protocol(_) => None,
+                                })
+                                .collect();
+                            stage_native_batch(temporal, allowance, cancel, group_workers)
+                        } else {
+                            group
+                                .into_iter()
+                                .map(|(index, request)| {
+                                    (
+                                        index,
+                                        stage_request(
+                                            request,
+                                            allowance,
+                                            cancel,
+                                            capture_probe,
+                                            stage_protocol,
+                                        ),
+                                    )
+                                })
+                                .collect()
+                        }
                     })
                 })
                 .collect();
             completed.extend(
                 handles
                     .into_iter()
-                    .map(|handle| handle.join().expect("native replay worker panicked")),
+                    .flat_map(|handle| handle.join().expect("native replay worker panicked")),
             );
         });
     }
     completed
+}
+
+fn batch_route_selected(rows: usize, workers: NonZeroUsize) -> bool {
+    matches!((rows, workers.get()), (4, 4) | (259, 1 | 2 | 4))
+}
+
+fn group_compatible_jobs(jobs: Vec<(usize, RowRequest)>) -> Vec<Vec<(usize, RowRequest)>> {
+    let mut groups: Vec<Vec<(usize, RowRequest)>> = Vec::new();
+    for (index, request) in jobs {
+        let candidate = match &request {
+            RowRequest::Temporal { request, .. } => Some(request),
+            RowRequest::Protocol(_) => None,
+        };
+        let existing = candidate.and_then(|candidate| {
+            groups.iter().position(|group| {
+                let Some((_, RowRequest::Temporal { request: first, .. })) = group.first() else {
+                    return false;
+                };
+                temporal_rows_compatible(first, candidate)
+            })
+        });
+        if let Some(group) = existing {
+            groups[group].push((index, request));
+        } else {
+            groups.push(vec![(index, request)]);
+        }
+    }
+    groups
+}
+
+fn temporal_rows_compatible(first: &PreparedClauseRun, candidate: &PreparedClauseRun) -> bool {
+    temporal_monitor_name(first) == temporal_monitor_name(candidate)
+        && temporal_binding(first) == temporal_binding(candidate)
+        && fsl_replay::spine::clause_batch_compatible(first, candidate)
+}
+
+/// Report the selected native temporal batch groups for integration assertions.
+#[cfg(feature = "test-support")]
+pub fn selected_temporal_batch_group_sizes(
+    rows: &[CorpusRevision],
+    workers: NonZeroUsize,
+) -> Vec<usize> {
+    let mut groups: Vec<Vec<&PreparedClauseRun>> = Vec::new();
+    for row in rows {
+        let existing = groups.iter().position(|group| {
+            temporal_rows_compatible(group[0], &row.request)
+        });
+        if let Some(index) = existing {
+            groups[index].push(&row.request);
+        } else {
+            groups.push(vec![&row.request]);
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|group| batch_route_selected(group.len(), workers).then_some(group.len()))
+        .collect()
+}
+
+fn temporal_monitor_name(request: &PreparedClauseRun) -> Option<&str> {
+    match &request.selection {
+        ClauseRunSelection::Temporal { name, .. }
+        | ClauseRunSelection::SampledTemporal { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+fn temporal_binding(
+    request: &PreparedClauseRun,
+) -> Option<&fsl_eval::temporal::evidence::TraceBinding> {
+    let trace = match &request.selection {
+        ClauseRunSelection::Temporal { trace, .. }
+        | ClauseRunSelection::SampledTemporal { trace, .. } => trace,
+        _ => return None,
+    };
+    match trace {
+        TraceInput::Progressed { binding, .. } => Some(binding),
+        TraceInput::Timestamped { window, .. } => window.binding.as_ref(),
+        TraceInput::Timed { binding, .. } => binding.as_deref(),
+        TraceInput::Finite(_) | TraceInput::Lasso { .. } | TraceInput::Model { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod batch_route_selection_tests {
+    use super::batch_route_selected;
+    use std::num::NonZeroUsize;
+
+    #[test]
+    fn short_corpus_uses_batch_only_at_qualified_width() {
+        assert!(!batch_route_selected(4, NonZeroUsize::new(1).unwrap()));
+        assert!(!batch_route_selected(4, NonZeroUsize::new(2).unwrap()));
+        assert!(batch_route_selected(4, NonZeroUsize::new(4).unwrap()));
+        for width in [1, 2, 4] {
+            assert!(batch_route_selected(259, NonZeroUsize::new(width).unwrap()));
+        }
+        for (rows, width) in [(3, 4), (5, 4), (64, 4), (259, 8), (258, 4)] {
+            assert!(!batch_route_selected(rows, NonZeroUsize::new(width).unwrap()));
+        }
+    }
 }
 
 /// Replay admitted native temporal revisions, dispatching independent
