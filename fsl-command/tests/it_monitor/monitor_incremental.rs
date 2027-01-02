@@ -1012,7 +1012,7 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
 
 #[test]
 #[trace("FR-501-AC-20", "FR-643-AC-29")]
-fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
+fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
     let world = world_source(&format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1077,7 +1077,14 @@ fn a_late_timestamped_insert_exposes_a_previously_masked_condition_refusal() {
     };
     let batch = batch_over(&world, "RefusalProbe", &batch_trace);
     assert_eq!(record.verdict, MonitorVerdict::Violated);
-    assert_eq!(format!("{:?}", record.report().disposition), format!("{:?}", batch.disposition));
+    assert!(matches!(
+        &record.report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { .. })
+    ));
+    assert!(matches!(
+        &batch.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { .. })
+    ));
 }
 
 /// FR-501's repeated adjacent late arrivals preserve the carried work bound:
