@@ -219,7 +219,37 @@ pub struct ModelRowSlot<'arena, 'row> {
     vacant_hash: Option<u64>,
 }
 
-impl<'arena> ModelRowSlot<'arena, '_> {
+/// A C1 admission query's exact, still-live source and owner-scoped identity.
+/// Consume this inside the miss transaction before releasing the source loan.
+#[must_use]
+pub struct ModelRowSourceWitness<'row> {
+    row: RowRef<'row>,
+    id: ModelRowId,
+}
+
+impl ModelRowSourceWitness<'_> {
+    /// Identity selected by this exact C1 query.
+    pub fn id(&self) -> ModelRowId {
+        self.id
+    }
+
+    /// Check that the producer lent the very source used by C1.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9")]
+    pub fn matches(&self, row: RowRef<'_>) -> bool {
+        self.row.same_source(row)
+    }
+}
+
+impl<'arena, 'row> ModelRowSlot<'arena, 'row> {
+    /// Lend the checked query source before staging its reserved identity.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn source_witness(&self) -> ModelRowSourceWitness<'row> {
+        ModelRowSourceWitness {
+            row: self.row,
+            id: self.id,
+        }
+    }
+
     /// The exact row identity for the borrowed discovery query.
     pub fn id(&self) -> ModelRowId {
         self.id
@@ -434,6 +464,15 @@ impl ModelRowArena {
             owner: self.owner,
             index,
         }))
+    }
+
+    /// Keep the original input loan on a physical hit for a new product position.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-8")]
+    pub fn find_source<'row>(
+        &self,
+        row: RowRef<'row>,
+    ) -> Result<Option<ModelRowSourceWitness<'row>>, ModelRowError> {
+        Ok(self.find(row)?.map(|id| ModelRowSourceWitness { row, id }))
     }
 
     fn find_index(&self, row: RowRef<'_>, schema: RowSchema, hash: u64) -> Option<u64> {

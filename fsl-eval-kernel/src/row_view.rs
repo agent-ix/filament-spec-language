@@ -770,6 +770,17 @@ impl RetainedRow {
 }
 
 impl<'a> RowRef<'a> {
+    /// Check the original storage loan, including its indirect value directory.
+    #[implements("FR-1097-AC-7")]
+    pub(crate) fn same_source(self, other: RowRef<'_>) -> bool {
+        self.issued == other.issued
+            && self.schema == other.schema
+            && self.owner == other.owner
+            && std::ptr::eq(self.bytes, other.bytes)
+            && std::ptr::eq(self.segments, other.segments)
+            && std::ptr::eq(self.payloads, other.payloads)
+    }
+
     /// Validate schema identity, exact length, and canonical padding before borrowing bytes.
     #[implements("FR-1097-AC-7")]
     pub fn try_from_bytes(bytes: &'a [u8], schema: RowSchema) -> Result<Self, RowReadError> {

@@ -3,7 +3,7 @@
 
 use super::expansion::ExpansionFailure;
 use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
-use super::model::{FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
+use super::model::{AdmittedRoot, FixedStageWorkspace, FrameArmWorkspace, ModelKeyExpansionError};
 use super::model::{ModelFinding, PredicateReading};
 use super::model::{NativeExpansionProviderStop, NativeKernelProviderFailure};
 use super::{NativeParentOrdinal, NativeRowOrdinal};
@@ -13,7 +13,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference, StorageLease, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
+use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, ModelRowSourceWitness, SchemaRows};
 use fsl_eval_kernel::row_view::{
     FieldId, RetainedRow, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
     RowVariant,
@@ -930,6 +930,59 @@ impl RetainedOriginPublisher {
             identity: Arc::new(()),
             next_ordinal: 0,
         }
+    }
+
+    /// Reserve custody from the admitted root whose row C1 actually queried.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_root(
+        &mut self,
+        ordinal: NativeParentOrdinal,
+        root: &AdmittedRoot<'_>,
+        source: ModelRowSourceWitness<'_>,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        self.check_source(ordinal, root.row(), &source)?;
+        self.prepare_new(source.id(), root.retain_origins())
+    }
+
+    /// Reserve custody from the enabled occurrence that lent C1 its post row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+    pub fn prepare_step(
+        &mut self,
+        ordinal: NativeParentOrdinal,
+        step: StepRef<'_>,
+        source: ModelRowSourceWitness<'_>,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        self.check_source(ordinal, step.post_state(), &source)?;
+        let origins = step
+            .retain_origins()
+            .map_err(|_| ExpansionFailure::fault(super::model::BROKEN))?;
+        self.prepare_new(source.id(), origins)
+    }
+
+    fn check_source(
+        &self,
+        ordinal: NativeParentOrdinal,
+        row: RowRef<'_>,
+        source: &ModelRowSourceWitness<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        if ordinal.0 != self.next_ordinal || !source.matches(row) {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
+        Ok(())
+    }
+
+    /// Reuse a prior position's committed custody for the same physical row.
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub fn prepare_alias(
+        &mut self,
+        row_id: ModelRowId,
+        ordinal: NativeParentOrdinal,
+        bound: &RetainedRowOrigins,
+    ) -> Result<PreparedOriginReservation<'_>, ExpansionFailure> {
+        if ordinal.0 != self.next_ordinal || bound.committed.is_none() {
+            return Err(ExpansionFailure::fault(super::model::BROKEN));
+        }
+        self.prepare_new(row_id, bound.clone())
     }
 
     /// Prepare origin custody for this store's next committed position.
