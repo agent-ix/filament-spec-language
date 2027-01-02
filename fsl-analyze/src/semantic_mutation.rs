@@ -87,7 +87,7 @@ pub struct CampaignLimits {
     pub call: CallBudget,
 }
 
-/// Running controls and the storage owner used before campaign allocation.
+/// Running controls for a bounded campaign.
 pub struct CampaignResources<'a> {
     /// Shared value bounds and cancellation handle.
     pub bounds: &'a Bounds,
