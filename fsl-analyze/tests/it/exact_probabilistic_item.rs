@@ -259,7 +259,11 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
     let ordinary = ordinary("Holds");
     let checked = checked("Holds");
     let TerminalValue::Proved {
-        basis: ProofBasis::ExactValue { value, entries, .. },
+        basis: ProofBasis::ExactValue {
+            value,
+            entries,
+            reductions,
+        },
         certification: Certification::Uncertified,
     } = ordinary.terminal().unwrap().value().native_value()
     else {
@@ -269,7 +273,7 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
         basis: ProofBasis::ExactValue {
             value: checked_value,
             entries: checked_entries,
-            ..
+            reductions: checked_reductions,
         },
         certification: Certification::Certified,
     } = checked.terminal().unwrap().value().native_value()
@@ -278,6 +282,7 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
     };
     assert_eq!(value.value(), &ratio(1, 1));
     assert_eq!(value.value(), checked_value.value());
+    assert_eq!(reductions, checked_reductions);
     assert!(matches!(
         entries.as_slice(),
         [entry] if entry.extremum == Some(fsl_replay::Extremum::Min)
@@ -286,14 +291,15 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
         checked_entries.as_slice(),
         [entry] if entry.extremum.is_none()
     ));
-    assert!(
-        matches!((entries.as_slice(), checked_entries.as_slice()), ([ordinary], [checked])
-            if ordinary.initial == checked.initial
-                && ordinary.binding == checked.binding
-                && ordinary.instance == checked.instance
-                && ordinary.initial == 0
-                && ordinary.instance.is_some())
-    );
+    let ([ordinary_entry], [checked_entry]) = (entries.as_slice(), checked_entries.as_slice()) else {
+        panic!("expected one ordinary and checked initial entry");
+    };
+    assert_eq!(ordinary_entry.value, checked_entry.value);
+    assert_eq!(ordinary_entry.initial, checked_entry.initial);
+    assert_eq!(ordinary_entry.binding, checked_entry.binding);
+    assert_eq!(ordinary_entry.instance, checked_entry.instance);
+    assert_eq!(ordinary_entry.initial, 0);
+    assert!(ordinary_entry.instance.is_some());
     assert!(ordinary.exact_probabilistic.is_none());
 }
 
