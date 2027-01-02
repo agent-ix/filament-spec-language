@@ -20,6 +20,7 @@ use fsl_eval::simulation::model::{BorrowedPredicateReader, ModelRowId, PreparedC
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, RowRef};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
+use std::hash::Hash;
 use std::rc::Rc;
 use tl_mltl::discrete::{
     ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext,
@@ -110,9 +111,9 @@ pub struct TemporalProductEdge {
 /// Owned TL branches ready to offer after the checked C4 reader is released.
 pub struct TemporalProductBranches(Vec<TemporalTransition>);
 
-type TemporalPosition = ProductState<[ModelRowId; 1], TemporalState>;
-pub(crate) type TemporalProductGraph = ProductGraph<TemporalPosition, TemporalProductEdge, (), ()>;
-pub(crate) type SharedTemporalProductGraph = Rc<RefCell<TemporalProductGraph>>;
+type TemporalPosition<P> = ProductState<[ModelRowId; 1], P>;
+pub(crate) type TemporalProductGraph<P> = ProductGraph<TemporalPosition<P>, TemporalProductEdge, (), ()>;
+pub(crate) type SharedTemporalProductGraph<P> = Rc<RefCell<TemporalProductGraph<P>>>;
 
 /// C5 capability pairing one C2 parent ID with the publisher issued for that
 /// exact parent by `ProductDiscoveryStore::with_parent`.
@@ -149,14 +150,14 @@ where
 /// A C5 sidecar staged without borrowing the graph across C2's equality
 /// callback. Capacity is reserved before this guard is returned; C2 invokes
 /// `commit` only after its own typed publication succeeds.
-struct TemporalPreparedCommit {
-    graph: SharedTemporalProductGraph,
-    position: Option<(ProductPositionReservation, TemporalPosition)>,
+struct TemporalPreparedCommit<P> {
+    graph: SharedTemporalProductGraph<P>,
+    position: Option<(ProductPositionReservation, TemporalPosition<P>)>,
     edge: Option<(ProductEdgeReservation, TemporalProductEdge)>,
     root: Option<(RootOrdinal, TemporalProductEdge)>,
 }
 
-impl PreparedProductCommit for TemporalPreparedCommit {
+impl<P> PreparedProductCommit for TemporalPreparedCommit<P> {
     type Output = StoreProductStateId;
 
     fn commit(mut self, id: StoreProductStateId) -> Self::Output {
@@ -174,7 +175,7 @@ impl PreparedProductCommit for TemporalPreparedCommit {
     }
 }
 
-impl Drop for TemporalPreparedCommit {
+impl<P> Drop for TemporalPreparedCommit<P> {
     fn drop(&mut self) {
         if let Some((reservation, _)) = self.edge.take() {
             self.graph.borrow_mut().cancel_reserved_edge(reservation);
@@ -182,7 +183,7 @@ impl Drop for TemporalPreparedCommit {
     }
 }
 
-fn temporal_fingerprint(state: &TemporalState) -> u64 {
+fn temporal_fingerprint<P: Eq + Hash>(state: &P) -> u64 {
     RowProductIdentity {
         model: &[],
         property: state,
@@ -190,10 +191,10 @@ fn temporal_fingerprint(state: &TemporalState) -> u64 {
     .membership_fingerprint()
 }
 
-fn temporal_equals_retained(
-    graph: &SharedTemporalProductGraph,
+fn temporal_equals_retained<P: Eq>(
+    graph: &SharedTemporalProductGraph<P>,
     id: StoreProductStateId,
-    state: &TemporalState,
+    state: &P,
 ) -> Result<bool, TemporalProductError> {
     let graph = graph.borrow();
     let Some(retained) = graph.payload(id) else {
@@ -205,17 +206,18 @@ fn temporal_equals_retained(
 /// Publish one root transition through the C2 root batch. Equal products
 /// retain every root occurrence; a miss stages its graph position and root
 /// occurrence before C2 makes the position visible.
-pub(crate) fn publish_temporal_root_branch<'a, 'root, 'r, 's, 'm, B, K>(
+pub(crate) fn publish_temporal_root_branch<'a, 'root, 'r, 's, 'm, B, K, P>(
     batch: &mut ProductRootPublisher<'a, 'root, 'r, 's, 'm, B, K>,
     ctx: &mut EvalContext<'_>,
-    graph: &SharedTemporalProductGraph,
-    state: TemporalState,
+    graph: &SharedTemporalProductGraph<P>,
+    state: P,
     mut edge: TemporalProductEdge,
 ) -> Result<CheckedStepDiscovery<StoreProductStateId>, DiscoveryError<TemporalProductError>>
 where
     B: fsl_engine_kernel::model_check::store::ExactKeyBackend<K>
         + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<K>,
     K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    P: Clone + Eq + Hash,
 {
     let fingerprint = temporal_fingerprint(&state);
     let equality_state = state.clone();
@@ -263,18 +265,19 @@ where
 /// one reusable C2 publisher. Hits reserve and append the edge occurrence;
 /// misses reserve graph capacity and atomically commit the new position plus
 /// its ordered edge when C2 issues the product ID.
-pub(crate) fn publish_temporal_step_branches<'p, 'r, 's, 'm, B, R>(
+pub(crate) fn publish_temporal_step_branches<'p, 'r, 's, 'm, B, R, P>(
     parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, R>,
     step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
     ctx: &mut EvalContext<'_>,
-    graph: &SharedTemporalProductGraph,
-    branches: impl IntoIterator<Item = (TemporalState, TemporalProductEdge)>,
+    graph: &SharedTemporalProductGraph<P>,
+    branches: impl IntoIterator<Item = (P, TemporalProductEdge)>,
 ) -> Result<(), DiscoveryError<TemporalProductError>>
 where
     B: fsl_engine_kernel::model_check::store::ExactKeyBackend<CompositeRowKey<R>>
         + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<CompositeRowKey<R>>,
     R: fsl_engine_kernel::model_check::store::ExactKeyView
         + fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    P: Clone + Eq + Hash,
 {
     let parent_id = parent.parent_id;
     parent
@@ -331,11 +334,11 @@ where
 /// Publish one C5 terminal or requested stutter alias over its retained C1
 /// parent row. The synthetic occurrence remains in the C5 edge payload even
 /// when its full composite target is already present.
-pub(crate) fn publish_temporal_alias_branch<'p, 'r, 's, 'm, B, R>(
+pub(crate) fn publish_temporal_alias_branch<'p, 'r, 's, 'm, B, R, P>(
     parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, R>,
     ctx: &mut EvalContext<'_>,
-    graph: &SharedTemporalProductGraph,
-    state: TemporalState,
+    graph: &SharedTemporalProductGraph<P>,
+    state: P,
     mut edge: TemporalProductEdge,
     occurrence: TemporalProductOccurrence,
 ) -> Result<CheckedStepDiscovery<StoreProductStateId>, DiscoveryError<TemporalProductError>>
@@ -344,6 +347,7 @@ where
         + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<CompositeRowKey<R>>,
     R: fsl_engine_kernel::model_check::store::ExactKeyView
         + fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    P: Clone + Eq + Hash,
 {
     let parent_id = parent.parent_id;
     debug_assert!(matches!(

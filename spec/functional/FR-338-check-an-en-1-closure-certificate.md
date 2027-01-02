@@ -507,6 +507,38 @@ when the history window shifts. The guessed polarity is checked through the
 same expansion and Büchi acceptance as every future obligation. This keeps
 past/future nesting faithful to SM-7/SM-8 without retaining model states.
 
+#### Retained history assertions in a Büchi key
+
+A checked liveness formula whose past operands have reachable future work
+SHALL use the closed `["history-buchi/v1",phase,branch,assertions,acceptance]`
+alternative. The checked activation context determines whether `phase` is
+`"origin"`, `"waiting"`, or `"active"`. When waiting, the branch may retain
+past memory but SHALL contain no selected-root obligation or window.
+Its separately listed history assertions can have future obligations in
+any phase. A transition into an active phase keeps those assertions.
+
+Each history assertion identifies a checked signed past occurrence, its
+ordered operand index, a signed future occurrence below that operand, and
+its remaining obligation, shift, deadline, or window facts. Future facts use
+the same normalization as the ordinary branch. A history acceptance member
+identifies that same past owner, operand index and signed future occurrence.
+The checker SHALL resolve each identity through the selected checked
+formula, including both signs reachable for a history operand. Absolute
+samples, producer state numbers, branch hashes and opaque provider members
+are outside the grammar. Sort complete assertion and acceptance members by
+their canonical octets and reject duplicates. The ordinary Büchi alternatives
+retain their existing forms and admission rules.
+
+The checker SHALL rebuild the signed assertions independently when it
+reconstructs initial and successor branches. It SHALL justify each chosen
+history truth with a live signed expansion at the sample's anchor, including
+applicable before-origin completion. Shifting a sample out of memory SHALL
+leave its still-undischarged assertion live. The checked closure SHALL
+include every ordered successor of every reached product position and SHALL
+recompute every acceptance membership and raw enabledness before checking the
+component partition. Producer-supplied state facts establish neither a
+transition nor a proof of reachability.
+
 `acceptance` is the set of `[o,s]` least-fixed-point occurrences whose
 acceptance set this elementary state belongs to: unbounded `F`/`U` or
 their signed dual, and open-upper `F`/`U[a,open]` or its signed dual on

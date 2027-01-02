@@ -61,7 +61,7 @@ impl Occurrence {
         Self { path, polarity }
     }
 
-    fn enc(&self) -> Vec<Enc> {
+    pub(super) fn enc(&self) -> Vec<Enc> {
         vec![path_enc(&self.path), Enc::text(self.polarity.as_str())]
     }
 }
@@ -84,7 +84,7 @@ pub enum Obligation {
 }
 
 impl Obligation {
-    fn occurrence(&self) -> &Occurrence {
+    pub(super) fn occurrence(&self) -> &Occurrence {
         match self {
             Self::Current(occurrence) | Self::Interval { occurrence, .. } => occurrence,
         }
@@ -126,7 +126,7 @@ pub enum Window {
 }
 
 impl Window {
-    fn occurrence(&self) -> &Occurrence {
+    pub(super) fn occurrence(&self) -> &Occurrence {
         match self {
             Self::Deadline(occurrence, _)
             | Self::Extent(occurrence, _)
@@ -135,7 +135,7 @@ impl Window {
         }
     }
 
-    fn enc(&self, max_bytes: u64) -> Result<Enc, KeyRefusal> {
+    pub(super) fn enc(&self, max_bytes: u64) -> Result<Enc, KeyRefusal> {
         let (occurrence, kind, payload) = match self {
             Self::Deadline(occurrence, remaining) => {
                 (occurrence, "deadline", number_enc(*remaining))
@@ -513,6 +513,27 @@ enum PastClass {
 }
 
 impl FormulaShape {
+    pub(super) fn permits_history_fact(
+        &self,
+        past: &Occurrence,
+        operand: u64,
+        future: &Occurrence,
+        acceptance: bool,
+    ) -> bool {
+        let Some(past_node) = self.get(&past.path) else {
+            return false;
+        };
+        if !matches!(past_node.op, Some(Op::Past(_)))
+            || !future.path.starts_with(&past.path)
+            || future.path.get(past.path.len()) != Some(&operand)
+        {
+            return false;
+        }
+        self.get(&future.path).is_some_and(|node| {
+            node.is_future() && (!acceptance || node.least_fixed_point(future.polarity) == Some(true))
+        })
+    }
+
     /// Remove NNF aliases that name Boolean connectives rather than the
     /// source temporal operator carried by a capture-reading activation.
     /// The generic translation keeps its historical projection unchanged.

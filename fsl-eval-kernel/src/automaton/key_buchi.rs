@@ -22,6 +22,7 @@ use super::key::{
     NotTranslated, StateContext, SubjectKind, TranslationRefusal,
 };
 use super::key_state::{normal, Configuration, FormulaShape, Polarity, Reader};
+use super::key_history_buchi::HistoryBuchiState;
 use crate::Enc;
 
 /// The phase of a guarded TP-4 state.
@@ -194,6 +195,36 @@ impl BuchiStates {
         // A key is written only if this context would admit it back.
         self.admit(key.as_bytes())?;
         Ok(key)
+    }
+
+    /// Encode a reached configuration with explicit history assertions.
+    #[implements("FR-338-AC-7")]
+    pub fn history_key(&self, state: &HistoryBuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
+        if (self.form == BuchiForm::Origin) != state.phase.is_none() {
+            return Err(KeyRefusal::Members);
+        }
+        if state.phase == Some(BuchiPhase::Waiting)
+            && (!state.branch.obligations.is_empty() || !state.branch.windows.is_empty())
+        {
+            return Err(KeyRefusal::Members);
+        }
+        for assertion in &state.assertions {
+            if !self.shape.permits_history_fact(
+                &assertion.owner.past, assertion.owner.operand, assertion.debt.occurrence(), false,
+            ) {
+                return Err(KeyRefusal::Unresolved);
+            }
+        }
+        for entry in &state.acceptance {
+            if !self.shape.permits_history_fact(
+                &entry.owner.past, entry.owner.operand, &entry.occurrence, true,
+            ) {
+                return Err(KeyRefusal::Unresolved);
+            }
+        }
+        let body = state.enc(self.max_bytes)?;
+        canonical_state_key(&self.context, body, self.max_bytes)
+            .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))
     }
 
     /// Admit `octets` as a Büchi key of this clause's context, resolving
