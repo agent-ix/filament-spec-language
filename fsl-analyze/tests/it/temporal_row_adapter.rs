@@ -114,7 +114,21 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 captures.as_slice(),
                 [Value::Boolean(true), Value::Boolean(false)]
             ));
-            let mut cells = reading.atoms;
+            let mut cells = Vec::with_capacity(reading.atoms.len());
+            let capacity = cells.capacity();
+            let allocation = cells.as_ptr();
+            adapter
+                .read_cells(
+                    &mut relation.predicate_reader(eval),
+                    instance,
+                    &captures,
+                    &context,
+                    &mut cells,
+                )
+                .unwrap();
+            assert_eq!(cells, reading.atoms);
+            assert_eq!(cells.capacity(), capacity);
+            assert_eq!(cells.as_ptr(), allocation);
             assert_eq!(cells, [AtomCell::Known(false), AtomCell::Known(true)]);
             let execution_limits = TemporalLimits {
                 max_states: 8,
