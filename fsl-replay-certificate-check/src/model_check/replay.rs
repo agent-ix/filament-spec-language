@@ -65,9 +65,8 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use fsl_eval::temporal::{
-    evaluate_checked_protocol_lasso, evaluate_open_prefix, evaluate_with_enabledness,
-    CheckedProtocolLasso, CheckedProtocolWalk, ProtocolWalkError, ReplayedPosition,
-    TemporalOutcome, TemporalTrace, UndefinedCause,
+    evaluate_open_prefix, evaluate_with_enabledness, CheckedProtocolWalk, ProtocolWalkError,
+    ReplayedPosition, TemporalOutcome, TemporalTrace, UndefinedCause,
 };
 use fsl_foundation::diagnostic::{Code, LimitExceeded};
 use fsl_foundation::Setting;
@@ -2361,6 +2360,18 @@ impl<Request> ProtocolReplay<'_, Request> {
         system: &ProtocolSystem<'_, M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        self.settle_with_walk(system, None, ctx)
+    }
+
+    fn settle_with_walk<'m, M: MemoryModel>(
+        &self,
+        system: &ProtocolSystem<'m, M>,
+        wire_path: Option<(
+            &CheckedProtocolWalk<'_, 'm, M, Request>,
+            &ClauseLetters<'_, '_>,
+        )>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
         let evaluator_clause = self.clause;
         let clause = evaluator_clause.as_ref();
@@ -2399,7 +2410,7 @@ impl<Request> ProtocolReplay<'_, Request> {
                 .as_ref()
                 .is_some_and(|lasso| !lasso.terminal_stutter)
             && clause.is_some_and(|clause| clause.profile().is_bounded());
-        let (bounded_letters, letter_error) = if needs_seal {
+        let (bounded_letters, letter_error) = if needs_seal && wire_path.is_none() {
             match clause
                 .map(|clause| own_clause_letters(system.model(), clause, self.claim, ctx))
                 .transpose()
@@ -2419,7 +2430,7 @@ impl<Request> ProtocolReplay<'_, Request> {
         // A step that the resolved models do not reproduce refuses before a
         // fairness set that differs, which a change of memory model changes
         // too (FR-227-AC-1).
-        let replayed = if checked_path.is_none() {
+        let replayed = if checked_path.is_none() && wire_path.is_none() {
             replay_prefix_with_mismatch_explanation(
                 system,
                 payload,
@@ -2447,9 +2458,10 @@ impl<Request> ProtocolReplay<'_, Request> {
                 recompiled: fairness,
             }));
         }
-        let (positions, steps) = match (&checked_path, &replayed) {
-            (Some((walk, steps)), _) => (walk.positions(), steps.as_slice()),
-            (_, Some((positions, steps))) => (positions.as_slice(), steps.as_slice()),
+        let (positions, steps) = match (wire_path, &checked_path, &replayed) {
+            (Some((walk, _)), _, _) => (walk.positions(), walk.edges()),
+            (_, Some((walk, steps)), _) => (walk.positions(), steps.as_slice()),
+            (_, _, Some((positions, steps))) => (positions.as_slice(), steps.as_slice()),
             _ => return Ok(result_of(no_value())),
         };
         if let Some(lasso) = payload.lasso.as_ref() {
@@ -2465,7 +2477,10 @@ impl<Request> ProtocolReplay<'_, Request> {
                 .map(|clause| own_clause_letters(system.model(), clause, self.claim, ctx))
                 .transpose()?
         };
-        let letters = bounded_letters.as_ref().or(other_letters.as_ref());
+        let letters = wire_path
+            .map(|(_, letters)| letters)
+            .or(bounded_letters.as_ref())
+            .or(other_letters.as_ref());
         let formula = clause
             .zip(letters)
             .map(|(clause, letters)| FormulaReplay { clause, letters });
@@ -2529,23 +2544,20 @@ impl<Request> ProtocolReplay<'_, Request> {
                         }
                         Ok(Ok(states))
                     };
-                    if let Some(((walk, _), lasso)) =
-                        checked_path.as_ref().zip(payload.lasso.as_ref())
-                    {
+                    let walk = wire_path
+                        .map(|(walk, _)| walk)
+                        .or_else(|| checked_path.as_ref().map(|(walk, _)| walk));
+                    if let Some((walk, lasso)) = walk.zip(payload.lasso.as_ref()) {
                         let states = match fair(lasso, ctx)? {
                             Ok(states) => states,
                             Err(settlement) => return Ok(settlement),
                         };
                         match walk
                             .with_zero_count_loop(lasso.entry, ctx, |proof, ctx| {
-                                check_formula(
-                                    system,
+                                settle_formula_outcome(
                                     payload,
-                                    positions,
-                                    formula,
-                                    proof.bounded_lasso(),
-                                    ctx,
-                                    |_, _| Ok(Ok(states)),
+                                    walk.evaluate_lasso(&proof, ctx),
+                                    states,
                                 )
                             })
                             .map_err(|error| walk_refusal(error, ctx))?
@@ -2554,7 +2566,7 @@ impl<Request> ProtocolReplay<'_, Request> {
                             None => no_value(),
                         }
                     } else {
-                        check_formula(system, payload, positions, formula, None, ctx, fair)?.0
+                        check_formula(system, payload, positions, formula, ctx, fair)?.0
                     }
                 }
                 (CounterexampleKind::Formula, None) => {
@@ -2608,13 +2620,10 @@ impl<Request> ProtocolReplay<'_, Request> {
         if payload.final_delay.is_some() {
             return Err(refused(ModelTraceRefusal::UntimedDelay { step: None }));
         }
-        let prepared = letters
-            .prepared_clause()
-            .ok_or_else(|| fault("bounded-replay-letters"))?;
         let mut walk = CheckedProtocolWalk::start(
             self.request,
             system,
-            prepared,
+            letters,
             binding,
             payload.initial_state,
             ctx,
@@ -3414,14 +3423,8 @@ fn settle(
                 .map(|settlement| (settlement, Vec::new()))
         }
         (CounterexampleKind::Formula, Some(formula)) => {
-            let (settlement, loop_states) = check_formula(
-                system,
-                payload,
-                &positions,
-                &formula,
-                None,
-                ctx,
-                |lasso, ctx| {
+            let (settlement, loop_states) =
+                check_formula(system, payload, &positions, &formula, ctx, |lasso, ctx| {
                     let Some(states) = loop_states_of(system, payload, &positions, lasso, ctx)?
                     else {
                         return Ok(Err(no_value()));
@@ -3432,8 +3435,7 @@ fn settle(
                         return Err(ReplayRefusal::UnfairLasso { constraint });
                     }
                     Ok(Ok(states))
-                },
-            )?;
+                })?;
             let hints = if matches!(settlement, ModelTraceObservation::Reproduced { .. }) {
                 strong_hints(system, &loop_states)
             } else {
@@ -3885,7 +3887,6 @@ fn check_formula<S: SubjectSystem>(
     payload: &TemporalCounterexample<S::TransitionId>,
     positions: &[Position<S::State>],
     formula: &FormulaReplay<'_>,
-    bounded_admission: Option<&CheckedProtocolLasso<'_>>,
     ctx: &mut EvalContext<'_>,
     fair_loop: impl FnOnce(
         &Lasso,
@@ -3938,10 +3939,7 @@ fn check_formula<S: SubjectSystem>(
             ctx,
         )
     } else if payload.lasso.is_some() && formula.clause.profile().is_bounded() {
-        let Some(admission) = bounded_admission else {
-            return Ok((no_value(), Vec::new()));
-        };
-        evaluate_checked_protocol_lasso(formula.clause, trace, admission, &mut letters, ctx)
+        return Ok((no_value(), Vec::new()));
     } else {
         evaluate_with_enabledness(formula.clause, trace, &mut letters, ctx)
     };
@@ -3959,6 +3957,14 @@ fn check_formula<S: SubjectSystem>(
             positions: positions.len(),
         }));
     }
+    settle_formula_outcome(payload, outcome, loop_states)
+}
+
+fn settle_formula_outcome<T: SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+    outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    loop_states: Vec<LoopState<T>>,
+) -> Result<(ModelTraceObservation, Vec<LoopState<T>>), ReplayRefusal> {
     Ok(match outcome {
         // A clause false from any activation, an `on each` activation after
         // the origin included, is the refutation (FR-128).

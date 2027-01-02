@@ -3243,6 +3243,31 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         self.channel_message_bound
     }
 
+    /// An exact path can use only complete protocol expansions.
+    pub(crate) fn checked_path_stop(&self, cut: &Cut) -> Option<ExpansionFailure> {
+        use fsl_foundation::stop_record::StopRecord;
+        use fsl_foundation::Setting;
+
+        let configured = if cut.memory {
+            self.memory.write_bound()
+        } else if cut.messages {
+            self.channel_message_bound
+                .map(|bound| (Setting::ModelCheckMaxMessages, bound))
+        } else if cut.instances {
+            Some((Setting::ModelCheckMaxLiveInstances, self.max_live_instances))
+        } else {
+            return None;
+        };
+        Some(match configured {
+            Some((setting, bound)) => ExpansionFailure::Stopped(StopRecord::search_limit(
+                setting.name(),
+                bound,
+                u128::from(bound) + 1,
+            )),
+            None => ProtocolRefusal::fault("checked-protocol-path-cut-without-bound").into(),
+        })
+    }
+
     /// Whether any live instance holds an undelivered message on an
     /// exactly-once-premise channel.
     ///

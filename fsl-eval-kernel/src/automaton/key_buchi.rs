@@ -308,13 +308,13 @@ impl BuchiStates {
                     acceptance: reader.history_membership(acceptance)?,
                 }))
             }
-            "buchi" if self.form == BuchiForm::Origin => {
+            "buchi" if !self.history_form && self.form == BuchiForm::Origin => {
                 let [branch] = exactly(items).ok_or(KeyRefusal::Members)?;
                 Ok(BuchiState::Elementary(
                     reader.buchi_configuration(branch, false)?,
                 ))
             }
-            "guarded-buchi" | "each-buchi" if tag == self.form.tag() => {
+            "guarded-buchi" | "each-buchi" if !self.history_form && tag == self.form.tag() => {
                 let [phase, branch] = exactly(items).ok_or(KeyRefusal::Members)?;
                 let phase = match phase.node() {
                     Node::String("waiting") => BuchiPhase::Waiting,

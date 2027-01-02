@@ -3508,7 +3508,13 @@ impl ProtocolRun<'_> {
                     system, self.original_request, &counterexample, ctx,
                 ) {
                     Ok(()) => Ok(ModelCheckOutcome::Violated { counterexample, stats }),
-                    Err(refusal) => match carried_stop(&refusal, ctx) {
+                    Err(super::temporal_product::BoundedWitnessError::Allocation) => {
+                        Ok(ModelCheckOutcome::Incomplete {
+                            cause: IncompleteCause::ResourceExhausted,
+                            stats,
+                        })
+                    }
+                    Err(super::temporal_product::BoundedWitnessError::Refusal(refusal)) => match carried_stop(&refusal, ctx) {
                         Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
                         None => Err(refusal),
                     },

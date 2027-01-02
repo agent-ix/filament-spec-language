@@ -28,6 +28,17 @@ type ProtocolWalk<'a, 'm, M> = CheckedProtocolWalk<'a, 'm, M, ProtocolCheckReque
 type LoopObservation<'a, 'r> =
     CompleteLoopObservation<'a, ProtocolCheckRequest<'r>, ProtocolTransition>;
 
+pub(in crate::model_check) enum BoundedWitnessError {
+    Refusal(ModelCheckRefusal),
+    Allocation,
+}
+
+impl From<ModelCheckRefusal> for BoundedWitnessError {
+    fn from(refusal: ModelCheckRefusal) -> Self {
+        Self::Refusal(refusal)
+    }
+}
+
 /// Replay the chosen concrete path under its original checked request. The
 /// lasso's graph and fairness remain the responsibility of ProtocolRun.
 #[implements("FR-1097-AC-11")]
@@ -36,9 +47,9 @@ pub(in crate::model_check) fn close_bounded_protocol_witness<M: MemoryModel>(
     request: &ProtocolCheckRequest<'_>,
     counterexample: &TemporalCounterexample<ProtocolTransition>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(), ModelCheckRefusal> {
+) -> Result<(), BoundedWitnessError> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
-        return Err(fault("bounded-protocol-witness-item"));
+        return Err(fault("bounded-protocol-witness-item").into());
     };
     let prepared = letters
         .prepared_clause()
@@ -56,7 +67,7 @@ pub(in crate::model_check) fn close_bounded_protocol_witness<M: MemoryModel>(
     let mut walk = CheckedProtocolWalk::start(
         request,
         system,
-        prepared,
+        letters,
         instance,
         counterexample.initial_state,
         ctx,
@@ -64,7 +75,7 @@ pub(in crate::model_check) fn close_bounded_protocol_witness<M: MemoryModel>(
     .map_err(|error| path_failure(letters, error))?;
     for step in &counterexample.prefix {
         if step.delay.is_some() {
-            return Err(fault("bounded-protocol-witness-delay"));
+            return Err(fault("bounded-protocol-witness-delay").into());
         }
         walk.advance(&step.transition, &step.post_state, ctx)
             .map_err(|error| path_failure(letters, error))?;
@@ -110,7 +121,7 @@ pub(in crate::model_check) fn close_bounded_protocol_witness<M: MemoryModel>(
         binding,
         ctx,
     )
-    .map_err(|error| visit_failure(letters, error.into(), ctx))?;
+    .map_err(|error| visit_failure(letters, error.into(), binding.limits.max_states, ctx))?;
     walk.with_zero_count_loop(lasso.entry, ctx, |proof, ctx| {
         Witness {
             product,
@@ -144,7 +155,7 @@ impl Witness<'_, '_, '_> {
         entry: usize,
         proof: &LoopObservation<'_, '_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ModelCheckRefusal> {
+    ) -> Result<(), BoundedWitnessError> {
         let end = walk.edges().len();
         let admitted = proof
             .protocol_admission()
@@ -152,7 +163,7 @@ impl Witness<'_, '_, '_> {
         if !std::ptr::eq(admitted.original_request(), proof.original_request())
             || !std::ptr::eq(admitted.ordered_edges(), &walk.edges()[entry..])
         {
-            return Err(fault("bounded-protocol-loop-request"));
+            return Err(fault("bounded-protocol-loop-request").into());
         }
         let mut branches = LeasedVec::on_budget(ctx.builder()).map_err(stopped_refusal)?;
         self.open_visit(walk, 0, entry, None, &mut branches, ctx)?;
@@ -164,7 +175,7 @@ impl Witness<'_, '_, '_> {
             branches = next;
         }
         if branches.is_empty() {
-            return Err(fault("bounded-protocol-witness-predecessor"));
+            return Err(fault("bounded-protocol-witness-predecessor").into());
         }
         let entry = position(entry)?;
         let end_position = position(end)?;
@@ -227,7 +238,14 @@ impl Witness<'_, '_, '_> {
                         Ok(branches)
                     },
                 )
-                .map_err(|error| visit_failure(self.letters, progress_failure(error), ctx))?;
+                .map_err(|error| {
+                    visit_failure(
+                        self.letters,
+                        progress_failure(error),
+                        self.product.binding.limits.max_states,
+                        ctx,
+                    )
+                })?;
         }
         Ok(())
     }
@@ -244,7 +262,7 @@ impl Witness<'_, '_, '_> {
         previous: Option<&Branch>,
         output: &mut LeasedVec<Branch>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ModelCheckRefusal> {
+    ) -> Result<(), BoundedWitnessError> {
         let (authority, instance, observation) = walk
             .observation(index)
             .map_err(|error| path_failure(self.letters, error))?;
@@ -318,7 +336,14 @@ impl Witness<'_, '_, '_> {
                     Ok(transitions)
                 },
             )
-            .map_err(|error| visit_failure(self.letters, progress_failure(error), ctx))?;
+            .map_err(|error| {
+                visit_failure(
+                    self.letters,
+                    progress_failure(error),
+                    self.product.binding.limits.max_states,
+                    ctx,
+                )
+            })?;
         let captures = progress
             .captures
             .map(|(_, values)| Rc::<[Value]>::from(values));
@@ -414,9 +439,10 @@ fn path_failure(letters: &dyn ModelLetters, error: ProtocolWalkError) -> ModelCh
 fn visit_failure(
     letters: &dyn ModelLetters,
     error: TemporalProductError,
+    max_states: u64,
     ctx: &EvalContext<'_>,
-) -> ModelCheckRefusal {
-    match error {
+) -> BoundedWitnessError {
+    let refusal = match error {
         TemporalProductError::Read(
             TemporalRowError::Observation(error)
             | TemporalRowError::Activation(error)
@@ -424,10 +450,25 @@ fn visit_failure(
             | TemporalRowError::Read { source: error, .. },
         ) => carried_atom_refusal(letters.c4_stop(error)),
         TemporalProductError::Read(TemporalRowError::Stopped(stop)) => stopped_refusal(stop),
+        TemporalProductError::Temporal(TemporalError::StateLimit) => {
+            let stop = fsl_foundation::stop_record::StopRecord::search_limit(
+                fsl_foundation::Setting::ModelCheckMaxAutomatonStates.name(),
+                max_states,
+                u128::from(max_states) + 1,
+            );
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
+        TemporalProductError::Temporal(
+            TemporalError::Allocation | TemporalError::PastMemoryLimit,
+        )
+        | TemporalProductError::Read(TemporalRowError::Allocation(_)) => {
+            return BoundedWitnessError::Allocation;
+        }
         TemporalProductError::Temporal(TemporalError::Cancelled) => match ctx.poll() {
             Err(stop) => ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(*stop)),
             Ok(()) => fault("bounded-protocol-witness-cancellation"),
         },
         _ => fault("bounded-protocol-witness-progression"),
-    }
+    };
+    refusal.into()
 }

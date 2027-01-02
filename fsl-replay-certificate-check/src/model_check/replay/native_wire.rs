@@ -79,7 +79,9 @@ fn wire_expansion_stop(stop: ExpansionFailure, pointer: impl Into<String>) -> Re
     match stop {
         ExpansionFailure::Stopped(record) => ReplayRefusal::Stopped(Box::new(record)),
         stop @ ExpansionFailure::Allocation { .. } => native_construction(stop),
-        ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => native(pointer),
+        ExpansionFailure::Fault(_) | ExpansionFailure::NativePredicateProvider(_) => {
+            native(pointer)
+        }
     }
 }
 
@@ -344,6 +346,18 @@ enum ProtocolStepMismatch {
     PostState,
 }
 
+fn wire_protocol_mismatch(
+    step: &crate::ProtocolWireStep,
+    mismatch: ProtocolStepMismatch,
+) -> ReplayRefusal {
+    let member = match mismatch {
+        ProtocolStepMismatch::PostState => "post_state",
+        ProtocolStepMismatch::RecoverySummary => "recovery_summary",
+        ProtocolStepMismatch::Transition | ProtocolStepMismatch::SendRecord => "transition",
+    };
+    native(format!("{}/{member}", step.pointer()))
+}
+
 /// Match one raw step using the owner's wire writers, concrete key encoder
 /// and comparison admission. The caller retains its own resource and refusal
 /// policy; matching itself imports no state or transition from the document.
@@ -354,32 +368,36 @@ enum ProtocolStepMismatch {
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
 )]
 #[implements("FR-217-AC-12")]
-fn matching_protocol_successor<M: MemoryModel, E, W>(
+fn matching_protocol_successor<M: MemoryModel, E, W, Transition, State>(
     step: &crate::ProtocolWireStep,
-    successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
+    successors: impl IntoIterator<Item = (Transition, State)>,
     mut before_next: impl FnMut() -> Result<(), E>,
     mut transition_wire: impl FnMut(&ProtocolTransition) -> Result<Option<W>, E>,
     mut send_record_wire: impl FnMut(&ProtocolTransition) -> Result<Option<W>, E>,
     mut state_key: impl FnMut(&ProtocolState<M>) -> Result<StateKey, E>,
     mut same_value: impl FnMut(&W, &Json) -> Result<bool, E>,
     mut same_key: impl FnMut(&StateKey, &StateKey) -> Result<bool, E>,
-) -> Result<Result<(ProtocolTransition, ProtocolState<M>, StateKey), ProtocolStepMismatch>, E> {
+) -> Result<Result<(usize, Transition, State, StateKey), ProtocolStepMismatch>, E>
+where
+    Transition: Borrow<ProtocolTransition>,
+    State: Borrow<ProtocolState<M>>,
+{
     let mut named_transition = false;
     let mut named_record = false;
-    let mut successors = successors.into_iter();
+    let mut successors = successors.into_iter().enumerate();
     loop {
         before_next()?;
-        let Some((transition, next)) = successors.next() else {
+        let Some((index, (transition, next))) = successors.next() else {
             break;
         };
-        let Some(written) = transition_wire(&transition)? else {
+        let Some(written) = transition_wire(transition.borrow())? else {
             continue;
         };
         if !same_value(&written, step.transition())? {
             continue;
         }
         named_transition = true;
-        let record = send_record_wire(&transition)?;
+        let record = send_record_wire(transition.borrow())?;
         let same_record = match (record.as_ref(), step.send_record()) {
             (None, None) => true,
             (Some(written), Some(supplied)) => same_value(written, supplied)?,
@@ -388,13 +406,13 @@ fn matching_protocol_successor<M: MemoryModel, E, W>(
         if !same_record {
             continue;
         }
-        if transition.finished_recovery_summary() != step.recovery_summary() {
+        if transition.borrow().finished_recovery_summary() != step.recovery_summary() {
             return Ok(Err(ProtocolStepMismatch::RecoverySummary));
         }
         named_record = true;
-        let key = state_key(&next)?;
+        let key = state_key(next.borrow())?;
         if same_key(&key, step.post_state())? {
-            return Ok(Ok((transition, next, key)));
+            return Ok(Ok((index, transition, next, key)));
         }
     }
     Ok(Err(if named_record {
@@ -412,7 +430,43 @@ impl WireRun<'_> {
         system: &ProtocolSystem<'_, M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let payload = self.establish(system, ctx)?;
+        let needs_seal = self.wire.kind() == crate::outcome::ProtocolWireKind::Formula
+            && self.wire.looped()
+            && !self.wire.terminal_stutter()
+            && self.wire.bound()
+            && self
+                .clause
+                .is_some_and(|clause| clause.profile().is_bounded());
+        let (letters, letter_error) = if needs_seal {
+            match self
+                .clause
+                .map(|clause| own_clause_letters(system.model(), clause, self.item, ctx))
+                .transpose()
+            {
+                Ok(letters) => (letters, None),
+                Err(error) => (None, Some(error)),
+            }
+        } else {
+            (None, None)
+        };
+        let mut walk = letters
+            .as_ref()
+            .map(|letters| {
+                CheckedProtocolWalk::start(
+                    self,
+                    system,
+                    letters,
+                    &self.subject.over,
+                    self.wire.initial_state(),
+                    ctx,
+                )
+            })
+            .transpose()
+            .map_err(|error| walk_refusal(error, ctx))?;
+        let payload = self.establish(system, walk.as_mut(), ctx)?;
+        if let Some(error) = letter_error {
+            return Err(error);
+        }
         ProtocolReplay {
             request: self,
             payload: &payload,
@@ -420,39 +474,77 @@ impl WireRun<'_> {
             clause: self.clause,
             claim: self.item,
         }
-        .settle(system, ctx)
+        .settle_with_walk(system, walk.as_ref().zip(letters.as_ref()), ctx)
     }
 
     /// The typed counterexample the document names, found step by step among
     /// the system's own successors, and written back as the document.
     #[implements("FR-217-AC-11")]
     #[implements("FR-217-AC-12")]
-    fn establish<M: MemoryModel>(
+    fn establish<'m, M: MemoryModel>(
         &self,
-        system: &ProtocolSystem<'_, M>,
+        system: &ProtocolSystem<'m, M>,
+        mut walk: Option<&mut CheckedProtocolWalk<'_, 'm, M, Self>>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalCounterexample<ProtocolTransition>, ReplayRefusal> {
         use crate::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
         let wire = self.wire;
-        let initial = system
-            .try_initial(ctx)
-            .map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?;
-        let count = initial.len();
-        let mut current = initial
-            .into_iter()
-            .nth(wire.initial_state())
-            .ok_or_else(|| {
-                refused(ModelTraceRefusal::InitialState {
-                    index: wire.initial_state(),
-                    count,
-                })
-            })?;
+        let mut current = if walk.is_none() {
+            let initial = system
+                .try_initial(ctx)
+                .map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?;
+            let count = initial.len();
+            Some(
+                initial
+                    .into_iter()
+                    .nth(wire.initial_state())
+                    .ok_or_else(|| {
+                        refused(ModelTraceRefusal::InitialState {
+                            index: wire.initial_state(),
+                            count,
+                        })
+                    })?,
+            )
+        } else {
+            None
+        };
         let mut prefix: Vec<ModelStep<ProtocolTransition>> = Vec::new();
         prefix
             .try_reserve(wire.steps().len())
             .map_err(|_| fault("protocol-wire-prefix-reserve"))?;
         for step in wire.steps() {
-            let expansion = match expand(system, &current, ctx)? {
+            if let Some(walk) = walk.as_deref_mut() {
+                let (transition, post_state) = walk
+                    .advance_selected(ctx, |successors, ctx| {
+                        matching_protocol_successor(
+                            step,
+                            successors
+                                .iter()
+                                .map(|(transition, state)| (transition, state)),
+                            || Ok(()),
+                            |transition| Ok(protocol_transition_wire(transition)),
+                            |transition| {
+                                Ok(transition.send_record().and_then(protocol_send_record_wire))
+                            },
+                            |state| state_key_of(system, state, ctx),
+                            |left, right| Ok(left == right),
+                            |left, right| Ok(left == right),
+                        )?
+                        .map(|(index, _, _, _)| index)
+                        .map_err(|mismatch| wire_protocol_mismatch(step, mismatch))
+                    })
+                    .map_err(|error| walk_refusal(error, ctx))??;
+                prefix.push(ModelStep {
+                    transition,
+                    post_state,
+                    delay: None,
+                });
+                continue;
+            }
+            let state = current
+                .as_ref()
+                .ok_or_else(|| fault("protocol-wire-position"))?;
+            let expansion = match expand(system, state, ctx)? {
                 Ok(expansion) => expansion,
                 Err(stop) => return Err(wire_expansion_stop(stop, step.pointer())),
             };
@@ -466,25 +558,14 @@ impl WireRun<'_> {
                 |left, right| Ok(left == right),
                 |left, right| Ok(left == right),
             )?;
-            let (transition, next, key) = match matched {
-                Ok(matched) => matched,
-                Err(mismatch) => {
-                    let member = match mismatch {
-                        ProtocolStepMismatch::PostState => "post_state",
-                        ProtocolStepMismatch::RecoverySummary => "recovery_summary",
-                        ProtocolStepMismatch::Transition | ProtocolStepMismatch::SendRecord => {
-                            "transition"
-                        }
-                    };
-                    return Err(native(format!("{}/{member}", step.pointer())));
-                }
-            };
+            let (_, transition, next, key) =
+                matched.map_err(|mismatch| wire_protocol_mismatch(step, mismatch))?;
             prefix.push(ModelStep {
                 transition,
                 post_state: key,
                 delay: None,
             });
-            current = next;
+            current = Some(next);
         }
         let kind = match wire.kind() {
             crate::outcome::ProtocolWireKind::Formula => CounterexampleKind::Formula,
@@ -514,7 +595,13 @@ impl WireRun<'_> {
                 .map(|step| &step.transition)
                 .collect::<Vec<_>>();
             system
-                .blocked(&current, &steps, ctx)
+                .blocked(
+                    current
+                        .as_ref()
+                        .ok_or_else(|| fault("protocol-wire-position"))?,
+                    &steps,
+                    ctx,
+                )
                 .map_err(|stop| wire_expansion_stop(stop, "/blocked"))?
         } else {
             Vec::new()
@@ -1599,7 +1686,7 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
             |native: &Vec<u8>, supplied| scope.same_wire(native, supplied),
             |native, supplied| scope.same_key(native, supplied),
         )?;
-        let (transition, next, key) = match matched {
+        let (_, transition, next, key) = match matched {
             Ok(matched) => matched,
             Err(_) if cut.memory || cut.messages || cut.instances => {
                 return Err(NativeProtocolPrefixRefusal::Limited {

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! C5 loop loans. Only the shared temporal checker can issue these values.
 
-use super::TemporalTrace;
+use super::{
+    AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
+    TemporalRefusal, TemporalTrace,
+};
 use crate::context::EvalContext;
-use crate::model_subject::{C4MaterializedPosition, C4MaterializedRead, ModelInstance};
+use crate::model_subject::{
+    C4MaterializedPosition, C4MaterializedRead, ModelInstance, ModelLetters,
+};
 use crate::simulation::model::{
     BorrowedPredicateError, ModelKeyExpansionError, PreparedClauseLetters,
 };
@@ -13,8 +18,8 @@ use crate::simulation::protocol::{
 use crate::simulation::{
     ExpansionFailure, StateKey, StateKeyError, SubjectSystem, TransitionSystem,
 };
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::Stop;
+use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
+use filament_exact::{Stop, Value};
 use fsl_foundation::{eval_storage::LeasedVec, stop_record::StopRecord};
 use ix_trace_rs::implements;
 
@@ -32,6 +37,9 @@ pub enum ProtocolWalkError {
     /// The selected item or instance did not admit the protocol binding.
     #[error("invalid bounded protocol binding: {0:?}")]
     Binding(BorrowedPredicateError),
+    /// The protocol clause lacks its original checked letter plan.
+    #[error("missing checked protocol letter preparation")]
+    Preparation,
     /// The selected clause requires a bounded profile.
     #[error("protocol closure requires a bounded clause")]
     Profile,
@@ -88,6 +96,7 @@ pub struct CheckedProtocolWalk<'r, 'm, M: MemoryModel, Request> {
     authority: C4MaterializedRead<'r>,
     binding: &'r ModelInstance,
     clause: &'r CheckedTemporalClause,
+    prepared: &'r PreparedClauseLetters<'r, 'r>,
     positions: LeasedVec<ReplayedPosition<ProtocolState<M>>>,
     edges: LeasedVec<ProtocolTransition>,
 }
@@ -98,12 +107,15 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
     pub fn start(
         request: &'r Request,
         system: &'r ProtocolSystem<'m, M>,
-        prepared: &'r PreparedClauseLetters<'_, '_>,
+        letters: &'r dyn ModelLetters,
         binding: &'r ModelInstance,
         initial: usize,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ProtocolWalkError> {
         ctx.poll().map_err(ProtocolWalkError::Stopped)?;
+        let prepared = letters
+            .prepared_clause()
+            .ok_or(ProtocolWalkError::Preparation)?;
         if !prepared.clause().profile().is_bounded() {
             return Err(ProtocolWalkError::Profile);
         }
@@ -137,6 +149,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
             authority,
             binding,
             clause: prepared.clause(),
+            prepared,
             positions,
             edges: LeasedVec::on_budget(ctx.builder()).map_err(ProtocolWalkError::Storage)?,
         })
@@ -188,17 +201,9 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolTransition, ProtocolWalkError> {
         ctx.poll().map_err(ProtocolWalkError::Stopped)?;
-        let current = self
-            .positions
-            .last()
-            .expect("a checked walk owns its initial state");
-        let (expansion, _) = self
-            .system
-            .c4_successors(&current.state, self.system.identity_limits(), ctx)
-            .map_err(ProtocolWalkError::Expansion)?;
         let mut reached =
             LeasedVec::on_budget(ctx.builder()).map_err(ProtocolWalkError::Storage)?;
-        for (edge, state) in expansion.successors {
+        for (edge, state) in self.successors(ctx)? {
             ctx.poll().map_err(ProtocolWalkError::Stopped)?;
             if !edge.matches_recorded_step(recorded) {
                 continue;
@@ -217,13 +222,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
                 .system
                 .reported(edge.clone(), &state)
                 .map_err(ProtocolWalkError::Report)?;
-            self.positions
-                .push(ReplayedPosition { state, state_key })
-                .map_err(ProtocolWalkError::Storage)?;
-            if let Err(stop) = self.edges.push(edge) {
-                self.positions.pop();
-                return Err(ProtocolWalkError::Storage(stop));
-            }
+            self.retain_step(edge, state, state_key)?;
             return Ok(reported);
         }
         if reached.is_empty() {
@@ -233,6 +232,76 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
                 reached: reached.into_vec(),
             })
         }
+    }
+
+    /// Match one native wire step among this exact position's real enabled
+    /// successors. The wire reader can choose only an index, never a state.
+    /// Its own rejection retains its typed member and path.
+    #[implements("FR-217-AC-11")]
+    #[allow(
+        clippy::type_complexity,
+        reason = "the selector has its own typed wire rejection"
+    )]
+    pub fn advance_selected<E>(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+        select: impl FnOnce(
+            &[(ProtocolTransition, ProtocolState<M>)],
+            &mut EvalContext<'_>,
+        ) -> Result<usize, E>,
+    ) -> Result<Result<(ProtocolTransition, StateKey), E>, ProtocolWalkError> {
+        let successors = self.successors(ctx)?;
+        let index = match select(&successors, ctx) {
+            Ok(index) => index,
+            Err(error) => return Ok(Err(error)),
+        };
+        let (edge, state) = successors
+            .into_iter()
+            .nth(index)
+            .ok_or(ProtocolWalkError::NotEnabled)?;
+        let state_key = self
+            .system
+            .canonical_state_key(&state, ctx)
+            .map_err(ProtocolWalkError::Key)?;
+        self.retain_step(edge.clone(), state, state_key.clone())?;
+        Ok(Ok((edge, state_key)))
+    }
+
+    fn successors(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<(ProtocolTransition, ProtocolState<M>)>, ProtocolWalkError> {
+        ctx.poll().map_err(ProtocolWalkError::Stopped)?;
+        let current = self
+            .positions
+            .last()
+            .expect("a checked walk owns its initial state");
+        let (expansion, cut) = self
+            .system
+            .c4_successors(&current.state, self.system.identity_limits(), ctx)
+            .map_err(ProtocolWalkError::Expansion)?;
+        if let Some(stop) = self.system.checked_path_stop(&cut) {
+            return Err(ProtocolWalkError::Expansion(
+                ModelKeyExpansionError::Expansion(stop),
+            ));
+        }
+        Ok(expansion.successors)
+    }
+
+    fn retain_step(
+        &mut self,
+        edge: ProtocolTransition,
+        state: ProtocolState<M>,
+        state_key: StateKey,
+    ) -> Result<(), ProtocolWalkError> {
+        self.positions
+            .push(ReplayedPosition { state, state_key })
+            .map_err(ProtocolWalkError::Storage)?;
+        if let Err(stop) = self.edges.push(edge) {
+            self.positions.pop();
+            return Err(ProtocolWalkError::Storage(stop));
+        }
+        Ok(())
     }
 
     /// Issue the bounded exception only for a complete, closed, zero-count
@@ -283,14 +352,11 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         let observation = CompleteLoopObservation {
             original_request: self.request,
             ordered_edges: edges,
-            bounded: Some(CheckedProtocolLasso {
-                clause: self.clause,
-                trace: TemporalTrace::Lasso {
-                    prefix: u64::try_from(entry)
-                        .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
-                    loop_len: u64::try_from(edges.len())
-                        .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
-                },
+            trace: Some(TemporalTrace::Lasso {
+                prefix: u64::try_from(entry)
+                    .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
+                loop_len: u64::try_from(edges.len())
+                    .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
             }),
             admission: Some(ZeroCountProtocolAdmission {
                 original_request: self.request,
@@ -300,18 +366,146 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         };
         Ok(Some(use_loop(observation, ctx)))
     }
+
+    /// Evaluate the original clause on this exact walk after the replay
+    /// caller checks scheduler fairness. Letter reads come only from the
+    /// walk's checked states, step occurrences, preparation and instance.
+    #[implements("FR-1097-AC-11")]
+    pub fn evaluate_lasso(
+        &self,
+        proof: &CompleteLoopObservation<'_, Request, ProtocolTransition>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TemporalOutcome, TemporalRefusal> {
+        let refused = || TemporalRefusal::LassoUnderBoundedProfile {
+            profile: self.clause.profile(),
+        };
+        let trace @ TemporalTrace::Lasso { prefix, .. } = proof.trace.ok_or_else(refused)? else {
+            return Err(refused());
+        };
+        let entry = usize::try_from(prefix).map_err(|_| refused())?;
+        if !std::ptr::eq(proof.original_request, self.request)
+            || !self
+                .edges()
+                .get(entry..)
+                .is_some_and(|edges| std::ptr::eq(edges, proof.ordered_edges))
+            || proof.protocol_admission().is_none()
+        {
+            return Err(refused());
+        }
+        let mut letters = ProtocolReplayLetters {
+            walk: self,
+            letters: self.prepared.reader(),
+            captures: std::collections::BTreeMap::new(),
+            activation: None,
+        };
+        super::evaluate_with_enabledness(self.clause, trace, &mut letters, ctx)
+    }
 }
 
-/// Scoped FR-329 exception for one independently reconstructed protocol lasso.
-#[derive(Debug)]
-pub struct CheckedProtocolLasso<'a> {
-    clause: &'a CheckedTemporalClause,
-    trace: TemporalTrace,
+struct ProtocolReplayLetters<'a, 'r, 'm, M: MemoryModel, Request> {
+    walk: &'a CheckedProtocolWalk<'r, 'm, M, Request>,
+    letters: crate::simulation::model::ClauseLetters<'a, 'r>,
+    captures: std::collections::BTreeMap<u64, Vec<Value>>,
+    activation: Option<u64>,
 }
 
-impl CheckedProtocolLasso<'_> {
-    pub(super) fn admits(&self, clause: &CheckedTemporalClause, trace: TemporalTrace) -> bool {
-        std::ptr::eq(self.clause, clause) && self.trace == trace
+impl<M: MemoryModel, Request> ProtocolReplayLetters<'_, '_, '_, M, Request> {
+    fn state_at(&self, position: TemporalPosition) -> Result<&ProtocolState<M>, LetterStop> {
+        let index = usize::try_from(position.index())
+            .map_err(|_| super::letters::letter_stop("protocol-loop", "checked-position-index"))?;
+        let state = self.walk.positions().get(index).ok_or_else(|| {
+            super::letters::letter_stop("protocol-loop", "checked-position-index")
+        })?;
+        let actual_step = index
+            .checked_sub(1)
+            .and_then(|edge| self.walk.edges().get(edge));
+        if self.letters.step_reads().reads_any() {
+            self.letters
+                .at_step(self.walk.system.step_position(actual_step));
+        }
+        Ok(&state.state)
+    }
+}
+
+impl<M: MemoryModel, Request> TemporalLetters for ProtocolReplayLetters<'_, '_, '_, M, Request> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
+        let state = self.state_at(position)?;
+        self.letters
+            .begin_temporal_position(&self.walk.system.atom_state(state), position, ctx)
+    }
+
+    fn atom(
+        &mut self,
+        atom: FormulaNodeId,
+        position: TemporalPosition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        let state = self.walk.system.atom_state(self.state_at(position)?);
+        if self.reads_captures(atom) {
+            let captures = self
+                .activation
+                .and_then(|activation| self.captures.get(&activation))
+                .ok_or_else(|| {
+                    super::letters::letter_stop("protocol-loop", "checked-activation-captures")
+                })?;
+            Ok(self
+                .letters
+                .atom_under(atom, self.walk.binding, &state, captures, ctx)?)
+        } else {
+            Ok(self.letters.atom(atom, self.walk.binding, &state, ctx)?)
+        }
+    }
+
+    fn activation(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        let state = self.walk.system.atom_state(self.state_at(position)?);
+        Ok(self.letters.activation(self.walk.binding, &state, ctx)?)
+    }
+
+    fn captures(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<CaptureReading, LetterStop> {
+        let state = self.walk.system.atom_state(self.state_at(position)?);
+        let (reading, values) = self
+            .letters
+            .capture_values(self.walk.binding, &state, ctx)?;
+        if reading == CaptureReading::Fixed {
+            self.captures.insert(position.index(), values);
+        }
+        Ok(reading)
+    }
+
+    fn reads_captures(&self, atom: FormulaNodeId) -> bool {
+        self.walk.prepared.atom_reads_captures(atom)
+    }
+
+    fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
+        self.activation = Some(activation.index());
+        Ok(())
+    }
+
+    fn counts_step(&self, position: TemporalPosition) -> bool {
+        usize::try_from(position.index())
+            .ok()
+            .and_then(|index| index.checked_sub(1))
+            .and_then(|edge| self.walk.edges().get(edge))
+            .is_none_or(ProtocolTransition::counts)
+    }
+
+    fn counts_loop_edge(&self) -> bool {
+        self.walk
+            .edges()
+            .last()
+            .is_none_or(ProtocolTransition::counts)
     }
 }
 
@@ -353,7 +547,7 @@ pub struct CompleteLoopObservation<'a, Request, Edge> {
     original_request: &'a Request,
     ordered_edges: &'a [Edge],
     admission: Option<ZeroCountProtocolAdmission<'a, Request, Edge>>,
-    bounded: Option<CheckedProtocolLasso<'a>>,
+    trace: Option<TemporalTrace>,
 }
 
 impl<'a, Request, Edge> CompleteLoopObservation<'a, Request, Edge> {
@@ -377,11 +571,6 @@ impl<'a, Request, Edge> CompleteLoopObservation<'a, Request, Edge> {
     ) -> Option<&ZeroCountProtocolAdmission<'a, Request, Edge>> {
         self.admission.as_ref()
     }
-
-    /// Lend the bounded exception to FR-329's independent formula evaluator.
-    pub const fn bounded_lasso(&self) -> Option<&CheckedProtocolLasso<'a>> {
-        self.bounded.as_ref()
-    }
 }
 
 #[cfg(test)]
@@ -397,7 +586,7 @@ mod compile_controls {
         let observation = CompleteLoopObservation {
             original_request: &request,
             ordered_edges: &edges,
-            bounded: None,
+            trace: None,
             admission: Some(ZeroCountProtocolAdmission {
                 original_request: &request,
                 ordered_edges: &edges,

@@ -526,7 +526,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok(())
     }
 
-    pub(super) fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
+    pub(crate) fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
         match self.node {
             ClauseSource::Source(node) => node.atom_reads_captures(atom),
             ClauseSource::Package { .. } => self.capture_atoms.binary_search(&atom.index()).is_ok(),

@@ -235,14 +235,7 @@ impl Translation {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
             Self::Monitored(states) => states.admit(octets).map(|_| ()),
             Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
-            Self::Liveness(translation) => {
-                let (_, state) = translation.keys.admit(octets)?;
-                let history = matches!(state, fsl_eval::automaton::BuchiState::History(_));
-                if history != translation.keys.uses_history_form() {
-                    return Err(fsl_eval::automaton::KeyRefusal::Members);
-                }
-                Ok(())
-            }
+            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
         }
     }
 }
