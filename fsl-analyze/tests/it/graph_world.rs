@@ -223,7 +223,6 @@ pub(crate) struct GraphExtra {
     pub(crate) model: Model,
     cancel: filament_exact::Cancel,
     source: Vec<u8>,
-    replay_storage: std::cell::RefCell<Vec<filament_exact::StorageLease>>,
 }
 
 /// A checked world: the model, its package with `body`'s contract and
@@ -340,7 +339,6 @@ impl World {
                 model,
                 cancel,
                 source: text.into_bytes(),
-                replay_storage: std::cell::RefCell::new(Vec::new()),
             },
         };
         world.initial = starts
@@ -518,11 +516,10 @@ impl World {
         );
         let source = self.package.checker_record().source();
         let root = crate::route::TestRoot::new();
-        let (mut original_bytes, lease) = fsl_analyze::analyze::copy_replay_documents(
+        let mut original_bytes = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
             &root.exec(),
         )?;
-        self.extra.replay_storage.borrow_mut().push(lease);
         let bytes = original_bytes.pop().expect("one original source document");
         Ok(fsl_replay::GraphReplayData {
             expected_over: None,
@@ -794,22 +791,18 @@ impl World {
         let GraphReplayControls { limits } = controls;
         let original_source = self.package.checker_record().source();
         let root = crate::route::TestRoot::new();
-        let (mut source_documents, source_lease) = fsl_analyze::analyze::copy_replay_documents(
+        let mut source_documents = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
             &root.exec(),
         )?;
         let source_bytes = source_documents
             .pop()
             .expect("one original source document");
-        let (documents, document_lease) = fsl_analyze::analyze::copy_replay_documents(
+        let documents = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.documents.document.as_slice())
                 .chain(self.documents.snapshots.values().map(Vec::as_slice)),
             &root.exec(),
         )?;
-        self.extra
-            .replay_storage
-            .borrow_mut()
-            .extend([source_lease, document_lease]);
         let byte_provision = vec![(
             original_source.authority().to_owned(),
             original_source.identity().to_owned(),

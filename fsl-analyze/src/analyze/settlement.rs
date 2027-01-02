@@ -424,47 +424,6 @@ mod zone_document_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-128-AC-20")]
-    fn replay_materialization_denial_keeps_the_analyzer_document() {
-        let cancel = filament_exact::Cancel::new();
-        let bounds =
-            fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: 0,
-                builder_bytes: 0,
-            },
-        );
-        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &exec)
-            .expect_err("the route's builder bound denies replay document storage");
-        assert!(matches!(
-            &original,
-            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-                if matches!(
-                    stop,
-                    filament_exact::Stop::Physical(
-                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
-                    )
-                )
-        ));
-        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
-        let document: serde_json::Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.document_for(fsl_replay::Operation::Analyze),
-            )
-            .expect("the replay denial writes through the canonical analyzer writer"),
-        )
-        .expect("the replay denial serializes through the canonical analyzer writer");
-        assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
-        assert_eq!(
-            document["diagnostics"][0]["cause"],
-            "insufficient-next-charge"
-        );
-    }
-
-    #[test]
     #[trace("FR-286-AC-43")]
     fn zone_source_key_refusal_keeps_its_analyzer_document() {
         use filament_semantic_value::semantic_node::IdentityRefusal;

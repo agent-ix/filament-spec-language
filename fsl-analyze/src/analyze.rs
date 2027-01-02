@@ -934,48 +934,33 @@ pub fn subject_bindings<'a>(
         .collect()
 }
 
-/// Copy replay document bytes under the originating request's storage owner.
-/// Bytes are copied exactly in the order the supplied iterator yields them.
+/// Copy replay document bytes in the order the supplied iterator yields them.
 ///
 /// # Errors
-/// Returns the actual stop, a checked-size overflow, or a host allocation failure.
+/// Returns the actual stop or a host allocation failure.
 #[implements("FR-128-AC-20")]
 pub fn copy_replay_documents<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
     ctx: &EvalContext<'_>,
-) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
+) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
-    let mut storage = ctx
-        .builder()
-        .reserve(0)
-        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for bytes in documents {
-        append_replay_document(&mut output, bytes, &mut storage, ctx)?;
+        append_replay_document(&mut output, bytes, ctx)?;
     }
-    Ok((output, storage))
+    Ok(output)
 }
 
 fn reserve_replay_slot(
     output: &mut Vec<Vec<u8>>,
-    initialized: usize,
-    storage: &mut filament_exact::StorageLease,
     ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
     let requested = output
         .len()
-        .checked_add(1)
-        .and_then(|len| len.checked_mul(std::mem::size_of::<Vec<u8>>()))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        .saturating_add(1)
+        .saturating_mul(std::mem::size_of::<Vec<u8>>());
     ctx.bounds()
         .poll()
-        .map_err(ReplayRefusal::ValueMaterialization)?;
-    let reserved = storage
-        .bytes()
-        .checked_add(filament_exact::length_amount(initialized))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    storage
-        .resize(reserved)
         .map_err(ReplayRefusal::ValueMaterialization)?;
     output
         .try_reserve_exact(1)
@@ -985,21 +970,23 @@ fn reserve_replay_slot(
 fn append_replay_document(
     output: &mut Vec<Vec<u8>>,
     bytes: &[u8],
-    storage: &mut filament_exact::StorageLease,
     ctx: &EvalContext<'_>,
 ) -> Result<(), fsl_replay::ReplayRefusal> {
     use fsl_replay::ReplayRefusal;
-    let initialized = std::mem::size_of::<Vec<u8>>()
-        .checked_add(bytes.len())
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    reserve_replay_slot(output, initialized, storage, ctx)?;
+    reserve_replay_slot(output, ctx)?;
     let mut document = Vec::new();
     document.try_reserve_exact(bytes.len()).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
             requested: bytes.len(),
         }
     })?;
+    ctx.bounds()
+        .poll()
+        .map_err(ReplayRefusal::ValueMaterialization)?;
     document.extend_from_slice(bytes);
+    ctx.bounds()
+        .poll()
+        .map_err(ReplayRefusal::ValueMaterialization)?;
     output.push(document);
     Ok(())
 }
@@ -1007,32 +994,25 @@ fn append_replay_document(
 fn replay_documents(
     binding: &SubjectBinding<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<(Vec<Vec<u8>>, filament_exact::StorageLease), fsl_replay::ReplayRefusal> {
+) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
     let mut output = Vec::new();
-    let mut storage = ctx
-        .builder()
-        .reserve(0)
-        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
     for document in binding.packages.values() {
         let measured = fsl_replay::measure_replay_document(
             document.tree(),
             ctx.bounds(),
             fsl_replay::ReplayRefusal::ValueMaterialization,
         )?;
-        let initialized = std::mem::size_of::<Vec<u8>>()
-            .checked_add(measured.byte_len())
-            .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        reserve_replay_slot(&mut output, initialized, &mut storage, ctx)?;
+        reserve_replay_slot(&mut output, ctx)?;
         output.push(measured.write()?);
     }
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
         {
-            append_replay_document(&mut output, bytes, &mut storage, ctx)?;
+            append_replay_document(&mut output, bytes, ctx)?;
         }
     }
-    Ok((output, storage))
+    Ok(output)
 }
 
 /// Model bounds recorded as exact FR-331 accounting counts. This includes

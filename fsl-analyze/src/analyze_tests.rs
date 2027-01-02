@@ -184,90 +184,41 @@ mod tests {
         ));
     }
 
-    #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
-    #[test]
     #[trace("FR-128-AC-20")]
-    fn replay_document_copies_preserve_bytes_and_the_cumulative_bounded_prefix() {
+    #[test]
+    fn replay_document_copies_preserve_bytes_and_input_order() {
         let documents = [
             b"a\0b".as_slice(),
             b"\xff\x01".as_slice(),
             b"last".as_slice(),
         ];
-        let first = std::mem::size_of::<Vec<u8>>() + 3;
-        let second = std::mem::size_of::<Vec<u8>>() + 2;
-
-        let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            crate::test_context::value_limits(),
-            &cancel,
-        );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: first as u64,
-                builder_bytes: (first + second) as u64,
-            },
-        );
-        let (copied, lease) = copy_replay_documents(documents[..2].iter().copied(), &exec)
+        let root = crate::test_context::TestRoot::new();
+        let copied = copy_replay_documents(documents.iter().copied(), &root.exec())
             .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert_eq!(copied.len(), 2);
-        for (actual, original) in copied.iter().zip(&documents[..2]) {
+        assert_eq!(copied.len(), documents.len());
+        for (actual, original) in copied.iter().zip(&documents) {
             assert_eq!(actual.as_slice(), *original);
         }
         assert_ne!(copied[0].as_ptr(), documents[0].as_ptr());
-        assert_eq!(lease.bytes(), (first + second) as u64);
-        let repeated = copy_replay_documents([b"".as_slice()], &exec)
-            .expect_err("the retained lease leaves no storage for another document");
-        assert!(matches!(
-            repeated,
-            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-                if matches!(
-                    stop,
-                    filament_exact::Stop::Physical(
-                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
-                    )
-                )
-        ));
+    }
 
-        let prefix_bounds = fsl_replay_spine::route::route_bounds(
-            crate::test_context::value_limits(),
-            &cancel,
-        );
-        let prefix_exec = fsl_replay_spine::route::route_ctx(
-            &prefix_bounds,
-            filament_eval::StorageLimits {
-                pending_bytes: first as u64,
-                builder_bytes: (first + second - 1) as u64,
-            },
-        );
-        let visited = std::cell::Cell::new(0);
-        let error = copy_replay_documents(
-            documents.iter().map(|bytes| {
-                visited.set(visited.get() + 1);
-                *bytes
-            }),
-            &prefix_exec,
-        )
-        .expect_err("the second document exceeds the exact admitted prefix");
+    #[trace("FR-128-AC-20")]
+    #[test]
+    fn replay_document_copy_observes_cancellation() {
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+
+        let error = copy_replay_documents([b"document".as_slice()], &root.exec())
+            .expect_err("the caller's cancellation stops replay document copying");
         assert!(matches!(
             error,
-            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-                if matches!(
-                    stop,
-                    filament_exact::Stop::Physical(
-                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
-                    )
-                )
+            fsl_replay::ReplayRefusal::ValueMaterialization(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                }
+            )
         ));
-        assert_eq!(visited.get(), 2);
-        assert_eq!(
-            documents,
-            [
-                b"a\0b".as_slice(),
-                b"\xff\x01".as_slice(),
-                b"last".as_slice()
-            ]
-        );
     }
 
     #[test]
