@@ -110,6 +110,7 @@ pub enum TemporalPositionRead<'a> {
 }
 
 /// Owned C4 readings for one visit of the prepared TL property.
+#[derive(Default)]
 pub struct TemporalPositionReading {
     /// The requested activation reading, if this visit tested an activation.
     pub activation: Option<AtomReading>,
@@ -216,16 +217,24 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         read: TemporalPositionRead<'_>,
     ) -> Result<TemporalPositionReading, TemporalRowError> {
-        let mut result = TemporalPositionReading {
-            activation: None,
-            captures: None,
-            atoms: Vec::new(),
-        };
+        let mut result = TemporalPositionReading::default();
+        self.read_position_into(reader, instance, context, read, &mut result)?;
+        Ok(result)
+    }
+
+    fn read_position_into(
+        &self,
+        reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+        read: TemporalPositionRead<'_>,
+        result: &mut TemporalPositionReading,
+    ) -> Result<(), TemporalRowError> {
+        result.atoms.clear();
         if self.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
-            reader
+            return reader
                 .validate_observation(self.prepared, context)
-                .map_err(TemporalRowError::Observation)?;
-            return Ok(result);
+                .map_err(TemporalRowError::Observation);
         }
         reader
             .with_position(self.prepared, instance, context, |bound| {
@@ -242,12 +251,12 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                         let active = activation == AtomReading::True;
                         result.activation = Some(activation);
                         if !active {
-                            return Ok(result);
+                            return Ok(());
                         }
                         let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
                         let (reading, values) = result.captures.insert(captured);
                         if *reading != CaptureReading::Fixed {
-                            return Ok(result);
+                            return Ok(());
                         }
                         values.as_slice()
                     }
@@ -255,8 +264,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                 };
                 bound.with_atoms(captures, |read| {
                     read_ordered_cells(&self.atoms, &mut result.atoms, read)
-                })?;
-                Ok(result)
+                })
             })
             .map_err(TemporalRowError::Observation)?
     }
@@ -265,6 +273,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
     /// reusable output contains one cell per TL read slot on success and is
     /// empty on failure. Reads follow checked order to preserve the first
     /// witness when multiple atoms have no Boolean value.
+    /// This uses the same position read as [`Self::read_position`] in progress mode.
     #[implements("FR-1097-AC-10")]
     pub fn read_cells(
         &self,
@@ -274,22 +283,24 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         cells: &mut Vec<AtomCell>,
     ) -> Result<(), TemporalRowError> {
-        cells.clear();
-        let Some(&(first, _)) = self.atoms.first() else {
-            return reader
-                .validate_observation(self.prepared, context)
-                .map_err(TemporalRowError::Observation);
+        let mut result = TemporalPositionReading {
+            atoms: std::mem::take(cells),
+            ..TemporalPositionReading::default()
         };
-        reader
-            .with_position(self.prepared, instance, context, |bound| {
-                bound.with_atoms(captures, |read| {
-                    read_ordered_cells(&self.atoms, cells, read)
-                })
-            })
-            .map_err(|source| TemporalRowError::Read {
-                atom: first,
-                source,
-            })?
+        let outcome = self.read_position_into(
+            reader,
+            instance,
+            context,
+            TemporalPositionRead::Progress { captures },
+            &mut result,
+        );
+        *cells = result.atoms;
+        outcome.map_err(|error| match (error, self.atoms.first()) {
+            (TemporalRowError::Observation(source), Some(&(atom, _))) => {
+                TemporalRowError::Read { atom, source }
+            }
+            (error, _) => error,
+        })
     }
 }
 
