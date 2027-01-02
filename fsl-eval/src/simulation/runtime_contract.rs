@@ -978,12 +978,14 @@ impl RetainedOriginPublisher {
             return Err(broken());
         };
         if parent.phase() != ObservationPhase::Parent
-            || !self.owns(
-                BorrowedRelationKey(relation),
-                binding.admission.id(),
-                ordinal,
-                bound,
-            )
+            || self
+                .owned_admission(
+                    BorrowedRelationKey(relation),
+                    binding.admission.id(),
+                    ordinal,
+                    bound,
+                )
+                .is_none()
         {
             return Err(broken());
         }
@@ -1025,20 +1027,21 @@ impl RetainedOriginPublisher {
         })
     }
 
-    pub(super) fn owns(
+    #[implements("FR-1097-AC-7", "FR-1097-AC-10")]
+    pub(super) fn owned_admission(
         &self,
         relation: BorrowedRelationKey,
         row: ModelRowId,
         ordinal: NativeParentOrdinal,
         origins: &RetainedRowOrigins,
-    ) -> bool {
-        self.relation == relation
+    ) -> Option<ModelRowAdmission> {
+        let binding = origins.committed.as_ref()?;
+        (self.relation == relation
             && origins.relation == relation
-            && origins.committed.as_ref().is_some_and(|binding| {
-                Arc::ptr_eq(&binding.publisher, &self.identity)
-                    && binding.admission.id() == row
-                    && binding.ordinal == ordinal
-            })
+            && Arc::ptr_eq(&binding.publisher, &self.identity)
+            && binding.admission.id() == row
+            && binding.ordinal == ordinal)
+            .then_some(binding.admission)
     }
 }
 

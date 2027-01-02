@@ -469,11 +469,9 @@ impl BorrowedRelation<'_, '_> {
         origins: &'a RetainedRowOrigins,
         publisher: &RetainedOriginPublisher,
     ) -> Result<ObservationContext<'a>, RowKeyExpansionError> {
-        if !publisher.owns(self.discovery_key(), row, ordinal, origins)
-            || !origins
-                .committed
-                .as_ref()
-                .is_some_and(|binding| arena.certifies(binding.admission))
+        if !publisher
+            .owned_admission(self.discovery_key(), row, ordinal, origins)
+            .is_some_and(|admission| arena.certifies(admission))
         {
             return Err(stop(BROKEN).into());
         }
