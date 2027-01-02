@@ -537,11 +537,21 @@ fn leaves_full_domain(clause: &NativeClause) -> bool {
             Expr::Or(left, right) => {
                 return reads_post(clause, left, 0) && reads_post(clause, right, 0);
             }
-            // A comparison of two arithmetic expressions has neither an
-            // orientable field target nor the plain operands needed to
-            // continue the defined prefix.
+            // Neither shape can orient a post field. Arithmetic and checked
+            // coercions are opaque to the defined-prefix walk, even when
+            // the coercion just widens a literal in a parent guard. Retain
+            // the full rank space and let the provider decide the guard.
             Expr::Equal(left, right) => {
-                return integer_computation(clause, left) && integer_computation(clause, right);
+                let coerced = |operand: usize| {
+                    matches!(
+                        clause.nodes.get(operand).map(|node| &node.expression),
+                        Some(Expr::Coerce { .. })
+                    )
+                };
+                return (integer_computation(clause, left) && integer_computation(clause, right))
+                    || ((coerced(left) || coerced(right))
+                        && pre_only(clause, left, false, 0)
+                        && pre_only(clause, right, false, 0));
             }
             _ => return false,
         }
@@ -1019,6 +1029,9 @@ mod tests {
                 "otherClause",
                 "move",
                 "convertMove",
+                "guarded",
+                "opposite",
+                "postGuard",
                 "fixedOnly",
             ]
             .into_iter()
@@ -1029,7 +1042,7 @@ mod tests {
                     _ => Vec::new(),
                 },
                 modifies: match name {
-                    "move" | "convertMove" => vec!["x"],
+                    "move" | "convertMove" | "guarded" | "opposite" | "postGuard" => vec!["x"],
                     "fixedOnly" => vec!["fixed"],
                     _ => vec!["x", "y"],
                 },
@@ -1043,6 +1056,15 @@ mod tests {
                  post Two using v on M::Jugs::otherClause {{ self.x = 0 }}
                  pre MoveGuard using v on M::Jugs::move {{ self.x != destination }}
                  post Move using v on M::Jugs::move {{ self.x = destination }}
+                 post Guarded using v on M::Jugs::guarded {{
+                    pre(self.x) = 2 and (pre(self.y) = 3 or pre(self.y) = 4) and self.x = 1
+                 }}
+                 post Opposite using v on M::Jugs::opposite {{
+                    pre(self.y) = 0 and self.x = 2
+                 }}
+                 post PostGuard using v on M::Jugs::postGuard {{
+                    self.x = 1 and (self.y = 0 or self.y = 3)
+                 }}
                  post ConvertMove using v on M::Jugs::convertMove {{
                     convert<Integer>(self.x) = convert<Integer>(destination)
                  }}"
@@ -1094,7 +1116,7 @@ mod tests {
                 });
                 let frame = direct_frame(operation, &writes, !operation.postconditions.is_empty());
                 match name {
-                    "pour" | "move" | "fixedOnly" => {
+                    "pour" | "move" | "guarded" | "opposite" | "fixedOnly" => {
                         let frame = frame.unwrap_or_else(|| {
                             let expressions: Vec<_> = operation
                                 .postconditions
@@ -1108,6 +1130,7 @@ mod tests {
                             (frame.width, frame.full_domain),
                             match name {
                                 "pour" => (24, true),
+                                "guarded" | "opposite" => (4, true),
                                 "fixedOnly" => {
                                     assert_eq!(writes[0].native.bit_width, 0);
                                     (1, true)
@@ -1132,7 +1155,9 @@ mod tests {
                             ),
                         );
                     }
-                    "priorTarget" | "otherClause" => assert!(frame.is_none(), "{name}"),
+                    "priorTarget" | "otherClause" | "postGuard" => {
+                        assert!(frame.is_none(), "{name}")
+                    }
                     "convertMove" => {
                         let [clause] = operation.postconditions.as_slice() else {
                             panic!("expected one authored conversion clause");
@@ -1170,7 +1195,7 @@ mod tests {
                         if let Some((&name, (frame, position))) = self.frames.get_key_value(name) {
                             let row = step.post_state().bytes();
                             let rank = position.direct_rank(*frame, row).unwrap();
-                            assert_eq!(step.choice(), NativeRank::Present(rank));
+                            assert_eq!(step.choice(), NativeRank::Present(rank), "{name}");
                             *self.visits.entry(name).or_default() += 1;
                         }
                     }
@@ -1199,7 +1224,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 sink.visits,
-                BTreeMap::from([("fixedOnly", 1), ("move", 3), ("pour", 1)])
+                BTreeMap::from([("fixedOnly", 1), ("guarded", 1), ("move", 3), ("pour", 1)])
             );
         });
     }
