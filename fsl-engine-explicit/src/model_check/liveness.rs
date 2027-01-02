@@ -3210,7 +3210,6 @@ enum Ending {
 
 /// One explored binding.
 struct Explored<'r, S: LiveSubject> {
-    repeated_roots: u64,
     product: LassoSystem<'r, S>,
     graph: Retained<S>,
     binding: &'r Binding,
@@ -4154,9 +4153,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(options) = self.request.fingerprint {
             let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
-                total
-                    .saturating_add(run.graph.fingerprint_key_inputs())
-                    .saturating_add(run.repeated_roots)
+                total.saturating_add(run.graph.fingerprint_key_inputs())
             });
             return Ok(ModelCheckOutcome::FingerprintComplete {
                 fingerprint_bits: options.bits.get(),
@@ -4330,7 +4327,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
         };
         Ok(Ok(Explored {
-            repeated_roots: 0,
             product,
             graph: exploration.graph,
             binding,

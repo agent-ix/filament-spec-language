@@ -1640,8 +1640,8 @@ where
         graph.adopt_store_owner(store.owner());
         store.start_queue(spill_memory_ceiling_bytes);
         let seeded = roots::admit_typed(
-            system, group, identity_limits, &key, typed, &mut graph, &mut store,
-            limits.max_states, &mut admit, &mut failure, ctx,
+            system, group, identity_limits, &key, typed, fingerprint_options, &mut accounting,
+            &mut graph, &mut store, limits.max_states, &mut admit, &mut failure, ctx,
         );
         match seeded {
             Ok(outcome) => (store, None, outcome),
@@ -2011,13 +2011,8 @@ where
         let order = encode(&transition, identity_limits)?;
         let state_key = key(&state)?;
         if let Some(options) = fingerprint_options {
-            *fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
+            record_fingerprint_input(fingerprint_key_inputs, accounting, options);
             *graph_fingerprint_key_inputs = *fingerprint_key_inputs;
-            if let Some(accounting) = accounting.as_deref_mut() {
-                crate::analyze::accounting::update(accounting, |record| {
-                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
-                });
-            }
         }
         let state_identity = fingerprint_options.map(|options| fingerprint(options, &state_key));
         successors.push((
@@ -2032,6 +2027,19 @@ where
     }
     successors.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     Ok(Ok(successors))
+}
+
+fn record_fingerprint_input(
+    total: &mut u64,
+    accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
+    options: FingerprintOptions,
+) {
+    *total = total.saturating_add(1);
+    if let Some(accounting) = accounting.as_deref_mut() {
+        crate::analyze::accounting::update(accounting, |record| {
+            record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+        });
+    }
 }
 
 fn apply_ample_choice<S: RetainedTransitionSystem>(

@@ -17,6 +17,8 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
     identity: IdentityLimits,
     key: impl Fn(&S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     typed: &dyn RetainedTypedIdentity<S>,
+    fingerprint_options: Option<FingerprintOptions>,
+    accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
     graph: &mut RetainedGraph<S::State, S::TransitionId, S::Finding, S::Reconstruction>,
     store: &mut GraphIdentityStore,
     max_states: usize,
@@ -38,7 +40,12 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
             }
         };
         let order = key(&state)?;
-        roots.push((order, typed.root_source(&state), state));
+        let entry = (order, typed.root_source(&state), state);
+        roots.try_reserve(1).map_err(|_| StoreError::allocation(std::mem::size_of_val(&entry)))?;
+        roots.push(entry);
+        if let Some(options) = fingerprint_options {
+            record_fingerprint_input(&mut graph.fingerprint_key_inputs, accounting, options);
+        }
     }
     roots.sort_by(|(left_key, left_source, _), (right_key, right_source, _)| {
         left_key.cmp(right_key).then_with(|| left_source.cmp(right_source))
