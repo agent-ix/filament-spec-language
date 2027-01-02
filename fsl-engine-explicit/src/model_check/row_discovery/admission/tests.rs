@@ -743,9 +743,13 @@ fn native_budget_denies_root_and_fingerprint_projection_before_publication() {
         let mut root_store = ProductDiscoveryStore::new(&relation, 4);
         let root_result =
             relation.with_funded_root(&start, Some(&mut root_lease), ctx, |root, ctx| {
-                Ok::<_, RowKeyExpansionError>(root_store.discover_root(root, ctx, |_, _| {
-                    panic!("a denied root projection cannot reach retention")
-                }))
+                Ok::<_, RowKeyExpansionError>(root_store.discover_root(
+                    root,
+                    ctx,
+                    |_, _| -> Result<(), RowKeyExpansionError> {
+                        panic!("a denied root projection cannot reach retention")
+                    },
+                ))
             });
         let Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Expansion(
             ExpansionFailure::Stopped(stop),
@@ -770,9 +774,13 @@ fn native_budget_denies_root_and_fingerprint_projection_before_publication() {
             }))
             .with_native_budget(&candidate_budget);
         let candidate_result = relation.with_admitted_root(&start, ctx, |root, ctx| {
-            Ok(candidate_store.discover_root(root, ctx, |_, _| {
-                panic!("a denied fingerprint projection cannot reach retention")
-            }))
+            Ok(candidate_store.discover_root(
+                root,
+                ctx,
+                |_, _| -> Result<(), RowKeyExpansionError> {
+                    panic!("a denied fingerprint projection cannot reach retention")
+                },
+            ))
         });
         let Ok(Err(DiscoveryError::Projection(RowKeyExpansionError::Expansion(
             RowExpansionFailure::Expansion(ExpansionFailure::Stopped(stop)),
