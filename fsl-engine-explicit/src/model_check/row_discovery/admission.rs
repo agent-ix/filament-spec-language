@@ -1762,6 +1762,8 @@ mod typed_step_tests {
             documents.start("first", &[("a", 0)]),
             documents.start("second", &[("a", 1)]),
         ];
+        let first_candidate = vec![0];
+        let first_remainder_fingerprint = exact_key_view_fingerprint(&first_candidate).unwrap();
         let subject = counter::subject(&package, &documents, initial, &["a"]);
         with_ctx(|ctx| {
             let system = ModelSystem::new(subject.simulation, ctx).unwrap();
@@ -1777,9 +1779,8 @@ mod typed_step_tests {
             let first_id = relation
                 .with_admitted_root(first, ctx, |root, ctx| {
                     Ok(store.with_product_root(root, ctx, |publisher, ctx| {
-                        let candidate = vec![0];
                         publisher.discover_branch(
-                            exact_key_view_fingerprint(&candidate).unwrap(),
+                            first_remainder_fingerprint,
                             1,
                             |_| Ok::<_, ()>(false),
                             ctx,
@@ -1818,10 +1819,12 @@ mod typed_step_tests {
             // The combination is bijective in the mixed input. Choose the
             // second remainder fingerprint so both different row IDs land in
             // the same C2 candidate bucket.
-            let second_fingerprint =
-                (row_id_fingerprint(first_row) ^ row_id_fingerprint(second_row)).rotate_right(23);
+            let second_fingerprint = (row_id_fingerprint(first_row)
+                ^ first_remainder_fingerprint.rotate_left(23)
+                ^ row_id_fingerprint(second_row))
+            .rotate_right(23);
             assert_eq!(
-                product_fingerprint(first_row, 0),
+                product_fingerprint(first_row, first_remainder_fingerprint),
                 product_fingerprint(second_row, second_fingerprint)
             );
             let equality_calls = Cell::new(0);
@@ -1869,14 +1872,57 @@ mod typed_step_tests {
     #[test]
     #[trace("FR-1097-AC-7", "FR-1097-AC-8", "FR-1097-AC-10")]
     fn dropped_origin_reservation_does_not_consume_the_next_binding() {
-        let document = counter::document(false);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&counter::document(false)).unwrap();
+        let counter_type = counter::key("Counter").node;
+        document["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == counter_type)
+            .unwrap()["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "identity": counter::key("Counter/link").node,
+                "name": "link",
+                "typeRef": counter_type,
+                "presence": "optional",
+                "nullable": false,
+                "defaultKind": "none",
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                "origin": {"generated": {
+                    "generatorIdentity": counter::key("link").node,
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": [counter::key("link").node]
+                }},
+            }));
+        let document = serde_json::to_vec(&document).unwrap();
         let source = format!(
             "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
             counter::CONTRACT,
         );
         let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
-        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let initial = vec![documents.write(
+            "initial",
+            counter::PACKAGE,
+            vec![serde_json::json!({
+                "population": counter::key("counters").node,
+                "complete": true,
+                "objects": [{
+                    "key": "a",
+                    "type": counter::key("Counter").node,
+                    "fields": {
+                        "value": {"integer": "0"},
+                        "link": {"present": {"reference": {
+                            "population": counter::key("counters").node,
+                            "key": "a"
+                        }}}
+                    }
+                }]
+            })],
+        )];
         let subject = counter::subject(&package, &documents, initial, &["a"]);
         with_ctx(|ctx| {
             let system = ModelSystem::new(subject.simulation, ctx).unwrap();
@@ -1886,6 +1932,7 @@ mod typed_step_tests {
                 .unwrap()
                 .unwrap();
             let mut store = CompositeDiscoveryStore::<Vec<u8>>::new_composite(&relation, 2);
+            assert!(store.origin_publisher.is_some());
             let product = Product::default();
             let failed = relation
                 .with_admitted_root(&start, ctx, |root, ctx| {
