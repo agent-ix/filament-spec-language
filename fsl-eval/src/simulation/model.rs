@@ -1790,12 +1790,11 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
-    /// Specialize a validated initial state for a pure invariant request.
+    /// Prepare checked action positions for a validated single-word row.
     fn scalar_plan<'a>(
         &'a self,
         _system: &ModelSystem<'_>,
         _root: u64,
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -1806,7 +1805,6 @@ pub trait NativeSuccessorKernel: Send + Sync {
         &'a self,
         _system: &ModelSystem<'_>,
         _root: &[u8],
-        _invariant: &str,
         _ctx: &EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(None)
@@ -2053,6 +2051,29 @@ struct InstalledNativeKernel {
     model: Arc<native_ir::NativeModelIr>,
 }
 
+impl InstalledNativeKernel {
+    #[implements("FR-1070-AC-2", "FR-1070-AC-9")]
+    fn compile(
+        compiler: &dyn NativeKernelCompiler,
+        model: native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Self, NativeModelPreparationError> {
+        let model = Arc::new(model);
+        let kernel = compiler
+            .compile(Arc::clone(&model), meter)
+            .map_err(NativeModelPreparationError::Compile)?;
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&model, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        Ok(Self { kernel, model })
+    }
+}
+
 impl std::ops::Deref for InstalledNativeKernel {
     type Target = Arc<dyn NativeSuccessorKernel>;
 
@@ -2067,6 +2088,9 @@ pub struct ModelSystem<'a> {
     /// Optional compiled successor provider installed after complete model
     /// admission. EN-1 remains the owner of all search and replay state.
     native_successors: std::sync::OnceLock<InstalledNativeKernel>,
+    /// Action-only IR can serve checked C3 positions, but cannot answer a
+    /// complete successor request or issue invariant observations.
+    native_positions: std::sync::OnceLock<InstalledNativeKernel>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -3053,19 +3077,8 @@ impl<'a> ModelSystem<'a> {
         let Some(ir) = ir else {
             return Ok(false);
         };
-        let ir = Arc::new(ir);
-        let kernel = compiler
-            .compile(Arc::clone(&ir), meter)
-            .map_err(NativeModelPreparationError::Compile)?;
-        if kernel
-            .prepared_model()
-            .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))
-        {
-            return Err(NativeModelPreparationError::Compile(
-                NativeKernelCompileError::MalformedIr,
-            ));
-        }
-        self.install_native_successors(kernel, ir)
+        let binding = InstalledNativeKernel::compile(compiler.as_ref(), ir, meter)?;
+        self.install_native_successors(binding.kernel, binding.model)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
         Ok(true)
     }
@@ -4202,6 +4215,7 @@ impl<'a> ModelSystem<'a> {
         let mut system = Self {
             identity: input.operation_identity_limits(),
             native_successors: std::sync::OnceLock::new(),
+            native_positions: std::sync::OnceLock::new(),
             shared_expansions: None,
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,

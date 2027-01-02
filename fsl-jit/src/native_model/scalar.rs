@@ -1236,25 +1236,23 @@ fn lower_site(
     )
 }
 
-#[implements("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
+#[implements("FR-1070-AC-1", "FR-1097-AC-9")]
 pub(super) fn prepare<'a>(
     model: &'a PreparedNativeModel,
     system: &ModelSystem<'_>,
     root: u64,
-    invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
-    prepare_rows(model, system, &root.to_le_bytes(), false, invariant, ctx)
+    prepare_rows(model, system, &root.to_le_bytes(), false, ctx)
 }
 
 pub(super) fn prepare_fixed<'a>(
     model: &'a PreparedNativeModel,
     system: &ModelSystem<'_>,
     root: &[u8],
-    invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
-    prepare_rows(model, system, root, true, invariant, ctx)
+    prepare_rows(model, system, root, true, ctx)
 }
 
 fn prepare_rows<'a>(
@@ -1262,7 +1260,6 @@ fn prepare_rows<'a>(
     system: &ModelSystem<'_>,
     root: &[u8],
     fixed: bool,
-    invariant: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
     // The synthetic largest-row check proves a bound for the whole profile.
@@ -1271,13 +1268,6 @@ fn prepare_rows<'a>(
         return Ok(None);
     }
     let ir = &model.ir;
-    if system
-        .native_scalar_invariant_index(ir, invariant)
-        .and_then(|index| ir.invariants.get(index))
-        .is_none()
-    {
-        return Ok(None);
-    }
     let mut largest = reserved(root.len())?;
     largest.extend_from_slice(root);
     let Some(bits) = checked_key_bits(model, root, &mut largest) else {
@@ -1408,9 +1398,8 @@ fn prepare_rows<'a>(
             }
         }
     }
-    // The exporter already refused result-bearing operations, probabilistic
-    // effects and constraints before installing this kernel. Any disagreement
-    // here is a broken binding, never a capability downgrade.
+    // The provider must bind the checked operation identities and receiver
+    // effects. C4 owns constraints and the selected invariant independently.
     if !system.native_scalar_matches(ir) {
         return Err(invalid().into());
     }

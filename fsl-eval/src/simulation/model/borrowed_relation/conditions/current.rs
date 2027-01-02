@@ -55,6 +55,10 @@ struct Clause {
 }
 
 impl CurrentPredicates {
+    pub(in super::super) fn has_selected_invariant(&self) -> bool {
+        self.selected.is_some()
+    }
+
     #[implements("FR-1097-AC-10")]
     pub(in super::super) fn prepare(
         system: &ModelSystem<'_>,
@@ -132,7 +136,13 @@ impl CurrentPredicates {
                     .map_err(NativeIrExportError::Model)?;
                 bound.push((receiver, selection));
             }
-            if entry.invariant && invariant == Some(clause.name.as_str()) {
+            if entry.invariant
+                && invariant == Some(clause.name.as_str())
+                && entry.name == clause.name
+                && entry.operation.is_none()
+                && entry.observation == filament_checked::model::observation::Observation::Current
+                && entry.identity == clause.identity
+            {
                 selected = Some(index);
             }
             if !entry.invariant && entry.operation.is_none() {

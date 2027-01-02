@@ -32,13 +32,14 @@ struct CountingCompiler(std::sync::atomic::AtomicUsize);
 impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
     fn compile(
         &self,
-        _: std::sync::Arc<fsl_eval::simulation::model::native_ir::NativeModelIr>,
-        _: &mut dyn NativeKernelPreparationMeter,
+        ir: std::sync::Arc<fsl_eval::simulation::model::native_ir::NativeModelIr>,
+        meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<
         std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
         fsl_eval::simulation::NativeKernelCompileError,
     > {
-        panic!("the public coordinator must prepare predicates independently")
+        assert!(ir.invariants.is_empty(), "C4 owns every current-state read");
+        fsl_jit::NativeModelCompiler.compile(ir, meter)
     }
 
     fn compile_predicates(
@@ -413,8 +414,8 @@ fn multi_object_native_preparation_limit_stops_before_search() {
 }
 
 #[test]
-#[trace("FR-1097-AC-10")]
-fn named_constraint_does_not_exclude_independent_predicate_preparation() {
+#[trace("FR-1070-AC-17", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn named_constraint_keeps_packed_actions_and_reads_only_the_demanded_claim() {
     let model = Model {
         package: "test/native-invariant-state-constraint",
         alias: "M",
@@ -431,9 +432,9 @@ fn named_constraint_does_not_exclude_independent_predicate_preparation() {
         }],
     };
     let body = concat!(
-        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
-        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "post Step using v on M::Cell::step { self.f0 = 1 }\n",
         "constraint Low using v on M::Cell at current { self.f0 <= 1 }\n",
+        "invariant Unrequested using v on M::Cell at current { self.f0 = 1 }\n",
         "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
     );
     let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
@@ -475,11 +476,23 @@ fn named_constraint_does_not_exclude_independent_predicate_preparation() {
     )
     .expect("the selected invariant uses independent preparation");
     assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert!(probe.compiled_predicates() > 0);
-    assert!(matches!(
-        outcome,
-        fsl_replay::ModelCheckOutcome::Violated { .. }
-    ));
+    assert_eq!(
+        probe
+            .positions_ready
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    assert_eq!(probe.compiled_actions(), 1);
+    assert_eq!(
+        probe.compiled_predicates(),
+        2,
+        "one root read and one failing child read"
+    );
+    let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("the selected invariant fails only on the written successor");
+    };
+    assert_eq!(counterexample.prefix.len(), 1);
+    assert_counterexample_replays(&world, &counterexample);
 }
 
 #[test]
@@ -982,7 +995,10 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .iter()
         .find(|(_, state)| world.value(state, "x", "f0") == 1)
         .expect("the reference operation on x is enabled");
-    assert_eq!(recomputed_key, reference.shared_transition_key(label).unwrap());
+    assert_eq!(
+        recomputed_key,
+        reference.shared_transition_key(label).unwrap()
+    );
 
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
@@ -3391,6 +3407,7 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 struct AdmissionProbe {
     actions: std::sync::atomic::AtomicU64,
     predicates: std::sync::atomic::AtomicU64,
+    positions_ready: std::sync::atomic::AtomicU64,
 }
 
 impl AdmissionProbe {
@@ -3404,6 +3421,11 @@ impl AdmissionProbe {
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
+    fn scalar_ready(&self, actions: u32, _: u32) {
+        self.positions_ready
+            .fetch_add(u64::from(actions), std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn preparing(&self) {
         panic!("whole-model preparation is retired");
     }
@@ -5289,9 +5311,7 @@ fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
                         step.post_state().bytes(),
                         row,
                         step,
-                        || {
-                        panic!("foreign step must refuse before retention")
-                        },
+                        || panic!("foreign step must refuse before retention"),
                     )
                     .unwrap_err();
                 assert_eq!(refusal.code, StoreErrorCode::UnknownId);

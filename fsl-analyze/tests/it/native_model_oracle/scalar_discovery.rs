@@ -696,7 +696,6 @@ impl NativeSuccessorKernel for Kernel {
         &'a self,
         system: &ModelSystem<'_>,
         root: u64,
-        _: &str,
         ctx: &super::EvalContext<'_>,
     ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
         Ok(Some(Box::new(Plan(

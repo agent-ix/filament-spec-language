@@ -81,7 +81,6 @@ pub struct BorrowedRelation<'s, 'm> {
     canonical_key: super::packed::PreparedRowKey,
     general: general::PreparedActions<'s>,
     predicates: conditions::CurrentPredicates,
-    selected_invariant: Option<&'s str>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     root_origins: Option<fsl_semantics::model::object_environment::ReferenceOriginIndices>,
@@ -234,9 +233,6 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         let predicates = conditions::CurrentPredicates::prepare(self, &layout, invariant, ctx)?;
-        let selected_invariant = invariant
-            .and_then(|name| self.scalar_invariant(name))
-            .map(|(_, claim)| claim.name.as_str());
         Ok(Some(BorrowedRelation {
             system: self,
             canonical_key: super::packed::PreparedRowKey::new(self, &layout, ctx)
@@ -244,7 +240,6 @@ impl<'m> ModelSystem<'m> {
             layout,
             general,
             predicates,
-            selected_invariant,
             root_anchor,
             root_origins,
             root_source,
@@ -291,8 +286,8 @@ impl<'s> BorrowedRelation<'s, '_> {
             native_scalar::check_fused_preparation, FusedPrepareError, NativeModelPreparationError,
         };
         let broken = || FusedPrepareError::Binding(stop(BROKEN).into());
-        let invariant = self.selected_invariant.ok_or_else(broken)?;
-        if !first_root.admitted_by(&self.system.observation_owner)
+        if !self.predicates.has_selected_invariant()
+            || !first_root.admitted_by(&self.system.observation_owner)
             || !self.root_source.matches(first_root)
         {
             return Err(broken());
@@ -300,35 +295,38 @@ impl<'s> BorrowedRelation<'s, '_> {
         let coverage = self.compile(meter).map_err(|error| {
             FusedPrepareError::Preparation(NativeModelPreparationError::Compile(error))
         })?;
-        if !self
-            .system
-            .prepare_packed_provider(first_root, invariant, eval, meter)?
-        {
+        let root = self.root.row_view().map_err(|_| broken())?;
+        if root.bytes().is_empty() {
             return Ok(coverage);
         }
-        let root = self.root.row_view().map_err(|_| broken())?;
+        let Some(provider) = self.system.prepare_packed_provider(eval, meter)? else {
+            return Ok(coverage);
+        };
         let fixed = force_stride || root.bytes().len() != 8;
         let plan = if fixed {
-            self.system
-                .prepare_fixed_position_plan(first_root, root.bytes(), invariant, eval)
+            provider.fixed_position_plan(self.system, root.bytes(), eval)
         } else {
             let word = u64::from_le_bytes(root.bytes().try_into().map_err(|_| broken())?);
-            self.system
-                .prepare_scalar_plan(first_root, word, invariant, eval)
+            provider.scalar_plan(self.system, word, eval)
         };
         check_fused_preparation(meter)?;
         let Some(plan) = plan.map_err(FusedPrepareError::Binding)? else {
             return Ok(coverage);
         };
+        if fixed {
+            if plan.fixed_root() != Some(root.bytes()) {
+                return Err(broken());
+            }
+        } else if plan.root().to_le_bytes().as_slice() != root.bytes() {
+            return Err(broken());
+        }
+        if let Some(probe) = self.system.input().native_probe() {
+            probe.scalar_ready(plan.action_count(), plan.key_bits());
+        }
         if plan.position_executor().is_none() {
             return Ok(coverage);
         }
-        let model = &self
-            .system
-            .native_successors
-            .get()
-            .ok_or_else(broken)?
-            .model;
+        let model = &provider.model;
         if !self.system.native_scalar_matches(model) {
             return Err(broken());
         }

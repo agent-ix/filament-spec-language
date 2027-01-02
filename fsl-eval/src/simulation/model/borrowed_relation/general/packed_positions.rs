@@ -953,8 +953,11 @@ mod tests {
                     .expect("the classic model has a native layout");
                 assert_eq!(ir.operations.len(), 6);
                 for claim in ["TypeOK", "NotSolved"] {
-                    let index = system.native_scalar_invariant_index(&ir, claim).unwrap();
-                    assert_eq!(ir.invariants[index].name, claim);
+                    let relation = system
+                        .borrowed_relation(&initial(&system), claim, eval)
+                        .unwrap()
+                        .unwrap();
+                    assert!(relation.predicates.has_selected_invariant());
                 }
                 for pour in ["pourBigToSmall", "pourSmallToBig"] {
                     let operation = ir
