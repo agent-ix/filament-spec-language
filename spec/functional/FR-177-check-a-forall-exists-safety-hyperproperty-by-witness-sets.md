@@ -240,7 +240,7 @@ identity unless an explicitly admitted symmetry proves equivalence.
 Witness-set updates SHALL remain attached to their canonical joint position
 and SHALL not be inferred from the model tuple alone. A fingerprint selects
 comparison candidates only; the complete ordered row tuple and hyper remainder
-decide equality. The shared C5 identity control
+decide equality, including when fingerprints collide. The shared C5 identity control
 `qsl5087_shared_position_identity_keeps_ordered_hyper_remainder` exercises
 these distinct components.
 

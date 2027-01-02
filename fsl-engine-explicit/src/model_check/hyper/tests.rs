@@ -5,6 +5,7 @@ use fsl_eval::hyper::HyperFinding;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
 use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};
 use crate::model_check::RetainedGraph;
@@ -60,6 +61,17 @@ struct UniversalWitnessSet {
     members: Vec<WitnessMember>,
 }
 
+#[derive(Default)]
+struct ConstantHasher;
+
+impl Hasher for ConstantHasher {
+    fn finish(&self) -> u64 {
+        0
+    }
+
+    fn write(&mut self, _bytes: &[u8]) {}
+}
+
 #[test]
 #[trace("TC-602", "FR-177-AC-15")]
 fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
@@ -75,7 +87,7 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
                     universal_tuple: vec![10, 20, 30],
                     members: vec![
                         WitnessMember {
-                            tuple: vec![7],
+                            tuple: vec![7, 8],
                             automaton_state: 1,
                         },
                         WitnessMember {
@@ -101,7 +113,7 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
         },
     };
 
-    let mut positions = HashSet::new();
+    let mut positions = HashSet::with_hasher(BuildHasherDefault::<ConstantHasher>::default());
     assert!(positions.insert(baseline.clone()));
     assert!(
         !positions.insert(baseline.clone()),
@@ -136,7 +148,16 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
     changed.property.witness_sets[0].members[0].automaton_state = 4;
     distinct.push(changed);
     let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members[0].tuple.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets[0].members.reverse();
+    distinct.push(changed);
+    let mut changed = baseline.clone();
     changed.property.witness_sets[2].universal_tuple[2] = 33;
+    distinct.push(changed);
+    let mut changed = baseline.clone();
+    changed.property.witness_sets.pop();
     distinct.push(changed);
     let mut changed = baseline.clone();
     changed.property.alignment_obligations[1] = true;
@@ -158,8 +179,8 @@ fn qsl5087_shared_position_identity_keeps_ordered_hyper_remainder() {
 }
 
 #[test]
-#[trace("TC-603", "FR-178-AC-11")]
-fn qsl5087_parallel_skip_occurrences_keep_order_at_one_target() {
+#[trace("TC-3319", "FR-1097-AC-3")]
+fn qsl5087_graph_storage_preserves_parallel_edge_order() {
     let mut graph = RetainedGraph::<(), u8, (), ()>::store();
     let source = graph.push_state((), ());
     let target = graph.push_state((), ());
