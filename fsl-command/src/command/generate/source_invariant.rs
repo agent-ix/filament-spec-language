@@ -109,7 +109,7 @@ pub(super) fn select<'a>(
             storage,
         )
         .map(NativeInvariantMembers::Source),
-        GenerateProofAcquisition::Package(supply) => selected
+        GenerateProofAcquisition::Package(supply, _) => selected
             .bare_members(supply, bounds, storage)
             .map(NativeInvariantMembers::Package),
     }

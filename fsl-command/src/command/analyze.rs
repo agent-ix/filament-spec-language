@@ -1794,7 +1794,7 @@ pub(super) fn admit_generate_inputs(
                     package_bytes: admitted.package_bytes,
                     identity_rows: std::sync::Arc::new(admitted.identities),
                     equality_rows: admitted.equality.map(std::sync::Arc::new),
-                    dependencies: admitted.dependencies,
+                    dependencies: admitted.dependencies.into(),
                     package_input: admitted.supplied,
                     hybrid_read: None,
                     definition_catalog: admitted.definition_catalog,

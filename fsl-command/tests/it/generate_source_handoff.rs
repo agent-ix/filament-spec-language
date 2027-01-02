@@ -8,7 +8,7 @@ use filament_contract_model::{
     read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageReadLimits,
     CheckedPackageV2,
 };
-use filament_exact::Cancel;
+use filament_exact::{Cancel, PhysicalStop, Stop};
 use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateDispatch, GenerateExecution,
     GenerateExecutor, GeneratePreparation, GeneratePrepared, GenerateProofTarget,
@@ -214,6 +214,40 @@ impl GenerateExecutor for Executor {
         dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
         self.dispatched = true;
+        if matches!(self.input, TestInput::Original) {
+            assert!(prepared
+                .checked_package()
+                .direct_dependencies()
+                .next()
+                .is_some());
+            let (_, storage) = dispatch.owner();
+            let occupied = storage.reserve(storage.bound() - storage.live()).unwrap();
+            let refused = dispatch.with_proof_reader(|_| {
+                panic!("exhausted storage must stop before lending the import artifacts");
+            });
+            assert!(matches!(
+                refused,
+                Err(ProofSelectionRefusal::Stopped(Stop::Physical(
+                    PhysicalStop::WorkspaceLimit { .. }
+                )))
+            ));
+            drop(occupied);
+        }
+        dispatch
+            .with_proof_reader(|reader| {
+                assert!(std::ptr::eq(reader.package(), prepared.checked_package()));
+                assert!(reader.identities().is_some());
+                let imports = prepared.checked_package().direct_dependencies();
+                let dependencies = reader.dependency_views();
+                assert_eq!(dependencies.len(), imports.len());
+                for imported in imports {
+                    assert!(dependencies.iter().any(|dependency| {
+                        std::ptr::eq(dependency.package(), imported)
+                            && dependency.identities().is_some()
+                    }));
+                }
+            })
+            .expect("the original emission lends its checked proof reader");
         if matches!(self.input, TestInput::OriginalModel) {
             let Some(GenerateProofTarget::Checked(fsl_package::proof::ProofTarget::Invariant {
                 subject,

@@ -5,7 +5,7 @@ use crate::package_admission::{admit_checked_package_with_catalog, PackageAdmiss
 use crate::source_read::AdmittedPackageRead;
 use crate::{ReadEqualityRows, ReadIdentityRows};
 use filament_contract_model::{AdmissionBinding, CheckedPackageEvidence, CheckedPackageV2};
-use filament_exact::{Bounds, StorageBudget};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use fsl_package_base::{Emission, V2ReadLimits};
 use fsl_semantics::library::{bundle::DefinitionCatalog, LibraryName};
 use ix_trace_rs::implements;
@@ -51,13 +51,42 @@ impl AdmittedDependencyPackage {
         identity: &LibraryName,
     ) -> Option<(Self, &'read Emission)> {
         let (package, emission) = read.dependency_read(identity)?;
-        Some((
+        Some(Self::from_read_emission(package, emission))
+    }
+
+    /// Borrow the original emission of a library admitted during import checking.
+    #[implements("FR-1051-AC-43", "FSpec-FR-840-AC-6")]
+    pub fn from_import_read<'read>(
+        imports: &'read crate::AdmittedPackages,
+        identity: &LibraryName,
+        bounds: &Bounds,
+        retained: &mut StorageLease,
+    ) -> Result<Option<(Self, &'read Emission)>, Stop> {
+        bounds.poll()?;
+        let Some((package, emission)) = imports.import_read(identity) else {
+            return Ok(None);
+        };
+        let bytes = emission.package().bytes().len();
+        let arc_header = std::mem::size_of::<[usize; 2]>();
+        retained.resize(
+            retained.bytes().saturating_add(
+                u64::try_from(bytes.saturating_add(arc_header)).unwrap_or(u64::MAX),
+            ),
+        )?;
+        Ok(Some(Self::from_read_emission(package, emission)))
+    }
+
+    fn from_read_emission(
+        package: Arc<CheckedPackageV2>,
+        emission: &Emission,
+    ) -> (Self, &Emission) {
+        (
             Self {
                 package,
                 bytes: emission.package().bytes().into(),
             },
             emission,
-        ))
+        )
     }
 }
 

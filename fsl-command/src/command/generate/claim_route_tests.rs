@@ -160,12 +160,32 @@ impl GenerateExecutor for Recorder {
                 claim.occurrence().origin().role().as_str()
             );
             if dispatch.item().claim == "Small" {
+                dispatch
+                    .with_proof_reader(|reader| {
+                        assert!(std::ptr::eq(reader.package(), prepared.checked_package()));
+                        assert!(reader.identities().is_some());
+                    })
+                    .expect("the package hands its original witnesses to the proof reader");
                 assert!(matches!(
                     job.source(),
                     fsl_package::proof::ProofSource::Function(_)
                 ));
             }
             if dispatch.item().claim == "Wrapped" {
+                dispatch
+                    .with_proof_reader(|reader| {
+                        let [dependency] = reader.dependency_views() else {
+                            panic!("the original strict package retains one library");
+                        };
+                        let imported = prepared
+                            .checked_package()
+                            .direct_dependencies()
+                            .next()
+                            .unwrap();
+                        assert!(std::ptr::eq(dependency.package(), imported));
+                        assert!(dependency.identities().is_some());
+                    })
+                    .expect("package proof readers retain the selected dependency and witnesses");
                 let (bounds, storage) = dispatch.owner();
                 let targets = job
                     .protocol_targets(bounds, storage)

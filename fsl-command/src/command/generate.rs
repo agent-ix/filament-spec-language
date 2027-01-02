@@ -216,7 +216,7 @@ pub struct GeneratePackageInputs {
     pub(crate) package_bytes: Vec<u8>,
     pub(crate) identity_rows: std::sync::Arc<fsl_package::ReadIdentityRows>,
     pub(crate) equality_rows: Option<std::sync::Arc<fsl_package::ReadEqualityRows>>,
-    pub(crate) dependencies: Vec<fsl_package::DependencyArtifact>,
+    pub(crate) dependencies: std::sync::Arc<[fsl_package::DependencyArtifact]>,
     pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) hybrid_read: Option<fsl_package::HybridRead>,
     pub(crate) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,

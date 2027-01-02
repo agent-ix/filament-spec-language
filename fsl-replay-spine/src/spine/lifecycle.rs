@@ -4614,7 +4614,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 .and_then(|import| region(&parent.raw, import.span));
             let view = W::dependencies(&package, self.limits.package.emit(), Some(&self.admitted))
                 .and_then(|dependencies| {
-                    let closure = pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
+                    let closure =
+                        pkg::ClosureProvision::for_emission(dependencies, Arc::clone(&emission));
                     fsl_package_read::read_import_view(
                         emission.package(),
                         package.checker_record().source().clone(),

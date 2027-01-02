@@ -50,24 +50,51 @@ mod timed_model;
 
 /// Packages admitted by prior I2 reads, keyed by their declared library name.
 #[derive(Debug, Default)]
-pub struct AdmittedPackages(BTreeMap<LibraryName, Arc<CheckedPackageV2>>);
+pub struct AdmittedPackages(BTreeMap<LibraryName, AdmittedLibrary>);
+
+#[derive(Debug)]
+struct AdmittedLibrary {
+    package: Arc<CheckedPackageV2>,
+    emission: Option<Arc<fsl_package_base::Emission>>,
+}
 
 impl AdmittedPackages {
     /// Share an already admitted package without re-reading or copying it.
     pub fn shared_package(&self, name: &LibraryName) -> Option<Arc<CheckedPackageV2>> {
-        self.0.get(name).map(Arc::clone)
+        self.0.get(name).map(|library| Arc::clone(&library.package))
     }
 
     /// The package a prior read admitted at `name`.
     pub fn package(&self, name: &LibraryName) -> Option<&CheckedPackageV2> {
-        self.0.get(name).map(Arc::as_ref)
+        self.0.get(name).map(|library| library.package.as_ref())
+    }
+
+    pub(crate) fn import_read(
+        &self,
+        name: &LibraryName,
+    ) -> Option<(Arc<CheckedPackageV2>, &fsl_package_base::Emission)> {
+        let library = self.0.get(name)?;
+        Some((Arc::clone(&library.package), library.emission.as_deref()?))
     }
 }
 
 pub(crate) fn admitted_packages_from_map(
     packages: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
 ) -> AdmittedPackages {
-    AdmittedPackages(packages)
+    AdmittedPackages(
+        packages
+            .into_iter()
+            .map(|(identity, package)| {
+                (
+                    identity,
+                    AdmittedLibrary {
+                        package,
+                        emission: None,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Read an emitted package and its dependency closure through I2.
@@ -77,7 +104,10 @@ pub(crate) fn admitted_packages_from_map(
 /// identities selected by each package lock. Every read uses the caller's
 /// bounds and live storage owner.
 #[implements("FR-640-AC-17")]
-#[allow(clippy::too_many_arguments, reason = "The package binding, evidence and route resources are explicit.")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The package binding, evidence and route resources are explicit."
+)]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -190,7 +220,13 @@ pub fn read_import_view(
             });
         }
         active.remove(&dependency);
-        admitted.0.insert(dependency, Arc::clone(&read.admitted));
+        admitted.0.insert(
+            dependency,
+            AdmittedLibrary {
+                package: Arc::clone(&read.admitted),
+                emission: Some(Arc::clone(emission)),
+            },
+        );
     }
 
     // The checked producer carries extension definitions needed by admission;
@@ -228,7 +264,13 @@ pub fn read_import_view(
         });
     }
     let view = read.package;
-    admitted.0.insert(identity, Arc::clone(&read.admitted));
+    admitted.0.insert(
+        identity,
+        AdmittedLibrary {
+            package: Arc::clone(&read.admitted),
+            emission: closure.root_emission(package).cloned(),
+        },
+    );
     Ok(view)
 }
 
@@ -260,7 +302,7 @@ fn add_dependency_evidence(
                 identity: package.clone(),
             }
         })?;
-        let dependency = admitted.0.get(&identity).cloned().ok_or_else(|| {
+        let dependency = admitted.shared_package(&identity).ok_or_else(|| {
             ImportViewRefusal::UnheldDependency {
                 identity: identity.clone(),
             }
