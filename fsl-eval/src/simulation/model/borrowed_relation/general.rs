@@ -1379,8 +1379,26 @@ impl BorrowedRelation<'_, '_> {
         ordinal: u128,
     ) -> Result<ExpansionSummary, S::Error> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        self.validate_general_parent(parent, context)?;
+        if scratch.fixed_stage.owner.is_some() {
+            scratch.fixed_stage = FixedStageWorkspace::default();
+        }
+        let mut usage = ResidentUsage {
+            candidate_tile_rows: 1,
+            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
+            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
+            ..ResidentUsage::default()
+        };
+        sink.resize_producer(usage)?;
+        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
+            usage.merge_workspace_bytes = bytes;
+            sink.resize_producer(usage)
+        });
+        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
+        let reconciled = sink.resize_producer(usage);
+        prepared?;
+        reconciled?;
         sink.preflight_complete(eval)?;
-        self.prepare_general_workspace(parent, context, eval, scratch)?;
         let mut owner = ParentCursor::new(self, context, ResultPolicy::FirstResult)?;
         let summary = self.traverse_general(
             parent,
@@ -1391,6 +1409,7 @@ impl BorrowedRelation<'_, '_> {
                 sink,
                 context,
                 ordinal,
+                usage: &mut usage,
             },
             &mut owner,
         )?;
@@ -1811,6 +1830,7 @@ enum Distribution<'a, S> {
         sink: &'a mut S,
         context: &'a ObservationContext<'a>,
         ordinal: u128,
+        usage: &'a mut ResidentUsage,
     },
 }
 
@@ -1840,17 +1860,13 @@ impl<S: SuccessorSink> Distribution<'_, S> {
                 next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
                 capacity.restore(next)
             }
-            Self::Selected { sink, .. } => {
-                sink.resize_producer(if payload_bytes == 0 && scratch == 0 {
-                    ResidentUsage::default()
-                } else {
-                    ResidentUsage {
-                        candidate_tile_rows: 1,
-                        candidate_tile_bytes: candidate_bytes,
-                        merge_workspace_bytes: scratch,
-                        ..ResidentUsage::default()
-                    }
-                })
+            Self::Selected { sink, usage, .. } => {
+                let mut next = **usage;
+                next.candidate_tile_bytes = candidate_bytes;
+                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
+                sink.resize_producer(next)?;
+                **usage = next;
+                Ok(())
             }
             Self::Choices(_) | Self::Direct { .. } => Ok(()),
         }
@@ -3124,7 +3140,12 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         )?;
                     }
                 }
-                Distribution::Selected { sink, context, .. } => {
+                Distribution::Selected {
+                    sink,
+                    context,
+                    usage,
+                    ..
+                } => {
                     let action_label = action_label(system, invocation);
                     self.relation
                         .validate_canonical_key(post, eval)
@@ -3148,17 +3169,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         system.types,
                         &action_label,
                         unchanged,
-                        if self.candidate_payload_bytes == 0 {
-                            ResidentUsage::default()
-                        } else {
-                            ResidentUsage {
-                                candidate_tile_rows: 1,
-                                candidate_tile_bytes: layout.row_schema().byte_len() as u128
-                                    + self.candidate_payload_bytes,
-                                merge_workspace_bytes: self.candidate_scratch_bytes,
-                                ..ResidentUsage::default()
-                            }
-                        },
+                        **usage,
                         eval,
                         *sink,
                     )?;

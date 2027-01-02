@@ -621,6 +621,14 @@ impl StagedStep {
 }
 
 impl StagedStep {
+    pub(in crate::simulation::model) fn resident_usage(&self) -> ResidentUsage {
+        ResidentUsage {
+            staged_output_slots: 1,
+            staged_output_bytes: u128::from(self._lease.bytes()),
+            ..ResidentUsage::default()
+        }
+    }
+
     pub(in crate::simulation::model) fn same_selection(
         &self,
         occurrence: ActionOccurrence,

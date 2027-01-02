@@ -486,6 +486,9 @@ fn integer_frame_fixture(bound: i64, post: &str) -> World {
 #[test]
 #[trace("FR-101-AC-1", "FR-1070-AC-13", "FR-1097-AC-9")]
 fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choice() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimitsV1, ResidentLease,
+    };
     let package = "test/lowered-edge-order";
     let digit = format!("ix://{package}/Digit");
     let fixture = World::new(&Model {
@@ -515,6 +518,43 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
         capture: RecordingSink<'a, 's, 'm>,
         context: &'a ObservationContext<'a>,
         replayed: bool,
+    }
+
+    struct SelectedBudget<'a> {
+        lease: ResidentLease<'a>,
+        prepared: bool,
+        seen: bool,
+    }
+
+    impl SuccessorSink for SelectedBudget<'_> {
+        type Error = ExpansionFailure;
+
+        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+            self.lease
+                .resize(usage)
+                .map_err(|record| ExpansionFailure::Stopped(*record))
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            let ExpansionEvent::Enabled(step) = event else {
+                panic!("expected a selected write");
+            };
+            assert_ne!(step.post_state().bytes(), step.parent.bytes());
+            let available = self.lease.available();
+            if self.prepared {
+                assert_eq!(available.staged_output_slots, 0);
+                assert_eq!(available.staged_output_bytes, 0);
+            } else {
+                assert_eq!(available.candidate_tile_rows, 0);
+                assert_eq!(available.candidate_tile_bytes, 0);
+            }
+            self.seen = true;
+            Ok(())
+        }
     }
 
     impl SuccessorSink for ReplayCheck<'_, '_, '_> {
@@ -581,6 +621,29 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                 selected.events.as_slice(),
                 &self.capture.events[self.capture.events.len() - 1..]
             );
+            let retained = step.prepared.unwrap().resident_usage();
+            for prepared in [false, true] {
+                let limits = NativeExecutionLimitsV1 {
+                    candidate_tile_rows: 1,
+                    candidate_tile_bytes: step.post_state().bytes().len() as u64,
+                    staged_output_slots: 1,
+                    staged_output_bytes: retained.staged_output_bytes as u64,
+                    ..NativeExecutionLimitsV1::default()
+                };
+                let budget = NativeExecutionBudget::new(limits);
+                let mut sink = SelectedBudget {
+                    lease: budget.reserve(ResidentUsage::default()).unwrap(),
+                    prepared,
+                    seen: false,
+                };
+                let mut choice = step.bound_choice();
+                if !prepared {
+                    choice.prepared = None;
+                }
+                let summary =
+                    relation.execute_choice(choice, self.context, eval, &mut scratch, &mut sink)?;
+                assert!(summary.enabled && sink.seen);
+            }
             self.replayed = true;
             Ok(())
         }

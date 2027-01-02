@@ -671,16 +671,15 @@ impl BorrowedRelation<'_, '_> {
             if !prepared.same_selection(choice.occurrence, eval) {
                 return Err(stop(BROKEN).into());
             }
-            sink.preflight_complete(eval)?;
-            StagedStep::publish(
-                &prepared,
-                self,
-                row,
-                context,
-                fsl_foundation::native_execution_limits::ResidentUsage::default(),
-                eval,
-                sink,
-            )?;
+            let usage = prepared.resident_usage();
+            sink.resize_producer(usage)?;
+            let published = sink.preflight_complete(eval).and_then(|()| {
+                StagedStep::publish(&prepared, self, row, context, usage, eval, sink)
+            });
+            drop(prepared);
+            let released = sink.resize_producer(Default::default());
+            published?;
+            released?;
             return Ok(ExpansionSummary {
                 #[cfg(feature = "engine-probe")]
                 binding_positions: 1,

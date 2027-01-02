@@ -496,7 +496,7 @@ struct PackedObjectIdentity {
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-struct PackedObjectView<'a> {
+struct PackedObjectKey<'a> {
     population: &'a DeclarationKey,
     object: &'a str,
     object_type: &'a EffectiveId,
@@ -504,7 +504,7 @@ struct PackedObjectView<'a> {
     universe_root: &'a str,
 }
 
-impl<'a> PackedObjectView<'a> {
+impl<'a> PackedObjectKey<'a> {
     fn of(population: &'a DeclarationKey, reference: &'a ObjectReference) -> Option<Self> {
         let universe = reference.universe().root_type().view();
         let mut path = universe.path();
@@ -533,10 +533,10 @@ impl<'a> PackedObjectView<'a> {
 #[derive(Debug, Eq, PartialEq)]
 struct PackedFieldIdentity(PackedObjectIdentity, DeclarationKey);
 
-struct PackedFieldView<'a>(PackedObjectView<'a>, &'a DeclarationKey);
+struct PackedFieldKey<'a>(PackedObjectKey<'a>, &'a DeclarationKey);
 
 trait PackedIdentityQuery {
-    fn object(&self) -> PackedObjectView<'_>;
+    fn object(&self) -> PackedObjectKey<'_>;
     fn field(&self) -> Option<&DeclarationKey> {
         None
     }
@@ -557,14 +557,14 @@ impl PartialEq for dyn PackedIdentityQuery + '_ {
 
 impl Eq for dyn PackedIdentityQuery + '_ {}
 
-impl PackedIdentityQuery for PackedObjectView<'_> {
-    fn object(&self) -> PackedObjectView<'_> {
+impl PackedIdentityQuery for PackedObjectKey<'_> {
+    fn object(&self) -> PackedObjectKey<'_> {
         *self
     }
 }
 
-impl PackedIdentityQuery for PackedFieldView<'_> {
-    fn object(&self) -> PackedObjectView<'_> {
+impl PackedIdentityQuery for PackedFieldKey<'_> {
+    fn object(&self) -> PackedObjectKey<'_> {
         self.0
     }
 
@@ -574,8 +574,8 @@ impl PackedIdentityQuery for PackedFieldView<'_> {
 }
 
 impl PackedIdentityQuery for PackedObjectIdentity {
-    fn object(&self) -> PackedObjectView<'_> {
-        PackedObjectView {
+    fn object(&self) -> PackedObjectKey<'_> {
+        PackedObjectKey {
             population: &self.population,
             object: &self.object,
             object_type: &self.object_type,
@@ -586,7 +586,7 @@ impl PackedIdentityQuery for PackedObjectIdentity {
 }
 
 impl PackedIdentityQuery for PackedFieldIdentity {
-    fn object(&self) -> PackedObjectView<'_> {
+    fn object(&self) -> PackedObjectKey<'_> {
         self.0.object()
     }
 
@@ -621,7 +621,7 @@ impl Hash for PackedFieldIdentity {
 
 impl PackedObjectIdentity {
     fn of(population: &DeclarationKey, reference: &ObjectReference) -> Option<Self> {
-        let view = PackedObjectView::of(population, reference)?;
+        let view = PackedObjectKey::of(population, reference)?;
         Some(Self::from_domain(
             view.population,
             view.object,
@@ -3893,7 +3893,7 @@ impl PackedLayout {
         population: &DeclarationKey,
         object: &ObjectReference,
     ) -> Option<PackedObjectSlot> {
-        let identity = PackedObjectView::of(population, object)?;
+        let identity = PackedObjectKey::of(population, object)?;
         self.schema
             .object_slots
             .get(&identity as &dyn PackedIdentityQuery)
@@ -4118,7 +4118,7 @@ impl PackedLayout {
         field: &DeclarationKey,
     ) -> Result<FieldId, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let Some(identity) = PackedObjectView::of(population, object) else {
+        let Some(identity) = PackedObjectKey::of(population, object) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
         };
         if !self
@@ -4130,7 +4130,7 @@ impl PackedLayout {
         }
         self.schema
             .field_lookup
-            .get(&PackedFieldView(identity, field) as &dyn PackedIdentityQuery)
+            .get(&PackedFieldKey(identity, field) as &dyn PackedIdentityQuery)
             .copied()
             .map(|ordinal| self.schema.row.field_id(ordinal))
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))
