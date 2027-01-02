@@ -1063,9 +1063,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let ctx = read_ctx(&bounds);
         let document = self.read_bound_recording_shape(bytes, limits, locus, &ctx)?;
         self.validate_bound_recording_document(&document, limits, || {
-            self.selection
-                .admit_recording_read_work(&ctx, locus)
-                .map_err(recording_materialization_error)
+            ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)
         })?;
         Ok(document)
     }
@@ -1280,9 +1278,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let ctx = read_ctx(&bounds);
         let document = self.read_bound_fresh_recording_shape(result, limits, locus, &ctx)?;
         self.validate_bound_recording_document(&document, limits, || {
-            self.selection
-                .admit_recording_read_work(&ctx, locus)
-                .map_err(recording_materialization_error)
+            ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)
         })
     }
 
@@ -1307,8 +1303,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .completion
             .get()
             .ok_or(AnalyzeReadError::Context("/owner"))?;
-        // Stop on the existing original resource owner before encoding allocates.
-        self.selection.admit_recording_read_work(ctx, locus)?;
+        ctx.bounds().poll().map_err(AnalyzeReadError::Stopped)?;
         let bytes = result.value.to_bytes()?;
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
             return Err(AnalyzeReadError::Limit {
