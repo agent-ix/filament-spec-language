@@ -982,6 +982,10 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
         let appended = text(0);
         let original_step = original.step(stamped(&appended, stamp), &cancel).unwrap();
         let resumed_step = resumed.step(stamped(&appended, stamp), &cancel).unwrap();
+        assert_eq!(
+            original_step.statuses[0].1.record().category,
+            resumed_step.statuses[0].1.record().category
+        );
         let usage = original_step.statuses[0]
             .1
             .record()
@@ -998,10 +1002,6 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     }
     let (temporal_visits, trace_positions) = latest.unwrap();
     assert!(temporal_visits <= 2 && trace_positions <= 2);
-    assert_eq!(
-        original_step.statuses[0].1.record().category,
-        resumed_step.statuses[0].1.record().category
-    );
     original.assert_progress(progress(5), &cancel).unwrap();
     resumed.assert_progress(progress(5), &cancel).unwrap();
     assert_eq!(
