@@ -817,13 +817,16 @@ struct SampleChoice {
 impl SampleChoice {
     /// Evaluate both completions, making repeated requests for the same
     /// signed subtree agree within a position. Keep each owning assertion.
-    fn enumerate(samples: &[HistoryOperandPlan]) -> Vec<Self> {
-        let mut choices = vec![Self::default()];
-        for sample in samples {
-            let mut successors = Vec::new();
-            let (positive, negative) = sample.truth;
-            for choice in choices {
-                for holds in [false, true] {
+    fn enumerate(samples: &[HistoryOperandPlan]) -> impl Iterator<Item = Self> + '_ {
+        let mut pending = vec![(0, Self::default())];
+        std::iter::from_fn(move || {
+            while let Some((index, choice)) = pending.pop() {
+                let Some(sample) = samples.get(index) else {
+                    return Some(choice);
+                };
+                let (positive, negative) = sample.truth;
+                // A stack visits false before true.
+                for holds in [true, false] {
                     if choice.truths.get(&positive).is_some_and(|&truth| truth != holds)
                         || choice.truths.get(&negative).is_some_and(|&truth| truth == holds)
                     {
@@ -838,12 +841,11 @@ impl SampleChoice {
                         operand: sample.operand,
                         signed: if holds { positive } else { negative },
                     });
-                    successors.push(Self { truths, assertions });
+                    pending.push((index + 1, Self { truths, assertions }));
                 }
             }
-            choices = successors;
-        }
-        choices
+            None
+        })
     }
 }
 

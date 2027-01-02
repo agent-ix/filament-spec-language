@@ -760,6 +760,9 @@ pub(super) fn lower_history(formula: &CheckedFormula) -> Result<HistoryLowering,
                 .ok_or_else(|| invariant("history-operand-has-polarity-pair"))?;
             let truth = if mirrored { (negative, positive) } else { (positive, negative) };
             if lowered.ir.has_future(truth.0) {
+                if truth.0 == truth.1 {
+                    return Err(invariant("history-operand-has-distinct-polarities"));
+                }
                 let operand = u64::try_from(operand).map_err(|_| invariant("operand-position"))?;
                 samples.push(HistoryOperandPlan { recurrence, operand, truth });
             }

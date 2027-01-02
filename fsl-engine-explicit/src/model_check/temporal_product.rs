@@ -16,7 +16,9 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{BorrowedPredicateReader, ModelRowId, PreparedClauseLetters};
+use fsl_eval::simulation::model::{
+    BorrowedPredicateReader, BorrowedRelation, ModelRowId, PreparedClauseLetters,
+};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, RowRef};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
@@ -589,6 +591,25 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         self.plan.acceptance_catalog()
     }
 
+    /// Progress the checked step while its producer still owns both rows.
+    /// The returned position reading is owned and can be published to C2.
+    #[implements("FR-1097-AC-9", "FR-1097-AC-11")]
+    pub(crate) fn visit_successor(
+        &self,
+        relation: &BorrowedRelation<'s, 'm>,
+        parent: &ObservationContext<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        previous: &TemporalLiveState,
+        visit: &TemporalProductVisit<'_>,
+        read: TemporalPositionRead<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
+        let context = relation.product_child_observation(parent, step)
+            .map_err(|error| TemporalRowError::Observation(error.into()))?;
+        let cancel = eval.bounds().cancel().clone();
+        self.visit(Some(previous), visit, &context, relation.predicate_reader(eval), read, &cancel)
+    }
+
     /// Progress before publication and return the complete reached TL state
     /// and incoming marks. The caller provides the original position loan.
     #[implements("FR-1097-AC-10", "FR-1097-AC-11")]
@@ -616,13 +637,19 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
             read,
             visit.position,
             None,
-            |program, atoms| match previous {
-                Some(state) => program.advance_live(
-                    &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
-                ),
-                None => program.initial_live(
-                    &self.plan, observation, atoms, self.product.binding.limits, &cancel,
-                ),
+            |program, atoms| {
+                let observation = TemporalVisit {
+                    active: observation.active && atoms.activation_eligible().unwrap_or(true),
+                    ..observation
+                };
+                match previous {
+                    Some(state) => program.advance_live(
+                        &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
+                    ),
+                    None => program.initial_live(
+                        &self.plan, observation, atoms, self.product.binding.limits, &cancel,
+                    ),
+                }
             },
         ).map_err(progress_failure)
     }

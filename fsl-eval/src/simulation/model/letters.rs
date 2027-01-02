@@ -1332,6 +1332,29 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 }
 
 impl ClauseLetters<'_, '_> {
+    /// Lend the bound C4 reader for a position already materialized by this
+    /// model's execution route. The observation and receiver cache belong to
+    /// the visit and cannot be retained by its consumer.
+    #[implements("FR-1097-AC-10")]
+    pub fn with_materialized_position<T>(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+        visit: impl FnOnce(&mut BoundPredicateReader<'_, '_, '_, '_>) -> T,
+    ) -> Result<T, BorrowedPredicateError> {
+        self.preparation.check_borrowed_binding(instance)?;
+        let observed = self.observe(state, ctx)?;
+        let mut bound = BoundPredicateReader::materialized(
+            &self.preparation,
+            instance,
+            &observed.rows,
+            &observed.observation.environment,
+            ctx,
+        );
+        Ok(visit(&mut bound))
+    }
+
     fn timed_atom_stop(&self, error: BorrowedPredicateError) -> AtomStop {
         match error {
             BorrowedPredicateError::Atom(stop) => stop,
@@ -1972,26 +1995,12 @@ fn reading(
     }
 }
 
-impl ModelLetters for ClauseLetters<'_, '_> {
-    #[implements("FR-1097-AC-10")]
-    fn read_timed_position(
+impl ClauseLetters<'_, '_> {
+    fn read_timed_bound_position(
         &self,
         plan: TimedLetterPlan<'_>,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        ctx: &mut EvalContext<'_>,
+        bound: &mut BoundPredicateReader<'_, '_, '_, '_>,
     ) -> Result<TimedLetter, AtomStop> {
-        self.preparation
-            .check_borrowed_binding(instance)
-            .map_err(|error| self.timed_atom_stop(error))?;
-        let observed = self.observe(state, ctx)?;
-        let mut bound = BoundPredicateReader::materialized(
-            &self.preparation,
-            instance,
-            &observed.rows,
-            &observed.observation.environment,
-            ctx,
-        );
         let mut letter = Letter::default();
         if let Some(guard) = plan.guard {
             match bound.read_activation().map_err(|error| self.timed_atom_stop(error))? {
@@ -2036,6 +2045,22 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
             Ok(TimedLetter::Defined(letter))
         })
+    }
+}
+
+impl ModelLetters for ClauseLetters<'_, '_> {
+    #[implements("FR-1097-AC-10")]
+    fn read_timed_position(
+        &self,
+        plan: TimedLetterPlan<'_>,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TimedLetter, AtomStop> {
+        self.with_materialized_position(instance, state, ctx, |bound| {
+            self.read_timed_bound_position(plan, bound)
+        })
+        .map_err(|error| self.timed_atom_stop(error))?
     }
 
     #[implements("FSpec-FR-370-AC-23")]

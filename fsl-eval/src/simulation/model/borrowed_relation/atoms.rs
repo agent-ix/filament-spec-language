@@ -149,7 +149,9 @@ impl BoundPredicateReader<'_, '_, '_, '_> {
         self.with_atom_captures(Some(captures), visit)
     }
 
-    pub(in crate::simulation::model) fn with_uncaptured_atoms<T>(
+    /// Supply atoms at a position where the product has no active capture
+    /// vector. Atoms that read captures require a validated capture vector.
+    pub fn with_uncaptured_atoms<T>(
         &mut self,
         visit: impl FnOnce(&mut BoundAtomReader<'_>) -> T,
     ) -> T {

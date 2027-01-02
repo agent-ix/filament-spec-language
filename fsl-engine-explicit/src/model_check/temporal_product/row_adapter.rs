@@ -10,8 +10,8 @@ use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, ClauseOutcome, PredicateReading,
-    PreparedClauseLetters,
+    BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
+    ClauseOutcome, PredicateReading, PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::ObservationContext;
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -117,6 +117,16 @@ pub enum TemporalPositionRead<'a> {
         /// Previously fixed capture values in checked declaration order.
         captures: &'a [Value],
     },
+    /// Read the guard and applicable capture initializers while the
+    /// infinite-trace product continues on each defined letter.
+    Liveness {
+        /// Read the guarded activation's condition at this position.
+        guard: bool,
+        /// Read capture initializers for an eligible activation here.
+        initialize_captures: bool,
+        /// Captures already fixed for the active lane.
+        captures: Option<&'a [Value]>,
+    },
 }
 
 /// Owned C4 readings for one visit of the prepared TL property.
@@ -147,6 +157,13 @@ pub struct TemporalPositionAtoms<'read, 'owner, 'authority> {
     reader: Option<&'read mut BoundAtomReader<'owner>>,
     authorize_loop: Option<&'read mut TemporalLoopAuthority<'authority>>,
     diagnostics: Vec<(FormulaNodeId, TemporalRowError)>,
+    eligible: Option<bool>,
+}
+
+impl TemporalPositionAtoms<'_, '_, '_> {
+    pub(super) fn activation_eligible(&self) -> Option<bool> {
+        self.eligible
+    }
 }
 
 /// Authorization supplied by the product owner for its precise closing target.
@@ -325,7 +342,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
             read,
             &mut result.activation,
             &mut result.captures,
-            |read| {
+            |read, _| {
                 read.map_or(Ok(()), |read| {
                     read_ordered_cells(&self.atoms, &mut result.atoms, read)
                 })
@@ -365,13 +382,14 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                 read,
                 &mut result.activation,
                 &mut result.captures,
-                |reader| {
+                |reader, eligible| {
                     let mut source = TemporalPositionAtoms {
                         position,
                         atoms: &self.atoms,
                         reader,
                         authorize_loop,
                         diagnostics: Vec::new(),
+                        eligible,
                     };
                     let progressed = progress(&self.program, &mut source);
                     source.settle(progressed)
@@ -389,43 +407,83 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         read: TemporalPositionRead<'_>,
         activation_reading: &mut Option<AtomReading>,
         capture_reading: &mut Option<(CaptureReading, Vec<Value>)>,
-        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>) -> Result<T, TemporalRowError>,
+        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>, Option<bool>) -> Result<T, TemporalRowError>,
     ) -> Result<Option<T>, TemporalRowError> {
         if self.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
             reader
                 .validate_observation(self.prepared, context)
                 .map_err(TemporalRowError::Observation)?;
-            return use_atoms(None).map(Some);
+            return use_atoms(None, None).map(Some);
         }
         reader
             .with_position(self.prepared, instance, context, |bound| {
-                let captures = match read {
-                    TemporalPositionRead::Activation => {
-                        let activation = match self.prepared.clause().activation() {
-                            Activation::Each { guarded: true } => bound
-                                .read_activation()
-                                .map_err(TemporalRowError::Activation)?,
-                            Activation::Origin | Activation::Each { guarded: false } => {
-                                AtomReading::True
-                            }
-                        };
-                        let active = activation == AtomReading::True;
-                        *activation_reading = Some(activation);
-                        if !active {
-                            return Ok(None);
-                        }
-                        let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
-                        let (reading, values) = capture_reading.insert(captured);
-                        if *reading != CaptureReading::Fixed {
-                            return Ok(None);
-                        }
-                        values.as_slice()
-                    }
-                    TemporalPositionRead::Progress { captures } => captures,
-                };
-                bound.with_atoms(captures, |read| use_atoms(Some(read)).map(Some))
+                self.with_bound_position_atoms(
+                    bound, read, activation_reading, capture_reading, use_atoms,
+                )
             })
             .map_err(TemporalRowError::Observation)?
+    }
+
+    fn with_bound_position_atoms<T>(
+        &self,
+        bound: &mut BoundPredicateReader<'_, '_, '_, '_>,
+        read: TemporalPositionRead<'_>,
+        activation_reading: &mut Option<AtomReading>,
+        capture_reading: &mut Option<(CaptureReading, Vec<Value>)>,
+        use_atoms: impl FnOnce(Option<&mut BoundAtomReader<'_>>, Option<bool>) -> Result<T, TemporalRowError>,
+    ) -> Result<Option<T>, TemporalRowError> {
+        let (captures, eligible) = match read {
+            TemporalPositionRead::Activation => {
+                let activation = match self.prepared.clause().activation() {
+                    Activation::Each { guarded: true } => bound
+                        .read_activation()
+                        .map_err(TemporalRowError::Activation)?,
+                    Activation::Origin | Activation::Each { guarded: false } => AtomReading::True,
+                };
+                let active = activation == AtomReading::True;
+                *activation_reading = Some(activation);
+                if !active {
+                    return Ok(None);
+                }
+                let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
+                let (reading, values) = capture_reading.insert(captured);
+                if *reading != CaptureReading::Fixed {
+                    return Ok(None);
+                }
+                (Some(values.as_slice()), Some(true))
+            }
+            TemporalPositionRead::Progress { captures } => (Some(captures), None),
+            TemporalPositionRead::Liveness { guard, initialize_captures, captures } => {
+                let eligible = if guard {
+                    let activation = bound.read_activation().map_err(TemporalRowError::Activation)?;
+                    let eligible = activation == AtomReading::True;
+                    let defined = !matches!(activation, AtomReading::Undefined(_));
+                    *activation_reading = Some(activation);
+                    if !defined {
+                        return Ok(None);
+                    }
+                    Some(eligible)
+                } else {
+                    None
+                };
+                let captures = if initialize_captures && eligible.unwrap_or(true) {
+                    let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
+                    let (reading, values) = capture_reading.insert(captured);
+                    if *reading != CaptureReading::Fixed {
+                        return Ok(None);
+                    }
+                    captures.or(Some(values.as_slice()))
+                } else {
+                    captures
+                };
+                (captures, eligible)
+            }
+        };
+        let use_atoms = |read: &mut BoundAtomReader<'_>| use_atoms(Some(read), eligible).map(Some);
+        match captures {
+            Some(captures) => bound.with_atoms(captures, use_atoms),
+            None => bound.with_uncaptured_atoms(use_atoms),
+        }
     }
 
     /// Read one position through the relation that owns the loan. The
@@ -800,6 +858,7 @@ mod tests {
                 reader: Some(&mut read),
                 authorize_loop: None,
                 diagnostics: Vec::new(),
+                eligible: None,
             };
             assert!(matches!(
                 source.read(key(3)),
