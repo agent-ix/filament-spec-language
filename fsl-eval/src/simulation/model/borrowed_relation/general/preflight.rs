@@ -31,23 +31,18 @@ impl RejectionWindow {
     pub(super) fn stage(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<Arc<ClauseOutcome>>,
+        reason: Option<RejectionReading>,
         capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        capacity.add(
-            0,
-            reason.as_deref().map_or(0, retained::arc_allocation) as u128,
-        )?;
-        let lease = reason
-            .as_deref()
-            .map(|reason| reserve(retained::arc_allocation(reason), eval))
-            .transpose()?;
+        let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
+        capacity.add(0, bytes as u128)?;
+        let lease = reason.as_ref().map(|_| reserve(bytes, eval)).transpose()?;
         capacity.push(
             &mut self.events,
             StagedRejection {
                 occurrence,
-                reason,
+                reason: reason.map(RejectionReading::into_shared),
                 _lease: lease,
             },
             true,
@@ -94,10 +89,21 @@ impl Preflight {
         capacity: Option<&mut StageCapacity<'_>>,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
+        let candidate_bytes = candidate.map_or(0, |candidate| {
+            let wire = candidate.as_bytes();
+            wire.len()
+                .saturating_add(if capacity.is_some() {
+                    wire.len()
+                } else {
+                    retained::arc_allocation(wire)
+                })
+                .saturating_add(reselection::state_key_control_bytes())
+        });
         let bytes = std::mem::size_of::<StagedFinding>()
+            .saturating_add(label.transition.retained_bytes())
             .saturating_add(label.key.len())
-            .saturating_add(candidate.map_or(0, crate::simulation::StateKey::byte_len))
-            .saturating_add(clause.len().saturating_mul(2))
+            .saturating_add(candidate_bytes)
+            .saturating_add(clause.capacity().saturating_add(clause.len()))
             .saturating_add(retained::arc_allocation(outcome.as_ref()));
         let old = self.findings.capacity();
         let replacement = u128::from(old == self.findings.len()) * (old as u128);
@@ -549,7 +555,9 @@ impl StagedStep {
             action,
             arguments: &staged.arguments,
         };
-        Self::publish_labeled(staged, relation, parent, context, &label, usage, eval, sink)
+        with_funded_label(&label, usage, eval, sink, |label, usage, eval, sink| {
+            Self::publish_labeled(staged, relation, parent, context, label, usage, eval, sink)
+        })
     }
 
     pub(super) fn publish_labeled<S: SuccessorSink>(

@@ -774,7 +774,7 @@ impl Reselection {
     pub(super) fn reject(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<Arc<ClauseOutcome>>,
+        reason: Option<RejectionReading>,
         capacity: &mut StageCapacity<'_>,
         eval: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
@@ -788,21 +788,18 @@ impl Reselection {
             }
             Some(rank::Request::Capture { source: selected }) => {
                 if source == selected {
-                    let bytes = reason
-                        .as_deref()
-                        .map_or(0, super::super::super::retained::arc_allocation);
+                    let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
                     capacity.add(1, bytes as u128)?;
                     let lease = reason
                         .as_ref()
-                        .map(|value| {
-                            eval.builder().reserve(filament_exact::length_amount(
-                                super::super::super::retained::arc_allocation(value.as_ref()),
-                            ))
-                        })
+                        .map(|_| eval.builder().reserve(filament_exact::length_amount(bytes)))
                         .transpose()
                         .map_err(ExpansionFailure::from_stop)?;
                     self.rank_reply = Some(rank::Reply::Captured(
-                        Event::Rejection { occurrence, reason },
+                        Event::Rejection {
+                            occurrence,
+                            reason: reason.map(RejectionReading::into_shared),
+                        },
                         lease,
                     ));
                 }
@@ -817,10 +814,13 @@ impl Reselection {
             clause: None,
             source,
         };
-        let bytes = reason.as_ref().map_or(0, |reason| {
-            super::super::super::retained::arc_allocation(reason.as_ref())
-        });
-        let capture = |_: &Key| Ok(Event::Rejection { occurrence, reason });
+        let bytes = reason.as_ref().map_or(0, RejectionReading::retained_bytes);
+        let capture = |_: &Key| {
+            Ok(Event::Rejection {
+                occurrence,
+                reason: reason.map(RejectionReading::into_shared),
+            })
+        };
         match self.target_matches(key.source) {
             Some(false) => Ok(()),
             Some(true) => self.capture_target(bytes, true, capacity, eval, capture),
@@ -964,7 +964,7 @@ fn state_key_bytes(bytes: &[u8]) -> usize {
     state_key_control_bytes().saturating_add(super::super::super::retained::arc_allocation(bytes))
 }
 
-fn state_key_control_bytes() -> usize {
+pub(super) fn state_key_control_bytes() -> usize {
     let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
     header
         .extend(crate::simulation::StateKey::storage_layout())

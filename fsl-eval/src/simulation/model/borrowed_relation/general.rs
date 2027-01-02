@@ -9,7 +9,7 @@ use std::{
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::node::{CheckedLiteral, NodeKind};
-use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
+use filament_exact::{FieldValue, ObjectReference, StorageLease, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowObject, ValueRef};
@@ -961,6 +961,28 @@ struct ActionLabel<'a, 'm> {
     arguments: &'a [(String, Value)],
 }
 
+enum RejectionReading {
+    Owned(ClauseOutcome),
+    Shared(Arc<ClauseOutcome>),
+}
+
+impl RejectionReading {
+    fn retained_bytes(&self) -> usize {
+        let outcome = match self {
+            Self::Owned(outcome) => outcome,
+            Self::Shared(outcome) => outcome.as_ref(),
+        };
+        super::super::retained::arc_allocation(outcome)
+    }
+
+    fn into_shared(self) -> Arc<ClauseOutcome> {
+        match self {
+            Self::Owned(outcome) => Arc::new(outcome),
+            Self::Shared(outcome) => outcome,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct LabelCapacityRefusal(ExpansionFailure);
@@ -1149,6 +1171,41 @@ impl TransitionLabel for ActionLabel<'_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
         Ok(self.resolve(ctx)?.key)
     }
+}
+
+impl TransitionLabel for Arc<[u8]> {
+    fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        Ok(self.clone())
+    }
+}
+
+fn with_funded_label<S: SuccessorSink>(
+    label: &ActionLabel<'_, '_>,
+    base: ResidentUsage,
+    eval: &mut EvalContext<'_>,
+    sink: &mut S,
+    publish: impl FnOnce(
+        &dyn TransitionLabel,
+        ResidentUsage,
+        &mut EvalContext<'_>,
+        &mut S,
+    ) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    let result = (|| {
+        let mut usage = base;
+        let key = label.funded_identity(
+            eval,
+            &mut StageCapacity {
+                usage: &mut usage,
+                resize: &mut |next| sink.resize_producer(next),
+            },
+        )?;
+        publish(&key, usage, eval, sink)
+    })();
+    let released = sink.resize_producer(base);
+    result?;
+    released?;
+    Ok(())
 }
 
 fn action_label<'a, 'm>(
@@ -3353,7 +3410,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
     fn reject(
         &mut self,
         occurrence: ActionOccurrence,
-        reason: Option<Arc<ClauseOutcome>>,
+        reason: Option<RejectionReading>,
         eval: &mut EvalContext<'_>,
     ) -> Result<(), S::Error> {
         if reason.is_none() && !self.distribution.observes_disabled() {
@@ -3474,25 +3531,81 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         candidate: Option<RowRef<'_>>,
         mut partials: Scratch<(String, ClauseOutcome)>,
         eval: &EvalContext<'_>,
-    ) -> Result<Option<Arc<ClauseOutcome>>, ExpansionFailure> {
+    ) -> Result<Option<RejectionReading>, ExpansionFailure> {
+        let overflowed = self.distribution.owner_overflowed();
+        if let Distribution::Stage {
+            findings: Some(preflight),
+            stage_usage,
+            sink,
+            ..
+        } = &mut self.distribution
+        {
+            let before = eval.builder().live();
+            let mut capacity = StageCapacity {
+                usage: stage_usage,
+                resize: &mut |usage| sink.resize_producer(usage),
+            };
+            let result = capacity.with_transient_merge(|capacity| {
+                let label = action_label(self.relation.system, invocation);
+                let transition = label.funded_transition(eval, capacity)?;
+                let key = label.funded_key(&transition, capacity)?;
+                let action = NativeScalarAction { key, transition };
+                let (candidate, _candidate_lease) =
+                    funded_finding_key(self.relation, candidate, capacity, eval)?;
+                if overflowed {
+                    return Ok(None);
+                }
+                let mut rejected = None;
+                for (clause, reason) in partials.drain() {
+                    let outcome = capacity.with_transient_merge(|capacity| {
+                        capacity.reserve_merge(
+                            super::super::retained::arc_allocation(&reason) as u128
+                        )?;
+                        let outcome = Arc::new(reason);
+                        preflight.finding_shared(
+                            occurrence.disabled(),
+                            &action,
+                            candidate.as_ref(),
+                            clause,
+                            outcome.clone(),
+                            Some(capacity),
+                            eval,
+                        )?;
+                        Ok(outcome)
+                    })?;
+                    rejected.get_or_insert(RejectionReading::Shared(outcome));
+                }
+                Ok(rejected)
+            });
+            let rejected = match result {
+                Ok(rejected) => rejected,
+                Err(failure) => {
+                    self.distribution.absorb_bulk_pressure(failure)?;
+                    None
+                }
+            };
+            self.distribution.record_stage_growth(before, eval);
+            return Ok(rejected.filter(|_| !self.distribution.owner_overflowed()));
+        }
         match &self.distribution {
-            Distribution::Choices(_)
-            | Distribution::Stage {
-                findings: Some(_), ..
-            } => {}
+            Distribution::Choices(_) => {}
             Distribution::Stage { findings: None, .. }
             | Distribution::Reselect {
                 projection:
                     reselection::Reselection {
-                        phase: reselection::Phase::Rejections | reselection::Phase::Successors,
+                        phase: reselection::Phase::Rejections,
                         ..
                     },
                 ..
             } => {
-                return Ok(partials.drain().next().map(|(_, reason)| Arc::new(reason)));
+                return Ok(partials
+                    .drain()
+                    .next()
+                    .map(|(_, reason)| RejectionReading::Owned(reason)));
             }
-            Distribution::Reselect { .. } => {}
-            Distribution::Selected { .. } | Distribution::Direct { .. } => return Ok(None),
+            Distribution::Reselect { projection, .. }
+                if projection.phase != reselection::Phase::Successors => {}
+            _ => return Ok(None),
         }
         let action_label = action_label(self.relation.system, invocation);
         let label = (!self.distribution.reselecting())
@@ -3508,10 +3621,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                 .map_err(super::canonical::expansion_failure)?
                 .map(crate::simulation::StateKey::from_canonical_bytes)
         };
-        let mut rejected = None;
         for (clause, reason) in partials.drain() {
-            let outcome = Arc::new(reason);
-            let overflowed = self.distribution.owner_overflowed();
             match &mut self.distribution {
                 Distribution::Choices(preflight) => {
                     preflight.finding_shared(
@@ -3519,60 +3629,66 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         label.as_ref().ok_or_else(|| stop(BROKEN))?,
                         state_key.as_ref(),
                         clause,
-                        outcome.clone(),
+                        Arc::new(reason),
                         None,
                         eval,
                     )?;
-                }
-                Distribution::Stage {
-                    findings: Some(preflight),
-                    stage_usage,
-                    sink,
-                    ..
-                } if !overflowed => {
-                    let before = eval.builder().live();
-                    let mut capacity = StageCapacity {
-                        usage: stage_usage,
-                        resize: &mut |usage| sink.resize_producer(usage),
-                    };
-                    if let Err(failure) = preflight.finding_shared(
-                        occurrence.disabled(),
-                        label.as_ref().ok_or_else(|| stop(BROKEN))?,
-                        state_key.as_ref(),
-                        clause,
-                        outcome.clone(),
-                        Some(&mut capacity),
-                        eval,
-                    ) {
-                        self.distribution.absorb_bulk_pressure(failure)?;
-                    }
-                    self.distribution.record_stage_growth(before, eval);
                 }
                 Distribution::Reselect {
                     projection,
                     capacity,
                     ..
                 } => {
-                    projection.finding(
-                        self.relation,
-                        occurrence.disabled(),
-                        &action_label,
-                        candidate,
-                        clause,
-                        outcome.clone(),
-                        capacity,
-                        eval,
-                    )?;
+                    capacity.with_transient_merge(|capacity| {
+                        capacity.reserve_merge(
+                            super::super::retained::arc_allocation(&reason) as u128
+                        )?;
+                        projection.finding(
+                            self.relation,
+                            occurrence.disabled(),
+                            &action_label,
+                            candidate,
+                            clause,
+                            Arc::new(reason),
+                            capacity,
+                            eval,
+                        )
+                    })?;
                 }
                 _ => {}
             }
-            rejected.get_or_insert(outcome);
             if self.distribution.finished_target() {
                 break;
             }
         }
-        Ok(rejected)
+        Ok(None)
     }
+}
+
+fn funded_finding_key(
+    relation: &BorrowedRelation<'_, '_>,
+    candidate: Option<RowRef<'_>>,
+    capacity: &mut StageCapacity<'_>,
+    eval: &EvalContext<'_>,
+) -> Result<(Option<crate::simulation::StateKey>, Option<StorageLease>), ExpansionFailure> {
+    let Some(row) = candidate else {
+        return Ok((None, None));
+    };
+    let (bytes, mut lease) =
+        relation.leased_canonical_key(row, eval, |bytes| capacity.reserve_merge(bytes.into()))?;
+    let control = reselection::state_key_control_bytes();
+    capacity.reserve_merge(control as u128)?;
+    lease.resize(
+        lease
+            .bytes()
+            .saturating_add(filament_exact::length_amount(control)),
+    )?;
+    Ok((
+        Some(crate::simulation::StateKey::from_owned_canonical_bytes(
+            bytes,
+        )),
+        Some(lease),
+    ))
 }
 
 fn surviving_references_are_live(
@@ -4226,7 +4342,7 @@ impl StepLoan<'_> {
         context: &ObservationContext<'_>,
         layout: &PackedLayout,
         types: &TypeEnvironment,
-        label: &dyn TransitionLabel,
+        label: &ActionLabel<'_, '_>,
         unchanged: bool,
         usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
@@ -4235,50 +4351,52 @@ impl StepLoan<'_> {
         let action = self.invocation.action;
         let exact_arguments = self.invocation.arguments;
         let post_state = layout.canonical_row_view(self.post).map_err(read_failure)?;
-        with_step_loans(
-            layout,
-            types,
-            action,
-            self.invocation.rank,
-            exact_arguments,
-            self.result,
-            self.effects.updates(),
-            self.effects.len(),
-            usage,
-            eval,
-            sink,
-            |arguments, result, ranks, effects, eval, sink| {
-                let step = StepRef {
-                    parent,
-                    post_state,
-                    operation: &action.application.key,
-                    receiver: Some(&action.receiver),
-                    arguments,
-                    exact_arguments,
-                    argument_ranks: ranks,
-                    occurrence: self.occurrence,
-                    choice: NativeRank::Present(self.choice),
-                    result,
-                    exact_result: self.result,
-                    effects: StepEffects::Bound(effects),
-                    prepared: None,
-                    parent_origins: context.parent_origins,
-                    origins: self.origins,
-                    authenticated_origins: context.origin_custody.is_authenticated(),
-                    history: context.history,
-                    clocks: context.clocks,
-                    label,
-                };
-                sink.observe(
-                    if unchanged {
-                        ExpansionEvent::EnabledSelfLoop(step)
-                    } else {
-                        ExpansionEvent::Enabled(step)
-                    },
-                    eval,
-                )
-            },
-        )
+        with_funded_label(label, usage, eval, sink, |label, usage, eval, sink| {
+            with_step_loans(
+                layout,
+                types,
+                action,
+                self.invocation.rank,
+                exact_arguments,
+                self.result,
+                self.effects.updates(),
+                self.effects.len(),
+                usage,
+                eval,
+                sink,
+                |arguments, result, ranks, effects, eval, sink| {
+                    let step = StepRef {
+                        parent,
+                        post_state,
+                        operation: &action.application.key,
+                        receiver: Some(&action.receiver),
+                        arguments,
+                        exact_arguments,
+                        argument_ranks: ranks,
+                        occurrence: self.occurrence,
+                        choice: NativeRank::Present(self.choice),
+                        result,
+                        exact_result: self.result,
+                        effects: StepEffects::Bound(effects),
+                        prepared: None,
+                        parent_origins: context.parent_origins,
+                        origins: self.origins,
+                        authenticated_origins: context.origin_custody.is_authenticated(),
+                        history: context.history,
+                        clocks: context.clocks,
+                        label,
+                    };
+                    sink.observe(
+                        if unchanged {
+                            ExpansionEvent::EnabledSelfLoop(step)
+                        } else {
+                            ExpansionEvent::Enabled(step)
+                        },
+                        eval,
+                    )
+                },
+            )
+        })
     }
 }
 

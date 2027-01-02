@@ -524,6 +524,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
         lease: ResidentLease<'a>,
         prepared: bool,
         seen: bool,
+        label: Arc<[u8]>,
     }
 
     impl SuccessorSink for SelectedBudget<'_> {
@@ -538,13 +539,15 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
         fn observe(
             &mut self,
             event: ExpansionEvent<'_>,
-            _: &mut EvalContext<'_>,
+            eval: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
             let ExpansionEvent::Enabled(step) = event else {
                 panic!("expected a selected write");
             };
             assert_ne!(step.post_state().bytes(), step.parent.bytes());
             let available = self.lease.available();
+            assert_eq!(step.encode_transition(eval).unwrap(), self.label);
+            assert!(available.merge_workspace_bytes <= 1024 * 1024 - self.label.len() as u128);
             if self.prepared {
                 assert_eq!(available.staged_output_slots, 0);
                 assert_eq!(available.staged_output_bytes, 0);
@@ -622,12 +625,14 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                 &self.capture.events[self.capture.events.len() - 1..]
             );
             let retained = step.prepared.unwrap().resident_usage();
+            let label = step.encode_transition(eval).unwrap();
             for prepared in [false, true] {
                 let limits = NativeExecutionLimitsV1 {
                     candidate_tile_rows: 1,
                     candidate_tile_bytes: step.post_state().bytes().len() as u64,
                     staged_output_slots: 1,
                     staged_output_bytes: retained.staged_output_bytes as u64,
+                    merge_workspace_bytes: 1024 * 1024,
                     ..NativeExecutionLimitsV1::default()
                 };
                 let budget = NativeExecutionBudget::new(limits);
@@ -635,6 +640,7 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
                     lease: budget.reserve(ResidentUsage::default()).unwrap(),
                     prepared,
                     seen: false,
+                    label: label.clone(),
                 };
                 let mut choice = step.bound_choice();
                 if !prepared {
@@ -2094,6 +2100,121 @@ fn cold_wide_transition_label_admits_text_and_wire_before_retention() {
         measure(&wide, wide_peak - 1, false);
         measure(&wide, wide_peak, true);
     });
+}
+
+#[test]
+#[trace("TC-1169", "FR-1070-AC-15", "FR-1097-AC-9")]
+fn cold_wide_staged_finding_admits_label_before_publication() {
+    use crate::simulation::model::ModelFinding;
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+    };
+
+    struct Findings<'a> {
+        lease: ResidentLease<'a>,
+        peak: u128,
+        count: usize,
+    }
+
+    impl SuccessorSink for Findings<'_> {
+        type Error = ExpansionFailure;
+
+        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+            self.peak = self.peak.max(usage.merge_workspace_bytes);
+            self.lease
+                .resize(usage)
+                .map_err(|stop| ExpansionFailure::Stopped(*stop))
+        }
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            if let ExpansionEvent::Finding { finding, .. } = event {
+                assert!(matches!(
+                    finding,
+                    ModelFinding::ContractUndetermined {
+                        candidate: Some(_),
+                        ..
+                    }
+                ));
+                self.count += 1;
+            }
+            Ok(())
+        }
+    }
+
+    let measure = |operation: &'static str, limit, admitted| {
+        let model = Model {
+            package: "test/cold-finding",
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Digit", 0, 1)],
+            fields: vec![("x", "ix://test/cold-finding/Digit".into())],
+            operations: vec![Operation {
+                name: operation,
+                parameters: Vec::new(),
+                modifies: vec!["x"],
+            }],
+            body: format!(
+                "invariant Live using vc on M::Cell at current {{ true }}\n\
+                 post Partial using vc on M::Cell::{operation} {{ remainder(self.x - self.x) = 0 }}\n\
+                 function remainder using vc(x: Integer): Integer pure {{ 1 mod x }}"
+            ),
+            initial: json!({"x": {"integer": "0"}}),
+        };
+        let fixture = World::with_check_mode(
+            &model,
+            &[("vc", "filament.value.complete/v1")],
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let system = fixture.system_within(3);
+        let root = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .interpreted_borrowed_relation(&root, "Live", eval)
+                .unwrap()
+                .unwrap();
+            let parent = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), parent).unwrap();
+            let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
+                merge_workspace_bytes: limit,
+                ..NativeExecutionLimitsV1::default()
+            });
+            let mut sink = Findings {
+                lease: budget.reserve(ResidentUsage::default()).unwrap(),
+                peak: 0,
+                count: 0,
+            };
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let result = relation.expand(parent, &context, eval, &mut scratch, &mut sink);
+            if admitted {
+                assert!(result.unwrap().finding);
+                assert_eq!(sink.count, 2);
+            } else {
+                let Err(ExpansionFailure::Stopped(stop)) = result else {
+                    panic!("expected a merge workspace refusal before publication");
+                };
+                assert_eq!(
+                    NativeExecutionLimit::from_stop(&stop),
+                    Some(NativeExecutionLimit::MergeWorkspaceBytes)
+                );
+                assert_eq!(sink.count, 0);
+            }
+            assert_eq!(
+                sink.lease.available().merge_workspace_bytes,
+                u128::from(limit) - scratch.frame_arms.inner.resident_bytes()
+            );
+            u64::try_from(sink.peak).unwrap()
+        })
+    };
+    let wide = Box::leak("write".repeat(2048).into_boxed_str());
+    let narrow_peak = measure("write", 16 * 1024 * 1024, true);
+    measure(wide, narrow_peak, false);
+    let wide_peak = measure(wide, 16 * 1024 * 1024, true);
+    measure(wide, wide_peak, true);
 }
 
 #[test]
