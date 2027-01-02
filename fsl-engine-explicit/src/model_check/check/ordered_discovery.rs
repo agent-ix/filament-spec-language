@@ -951,7 +951,7 @@ fn discovery_prefix(
     let observed = packed_staged || packed_direct || delivery.is_some();
     OrderedDiscoveryCounts {
         completed: false,
-        scalar_specialized: packed_staged || packed_direct,
+        scalar_specialized: relation.scalar_specialized(),
         direct: observed.then(|| {
             packed_direct || delivery.as_ref().is_some_and(|value| value.direct)
         }),

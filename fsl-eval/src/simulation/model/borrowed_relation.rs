@@ -39,7 +39,7 @@ use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 use std::sync::{
-    atomic::{AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicU16, AtomicU64, Ordering},
     Arc,
 };
 
@@ -87,7 +87,7 @@ pub struct BorrowedRelation<'s, 'm> {
     root_source: super::sim_state::StateVersion,
     root_limits: filament_exact::ValueLimits,
     binding: u64,
-    action_execution: AtomicU8,
+    action_execution: AtomicU16,
 }
 
 impl<'m> ModelSystem<'m> {
@@ -246,7 +246,7 @@ impl<'m> ModelSystem<'m> {
             root_limits: *ctx.bounds().limits(),
             root,
             binding,
-            action_execution: AtomicU8::new(0),
+            action_execution: AtomicU16::new(0),
         }))
     }
 }

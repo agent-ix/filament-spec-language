@@ -1880,12 +1880,13 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     execution: ActionObservation<'a>,
 }
 
-const PACKED_STAGED: u8 = 4;
-const PACKED_DIRECT: u8 = 8;
-const COMPLETED_STAGED: u8 = 16;
-const COMPLETED_DIRECT: u8 = 32;
-const ENTERED_STAGED: u8 = 64;
-const ENTERED_DIRECT: u8 = 128;
+const PACKED_STAGED: u16 = 4;
+const PACKED_DIRECT: u16 = 8;
+const COMPLETED_STAGED: u16 = 16;
+const COMPLETED_DIRECT: u16 = 32;
+const ENTERED_STAGED: u16 = 64;
+const ENTERED_DIRECT: u16 = 128;
+const SCALAR_SPECIALIZED: u16 = 256;
 
 /// Delivery modes that finished an exhaustive parent expansion on this relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1901,8 +1902,8 @@ pub struct CompletedDelivery {
 }
 
 struct ActionObservation<'a> {
-    reported: &'a std::sync::atomic::AtomicU8,
-    entered: u8,
+    reported: &'a std::sync::atomic::AtomicU16,
+    entered: u16,
 }
 
 impl Drop for ActionObservation<'_> {
@@ -1911,7 +1912,7 @@ impl Drop for ActionObservation<'_> {
     }
 }
 
-fn record_action_flags(reported: &std::sync::atomic::AtomicU8, flags: u8) {
+fn record_action_flags(reported: &std::sync::atomic::AtomicU16, flags: u16) {
     use std::sync::atomic::Ordering;
     if flags != 0 && flags & !reported.load(Ordering::Relaxed) != 0 {
         reported.fetch_or(flags, Ordering::Relaxed);
@@ -1933,7 +1934,7 @@ impl BorrowedRelation<'_, '_> {
         self.delivery_modes(ENTERED_DIRECT, ENTERED_STAGED)
     }
 
-    fn delivery_modes(&self, direct_flag: u8, staged_flag: u8) -> Option<CompletedDelivery> {
+    fn delivery_modes(&self, direct_flag: u16, staged_flag: u16) -> Option<CompletedDelivery> {
         let observed = self
             .action_execution
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -1946,6 +1947,16 @@ impl BorrowedRelation<'_, '_> {
             row_stride_bytes: schema.byte_len(),
             row_bits: schema.bit_len(),
         })
+    }
+
+    /// Whether a register-specialized action was invoked, including on a
+    /// stopped parent. Fixed-stride executors can stage an eight-byte row too.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn scalar_specialized(&self) -> bool {
+        self.action_execution
+            .load(std::sync::atomic::Ordering::Relaxed)
+            & SCALAR_SPECIALIZED
+            != 0
     }
 
     /// Whether a packed action actually ran in staged or direct delivery,
@@ -2971,6 +2982,13 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         packed_post: &mut [u8],
         ordinal: u128,
     ) -> Result<NativeScalarPositionOutcome, S::Error> {
+        // A traversal holds one immutable plan. Test its executor kind only
+        // on first dispatch, including a call that returns a provider fault.
+        if self.execution.entered & (PACKED_DIRECT | PACKED_STAGED) == 0
+            && plan.plan.fixed_root().is_none()
+        {
+            self.execution.entered |= SCALAR_SPECIALIZED;
+        }
         self.execution.entered |= super::compiled_rows::COMPILED
             | if matches!(
                 self.distribution,

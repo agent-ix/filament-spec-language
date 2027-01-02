@@ -18,9 +18,9 @@ pub enum ActionExecution {
     Mixed,
 }
 
-pub(super) const INTERPRETED: u8 = 1;
-pub(super) const COMPILED: u8 = 2;
-const BOTH: u8 = INTERPRETED | COMPILED;
+pub(super) const INTERPRETED: u16 = 1;
+pub(super) const COMPILED: u16 = 2;
+const BOTH: u16 = INTERPRETED | COMPILED;
 
 /// Installed specialization counts, separate from execution or search counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
