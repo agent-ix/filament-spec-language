@@ -215,8 +215,15 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
 /// the run holds over the same one product state.
 #[test]
 fn positions_past_a_dead_automaton_are_still_read() {
-    let fixture = counter(document(false), "", "eventually holds(c.value = 1)");
-    let outcome = fixture
+    let partial = fixture_in_mode(
+        document(false),
+        &format!("{CONTRACT}function checked_value using v(x: Integer): Integer pure {{ 6 mod (2 - x) }}\n"),
+        "",
+        "eventually holds(checked_value(c.value) = 0 and c.value = 1)",
+        &[("c", 0)],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let outcome = partial
         .decide(|v| match v {
             1 => Some(true),
             2 => None,
@@ -224,7 +231,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
         })
         .expect("checked");
     let counterexample = violated(&outcome);
-    assert_eq!(fixture.values(counterexample, "c"), [0, 1, 2]);
+    assert_eq!(partial.values(counterexample, "c"), [0, 1, 2]);
     assert_eq!(counterexample.lasso, None);
     let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
         panic!("expected an undefined evaluation: {counterexample:?}");
@@ -232,6 +239,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
     assert_eq!(evaluation.site.position, 2);
     assert_eq!(outcome.stats().product_states, 1);
 
+    let fixture = counter(document(false), "", "eventually holds(c.value = 1)");
     // The model-only pass is charged to the run's budgets: with none left it
     // stops the run naming the limit instead of walking the model.
     let stops = |limits: ModelCheckLimits| match fixture
@@ -452,6 +460,7 @@ fn an_undefined_letter_refutes_a_liveness_claim_before_any_lasso() {
     );
     assert_eq!(counterexample.trace_position(), Some(2));
 
+    let fixture = counter(document(false), "", "always eventually holds(c.value = 1)");
     let outcome = fixture.decide(|v| Some(v == 1)).expect("checked");
     let counterexample = violated(&outcome);
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
@@ -588,7 +597,7 @@ fn two_liveness_runs_give_equal_outcomes() {
 /// FR-126 "Bindings and ranking (TP-4)" and "Model-only pass (TP-4)": the
 /// run's `max_states` is shared by every binding, and each state a model-only
 /// pass creates is charged to it and counted in no product total. Over two
-/// counters, `eventually holds(c.value = 1)` is read as always true, so
+/// counters, `eventually holds(c.value >= 0)` is always true, so
 /// neither `a` nor `b` is refuted and both are decided. The negation then has
 /// no move at the first position: no binding has a product state, and each
 /// binding's pass reads the whole model from the initial state. The frame
@@ -602,7 +611,7 @@ fn the_model_only_pass_spends_the_budget_the_next_instance_gets() {
         document(false),
         CONTRACT,
         "",
-        "eventually holds(c.value = 1)",
+        "eventually holds(c.value >= 0)",
         &[("a", 0), ("b", 0)],
     );
     let run = |limits| {
@@ -907,7 +916,8 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
-    let letters = fixture.letters(is_three);
+    let system = fixture.system();
+    let letters = fixture.checked_letters(&system);
     let run = |bound: Option<u64>| {
         let request = fsl_analyze::model_check::ModelCheckRequest {
             fingerprint: None,
@@ -1057,7 +1067,8 @@ fn liveness_expands_each_model_key_once() {
     );
     // Keep every bound instance proved so the run reaches the next binding;
     // the shared raw expansion is then observed across both bindings.
-    let letters = fixture.letters(|_| Some(true));
+    let system = fixture.system();
+    let letters = fixture.checked_letters(&system);
     let request = fsl_analyze::model_check::ModelCheckRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,

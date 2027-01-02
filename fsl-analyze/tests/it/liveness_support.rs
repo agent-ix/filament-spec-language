@@ -15,15 +15,14 @@
 //! constraint is taken in it or disabled somewhere in it.
 //!
 //! ADR-018 §6's ConfigVersion units and FR-126-AC-4's `Health` unit are
-//! `example_units`. Not covered here: the `holds` atoms are read through the
-//! test's own [`Letters`]; the lasso's replay is FR-128's.
+//! `example_units`. The producer reads the checked fixture's atoms through C4.
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, ValueLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -126,15 +125,28 @@ impl Fixture {
         Letters { atom }
     }
 
+    pub(crate) fn checked_letters<'s, 'model>(
+        &'s self,
+        system: &'s ModelSystem<'model>,
+    ) -> ClauseLetters<'s, 'model> {
+        system
+            .clause_letters(
+                &self.package.checked().temporal_clauses()[0],
+                &TestRoot::new().exec(),
+            )
+            .expect("the test clause has a C4 reader")
+    }
+
     pub(crate) fn run(
         &self,
-        atom: fn(i64) -> Option<bool>,
+        _atom: fn(i64) -> Option<bool>,
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
         value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        let letters = self.letters(atom);
+        let system = self.system();
+        let letters = self.checked_letters(&system);
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -177,7 +189,7 @@ impl Fixture {
     /// The request FR-339's checker reads this fixture's clause under.
     pub(crate) fn certificate_request<'a>(
         &'a self,
-        letters: &'a Letters,
+        letters: &'a dyn ModelLetters,
         value: ValueLimits,
     ) -> CertificateRequest<'a> {
         CertificateRequest {

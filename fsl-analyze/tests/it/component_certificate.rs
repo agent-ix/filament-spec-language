@@ -1192,6 +1192,40 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
     })
 }
 
+#[test]
+#[trace("FR-338-AC-7", "FR-339-AC-8")]
+fn reached_history_debts_are_checked_across_the_counter_product() {
+    let fixture = counter(
+        crate::counter::document(false),
+        "",
+        "eventually once[0,0] eventually holds(c.value = 3)",
+    );
+    let (mut certificate, _) = fixture.certified(is_three);
+    assert!(
+        certificate.closure.states.iter().any(|state| state
+            .automaton_state
+            .as_bytes()
+            .windows(b"history-buchi/v1".len())
+            .any(|window| window == b"history-buchi/v1")),
+        "the proof includes reached mixed-history states",
+    );
+    certificate.closure.states.pop().expect("the proof has a reached state");
+    let letters = fixture.letters(is_three);
+    let result = check(
+        &fixture.certificate_request(&letters, UNLIMITED),
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        result,
+        TemporalCertificateCheck::Rejected(CertificateRejection {
+            rule: CertificateRule::InitialMissing | CertificateRule::SuccessorMissing,
+            ..
+        })
+    ));
+}
+
 /// FR-339-AC-5 (TC-1215): the example unit under infinite-trace `on each`
 /// with the condition `c.versionNumber = 1` and a weak `each` constraint on
 /// `attemptUpdate`. For binding `a` the component of the active states at
@@ -1372,11 +1406,16 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         "always eventually holds(c.value = 3)",
     );
     let (honest, stats) = fixture.certified(is_three);
-    let violated = fixture.decide(never).expect("the clause is decided");
+    let false_fixture = counter(
+        crate::counter::document(false),
+        "",
+        "always eventually holds(c.value = 4)",
+    );
+    let violated = false_fixture.decide(never).expect("the clause is decided");
     assert!(matches!(violated, ModelCheckOutcome::Violated { .. }));
 
-    let letters = fixture.letters(never);
-    let request = fixture.certificate_request(&letters, UNLIMITED);
+    let letters = false_fixture.letters(never);
+    let request = false_fixture.certificate_request(&letters, UNLIMITED);
     let mut forged = ComponentCertificate {
         closure: ClosureCertificate { states: Vec::new() },
         components: Vec::new(),

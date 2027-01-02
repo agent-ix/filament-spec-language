@@ -37,7 +37,7 @@ mod product;
 mod roots;
 
 pub use product::{
-    publish_materialized_branch, PreparedProductPublication, ProductEdgeReservation, ProductGraph,
+    PreparedProductPublication, ProductEdgeReservation, ProductGraph,
     ProductPositionReservation, ProductRootOccurrence, SharedProductPublication,
 };
 
