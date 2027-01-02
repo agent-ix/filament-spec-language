@@ -4683,6 +4683,8 @@ mod rebuilt {
         meter: &ProbabilityCheck<'_>,
         root_indexed: bool,
     ) -> Result<Graph, ProbabilityDocumentError> {
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::observe_probability_graph_build();
         let claim = subject.claim;
         let overs: Vec<Option<(ModelInstance, ObjectReference)>> = match &claim.over() {
             None => vec![None],

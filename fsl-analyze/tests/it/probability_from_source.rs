@@ -3192,6 +3192,7 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     late_second["identity"]["identity"] = json!("start-late-second");
     let late_second = serde_json::to_vec(&late_second).expect("the later snapshot bytes");
     fsl_engine_probabilistic::exact_probabilistic::reset_product_construction_counts();
+    let _ = fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
     let late_document = run_from_snapshots(
         "on-each-late-undecided-root",
         claim,
@@ -3200,10 +3201,16 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     );
     let fallback_work =
         fsl_engine_probabilistic::exact_probabilistic::product_construction_counts();
+    let fallback_checker_work =
+        fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
     eprintln!("QSL-5144 late fallback work: {fallback_work:?}");
+    eprintln!("QSL-5144 late fallback checker work: {fallback_checker_work:?}");
     assert_eq!(fallback_work.graph_builds, 0, "late fallback reuses decisive facts");
     assert_eq!(fallback_work.partitions, 0);
     assert_eq!(fallback_work.solves, 0);
+    assert_eq!(fallback_checker_work.graph_builds, 0);
+    assert_eq!(fallback_checker_work.partitions, 0);
+    assert_eq!(fallback_checker_work.solves, 0);
     let late_undecided = &late_document["items"][0];
     assert!(late_undecided.is_object(), "late-root fallback: {late_document}");
     assert_eq!(label(late_undecided), "refuted", "{late_undecided}");

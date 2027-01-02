@@ -6,7 +6,7 @@ use std::cell::Cell;
 /// Top-level graph work performed by the independent probability checker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProbabilityGraphWorkCounts {
-    /// Per-root reachability graph builds.
+    /// Complete graph-build entry points, counted once per top-level batch.
     pub graph_builds: usize,
     /// Explicit graph partition passes.
     pub partitions: usize,
