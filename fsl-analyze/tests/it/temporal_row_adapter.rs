@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::model_world::{counter, Clause, World, INFINITE};
 use crate::route::TestRoot;
-use fsl_analyze::tl_adapter::{TemporalRowAdapter, TemporalRowError};
+use filament_exact::Value;
+use fsl_analyze::tl_adapter::{TemporalPositionRead, TemporalRowAdapter, TemporalRowError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -11,6 +12,7 @@ use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
 };
 use fsl_eval::simulation::{ExpansionFailure, NativeParentOrdinal, TransitionSystem};
+use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::trace;
 use tl_mltl::discrete::{
     AtomCell, DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
@@ -30,10 +32,12 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
         &[
             Clause {
                 activation: "on origin",
-                formula: "holds(c.value = 0) and eventually[1,1] holds(c.value = 1)",
+                formula: "capture at_origin: Boolean = c.value = 0;\n\
+                          capture past_origin: Boolean = c.value = 1;\n\
+                          holds(c.value = 0) and eventually[1,1] holds(c.value = 1 and not past_origin)",
             },
             Clause {
-                activation: "on origin",
+                activation: "on each (picked: M::Counter) when (picked.value = 1)",
                 formula: "always true",
             },
         ],
@@ -95,16 +99,22 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
     relation
         .with_admitted_root(initial, &mut eval, |loan, eval| {
             let context = loan.observation_context();
-            let mut cells = Vec::new();
-            adapter
-                .read_cells(
+            let reading = adapter
+                .read_position(
                     &mut relation.predicate_reader(eval),
                     instance,
-                    &[],
                     &context,
-                    &mut cells,
+                    TemporalPositionRead::Activation,
                 )
                 .unwrap();
+            assert_eq!(reading.activation, Some(AtomReading::True));
+            let (capture_reading, captures) = reading.captures.unwrap();
+            assert_eq!(capture_reading, CaptureReading::Fixed);
+            assert!(matches!(
+                captures.as_slice(),
+                [Value::Boolean(true), Value::Boolean(false)]
+            ));
+            let mut cells = reading.atoms;
             assert_eq!(cells, [AtomCell::Known(false), AtomCell::Known(true)]);
             let execution_limits = TemporalLimits {
                 max_states: 8,
@@ -148,7 +158,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 state: &initial[0].state,
                 limits: execution_limits,
                 root_cells: &root_cells,
-                cells: &mut cells,
+                captures: &captures,
                 advanced: false,
             };
             relation.expand(
@@ -163,7 +173,7 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 adapter.read_cells(
                     &mut foreign.predicate_reader(eval),
                     instance,
-                    &[],
+                    &captures,
                     &context,
                     &mut cells
                 ),
@@ -173,6 +183,28 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                 })
             ));
             assert!(cells.is_empty());
+            let inactive = constant
+                .read_position(
+                    &mut relation.predicate_reader(eval),
+                    instance,
+                    &context,
+                    TemporalPositionRead::Activation,
+                )
+                .unwrap();
+            assert_eq!(inactive.activation, Some(AtomReading::False));
+            assert!(inactive.captures.is_none());
+            assert!(inactive.atoms.is_empty());
+            assert!(matches!(
+                constant.read_position(
+                    &mut foreign.predicate_reader(eval),
+                    instance,
+                    &context,
+                    TemporalPositionRead::Progress { captures: &[] },
+                ),
+                Err(TemporalRowError::Observation(
+                    BorrowedPredicateError::Expansion(_)
+                ))
+            ));
             constant
                 .read_cells(
                     &mut relation.predicate_reader(eval),
@@ -208,7 +240,7 @@ struct TlSuccessor<'r, 'a, 's, 'm> {
     state: &'r TemporalState,
     limits: TemporalLimits,
     root_cells: &'r [AtomCell],
-    cells: &'r mut Vec<AtomCell>,
+    captures: &'r [Value],
     advanced: bool,
 }
 
@@ -229,17 +261,21 @@ impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
         let context = self
             .relation
             .step_observation_context(self.parent_id, step)?;
-        self.adapter
-            .read_cells(
+        let reading = self
+            .adapter
+            .read_position(
                 &mut self.relation.predicate_reader(eval),
                 self.instance,
-                &[],
                 &context,
-                self.cells,
+                TemporalPositionRead::Progress {
+                    captures: self.captures,
+                },
             )
             .unwrap();
+        assert!(reading.activation.is_none());
+        assert!(reading.captures.is_none());
         assert_eq!(
-            self.cells.as_slice(),
+            reading.atoms,
             [AtomCell::Known(true), AtomCell::Known(false)]
         );
         let advance = |atoms| {
@@ -260,7 +296,7 @@ impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
                 .unwrap()
         };
         assert!(advance(self.root_cells).is_empty());
-        let next = advance(self.cells);
+        let next = advance(&reading.atoms);
         assert_eq!(next.len(), 1);
         self.advanced = true;
         Ok(())

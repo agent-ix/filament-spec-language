@@ -2,8 +2,8 @@
 //! Read the ordered TL cells of a checked clause through its C4 owner.
 
 use filament_checked::model::temporal::{
-    BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile,
-    UnaryTemporal,
+    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
+    TemporalProfile, UnaryTemporal,
 };
 use filament_exact::{Stop, Value};
 use filament_semantic_value::bound::TemporalUpper;
@@ -14,6 +14,7 @@ use fsl_eval::simulation::model::{
     PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::ObservationContext;
+use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 use tl_mltl::discrete::{
     AtomCell, ExecutionRegistryIdentity, PlanPreparationError, PreparationLimits, PreparedPlan,
@@ -62,9 +63,15 @@ pub enum TemporalRowError {
     /// Storage for the ordered mapping or observation could not be obtained.
     #[error("cannot allocate the ordered temporal atoms: {0}")]
     Allocation(#[from] std::collections::TryReserveError),
-    /// An atom-free property still requires an authenticated position.
+    /// The caller supplied an observation or binding that C4 could not authenticate.
     #[error("cannot authenticate the temporal position: {0}")]
-    Observation(BorrowedPredicateError),
+    Observation(#[source] BorrowedPredicateError),
+    /// C4 stopped while reading the checked activation guard.
+    #[error("cannot read the temporal activation guard: {0}")]
+    Activation(#[source] BorrowedPredicateError),
+    /// C4 stopped while initializing the captures of an activation.
+    #[error("cannot initialize temporal captures: {0}")]
+    Captures(#[source] BorrowedPredicateError),
     /// C4 refused to read the authenticated position or checked expression.
     #[error("cannot read checked temporal atom {atom:?}: {source}")]
     Read {
@@ -89,6 +96,27 @@ pub enum TemporalRowError {
         /// Original typed reading, including its witness or refusal.
         reading: PredicateReading,
     },
+}
+
+/// The reads requested by the product's policy for one visit.
+pub enum TemporalPositionRead<'a> {
+    /// Test an activation and initialize its captures when it activates.
+    Activation,
+    /// Read the atom cells of an existing lane with its original captures.
+    Progress {
+        /// Previously fixed capture values in checked declaration order.
+        captures: &'a [Value],
+    },
+}
+
+/// Owned C4 readings for one visit of the prepared TL property.
+pub struct TemporalPositionReading {
+    /// The requested activation reading, if this visit tested an activation.
+    pub activation: Option<AtomReading>,
+    /// The capture reading and declaration-order values produced by a true activation.
+    pub captures: Option<(CaptureReading, Vec<Value>)>,
+    /// Prepared TL cells for a progressing lane or a true activation with fixed captures.
+    pub atoms: Vec<AtomCell>,
 }
 
 /// One compiled TL property and its C4 atom mapping for a checked occurrence.
@@ -168,6 +196,69 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
     /// The compiled property for ordered TL initial and successor transitions.
     pub fn program(&self) -> &TemporalProgram {
         &self.program
+    }
+
+    /// Read one authenticated visit under a single C4 position binding.
+    ///
+    /// A true activation reads captures in declaration order. A false or
+    /// undefined activation stops at the activation reading. An undefined
+    /// capture returns the initialized prefix and its typed cause. Cells
+    /// are laid out in prepared TL order after C4 reads in checked order.
+    /// The returned values can outlive this observation loan.
+    ///
+    /// # Errors
+    /// Preserves the original typed authentication, guard, capture, or atom failure.
+    #[implements("FR-1097-AC-10")]
+    pub fn read_position(
+        &self,
+        reader: &mut BorrowedPredicateReader<'_, '_, '_, '_>,
+        instance: &ModelInstance,
+        context: &ObservationContext<'_>,
+        read: TemporalPositionRead<'_>,
+    ) -> Result<TemporalPositionReading, TemporalRowError> {
+        let mut result = TemporalPositionReading {
+            activation: None,
+            captures: None,
+            atoms: Vec::new(),
+        };
+        if self.atoms.is_empty() && matches!(read, TemporalPositionRead::Progress { .. }) {
+            reader
+                .validate_observation(self.prepared, context)
+                .map_err(TemporalRowError::Observation)?;
+            return Ok(result);
+        }
+        reader
+            .with_position(self.prepared, instance, context, |bound| {
+                let captures = match read {
+                    TemporalPositionRead::Activation => {
+                        let activation = match self.prepared.clause().activation() {
+                            Activation::Each { guarded: true } => bound
+                                .read_activation()
+                                .map_err(TemporalRowError::Activation)?,
+                            Activation::Origin | Activation::Each { guarded: false } => {
+                                AtomReading::True
+                            }
+                        };
+                        let active = activation == AtomReading::True;
+                        result.activation = Some(activation);
+                        if !active {
+                            return Ok(result);
+                        }
+                        let captured = bound.read_captures().map_err(TemporalRowError::Captures)?;
+                        let (reading, values) = result.captures.insert(captured);
+                        if *reading != CaptureReading::Fixed {
+                            return Ok(result);
+                        }
+                        values.as_slice()
+                    }
+                    TemporalPositionRead::Progress { captures } => captures,
+                };
+                bound.with_atoms(captures, |read| {
+                    read_ordered_cells(&self.atoms, &mut result.atoms, read)
+                })?;
+                Ok(result)
+            })
+            .map_err(TemporalRowError::Observation)?
     }
 
     /// Read one position through the relation that owns the loan. The
