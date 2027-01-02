@@ -155,6 +155,16 @@ fn admitted_undefined_respects_the_first_identity_denial_and_cancellation() {
 #[test]
 fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
     let mut model = growth_model();
+    model.key = concat!(
+        "server_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+        "_abcdefghijklmnopqrstuvwxyz_abcdefghijklmnopqrstuvwxyz",
+    );
     model.body = "pre Live using v on M::Server::grow { self.level < 65 }\n\
         function remainder using vc(x: Integer): Integer pure { 1 mod x }\n\
         post Grown using vc on M::Server::grow { self.level = pre(self.level) + 1 \
@@ -194,7 +204,18 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
     let mut previous = path.initial_key.as_ref();
     let decided = path.steps[0].target.monitor;
     assert!(decided.is_some_and(|monitor| monitor.is_decided()));
-    let mut retained = 0_usize;
+    let binding_bytes = |binding: &fsl_eval::model_subject::ModelInstance| {
+        assert_eq!(binding.key, model.key);
+        binding.key.len() + binding.population.package.len() + binding.population.node.len()
+    };
+    let key_bytes = |key: &fsl_analyze::exact_probabilistic::ProbKey| {
+        std::mem::size_of_val(key) + key.model.len() + binding_bytes(key.binding.as_ref().unwrap())
+    };
+    let mut retained = std::mem::size_of_val(&path)
+        + key_bytes(&path.initial_key)
+        + key_bytes(&path.key)
+        + binding_bytes(path.binding.as_ref().unwrap())
+        + path.state_key.byte_len();
     for step in &path.steps {
         let source = step.choice_source.as_deref().expect("scheduler source");
         assert_eq!(source, previous);
@@ -204,13 +225,19 @@ fn admitted_undefined_after_a_decided_prefix_keeps_the_selected_steps() {
         assert!(step.target.pending.is_none());
         assert!(step.resolved.is_none());
         retained += std::mem::size_of_val(step)
-            + std::mem::size_of_val(source)
-            + source.model.len()
-            + std::mem::size_of_val(step.target.as_ref())
+            + key_bytes(source)
+            + key_bytes(&step.target)
+            // The distinct reached model keys are also live in the sweep.
+            + std::mem::size_of::<Vec<u8>>()
             + step.target.model.len();
         previous = &step.target;
     }
-    assert!(peak >= u64::try_from(retained).unwrap());
+    let retained = u64::try_from(retained).unwrap();
+    assert!(
+        peak >= retained,
+        "peak {peak} must cover at least {retained} live bytes"
+    );
+    assert!(matches!(build(peak).0, Ok(ProbBuild::Undefined(_))));
     let bound = peak - 1;
     let (denied, _) = build(bound);
     use fsl_analyze::exact_probabilistic::{ProductRefusal, ProductStop};

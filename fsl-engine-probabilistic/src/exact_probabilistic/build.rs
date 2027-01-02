@@ -6,7 +6,9 @@
 use crate::exact_probabilistic::{Fail, Rewards, Sid, Values, Q};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor};
+use std::alloc::Layout;
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::AtomicUsize;
 
 use super::item::ItemExec;
 use super::route::ProbabilityOperations;
@@ -733,8 +735,7 @@ impl From<Fail> for SweptStop {
 struct Hit {
     read: UndefinedRead,
     cause: UndefinedCause,
-    state_key: StateKey,
-    model: Vec<u8>,
+    state_key: Option<StateKey>,
 }
 
 /// Complete a solver-only copy with an absorbing least-value state. Each
@@ -875,14 +876,15 @@ impl Builder<'_, '_, '_, '_> {
             let at = u32::try_from(position)
                 .map_err(|_| crate::exact_probabilistic::product_fault("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
-                let truths = match self.truths(&state, binding)? {
+                let (model, read) = self.truths_with_model(&state, binding)?;
+                let truths = match read {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let (monitor, accumulator) = self.plan.initial_control(self.item)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
                             activation_binding: None,
-                            model: hit.model.clone(),
+                            model,
                             monitor,
                             accumulator,
                             pending: None,
@@ -1032,13 +1034,6 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The truth of the claim's predicates at `state` under binding
-    /// `binding`, or the first that has no value.
-    fn truths(&mut self, state: &ModelSimState, binding: usize) -> Step<Result<Vec<bool>, Hit>> {
-        self.truths_with_model(state, binding)
-            .map(|(_, truths)| truths)
-    }
-
     /// Read predicate truths while returning the canonical model bytes used
     /// to cache them. Callers that also construct a product key can reuse the
     /// bytes rather than keying the same arrival a second time.
@@ -1080,21 +1075,12 @@ impl Builder<'_, '_, '_, '_> {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
-                    let state_key = match state_key {
-                        Some(key) => key,
-                        None => fsl_eval::simulation::model::from_canonical_bytes_with_budget(
-                            model.clone(),
-                            &self.item.ctx(),
-                        )
-                        .map_err(|error| Halt::Key(Box::new(error)))?,
-                    };
                     return Ok((
-                        model.clone(),
+                        model,
                         Err(Hit {
                             read: read.clone(),
                             cause,
                             state_key,
-                            model,
                         }),
                     ));
                 }
@@ -1291,20 +1277,70 @@ impl Builder<'_, '_, '_, '_> {
         Ok(id)
     }
 
-    /// The builder holds one reservation for each boxed path key, even when
-    /// several roles retain independent copies of the same model bytes.
-    fn reserve_path_key(&self, key: &ProbKey) -> Step<()> {
-        self.reserve_key(std::mem::size_of::<ProbKey>().saturating_add(key.model.len()))
+    /// Account for the three strings copied by an owned binding.
+    fn path_binding_bytes(binding: Option<&ModelInstance>) -> usize {
+        binding.map_or(0, |binding| {
+            binding
+                .key
+                .len()
+                .saturating_add(binding.population.package.len())
+                .saturating_add(binding.population.node.len())
+        })
+    }
+
+    /// Each boxed path key owns its model, bindings and pending identity.
+    /// Exact amounts, scheduled identities and draws share their own leases.
+    #[implements("FR-203-AC-33")]
+    fn reserve_path_key(&self, key: &ProbKey, owned: bool) -> Step<()> {
+        let payload_bytes = |bytes: &Vec<u8>| if owned { bytes.capacity() } else { bytes.len() };
+        let pending_bytes = key
+            .pending
+            .as_ref()
+            .map_or(0, |pending| payload_bytes(&pending.identity_bytes));
+        self.reserve_key(
+            std::mem::size_of::<ProbKey>()
+                .saturating_add(payload_bytes(&key.model))
+                .saturating_add(Self::path_binding_bytes(key.binding.as_ref()))
+                .saturating_add(Self::path_binding_bytes(key.activation_binding.as_ref()))
+                .saturating_add(pending_bytes),
+        )
     }
 
     fn box_path_key(&self, key: ProbKey) -> Step<Box<ProbKey>> {
-        self.reserve_path_key(&key)?;
+        self.reserve_path_key(&key, true)?;
         Ok(Box::new(key))
     }
 
     fn copy_path_key(&self, key: &ProbKey) -> Step<Box<ProbKey>> {
-        self.reserve_path_key(key)?;
+        self.reserve_path_key(key, false)?;
         Ok(Box::new(key.clone()))
+    }
+
+    /// Keep the separate fault identity charged for the whole path build.
+    /// Model expansion issues an Arc of canonical bytes inside the StateKey
+    /// allocation. A predicate or fraction fault can retain a new Vec directly.
+    fn retain_fault_state_key(&self, state: Option<StateKey>, model: &[u8]) -> Step<StateKey> {
+        if self.key_policy.is_none() {
+            return Ok(state.unwrap_or_else(|| StateKey::from_canonical_bytes(model.to_vec())));
+        }
+        let size_overflow = || Halt::Key(Box::new(ModelKeyError::SizeOverflow));
+        let shared_size = |payload: Layout| {
+            Layout::new::<[AtomicUsize; 2]>()
+                .extend(payload)
+                .map(|(layout, _)| layout.pad_to_align().size())
+                .map_err(|_| size_overflow())
+        };
+        let bytes = match state.as_ref() {
+            Some(existing) => {
+                let layout = Layout::array::<u8>(existing.byte_len()).map_err(|_| size_overflow())?;
+                shared_size(layout)?
+            }
+            None => model.len(),
+        };
+        let storage = shared_size(StateKey::storage_layout())?;
+        self.reserve_key(storage.saturating_add(bytes))?;
+        self.poll()?;
+        Ok(state.unwrap_or_else(|| StateKey::from_owned_canonical_bytes(model.to_vec())))
     }
 
     /// The path to the state `hit` names: the steps to node `parent`, then
@@ -1337,6 +1373,8 @@ impl Builder<'_, '_, '_, '_> {
         self.poll()?;
         self.reserve_key(std::mem::size_of::<UndefinedPath>())?;
         let key = self.box_path_key(key)?;
+        let state_key = self.retain_fault_state_key(hit.state_key, &key.model)?;
+        self.reserve_key(Self::path_binding_bytes(key.binding.as_ref()))?;
         let mut steps: Vec<PathStep> = Vec::new();
         if let Some(step) = step {
             self.reserve_key(std::mem::size_of::<PathStep>())?;
@@ -1409,7 +1447,7 @@ impl Builder<'_, '_, '_, '_> {
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
             probability,
-            state_key: hit.state_key,
+            state_key,
             key,
             read: hit.read,
             cause: hit.cause,
@@ -1482,9 +1520,9 @@ impl Builder<'_, '_, '_, '_> {
             Ok(next) => next,
             Err(PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Undefined(cause))) => {
                 let cause = UndefinedCause::Kernel(*cause);
-                let key = match model_bytes.as_ref() {
+                let key = match model_bytes {
                     Some(model) => self.key_from(
-                        model.clone(),
+                        model,
                         binding,
                         source.key.monitor,
                         source.key.accumulator.clone(),
@@ -1501,8 +1539,7 @@ impl Builder<'_, '_, '_, '_> {
                 let hit = Hit {
                     read: UndefinedRead::FractionValue,
                     cause,
-                    state_key: StateKey::from_canonical_bytes(key.model.clone()),
-                    model: key.model.clone(),
+                    state_key: None,
                 };
                 let resolved = step.is_none();
                 return Err(self.undefined(Some(at), step, resolved, source.initial, key, hit));
@@ -1539,8 +1576,7 @@ impl Builder<'_, '_, '_, '_> {
         let node = &self.nodes[at];
         let hit = Hit {
             cause: contract.cause.clone(),
-            state_key: undecided.state,
-            model: node.key.model.clone(),
+            state_key: Some(undecided.state),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
         self.undefined(Some(at), None, false, node.initial, node.key.clone(), hit)
@@ -1692,8 +1728,7 @@ impl Builder<'_, '_, '_, '_> {
         let last_key = key_at(last)?;
         let hit = Hit {
             cause: contract.cause.clone(),
-            state_key: state,
-            model: last_key.model.clone(),
+            state_key: Some(state),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
         let mut path = self.try_undefined(Some(root), None, false, node.initial, last_key, hit)?;
