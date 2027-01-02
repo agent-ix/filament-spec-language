@@ -179,6 +179,12 @@ pub enum Phase {
     Enumeration,
     /// Evaluate properties, calls, or clause bodies.
     Evaluation,
+    /// Enumerate or draw simulation traces and collect coverage.
+    SimulationDraw,
+    /// Retain full simulation traces and findings.
+    SimulationTraceProjection,
+    /// Complete reference conversion and byte admission for a simulation item.
+    SimulationReferenceOutput,
     /// Construct and prepare the EN-5 exact probabilistic product.
     ExactProductConstruction,
     /// Evaluate repeated sparse transition rows against the current vector.

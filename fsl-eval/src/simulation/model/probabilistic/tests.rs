@@ -1424,7 +1424,7 @@ fn ordered_walk_cache_is_bound_to_its_model_subject() {
 
 #[trace("FR-634-AC-5", "FR-634-AC-11")]
 #[test]
-fn sampled_run_reuses_ordered_expansions_for_coverage_with_identical_output() {
+fn sampled_run_counts_observed_choices_and_drawn_edges_with_identical_output() {
     use crate::simulation::model::{sample_model_runs_observed_with_memo, SampledRuns, WalkMemo};
     use crate::simulation::BOUND_POSITIONS;
 
@@ -1504,9 +1504,10 @@ fn sampled_run_reuses_ordered_expansions_for_coverage_with_identical_output() {
             }
         }
         if samples == 1 && max_steps == 1 {
-            assert!(
-                memo.ordered_cache_stats().hits > 0,
-                "coverage reused a draw expansion"
+            assert_eq!(
+                memo.ordered_cache_stats().hits,
+                0,
+                "coverage must not walk the initial expansion again"
             );
         }
         if samples == 8 {

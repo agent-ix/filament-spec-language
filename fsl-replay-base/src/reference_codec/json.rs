@@ -396,9 +396,7 @@ impl Admission<'_> {
         &self,
         number: &serde_json::Number,
     ) -> Result<serde_json::Number, ModelKeyError> {
-        let bytes = number.as_str().len();
-        self.work(bytes)?;
-        self.reserve(bytes)?;
+        self.admit_json_text(number.as_str())?;
         Ok(number.clone())
     }
 
@@ -457,9 +455,13 @@ impl Admission<'_> {
         Ok(materialized)
     }
 
-    fn json_text(&self, text: &str) -> Result<String, ModelKeyError> {
+    fn admit_json_text(&self, text: &str) -> Result<(), ModelKeyError> {
         self.work(text.len())?;
-        self.reserve(text.len())?;
+        self.reserve(text.len())
+    }
+
+    fn json_text(&self, text: &str) -> Result<String, ModelKeyError> {
+        self.admit_json_text(text)?;
         let mut owned = String::new();
         owned.try_reserve_exact(text.len()).map_err(|_| {
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
@@ -542,6 +544,28 @@ impl Admission<'_> {
         })
     }
 
+    /// Admit an existing owned tree in the same order as the copy path.
+    pub(super) fn admit_owned_json(
+        &self,
+        value: &Value,
+        max_depth: usize,
+    ) -> Result<(), ModelKeyError> {
+        self.walk_json(
+            Input::Borrowed(value),
+            max_depth,
+            NumberPolicy::LegacyText,
+            None,
+            false,
+        )
+        .map(drop)
+        .map_err(|error| match error {
+            RecordingJsonBuildError::Key(error) => error,
+            RecordingJsonBuildError::NumberHintMismatch { .. } => {
+                ModelKeyError::Unsupported(MALFORMED)
+            }
+        })
+    }
+
     #[implements("FR-895-AC-57", "FR-895-AC-58")]
     pub(super) fn recording_json_document<'d>(
         &self,
@@ -584,8 +608,20 @@ impl Admission<'_> {
         input: Input<'d>,
         max_depth: usize,
         policy: NumberPolicy,
-        mut hints: Option<NumberHints<'d>>,
+        hints: Option<NumberHints<'d>>,
     ) -> Result<Value, RecordingJsonBuildError> {
+        self.walk_json(input, max_depth, policy, hints, true)?
+            .ok_or_else(|| ModelKeyError::Unsupported(MALFORMED).into())
+    }
+
+    fn walk_json<'d>(
+        &self,
+        input: Input<'d>,
+        max_depth: usize,
+        policy: NumberPolicy,
+        mut hints: Option<NumberHints<'d>>,
+        materialize: bool,
+    ) -> Result<Option<Value>, RecordingJsonBuildError> {
         let mut tasks = Vec::new();
         self.push(&mut tasks, Task::Read(input, 0))?;
         let mut result = DeepJson(None);
@@ -597,10 +633,14 @@ impl Admission<'_> {
                         return Err(ModelKeyError::Unsupported(DEPTH).into());
                     }
                     match node.kind() {
-                        Kind::Null => result.0 = Some(Value::Null),
-                        Kind::Bool(value) => result.0 = Some(Value::Bool(value)),
+                        Kind::Null => result.0 = materialize.then_some(Value::Null),
+                        Kind::Bool(value) => result.0 = materialize.then_some(Value::Bool(value)),
                         Kind::NativeNumber(number) => {
-                            result.0 = Some(Value::Number(self.json_number_clone(number)?))
+                            if materialize {
+                                result.0 = Some(Value::Number(self.json_number_clone(number)?));
+                            } else {
+                                self.admit_json_text(number.as_str())?;
+                            }
                         }
                         Kind::Number(number) => {
                             let number = if let Some(hints) = &hints {
@@ -617,9 +657,15 @@ impl Admission<'_> {
                                     }
                                 }
                             };
-                            result.0 = Some(Value::Number(number));
+                            result.0 = materialize.then_some(Value::Number(number));
                         }
-                        Kind::Text(text) => result.0 = Some(Value::String(self.json_text(text)?)),
+                        Kind::Text(text) => {
+                            if materialize {
+                                result.0 = Some(Value::String(self.json_text(text)?));
+                            } else {
+                                self.admit_json_text(text)?;
+                            }
+                        }
                         Kind::Array(items) => {
                             if let Some(hints) = &mut hints {
                                 hints.enter(self)?;
@@ -629,18 +675,19 @@ impl Admission<'_> {
                                 .checked_mul(std::mem::size_of::<Value>())
                                 .ok_or(ModelKeyError::SizeOverflow)?;
                             self.reserve(bytes)?;
-                            let mut values = Vec::new();
-                            values.try_reserve_exact(items.len()).map_err(|_| {
-                                ModelKeyError::Encoding(
-                                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                                        requested: bytes,
-                                    },
-                                )
-                            })?;
-                            self.push(
-                                &mut tasks,
-                                Task::Array(items, DeepJson(Some(Value::Array(values))), depth),
-                            )?;
+                            let mut output = DeepJson(None);
+                            if materialize {
+                                let mut values = Vec::new();
+                                values.try_reserve_exact(items.len()).map_err(|_| {
+                                    ModelKeyError::Encoding(
+                                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                            requested: bytes,
+                                        },
+                                    )
+                                })?;
+                                output.0 = Some(Value::Array(values));
+                            }
+                            self.push(&mut tasks, Task::Array(items, output, depth))?;
                         }
                         Kind::Object(members) => {
                             if let Some(hints) = &mut hints {
@@ -650,7 +697,7 @@ impl Admission<'_> {
                                 &mut tasks,
                                 Task::Object(
                                     members,
-                                    DeepJson(Some(Value::Object(Map::new()))),
+                                    DeepJson(materialize.then(|| Value::Object(Map::new()))),
                                     None,
                                     depth,
                                 ),
@@ -702,13 +749,17 @@ impl Admission<'_> {
                                 .checked_mul(4)
                                 .ok_or(ModelKeyError::SizeOverflow)?,
                         )?;
-                        let key = self.json_text(name)?;
-                        let value = result.0.take().expect("completed object child");
-                        out.0
-                            .as_mut()
-                            .and_then(Value::as_object_mut)
-                            .expect("object frame")
-                            .insert(key, value);
+                        if materialize {
+                            let key = self.json_text(name)?;
+                            let value = result.0.take().expect("completed object child");
+                            out.0
+                                .as_mut()
+                                .and_then(Value::as_object_mut)
+                                .expect("object frame")
+                                .insert(key, value);
+                        } else {
+                            self.admit_json_text(name)?;
+                        }
                     }
                     match members.next() {
                         Some((name, child)) => {
@@ -728,10 +779,7 @@ impl Admission<'_> {
                 }
             }
         }
-        result
-            .0
-            .take()
-            .ok_or_else(|| ModelKeyError::Unsupported(MALFORMED).into())
+        Ok(result.0.take())
     }
 }
 

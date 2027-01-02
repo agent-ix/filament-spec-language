@@ -323,6 +323,57 @@ fn one_request_twice_gives_equal_outcomes() {
     assert_eq!(first, second);
 }
 
+#[cfg(feature = "engine-probe")]
+#[trace("FSpec-FR-410-AC-7", "FSpec-FR-410-AC-14")]
+#[test]
+fn witness_wire_stop_reports_the_completed_basis_once() {
+    let claim = p95_at(2);
+    let subjects = one_test();
+    let sampler = sampler_ref();
+    let mut outcome = run(
+        SampledRequest {
+            max_witnesses: 1,
+            ..request(&claim, &subjects, StatisticalMethod::Sprt, &sampler)
+        },
+        &mut ServiceSteps(Service::new(2)),
+    );
+    let StatisticalOutcome::Completed(verdict) = &outcome else {
+        panic!("expected a completed verdict");
+    };
+    let expected = (verdict.basis.samples, verdict.basis.draws);
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let receipt = Rc::clone(&received);
+    let result = probe::with_observer(
+        move |event| {
+            let probe::Progress::WitnessStop {
+                outcome: StatisticalOutcome::Completed(verdict),
+                stop:
+                    Stop::Cancelled {
+                        cause: CancelCause::Deadline,
+                    },
+            } = event
+            else {
+                panic!("expected a wire deadline after completion");
+            };
+            receipt
+                .borrow_mut()
+                .push((verdict.basis.samples, verdict.basis.draws));
+        },
+        || {
+            model::spell_witnesses(&mut outcome, |_| {
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                })
+            })
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(StatisticalRefusal::NativeConstruction(_))
+    ));
+    assert_eq!(received.borrow().as_slice(), &[expected]);
+}
+
 /// FR-189-AC-3: two initial states run `m = 2` tests at `α' = β' = 1/200`,
 /// sample `i` of test `j` at trace index `2i + j`.
 #[trace("TC-624")]

@@ -1588,7 +1588,13 @@ pub fn statistical_item<'a>(
             let sampling_method = request.method;
             let root = super::RouteRoot::new(value_limits, cancel);
             let mut route_exec = root.exec();
-            match check_statistical_with_references(request, &mut route_exec) {
+            #[cfg(feature = "engine-probe")]
+            let checked = super::statistical_probe::with_item(index, || {
+                check_statistical_with_references(request, &mut route_exec)
+            });
+            #[cfg(not(feature = "engine-probe"))]
+            let checked = check_statistical_with_references(request, &mut route_exec);
+            match checked {
                 Ok((outcome, transition)) => {
                     let (seed, max_sample_steps) = match &outcome {
                         StatisticalOutcome::Completed(verdict) => {

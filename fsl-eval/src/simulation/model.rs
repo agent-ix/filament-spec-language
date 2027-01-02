@@ -9047,6 +9047,35 @@ fn sample_model_runs_observed(
     )
 }
 
+/// The sampler has already admitted each edge in canonical order. ModelTransition
+/// equality agrees with canonical byte equality, including the receiver and all
+/// arguments. The ordinal selects a post-state, but does not label the edge.
+#[implements("FR-634-AC-5", "FR-634-AC-11")]
+fn drawn_coverage(
+    traces: &[Trace<ModelTransition, ModelFinding>],
+    choices: usize,
+    bounds: &Bounds,
+) -> Option<crate::simulation::Coverage> {
+    let mut states = crate::simulation::IdentitySet::default();
+    let mut edges = crate::simulation::IdentitySet::default();
+    for trace in traces {
+        let mut at = &trace.initial;
+        states.insert(at);
+        for step in &trace.steps {
+            bounds.poll().ok()?;
+            states.insert(&step.key);
+            edges.insert((at, &step.transition, &step.key));
+            at = &step.key;
+        }
+    }
+    bounds.poll().ok()?;
+    Some(crate::simulation::Coverage {
+        states: states.len(),
+        transitions: edges.len(),
+        choices,
+    })
+}
+
 fn sample_model_runs_observed_with_memo(
     system: &ModelSystem<'_>,
     position_limit: u64,
@@ -9067,6 +9096,7 @@ fn sample_model_runs_observed_with_memo(
     let mut traces = Vec::new();
     let mut stop_limits = Vec::new();
     let mut stopped = None;
+    let mut choices = memo.map(|_| crate::simulation::StateKeySet::default());
     for trace in 0..runs.samples {
         if poll() {
             break;
@@ -9098,10 +9128,21 @@ fn sample_model_runs_observed_with_memo(
             },
             |observation, _| {
                 observer.visit(trace, observation);
-                if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
-                    &observation.expansion
-                {
-                    stop_limit = stop.limit();
+                use crate::simulation::sample::SampleExpansion;
+                match &observation.expansion {
+                    SampleExpansion::Complete { successors, .. } => {
+                        // FR-101 coalesces equal (transition, post-key) pairs
+                        // before observation, including at the step horizon.
+                        if let Some(keys) = &mut choices {
+                            if successors.iter().nth(1).is_some() {
+                                keys.insert(observation.key.clone());
+                            }
+                        }
+                    }
+                    SampleExpansion::Stopped(stop) => {
+                        stop_limit = stop.limit();
+                        choices = None;
+                    }
                 }
                 crate::simulation::sample::ObserverDecision::Continue
             },
@@ -9113,15 +9154,23 @@ fn sample_model_runs_observed_with_memo(
             break;
         }
     }
-    let coverage = match memo {
-        Some(memo) => crate::simulation::discovery::sampled_coverage_using(
+    // An interrupted prefix may end before its last expansion. Preserve the
+    // reference walk's stop, partial coverage and native construction errors.
+    let observed = choices
+        .filter(|_| stopped.is_none() && !traces.is_empty())
+        .and_then(|keys| drawn_coverage(&traces, keys.len(), bounds));
+    let coverage = match (observed, memo) {
+        (Some(coverage), _) => coverage,
+        (None, Some(memo)) => crate::simulation::discovery::sampled_coverage_using(
             system,
             &traces,
             identity_limits(),
             ctx,
             |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
         )?,
-        None => crate::simulation::sampled_coverage(system, &traces, identity_limits(), ctx)?,
+        (None, None) => {
+            crate::simulation::sampled_coverage(system, &traces, identity_limits(), ctx)?
+        }
     };
     Ok(SampledDraw {
         traces,

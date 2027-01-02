@@ -29,7 +29,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
-use super::{AnalyzeLimits, SubjectBinding};
+use super::{AnalyzeLimits, AnalyzePhase, AnalyzePhaseObserver, SubjectBinding};
 
 /// FR-634 `simulation.mode`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,6 +286,22 @@ fn transition_value(
     fsl_replay::task_source_transition_wire(transition).map_err(|_| SimulationFault::Fault)
 }
 
+fn step_value(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+) -> Result<Value, SimulationFault> {
+    Ok(Value::Object(Map::from_iter([(
+        "transition".to_owned(),
+        transition_value(transition)?,
+    )])))
+}
+
+fn trace_members(states: Vec<Value>, steps: Vec<Value>) -> Map<String, Value> {
+    Map::from_iter([
+        ("states".to_owned(), Value::Array(states)),
+        ("steps".to_owned(), Value::Array(steps)),
+    ])
+}
+
 fn coverage_value(coverage: &Coverage) -> Value {
     json!({
         "states": coverage.states.to_string(),
@@ -323,6 +339,7 @@ pub(crate) fn simulate(
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     walk: &mut Option<&mut WalkProvider<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<(Value, Category), SimulationFault> {
     let own = item
         .subject
@@ -360,6 +377,7 @@ pub(crate) fn simulate(
             Some(scope),
             output_owner,
             walk,
+            phases,
         )
     }) {
         Ok(Some(result)) => result,
@@ -373,6 +391,7 @@ pub(crate) fn simulate(
             None,
             output_owner,
             walk,
+            phases,
         ),
         Err(cause) => Err(SimulationFault::ReferenceOutput(Box::new(cause))),
     }
@@ -389,6 +408,7 @@ fn write_simulation(
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     walk: &mut Option<&mut WalkProvider<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<(Value, Category), SimulationFault> {
     let mut document = Map::new();
     document.insert("request_index".to_owned(), json!(index.get()));
@@ -404,6 +424,7 @@ fn write_simulation(
             &mut document,
             scope.as_deref_mut(),
             output_owner,
+            phases,
         )?,
         SimulationMode::Sample => sample(
             system,
@@ -415,13 +436,17 @@ fn write_simulation(
             scope.as_deref_mut(),
             output_owner,
             walk,
+            phases,
         )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
-    let mut document = Value::Object(document);
-    if let Some(scope) = scope {
-        document = scope.encode_output(&document, fsl_replay::ReferenceOutputKind::Simulation)?;
-    }
+    let document = Value::Object(document);
+    let document = if let Some(scope) = scope {
+        let _reference_output = AnalyzePhase::SimulationReferenceOutput.begin(phases);
+        scope.encode_owned_output(document, fsl_replay::ReferenceOutputKind::Simulation)?
+    } else {
+        document
+    };
     Ok((document, category))
 }
 
@@ -576,13 +601,18 @@ fn enumerate(
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Category, SimulationFault> {
     let bounds = EnumerationBounds {
         max_states: settings.max_states(),
         max_steps: settings.max_steps(),
         max_state_key_bytes: settings.max_state_key_bytes(),
     };
-    let run = match enumerate_model(system, BOUND_POSITIONS, bounds, || cancel.poll(), exec) {
+    let draw = AnalyzePhase::SimulationDraw.begin(phases);
+    let run = enumerate_model(system, BOUND_POSITIONS, bounds, || cancel.poll(), exec);
+    drop(draw);
+    let _projection = AnalyzePhase::SimulationTraceProjection.begin(phases);
+    let run = match run {
         Ok(run) => run,
         Err(refused) => {
             if let Some(requested) = refused.allocation_requested() {
@@ -626,17 +656,19 @@ fn enumerate(
             .map(|at| position(*at))
             .collect::<Result<Vec<_>, _>>()?;
         let choices = transitions
-            .iter()
-            .map(|transition| Ok(json!({"transition": transition_value(transition)?})))
+            .into_iter()
+            .map(step_value)
             .collect::<Result<Vec<_>, SimulationFault>>()?;
-        let mut trace = json!({"states": states, "steps": choices});
-        if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(
-                &trace,
+        let trace = Value::Object(trace_members(states, choices));
+        let trace = if let Some(scope) = scope.as_deref_mut() {
+            scope.convert_owned_output_at(
+                trace,
                 fsl_replay::ReferenceOutputKind::SimulationTrace,
                 &format!("/traces/{}", traces.len()),
-            )?;
-        }
+            )?
+        } else {
+            trace
+        };
         match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {
@@ -832,6 +864,7 @@ fn sample(
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     walk: &mut Option<&mut WalkProvider<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Category, SimulationFault> {
     let seed = settings.seed.unwrap_or_default();
     document.insert("seed".to_owned(), json!(seed.to_string()));
@@ -843,6 +876,7 @@ fn sample(
         max_steps: settings.max_steps(),
     };
     let poll = || cancel.poll();
+    let draw = AnalyzePhase::SimulationDraw.begin(phases);
     let native_draw = match walk {
         Some(backend) => match sample_model_runs_with_walk_backend(
             system, BOUND_POSITIONS, &sampler, runs, poll, exec, &mut **backend,
@@ -857,6 +891,8 @@ fn sample(
         },
         None => sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, poll, exec),
     };
+    drop(draw);
+    let _projection = AnalyzePhase::SimulationTraceProjection.begin(phases);
     let draw = match native_draw {
         Ok(draw) => draw,
         Err(refused) => {
@@ -903,21 +939,25 @@ fn sample(
         };
         if keep(&trace.initial)? {
             for step in &trace.steps {
-                steps.push(json!({"transition": transition_value(&step.transition)?}));
+                steps.push(step_value(&step.transition)?);
                 if !keep(&step.key)? {
                     break;
                 }
             }
         }
-        let mut trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
-            "states": states, "steps": steps});
-        if let Some(scope) = scope.as_deref_mut() {
-            trace = scope.convert_output_at(
-                &trace,
+        let mut members = trace_members(states, steps);
+        members.insert("seed".to_owned(), Value::String(seed.to_string()));
+        members.insert("trace_index".to_owned(), Value::String(index.to_string()));
+        let trace = Value::Object(members);
+        let trace = if let Some(scope) = scope.as_deref_mut() {
+            scope.convert_owned_output_at(
+                trace,
                 fsl_replay::ReferenceOutputKind::SimulationTrace,
                 &format!("/traces/{}", written.len()),
-            )?;
-        }
+            )?
+        } else {
+            trace
+        };
         match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {

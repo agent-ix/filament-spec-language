@@ -59,6 +59,8 @@ pub use request::AssessmentMode;
 mod schedule_item;
 mod settle_frames;
 use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
+#[cfg(feature = "engine-probe")]
+pub mod statistical_probe;
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
@@ -6641,6 +6643,12 @@ pub enum AnalyzePhase {
     Preparation,
     /// Execute one native item adapter.
     Evaluation,
+    /// Enumerate or draw native simulation traces, including coverage.
+    SimulationDraw,
+    /// Retain full simulation traces and findings in the returned item.
+    SimulationTraceProjection,
+    /// Complete reference conversion and byte admission for a simulation item.
+    SimulationReferenceOutput,
     /// Construct and prepare an EN-5 probabilistic product.
     ExactProductConstruction,
     /// Repeated sparse transition-row times probability-vector work.

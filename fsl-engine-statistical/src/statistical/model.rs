@@ -208,6 +208,7 @@ pub struct StatisticalOutput {
 
 /// Backend output keeps the engine's native refusal distinct from a typed
 /// reference conversion refusal made against that engine's actual runtime.
+#[cfg_attr(feature = "engine-probe", derive(Debug))]
 pub enum StatisticalOutputRefusal {
     /// EN-4 refused the statistical claim or its execution.
     Statistical(StatisticalRefusal),
@@ -293,6 +294,11 @@ pub fn check_statistical_with_references(
     };
     let outcome = check_statistical_inner(request, ctx, None, Some(&mut write))
         .map_err(StatisticalOutputRefusal::Statistical)?;
+    #[cfg(feature = "engine-probe")]
+    super::probe::observe(super::probe::Progress::Native {
+        outcome: &outcome,
+        output_refusal: converted.as_ref().err(),
+    });
     converted.map(|output| (outcome, output))
 }
 
@@ -585,18 +591,36 @@ fn check_statistical_inner<'b>(
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
             });
         }
-        for witness in &mut verdict.witnesses {
-            let wire = fsl_replay_base::statistical::wire::sampled_witness_wire(
+        spell_witnesses(&mut outcome, |witness| {
+            witness.wire = Some(fsl_replay_base::statistical::wire::sampled_witness_wire(
                 witness, &spelling, &limits,
-            )
-            .map_err(setup_kernel_stop)?;
-            witness.wire = Some(wire);
-        }
+            )?);
+            Ok(())
+        })?;
     }
     if let Some(output) = output {
         output(&system, bounds, &builder, &mut outcome);
     }
     Ok(outcome)
+}
+
+#[implements("FSpec-FR-410-AC-7", "FSpec-FR-410-AC-14")]
+pub(super) fn spell_witnesses(
+    outcome: &mut StatisticalOutcome,
+    spell: impl FnMut(&mut SampledWitness) -> Result<(), Stop>,
+) -> Result<(), StatisticalRefusal> {
+    let StatisticalOutcome::Completed(verdict) = outcome else {
+        return Ok(());
+    };
+    let result = verdict.witnesses.iter_mut().try_for_each(spell);
+    result.map_err(|stop| {
+        #[cfg(feature = "engine-probe")]
+        super::probe::observe(super::probe::Progress::WitnessStop {
+            outcome,
+            stop: &stop,
+        });
+        setup_kernel_stop(stop)
+    })
 }
 
 /// The timed system of a timed claim's subject, `None` for an untimed claim.

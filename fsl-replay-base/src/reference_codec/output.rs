@@ -380,6 +380,23 @@ impl ReferenceScope<'_, '_, '_, '_> {
             Ok(written)
         })
     }
+
+    /// Convert an owned nested carrier at its known schema pointer. Its
+    /// enclosing writer still admits the complete carrier's bytes.
+    ///
+    /// # Errors
+    /// The original admission and conversion causes rooted at `pointer`.
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn convert_owned_output_at(
+        &mut self,
+        value: Value,
+        kind: ReferenceOutputKind,
+        pointer: &str,
+    ) -> Result<Value, ReferenceCodecError> {
+        let value = super::json::DeepJson(Some(value));
+        self.resource_at(pointer, |scope| scope.output_owned(value, kind))
+    }
+
     /// Retain a carrier whose typed slots were already converted by their
     /// respective runtime contexts. This performs no reference lookup, so a
     /// multi-model tuple does not select one model as another's authority.
@@ -450,6 +467,32 @@ impl ReferenceScope<'_, '_, '_, '_> {
             scope.output_in(&mut written, kind)?;
             Ok(written)
         })
+    }
+
+    /// Convert the typed slots of an owned carrier and admit its complete
+    /// canonical bytes under the same limits as the borrowed writer.
+    ///
+    /// # Errors
+    /// The same typed admission and conversion failures as `encode_output`.
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn encode_owned_output(
+        &mut self,
+        value: Value,
+        kind: ReferenceOutputKind,
+    ) -> Result<Value, ReferenceCodecError> {
+        let value = super::json::DeepJson(Some(value));
+        self.carrier(|scope| scope.output_owned(value, kind))
+    }
+
+    fn output_owned(
+        &mut self,
+        mut value: super::json::DeepJson,
+        kind: ReferenceOutputKind,
+    ) -> Result<Value, ReferenceCodecError> {
+        let owned = value.0.as_mut().expect("an owned carrier");
+        self.scope.admit_owned_json(owned)?;
+        self.output_in(owned, kind)?;
+        Ok(value.0.take().expect("a converted owned carrier"))
     }
 
     fn output_in(

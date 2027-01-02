@@ -545,5 +545,5 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
     );
     assert_eq!(native.exit_code, 0);
     assert_eq!(native.document, supplied.document);
-    assert!(!native.items[0]["findings"].as_array().unwrap().is_empty());
+    assert!(!native.items()[0]["findings"].as_array().unwrap().is_empty());
 }
