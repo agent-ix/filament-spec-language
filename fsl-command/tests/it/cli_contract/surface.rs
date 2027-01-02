@@ -21,7 +21,11 @@ use super::Case;
 
 /// Every name the settings operation accepts.
 fn accepted() -> Vec<&'static str> {
-    Setting::ALL.iter().map(|setting| setting.name()).collect()
+    Setting::ALL
+        .iter()
+        .filter(|setting| setting.is_configurable())
+        .map(|setting| setting.name())
+        .collect()
 }
 
 /// The names the unknown-setting refusal lists as accepted.
@@ -118,6 +122,7 @@ fn settings_preserve_each_typed_maximum_and_refuse_values_above_it() {
     let expected_stage: BTreeMap<_, _> = Setting::ALL
         .iter()
         .copied()
+        .filter(|setting| setting.is_configurable())
         .map(|setting| {
             (
                 setting,
@@ -132,12 +137,14 @@ fn settings_preserve_each_typed_maximum_and_refuse_values_above_it() {
     let operands: Vec<_> = Setting::ALL
         .iter()
         .copied()
+        .filter(|setting| setting.is_configurable())
         .map(|setting| format!("{}={}", setting.name(), expected_stage[&setting]))
         .collect();
     let input: Vec<_> = operands.iter().map(String::as_str).collect();
     let expected: Vec<_> = Setting::ALL
         .iter()
         .copied()
+        .filter(|setting| setting.is_configurable())
         .map(|setting| (setting, expected_stage[&setting]))
         .collect();
     assert_eq!(
@@ -145,7 +152,7 @@ fn settings_preserve_each_typed_maximum_and_refuse_values_above_it() {
         expected
     );
 
-    for setting in Setting::ALL.iter().copied() {
+    for setting in Setting::ALL.iter().copied().filter(|setting| setting.is_configurable()) {
         let maximum = expected_stage[&setting];
         assert_eq!(setting.greatest_bound(), maximum, "{}", setting.name());
         let above = if maximum == U64_MAX {

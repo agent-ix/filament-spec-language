@@ -142,6 +142,9 @@ enum Family {
 /// holds: every route refuses it.
 #[implements("FR-255-AC-59", "FR-296-AC-10")]
 fn family(setting: Setting) -> Option<Family> {
+    if !setting.is_configurable() {
+        return None;
+    }
     match setting {
         Setting::PrepareCodeBytes => return Some(Family::Prepare),
         Setting::EmitOutputBytes => return Some(Family::Emit),
@@ -494,9 +497,7 @@ pub(super) fn analyze_limits(
         base.subject.observation.set_bound(*setting, *bound);
         base.subject.normalization.set_bound(*setting, *bound);
         match setting {
-            Setting::EmitOutputBytes
-            | Setting::EmitUseLocationSteps
-            | Setting::EmitUseLocationStorage => {
+            Setting::EmitOutputBytes => {
                 base.subject.emit.set_bound(*setting, *bound);
             }
             Setting::ExpansionMaxCandidates => base.subject.expansion.max_candidates = *bound,

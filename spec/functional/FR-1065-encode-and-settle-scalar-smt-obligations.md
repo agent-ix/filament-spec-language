@@ -240,9 +240,10 @@ certificate rejection or native replay mismatch; the full FSpec
 [FR-349](ix://agent-ix/filament-specification/FR-349) table remains authoritative.
 
 Scalar encoding, solver-model decoding and result preparation SHALL preserve
-the originating request's deadline and cancellation. Before retaining a
-solver model, FSL checks its encoded size, numeric digit lengths and
-structural node counts. The decoder uses fallible allocation and preserves
+the originating request's deadline and cancellation. FSL SHALL check the model response's encoded size before parsing. A bounded
+scan checks numeric digit lengths and structural node counts before the
+owning decode. The decoder observes original cancellation, uses fallible
+allocation and preserves
 the original refusal, allocation failure or checked-size overflow and locus.
 A failed decode supplies no partial assignment or semantic verdict. The
 canonical outcome is subject to the caller's output size limit.

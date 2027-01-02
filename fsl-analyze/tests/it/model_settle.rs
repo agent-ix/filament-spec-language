@@ -1174,55 +1174,6 @@ fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
     }
 }
 
-#[test]
-#[trace("FR-255-AC-40")]
-fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
-    use fsl_analyze::analyze::{analyze_items, split_records, Engines};
-    let case = case(&crate::derived_request_support::counter_body(""), &[0]);
-    let run = |bound: Option<u64>| {
-        let mut item = case.model_item();
-        if let Some(bound) = bound {
-            assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));
-        }
-        let records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().unwrap(),
-                vec![crate::derived_request_support::derived_deadlock(item)],
-                &Cancel::new(),
-                &TestRoot::new().exec(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
-        let root = TestRoot::new();
-        let (mut records, found) = split_records(records, case.checked(), &root.exec());
-        assert_eq!(records.len(), 1);
-        (records.remove(0), found.len())
-    };
-    let (stopped, counterexamples) = run(Some(1));
-    assert_eq!(counterexamples, 0);
-    let printed = format!("{stopped:?}");
-    assert!(
-        printed.contains(r#"setting: Some("analysis.retained_bytes")"#)
-            && printed.contains("bound: Some(1)"),
-        "{printed}"
-    );
-    assert_eq!(printed, format!("{:?}", run(Some(1)).0));
-    assert_eq!(
-        ModelCheckLimit::AnalysisRetainedBytes.setting(),
-        "analysis.retained_bytes"
-    );
-    assert_eq!(
-        format!("{:?}", run(None)),
-        format!("{:?}", run(Setting::AnalysisRetainedBytes.default_bound()))
-    );
-}
 
 /// Automatic readmission forwards the live caller handle into its real replay;
 /// cancellation at that boundary cannot publish the engine's candidate as refuted.

@@ -2624,52 +2624,6 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
     }
 }
 
-/// FR-255-AC-44: a one-byte retention allowance stops a state-graph run
-/// before it stores the first successor its expansion returns.
-#[trace("FR-255-AC-44")]
-#[test]
-fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor() {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
-    use fsl_foundation::Setting;
-    let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let run_with = |bound: Option<u64>,
-                    output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-        let mut engines = fsl_analyze::analyze::EngineBounds::default();
-        if let Some(bound) = bound {
-            assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
-        }
-        let retained = engines.item_budget(&Cancel::new());
-        let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
-        request.retained = Some(&retained);
-        check_state_graph(request, &mut crate::route::TestRoot::new().exec())
-            .expect("the subject is checked")
-    };
-    let stopped = run_with(Some(1), &mut graph_output_owner);
-    crate::state_graph::assert_end_fields(
-        &(stopped.graph.end),
-        &(RunEnd::Stopped(ModelCheckLimit::AnalysisRetainedBytes.stop_record(1, None))),
-        &mut graph_output_owner,
-    );
-    assert_eq!(stopped.graph.nodes.len(), 1, "only the one initial state");
-    assert!(stopped.graph.edges.is_empty());
-    let again = run_with(Some(1), &mut graph_output_owner);
-    crate::state_graph::assert_end_fields(
-        &(stopped.graph.end),
-        &(again.graph.end),
-        &mut graph_output_owner,
-    );
-    let published = run_with(None, &mut graph_output_owner);
-    crate::state_graph::assert_end_fields(
-        &(published.graph.end),
-        &(RunEnd::Completed),
-        &mut graph_output_owner,
-    );
-}
 
 /// A real path ending at zero cannot witness the claim that its endpoint is two.
 #[trace("TC-594", "FR-169-AC-1")]

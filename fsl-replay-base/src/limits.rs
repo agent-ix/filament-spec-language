@@ -38,14 +38,6 @@ use statistical_limits::{StatisticalLimits, TimedSampling};
 
 pub use fsl_foundation::default_value_limits;
 
-/// Step counters the settings operation does not take: an operand naming one is
-/// refused as unavailable rather than accepted without effect on a check.
-const REMOVED_COUNTERS: [Setting; 3] = [
-    Setting::S3Steps,
-    Setting::EnvironmentSteps,
-    Setting::EmitUseLocationSteps,
-];
-
 /// The setting that raises `kind`'s bound (FR-255), or `None` for the
 /// evaluation-session live-frame dimension, which `evaluation.live_occurrences`
 /// names and which is no value setting.
@@ -463,8 +455,7 @@ impl SettingLimits for EngineLimits {
             Setting::StatisticalMaxSampleSteps => self.statistical_max_sample_steps = bound,
             Setting::ZoneCheckMaxSymbolicStates
             | Setting::ZoneCheckMaxSymbolicTransitions
-            | Setting::ZoneCheckMaxAutomatonStates
-            | Setting::ZoneCheckMaxZoneBytes => return self.zone_check.set_bound(setting, bound),
+            | Setting::ZoneCheckMaxAutomatonStates => return self.zone_check.set_bound(setting, bound),
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
             Setting::TaskProductMaxWork => self.task_product_max_steps = bound,
 
@@ -645,7 +636,7 @@ impl CallerLimits {
                 .into_iter()
                 .next()
                 .expect("one operand yields one setting");
-            if REMOVED_COUNTERS.contains(&setting) || !limits.set_bound(setting, bound) {
+            if !limits.set_bound(setting, bound) {
                 return Err(UsageRefusal {
                     operand: format!("{}={bound}", setting.name()),
                     cause: fsl_foundation::UsageCause::UnavailableSetting,
@@ -734,6 +725,9 @@ impl SettingLimits for CallerLimits {
 
     #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        if !setting.is_configurable() {
+            return false;
+        }
         if self.value.set_bound(setting, bound) {
             return true;
         }
@@ -831,7 +825,7 @@ mod tests {
 
     #[trace("FR-255-AC-52")]
     #[test]
-    fn settings_omit_and_refuse_retired_storage_bounds() {
+    fn settings_omit_and_refuse_retired_metering_bounds() {
         let defaults = CallerLimits::from_operands([]).unwrap();
         for setting in [
             Setting::AnalysisRetainedBytes,
@@ -975,7 +969,7 @@ mod tests {
             }
             // S0 extraction belongs to the library's CheckLimits. Monitor
             // and generate own their respective command settings.
-            if OUTSIDE_CALLER_LIMITS.contains(setting) {
+            if !setting.is_configurable() || OUTSIDE_CALLER_LIMITS.contains(setting) {
                 let operand = format!("{}=123456789", setting.name());
                 let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
                 assert_eq!(refusal.cause, UsageCause::UnavailableSetting);

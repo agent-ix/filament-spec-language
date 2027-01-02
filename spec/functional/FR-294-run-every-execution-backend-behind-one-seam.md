@@ -65,7 +65,7 @@ The seam's types:
 | Function arguments | `&[Value]`: the argument values in parameter order, as `CheckedPackageEvaluation::call` takes them; admitted by the call, not by `prepare`. |
 | Clause input | `&AdmittedObservations`: the observations FR-106 admitted for the named clause (FR-109's `admit` stage), as `evaluate_clause` takes them. A clause reads its objects and values from them and takes no `ObjectEnvironment`. Observations admitted for another clause return the `CallFailure::Input(ObservationsMismatch)` `evaluate_clause` returns. |
 | `CallLimits` | `session: SessionLimits`, the live-frame bound of one application. The `PreparedCall` carries the caller's execution bounds, storage owner and cancellation handle for this run. `evaluate` takes the same execution bounds: its input is already admitted. |
-| `PrepareLimits` | `compile_steps: u64` and `code_bytes: u64`: the discrete number of checked nodes translated and the generated code bytes one `prepare` may retain. Setting names are `prepare.compile_steps` and `prepare.code_bytes`. The interpreter translates no nodes and retains no generated code. |
+| `PrepareLimits` | `code_bytes` bounds the size of the generated artifact. The interpreter retains no generated code. |
 | `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, configured bound and needed count or byte size; `Cancelled(CancelCause)`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
 | `UnsupportedEntry` | `backend: ExecutionBackendChoice` (FR-296), the backend that did not run the entry, and `cause: UnsupportedCause`. |
 | `UnsupportedCause` | `NotSupplied`: the caller supplied no such backend (FR-296); `Untranslatable { construct: UntranslatableConstruct, location: Location }`: the first construct of the entry, in clause-node order, that the backend cannot translate, and its source location; or `EnvironmentRefused(EnvironmentRefusal)`: the host environment refused a resource every entry of that backend needs, so no entry is prepared (the JIT's only member is `ExecutableMemoryRefused`: the operating system denied executable memory, as a hardened Linux does for a `PROT_EXEC` `mmap` or `mprotect`, FR-560). |
@@ -78,9 +78,8 @@ leaf, which depends on no FSL crate (FR-401), so its arm cannot hold
 `fsl-foundation`'s `LimitExceeded` and its `Locus`.
 `PrepareLimitReached { setting, bound, needed }` is the leaf's own,
 locus-free record of a reached prepare limit: `setting` is
-`PrepareSetting::CompileWorkUnits` or `PrepareSetting::CodeBytes`, whose
-`name()` is `prepare.compile_steps` or `prepare.code_bytes`; `bound` is
-the configured value; `needed` is the count or byte size that would exceed it.
+`PrepareSetting::CodeBytes`, named `prepare.code_bytes`. The record carries
+the configured bound and required byte size.
 A prepare limit is checked over the selected entries, not at a source
 location, so the record has no locus. Its O-16 category is incomplete and
 its catalog code is `stage_limit_exceeded`.
@@ -146,8 +145,7 @@ As the trait signatures state.
   unsupported, the prepared value shall return `CallFailure::Unsupported`
   with that entry's `UnsupportedEntry`.
 - When a backend's `prepare` reaches a checked body node to translate, the
-  `prepare` operation shall count one `translation_nodes` visit and poll
-  `&Cancel` before translating the node.
+  `prepare` operation SHALL poll the original cancellation before translation.
 - When a backend's `prepare` has a block of generated code or a built
   artifact to keep, the `prepare` operation SHALL compare its size to
   `code_bytes` and poll `&Cancel` before keeping it.
@@ -171,8 +169,8 @@ As the trait signatures state.
 | FR-294-AC-2 | Passing package bytes, a `ParsedSource` or an unchecked expression to `prepare`, and passing package bytes alone to AOT's typed `generate` step, each fails to compile (`compile_fail` doctests with compiling controls). | Test (TC-778) |
 | FR-294-AC-3 | A test backend standing in for `jit` that cannot run the third of three selected entries returns `Ok` from `prepare`; `unsupported` lists exactly that entry with `UnsupportedEntry { backend: Jit, cause: Untranslatable { construct, location } }`, `construct` and `location` the construct the test backend names; calling the two other entries returns their interpreter results, and calling the third returns `CallFailure::Unsupported` with the same `UnsupportedEntry`. | Test (TC-778) |
 | FR-294-AC-4 | `prepare`, `call` and `evaluate` with a handle already cancelled return `PrepareFailure::Cancelled`, `CallFailure::Cancelled` and `CallFailure::Cancelled`. | Test (TC-778) |
-| FR-294-AC-5 | `PrepareLimits::default()` has finite `compile_steps` and `code_bytes` bounds. A backend whose selected entries require more translation nodes than the configured bound returns `PrepareFailure::Limit` naming `prepare.compile_steps`, the bound and needed count. The interpreter requires no translation nodes or generated-code bytes. | Test (TC-778) |
-| FR-294-AC-6 | A backend prepared over FR-262-AC-1's `count` alone reserves the exact generated byte total before retaining it. At one byte below that total it returns `PrepareFailure::Limit` naming `prepare.code_bytes`, the bound and needed size; at the exact size it returns `Ok`. Cancellation during translation returns `PrepareFailure::Cancelled` and no prepared value. | Test (TC-778) |
+| FR-294-AC-5 | Preparation checks the generated artifact against `prepare.code_bytes`. The interpreter retains no generated artifact. | Test (TC-778) |
+| FR-294-AC-6 | A backend prepared over FR-262-AC-1's `count` alone checks the generated artifact's exact byte size before retaining it. At one byte below that total it returns `PrepareFailure::Limit` naming `prepare.code_bytes`, the bound and needed size; at the exact size it returns `Ok`. Cancellation during translation returns `PrepareFailure::Cancelled` and no prepared value. | Test (TC-778) |
 | FR-294-AC-7 | A test backend standing in for `jit` that does not translate `let`, has no representation for `Decimal` and does not implement one checked operation, prepared over three entries whose first untranslatable constructs are, in clause-node order, a `let`, a `Decimal` parameter and an application of that operation, lists them as `Untranslatable { construct: ExpressionForm("let"), location: Expression(let site) }`, `Untranslatable { construct: ValueType(Decimal), location: FunctionParameter { function: f, slot: s } }` and `Untranslatable { construct: Operation(k), location: Expression(operation site) }`; `k` is the operation's node key, `f` is the declaring function's stable node key, and `s` is that parameter's zero-based argument slot. An entry with a `let` after the operation application names the operation. | Test (TC-778) |
 | FR-294-AC-8 | Interpreter and every linked execution backend run the same `backend_conformance` cases: required fixed scalar and state-clause results; object reads with the fixed answer or typed unsupported form; cancellation; live-frame, storage, value and search limits; typed unsupported selection without fallback. A deliberately faulty backend fails the required scalar case. | Test (TC-780) |
 | FR-294-AC-9 | Calling a genuine prepared JIT function through its borrowed callable entry and through `PreparedEntries::call` with the same caller session limits gives the same result. At one occurrence below the measured frame need each stops with `live-frames`, `evaluation.live_occurrences`, the configured bound and needed amount. At the exact bound both complete. With the original cancellation handle tripped at a reached preparation, native kernel or completed-result-copy checkpoint, each affected path preserves `Requested` or `Deadline` and returns no completed value or prepared artifact from that path. | Test (TC-778) |

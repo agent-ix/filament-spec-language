@@ -94,12 +94,6 @@ published default a caller gets when it does not configure the limit
 (ADR-014 §2, "inherited"),
 except a row marked "required caller-supplied value", which has no default
 below the outer caller.
-`s1.work_units` is the S1 parser visit limit. A caller may set it through the
-command caller-limit entry points or a replay request's `stage_limits`; when
-source is parsed, the configured bound applies to significant-token
-processing. With no caller value, the parser uses the published default. A
-direct `fsl_cst::SyntaxLimits` library caller remains separate from those
-command settings.
 Every limit has no ceiling beyond the width of the quantity it bounds: a
 caller raises or lowers it, and the value is used as given (a limit over a
 `u32` quantity, `model.sequence_maximum`, takes at most `u32::MAX`; FR-506). The requirement that owns each limit defines its counter:
@@ -336,7 +330,6 @@ its row (FR-315 "Size limits").
 | `zone_check.max_symbolic_states` | `max_symbolic_states` | EN-6 zone search | `ZoneCheckLimits` max_symbolic_states | 1048576 zones | FR-239 |
 | `zone_check.max_symbolic_transitions` | `max_symbolic_transitions` | EN-6 zone search | `ZoneCheckLimits` max_symbolic_transitions | 16777216 edges | FR-239 |
 | `zone_check.max_automaton_states` | `max_automaton_states` | EN-6 zone search | `ZoneCheckLimits` max_automaton_states | 1048576 states | FR-239 |
-| `zone_check.max_zone_bytes` | `max_zone_bytes` | EN-6 zone search | `ZoneCheckLimits` max_zone_bytes | 1073741824 bytes | FR-239 |
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 10000000 visits for task-product search and certificate checking | FR-239 |
 | `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
@@ -444,7 +437,7 @@ all `value.*` settings,
 items: `emit.output_bytes`, `expansion.max_candidates`,
 `simulation.max_steps`, all twelve existing `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
-`statistical.*` settings, all five `zone_check.*` settings,
+`statistical.*` settings, the published `zone_check.*` settings,
 `task_product.max_steps`,
 `analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`, `hybrid.max_solver_steps`,
@@ -490,7 +483,7 @@ effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
 work. If `items` requests provider-routed analysis,
 monitor also accepts all twelve existing `model_check.*` settings, all thirteen `exact_prob.*`, all
-four `statistical.*`, all five `zone_check.*`,
+four `statistical.*`, the published `zone_check.*`,
 `analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`,
 `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `hybrid.max_boxes`,
@@ -607,7 +600,7 @@ The operation lists' grouped names expand to these exact `--limit` spellings:
   `statistical.max_sample_steps`.
 - The five `zone_check.*` names are `zone_check.max_symbolic_states`,
   `zone_check.max_symbolic_transitions`,
-  `zone_check.max_automaton_states`, `zone_check.max_zone_bytes`, and
+  `zone_check.max_automaton_states` and
   `zone_check.max_check_work`.
 - The six `smt_encoding.*` names are `smt_encoding.max_constants`,
   `smt_encoding.max_applications`, `smt_encoding.max_monitor_atoms`,
@@ -897,7 +890,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`, whose four fields default to FR-239-AC-7's bounds from the setting table. | Test |
 | FR-255-AC-62 | A monitor caller sets `progress.covered_positions` to 2 and runs FR-993-AC-3's third fingerprinted sample. Batch monitoring returns its original progress-limit result naming `progress.covered_positions` with bound 2. A stepping session that already holds two fingerprints refuses the progress assertion that would cover a third and retains that ledger unchanged, including after a clause has settled. The command's resolved monitor limits carry the caller's 2 into the shared carried-clause limit view; absent the setting they carry its published default. | Test |
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry their resolved model-subject bounds, including normalization, observation, per-expansion candidates, `temporal_evidence.evaluation_steps` as the S6a temporal-node visit bound, and emission, through the declared subject limits. `evaluation_steps` counts temporal-node visits, not evaluator tasks. A caller that sets distinct values sees each unchanged in the limits the route uses. | Test |
-| FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
+| FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` to three distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
 | FR-255-AC-68 | For an output storage denial, the typed failure retains its owner setting, byte bound and needed size. The wire stop contains the shared stop fields and publishes no partial answer. | Test (TC-720) |
 | FR-255-AC-69 | Replay claim binding counts population and member visits against its stage-local search bound and stops before the first visit beyond the bound, without debiting an evaluation or kernel counter. | Test |

@@ -157,7 +157,3 @@ Step 12 verifies FR-255-AC-82.
   evidence omit the packing setting and value. Replay refuses
   `invalid_runtime_input`/`unknown-member` naming the supplied
   `stage_limits` entry before replay work.
-
-  configured bound and reports `s1.work_units` with that bound. The replay
-  request's `stage_limits` override does the same; an omitted caller value
-  retains the published parser default.

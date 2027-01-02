@@ -179,7 +179,7 @@ impl std::fmt::Display for PreparationRefusal {
         if let Some(locus) = self.exceeded.locus() {
             write!(formatter, " at {locus}")?;
         }
-        write!(formatter, "; raise it with `--limit {setting}=<n>`")
+        Ok(())
     }
 }
 
@@ -359,6 +359,9 @@ impl CommandLimits {
     #[implements("FR-255-AC-49")]
     #[implements("FR-255-AC-82")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
+        if !setting.is_configurable() {
+            return false;
+        }
         if matches!(
             setting,
             Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
@@ -1052,6 +1055,7 @@ mod tests {
                 Setting::MonitorPreparationSteps,
                 Setting::CertificateCheckMaxWorkingBytes,
                 Setting::S1WorkUnits,
+                Setting::PrepareCompileSteps,
             ] {
                 assert!(!limits.exposes(setting));
                 assert!(!limits.set_bound(setting, 1));

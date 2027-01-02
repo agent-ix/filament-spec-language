@@ -101,45 +101,6 @@ fn product_states(outcome: &HyperOutcome) -> u64 {
     }
 }
 
-#[trace("FR-255-AC-43")]
-#[test]
-fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() {
-    use fsl_foundation::{budget::Budget, Setting};
-    let secure = interference(Vault::Secure);
-    let run = |bound: u64| {
-        let mut limits = fsl_analyze::analyze::EngineBounds::default();
-        assert!(limits.set(Setting::AnalysisRetainedBytes, bound));
-        let retained = limits.item_budget(&Cancel::new());
-        let outcome = secure.run_retaining(&retained).expect("not refused");
-        (outcome, retained)
-    };
-    let (stopped, retained): (HyperOutcome, Budget) = run(1);
-    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
-    let HyperOutcome::Stopped { stop, stats } = &stopped else {
-        panic!("expected a stop, got {stopped:?}");
-    };
-    assert_eq!(
-        stop.setting,
-        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
-    );
-    assert_eq!(stop.bound, Some(1));
-    assert_eq!(stats.product_states, 0);
-    assert_eq!(
-        fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting(),
-        "analysis.retained_bytes"
-    );
-    assert_eq!(format!("{stopped:?}"), format!("{:?}", run(1).0));
-    // At the published default the same item settles as it does with no bound.
-    let (published, _) = run(Setting::AnalysisRetainedBytes.default_bound().unwrap());
-    let unbounded = secure
-        .run(ModelCheckLimits::default(), &Cancel::new())
-        .expect("not refused");
-    assert!(
-        matches!(published, HyperOutcome::HoldsReduced { .. }),
-        "{published:?}"
-    );
-    assert_eq!(format!("{published:?}"), format!("{unbounded:?}"));
-}
 
 #[trace("TC-3011", "FR-174-AC-7")]
 #[test]

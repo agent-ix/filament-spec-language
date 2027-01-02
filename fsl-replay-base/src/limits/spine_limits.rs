@@ -357,20 +357,12 @@ pub struct LimitAboveReader {
 #[implements("FR-255-AC-24", "FR-255-AC-60", "FR-263-AC-3", "FR-399-AC-5")]
 #[doc(hidden)]
 pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
-    !matches!(
+    setting.is_configurable() && !matches!(
         setting,
         Setting::ExtractionSourceBytes
             | Setting::ExtractionLines
             | Setting::ReplayInputBytes
             | Setting::FormatOutputBytes
-            | Setting::I2NativeJoinStorage
-            | Setting::I2ReadStorageBytes
-            | Setting::EmitUseLocationStorage
-            | Setting::EmitUseLocationSteps
-            | Setting::StorageCheckerBytes
-            | Setting::StorageCacheBytes
-            | Setting::StorageSessionBytes
-            | Setting::StorageBuilderBytes
             | Setting::RenderOutputBytes
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
@@ -382,7 +374,6 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::InspectMaxViewEntries
-            | Setting::PrepareCompileSteps
             | Setting::PrepareCodeBytes
             | Setting::ProgressCoveredPositions
             | Setting::SimulationMaxSteps
@@ -412,15 +403,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorRetainedPositions
             | Setting::MonitorRetainedIdentities
             | Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationSteps
-            | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
-            | Setting::GenerateSteps
-            | Setting::S1WorkUnits
-            | Setting::S3Steps
-            | Setting::EnvironmentSteps
-            | Setting::ModelSteps
-            | Setting::AdmissionSteps
     ) && !setting.is_item_engine_setting()
 }
 
@@ -545,10 +528,15 @@ pub struct StageLimitNameRefusal {
     pub name: String,
 }
 
+/// Collect an operation's resolved settings. Retired diagnostic names have
+/// no limits entry. Use [`Self::with_named`] to validate a caller operand.
 impl FromIterator<(Setting, u64)> for StageLimits {
     fn from_iter<T: IntoIterator<Item = (Setting, u64)>>(entries: T) -> Self {
         Self {
-            stages: entries.into_iter().collect(),
+            stages: entries
+                .into_iter()
+                .filter(|(setting, _)| setting.is_configurable())
+                .collect(),
         }
     }
 }
@@ -580,6 +568,8 @@ mod tests {
             assert!(super::StageLimits::default()
                 .with_named(setting.name(), 0)
                 .is_err());
+            let typed: super::StageLimits = [(setting, 0)].into_iter().collect();
+            assert!(typed.iter().next().is_none());
         }
     }
 }

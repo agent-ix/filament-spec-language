@@ -62,7 +62,6 @@ impl SettingLimits for ZoneCheckLimits {
                 Setting::ZoneCheckMaxAutomatonStates,
                 self.max_automaton_states,
             ),
-            (Setting::ZoneCheckMaxZoneBytes, self.max_zone_bytes),
         ];
         if let Some(work) = self.max_check_work {
             bounds.push((Setting::ZoneCheckMaxCheckWork, work));
@@ -76,7 +75,6 @@ impl SettingLimits for ZoneCheckLimits {
             Setting::ZoneCheckMaxSymbolicStates => &mut self.max_symbolic_states,
             Setting::ZoneCheckMaxSymbolicTransitions => &mut self.max_symbolic_transitions,
             Setting::ZoneCheckMaxAutomatonStates => &mut self.max_automaton_states,
-            Setting::ZoneCheckMaxZoneBytes => &mut self.max_zone_bytes,
             Setting::ZoneCheckMaxCheckWork => {
                 self.max_check_work = Some(bound);
                 return true;
