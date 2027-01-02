@@ -15,7 +15,8 @@ use fsl_eval::simulation::model::{
     AdmittedRoot, BorrowedRelation, PackedLayout, RowKeyExpansionError,
 };
 use fsl_eval::simulation::runtime_contract::{
-    BorrowedRelationKey, ObservationContext, RetainedOriginPublisher, RetainedRowOrigins, StepRef,
+    BorrowedRelationKey, ObservationContext, PreparedOriginReservation, RetainedOriginPublisher,
+    RetainedRowOrigins, StepRef,
 };
 use fsl_eval_kernel::model_rows::{
     CanonicalSegments, ModelRowArena, ModelRowError, ModelRowId, ModelRowReservation, ModelRowSlot,
@@ -57,6 +58,116 @@ pub struct ProductRows {
     arenas: Mutex<Vec<Arc<RwLock<ModelRowArena>>>>,
     row_arenas: Mutex<HashMap<ModelRowId, Arc<RwLock<ModelRowArena>>>>,
     segment_arenas: Mutex<HashMap<u64, Arc<RwLock<ModelRowArena>>>>,
+}
+
+/// Origin custody prepared for one C2 miss. A relation without graph-origin
+/// binding keeps the authenticated token directly; a graph-bound relation
+/// reserves its publisher ordinal until the C2 commit point.
+pub(super) enum PreparedOrigins<'a> {
+    Bound(PreparedOriginReservation<'a>),
+    Unbound(RetainedRowOrigins),
+}
+
+impl PreparedOrigins<'_> {
+    fn commit(self) -> RetainedRowOrigins {
+        match self {
+            Self::Bound(reservation) => reservation.commit(),
+            Self::Unbound(origins) => origins,
+        }
+    }
+}
+
+pub(super) fn prepare_origins<'a>(
+    publisher: &'a mut Option<RetainedOriginPublisher>,
+    row_id: ModelRowId,
+    origins: RetainedRowOrigins,
+) -> Result<PreparedOrigins<'a>, StoreError> {
+    match publisher {
+        Some(publisher) => publisher
+            .prepare_new(row_id, origins)
+            .map(PreparedOrigins::Bound)
+            .map_err(|_| StoreError::new(StoreErrorCode::UnknownId)),
+        None => Ok(PreparedOrigins::Unbound(origins)),
+    }
+}
+
+pub(super) fn reserve_c1_sidecars(
+    c2_len: usize,
+    id: StoreProductStateId,
+    row_ids: &mut Vec<ModelRowId>,
+    origins: &mut Vec<RetainedRowOrigins>,
+) -> Result<(), StoreError> {
+    if c2_len != row_ids.len() || row_ids.len() != origins.len() || id.index() != row_ids.len() {
+        return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+    }
+    row_ids
+        .try_reserve(1)
+        .map_err(|_| StoreError::allocation(std::mem::size_of::<ModelRowId>()))?;
+    origins
+        .try_reserve(1)
+        .map_err(|_| StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>()))?;
+    Ok(())
+}
+
+pub(super) fn commit_c1_sidecars(
+    id: StoreProductStateId,
+    row_id: ModelRowId,
+    prepared: PreparedOrigins<'_>,
+    row_ids: &mut Vec<ModelRowId>,
+    origins: &mut Vec<RetainedRowOrigins>,
+) {
+    debug_assert_eq!(id.index(), row_ids.len());
+    debug_assert_eq!(row_ids.len(), origins.len());
+    row_ids.push(row_id);
+    origins.push(prepared.commit());
+}
+
+/// Couples C1 origin/row custody with the caller's already-prepared product
+/// sidecar. C2 invokes this only at its infallible commit point.
+pub(super) struct PreparedC1ProductCommit<'a, P> {
+    product: P,
+    new_row: Option<(ModelRowId, PreparedOrigins<'a>)>,
+}
+
+pub(super) enum CommittedC1Product<'a, T> {
+    Existing(T),
+    New {
+        row_id: ModelRowId,
+        origins: PreparedOrigins<'a>,
+        output: T,
+    },
+}
+
+impl<'a, P> PreparedC1ProductCommit<'a, P> {
+    pub(super) fn existing(product: P) -> Self {
+        Self {
+            product,
+            new_row: None,
+        }
+    }
+
+    pub(super) fn new(product: P, row_id: ModelRowId, prepared: PreparedOrigins<'a>) -> Self {
+        Self {
+            product,
+            new_row: Some((row_id, prepared)),
+        }
+    }
+}
+
+impl<'a, P: PreparedProductCommit> PreparedProductCommit for PreparedC1ProductCommit<'a, P> {
+    type Output = CommittedC1Product<'a, P::Output>;
+
+    fn commit(self, id: StoreProductStateId) -> Self::Output {
+        if let Some((row_id, prepared)) = self.new_row {
+            CommittedC1Product::New {
+                row_id,
+                origins: prepared,
+                output: self.product.commit(id),
+            }
+        } else {
+            CommittedC1Product::Existing(self.product.commit(id))
+        }
+    }
 }
 
 impl ProductRows {
@@ -430,21 +541,22 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
             let origins = &mut self.origins;
             let allowance = &mut self.allowance;
             let store = &mut self.store;
+            let origin_publisher = &mut self.origin_publisher;
+            let c2_len = store.backend_len();
             let result = rows.reserve_admitted(row, |slot| {
                 let provisional_row_id = slot.id();
                 let fingerprint = row_id_fingerprint(provisional_row_id);
                 let discovered = store.discover_root_by_fingerprint(
                     fingerprint,
                     |_| false,
-                    |_, _ordinal| {
+                    |id, _ordinal| {
+                        reserve_c1_sidecars(c2_len, id, row_ids, origins)?;
                         charge = check_row_retention(allowance, row, &mut retained_limit)?;
-                        row_ids.try_reserve(1).map_err(|_| {
-                            StoreError::allocation(std::mem::size_of::<ModelRowId>())
-                        })?;
-                        origins.try_reserve(1).map_err(|_| {
-                            StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
-                        })?;
-                        let root_origins = root.retain_origins();
+                        let root_origins = prepare_origins(
+                            origin_publisher,
+                            provisional_row_id,
+                            root.retain_origins(),
+                        )?;
                         let payload = match retain(root, ctx) {
                             Ok(payload) => payload,
                             Err(error) => {
@@ -495,8 +607,13 @@ impl<B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>>
         match discovered.map_err(DiscoveryError::Store)? {
             TypedRootDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedRootDiscovery::New(id, _ordinal, (row_id, row_origins, payload)) => {
-                self.record_row(id, Some(row_id), Some(row_origins))
-                    .map_err(DiscoveryError::Store)?;
+                commit_c1_sidecars(
+                    id,
+                    row_id,
+                    row_origins,
+                    &mut self.row_ids,
+                    &mut self.origins,
+                );
                 if let Some(allowance) = &mut self.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
                 }
@@ -617,37 +734,6 @@ impl<'relation, 'system, 'model, B: ExactKeyBackend<K>, K>
     /// Finish storage for the same graph and frontier after settlement.
     pub fn close(&mut self) -> Result<(), StoreError> {
         self.store.close()
-    }
-
-    fn record_row(
-        &mut self,
-        id: StoreProductStateId,
-        retained: Option<ModelRowId>,
-        origins: Option<RetainedRowOrigins>,
-    ) -> Result<(), StoreError> {
-        let ordinal = self.store.discovery_ordinal(id)?;
-        if ordinal != self.row_ids.len() {
-            return Err(StoreError::new(StoreErrorCode::UnknownId));
-        }
-        let row_id = retained.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        let mut origins = origins.ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-        origins = stamp_origins(&mut self.origin_publisher, row_id, origins)?;
-        self.row_ids.push(row_id);
-        self.origins.push(origins);
-        Ok(())
-    }
-}
-
-pub(super) fn stamp_origins(
-    publisher: &mut Option<RetainedOriginPublisher>,
-    row_id: ModelRowId,
-    origins: RetainedRowOrigins,
-) -> Result<RetainedRowOrigins, StoreError> {
-    match publisher {
-        Some(publisher) => publisher
-            .publish_new(row_id, origins)
-            .map_err(|_| StoreError::new(StoreErrorCode::UnknownId)),
-        None => Ok(origins),
     }
 }
 
@@ -772,6 +858,8 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
             let retained_origins = &mut self.origins;
             let allowance = &mut self.allowance;
             let store = &mut self.store;
+            let origin_publisher = &mut self.origin_publisher;
+            let c2_len = store.backend_len();
             let callback_step = step.clone();
             let origin_step = step.clone();
             let result = rows.reserve_admitted(candidate_row, |slot| {
@@ -783,19 +871,16 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
                     parent_row,
                     step,
                     |_| false,
-                    |_| {
+                    |id| {
+                        reserve_c1_sidecars(c2_len, id, row_ids, retained_origins)?;
                         charge =
                             check_row_retention(allowance, candidate_row, &mut retention_limit)?;
-                        row_ids.try_reserve(1).map_err(|_| {
-                            StoreError::allocation(std::mem::size_of::<ModelRowId>())
-                        })?;
-                        retained_origins.try_reserve(1).map_err(|_| {
-                            StoreError::allocation(std::mem::size_of::<RetainedRowOrigins>())
-                        })?;
                         let origins = origin_step.retain_origins().map_err(|error| {
                             origin_error = Some(RowKeyExpansionError::from(error));
                             StoreError::new(StoreErrorCode::UnknownId)
                         })?;
+                        let origins =
+                            prepare_origins(origin_publisher, provisional_row_id, origins)?;
                         let payload = match on_miss(callback_step, ctx) {
                             Ok(payload) => payload,
                             Err(error) => {
@@ -849,39 +934,13 @@ impl<'p, 'r, 's, 'm, B: ExactKeyBackend<Vec<u8>> + TypedExactKeyBackend<Vec<u8>>
         match discovered.map_err(DiscoveryError::Store)? {
             TypedDiscovery::Existing(id) => Ok(CheckedStepDiscovery::Existing(id)),
             TypedDiscovery::New(id, (row_id, origins, payload)) => {
-                self.record_row(id, row_id, Some(origins))?;
+                commit_c1_sidecars(id, row_id, origins, &mut self.row_ids, &mut self.origins);
                 if let Some(allowance) = self.allowance {
                     allowance.used = allowance.used.saturating_add(charge);
                 }
                 Ok(CheckedStepDiscovery::New(id, payload))
             }
         }
-    }
-}
-
-impl<B: ExactKeyBackend<K>, K> ParentPublisher<'_, '_, '_, '_, B, K> {
-    fn record_row<E>(
-        &mut self,
-        id: StoreProductStateId,
-        row_id: ModelRowId,
-        origins: Option<RetainedRowOrigins>,
-    ) -> Result<(), DiscoveryError<E>> {
-        let ordinal = self
-            .store
-            .discovery_ordinal(id)
-            .map_err(DiscoveryError::Store)?;
-        if ordinal != self.row_ids.len() {
-            return Err(DiscoveryError::Store(StoreError::new(
-                StoreErrorCode::UnknownId,
-            )));
-        }
-        let origins = origins
-            .ok_or_else(|| DiscoveryError::Store(StoreError::new(StoreErrorCode::UnknownId)))?;
-        let origins = stamp_origins(self.origin_publisher, row_id, origins)
-            .map_err(DiscoveryError::Store)?;
-        self.row_ids.push(row_id);
-        self.origins.push(origins);
-        Ok(())
     }
 }
 
