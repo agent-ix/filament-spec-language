@@ -910,10 +910,13 @@ mod tests {
         let storage = StorageBudget::new(StorageClass::Builder, bytes);
         let ctx = EvalContext::route_root_with_owner(&bounds, storage);
         let mut verdict = Verdict::True;
+        let mut preflight = Preflight::default();
+        let mut distribution = Distribution::Choices(&mut preflight);
         merge_verdict(
             &mut verdict,
             Undecided(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
-            String::new,
+            format_args!("undefined"),
+            &mut distribution,
             &ctx,
         )
         .unwrap();
@@ -921,11 +924,18 @@ mod tests {
             panic!("the original typed reason must still be owned");
         };
         assert!(matches!(
-            &partials[0].1,
+            &partials.readings.first().unwrap().1,
             ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)
         ));
 
-        merge_verdict(&mut verdict, False, || panic!("false needs no name"), &ctx).unwrap();
+        merge_verdict(
+            &mut verdict,
+            False,
+            format_args!(""),
+            &mut distribution,
+            &ctx,
+        )
+        .unwrap();
         assert!(matches!(verdict, Verdict::False));
         assert!(ctx.builder().reserve(bytes).is_ok());
     }
