@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 use tl_mltl::discrete::{
     AtomAnswer, AtomCell, ExecutionHost, ExecutionRegistryIdentity, HostStop, PlanPreparationError,
     PreparationLimits, PreparedPlan, StorageReservation, TemporalAtoms, TemporalCompileError,
-    TemporalError, TemporalProgram, TemporalPullLoopAdmission, TemporalPullLoopScope,
+    TemporalError, TemporalProgram,
     TemporalReadError, TemporalTransition,
 };
 use tl_mltl::AtomCellKey;
@@ -154,25 +154,21 @@ pub struct TemporalPositionProgress<T = TemporalTransition> {
 }
 
 /// Exact position-owned C4 atom source for one TL progression call.
-pub struct TemporalPositionAtoms<'read, 'owner, 'authority> {
+pub struct TemporalPositionAtoms<'read, 'owner> {
     position: u64,
     atoms: &'read [(FormulaNodeId, usize)],
     reader: Option<&'read mut BoundAtomReader<'owner>>,
-    authorize_loop: Option<&'read mut TemporalLoopAuthority<'authority>>,
     diagnostics: Vec<(FormulaNodeId, TemporalRowError)>,
     eligible: Option<bool>,
 }
 
-impl TemporalPositionAtoms<'_, '_, '_> {
+impl TemporalPositionAtoms<'_, '_> {
     pub(super) fn activation_eligible(&self) -> Option<bool> {
         self.eligible
     }
 }
 
-/// Authorization supplied by the product owner for its precise closing target.
-pub type TemporalLoopAuthority<'a> = dyn FnMut(&TemporalPullLoopScope<'_>) -> bool + 'a;
-
-impl TemporalAtoms for TemporalPositionAtoms<'_, '_, '_> {
+impl TemporalAtoms for TemporalPositionAtoms<'_, '_> {
     type Error = TemporalRowError;
 
     fn read(&mut self, key: AtomCellKey) -> Result<AtomAnswer, Self::Error> {
@@ -202,17 +198,7 @@ impl TemporalAtoms for TemporalPositionAtoms<'_, '_, '_> {
     }
 }
 
-impl TemporalPullLoopAdmission for TemporalPositionAtoms<'_, '_, '_> {
-    fn admits(&mut self, scope: &TemporalPullLoopScope<'_>) -> bool {
-        scope.closing_position() == self.position
-            && self
-                .authorize_loop
-                .as_mut()
-                .is_some_and(|authorize| authorize(scope))
-    }
-}
-
-impl TemporalPositionAtoms<'_, '_, '_> {
+impl TemporalPositionAtoms<'_, '_> {
     fn settle<T>(
         self,
         result: Result<T, TemporalReadError<TemporalRowError>>,
@@ -388,8 +374,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
 
     /// Progress TL within one authenticated C4 visit and return owned branches.
     ///
-    /// `position` is the product's semantic stream position. The optional
-    /// closing authority validates the exact loop scope before any atom read.
+    /// `position` is the product's semantic stream position.
     #[implements("FR-1097-AC-10")]
     pub fn progress_position<T>(
         &self,
@@ -398,10 +383,9 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         read: TemporalPositionRead<'_>,
         position: u64,
-        authorize_loop: Option<&mut TemporalLoopAuthority<'_>>,
         progress: impl FnOnce(
             &TemporalProgram,
-            &mut TemporalPositionAtoms<'_, '_, '_>,
+            &mut TemporalPositionAtoms<'_, '_>,
         ) -> Result<Vec<T>, TemporalReadError<TemporalRowError>>,
     ) -> Result<TemporalPositionProgress<T>, TemporalRowError> {
         let mut result = TemporalPositionProgress {
@@ -419,7 +403,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                 &mut result.captures,
                 |reader, eligible| {
                     self.plan
-                        .progress(reader, eligible, position, authorize_loop, progress)
+                        .progress(reader, eligible, position, progress)
                 },
             )?
             .unwrap_or_default();
@@ -439,7 +423,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         eval: &mut EvalContext<'_>,
         progress: impl FnOnce(
             &TemporalProgram,
-            &mut TemporalPositionAtoms<'_, '_, '_>,
+            &mut TemporalPositionAtoms<'_, '_>,
         ) -> Result<Vec<T>, TemporalReadError<TemporalRowError>>,
     ) -> Result<TemporalPositionProgress<T>, TemporalRowError> {
         let original = letters
@@ -468,7 +452,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
                     &mut result.captures,
                     |reader, eligible| {
                         self.plan
-                            .progress(reader, eligible, position, None, progress)
+                            .progress(reader, eligible, position, progress)
                     },
                 ));
             })
@@ -562,17 +546,15 @@ impl TemporalRowPlan {
         reader: Option<&mut BoundAtomReader<'_>>,
         eligible: Option<bool>,
         position: u64,
-        authorize_loop: Option<&mut TemporalLoopAuthority<'_>>,
         progress: impl FnOnce(
             &TemporalProgram,
-            &mut TemporalPositionAtoms<'_, '_, '_>,
+            &mut TemporalPositionAtoms<'_, '_>,
         ) -> Result<Vec<T>, TemporalReadError<TemporalRowError>>,
     ) -> Result<Vec<T>, TemporalRowError> {
         let mut source = TemporalPositionAtoms {
             position,
             atoms: &self.atoms,
             reader,
-            authorize_loop,
             diagnostics: Vec::new(),
             eligible,
         };
@@ -991,7 +973,6 @@ mod tests {
                 position: 9,
                 atoms: &atoms,
                 reader: Some(&mut read),
-                authorize_loop: None,
                 diagnostics: Vec::new(),
                 eligible: None,
             };

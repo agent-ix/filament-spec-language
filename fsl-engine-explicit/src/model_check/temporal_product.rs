@@ -33,7 +33,7 @@ use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 pub(crate) mod proof;
 mod row_adapter;
 pub use row_adapter::{
-    reserve_temporal_storage, TemporalLoopAuthority, TemporalPositionAtoms,
+    reserve_temporal_storage, TemporalPositionAtoms,
     TemporalPositionProgress, TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter,
     TemporalRowError,
 };
@@ -461,7 +461,6 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         context: &ObservationContext<'_>,
         reader: &mut BorrowedPredicateReader<'_, '_, 's, 'm>,
         cancel: &Cancel,
-        authority: Option<&mut TemporalLoopAuthority<'_>>,
     ) -> Result<Vec<TemporalTransition>, TemporalProductError> {
         let observation = TemporalVisit {
             position: visit.position,
@@ -471,7 +470,6 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
             closure: visit.closure,
         };
         let cancel = CallerCancel(cancel);
-        let checked_loop = authority.is_some();
         self.adapter
             .progress_position(
                 reader,
@@ -481,16 +479,7 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
                     captures: self.binding.captures,
                 },
                 visit.position,
-                authority,
                 |program, atoms| match previous {
-                    Some(state) if checked_loop => program.advance_pull_checked_loop(
-                        self.binding.identity,
-                        state,
-                        observation,
-                        atoms,
-                        self.binding.limits,
-                        Some(&cancel),
-                    ),
                     Some(state) => program.advance_pull_for_binding_cancellable(
                         self.binding.identity,
                         state,
@@ -523,7 +512,7 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         mut reader: BorrowedPredicateReader<'_, '_, 's, 'm>,
         cancel: &Cancel,
     ) -> Result<TemporalProductBranches, TemporalProductError> {
-        self.visit(None, visit, context, &mut reader, cancel, None)
+        self.visit(None, visit, context, &mut reader, cancel)
             .map(TemporalProductBranches)
     }
 
@@ -538,32 +527,8 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
         mut reader: BorrowedPredicateReader<'_, '_, 's, 'm>,
         cancel: &Cancel,
     ) -> Result<TemporalProductBranches, TemporalProductError> {
-        self.visit(Some(state), &visit, context, &mut reader, cancel, None)
+        self.visit(Some(state), &visit, context, &mut reader, cancel)
             .map(TemporalProductBranches)
-    }
-
-    /// Advance a bounded counted loop through the closing visit's C5 authority.
-    /// The authority checks the original closing step and its retained target.
-    /// TL runs that check under the same authenticated loan before demanding cells.
-    #[implements("FR-1097-AC-10", "FR-1097-AC-11")]
-    pub fn advance_checked_loop(
-        &self,
-        state: &TemporalState,
-        visit: TemporalProductVisit<'_>,
-        context: &ObservationContext<'_>,
-        mut reader: BorrowedPredicateReader<'_, '_, 's, 'm>,
-        cancel: &Cancel,
-        authority: &mut TemporalLoopAuthority<'_>,
-    ) -> Result<TemporalProductBranches, TemporalProductError> {
-        self.visit(
-            Some(state),
-            &visit,
-            context,
-            &mut reader,
-            cancel,
-            Some(authority),
-        )
-        .map(TemporalProductBranches)
     }
 }
 
@@ -619,7 +584,6 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
                 context,
                 read,
                 visit.position,
-                None,
                 |program, atoms| self.advance(program, atoms, previous, visit, cancel),
             )
             .map_err(progress_failure)
@@ -656,7 +620,7 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
     fn advance(
         &self,
         program: &TemporalProgram,
-        atoms: &mut TemporalPositionAtoms<'_, '_, '_>,
+        atoms: &mut TemporalPositionAtoms<'_, '_>,
         previous: Option<&TemporalLiveState>,
         visit: &TemporalProductVisit<'_>,
         cancel: &Cancel,

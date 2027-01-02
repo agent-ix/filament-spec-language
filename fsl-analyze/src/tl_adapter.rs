@@ -4,7 +4,7 @@
 //! and result envelope composition remain at the command edge.
 
 pub use fsl_engine_explicit::model_check::temporal_product::{
-    TemporalLoopAuthority, TemporalPositionAtoms, TemporalPositionProgress, TemporalPositionRead,
+    TemporalPositionAtoms, TemporalPositionProgress, TemporalPositionRead,
     TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
 };
 

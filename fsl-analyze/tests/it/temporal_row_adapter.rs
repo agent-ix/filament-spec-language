@@ -182,7 +182,6 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                     &context,
                     TemporalPositionRead::Activation,
                     0,
-                    None,
                     |program, source| {
                         program.initial_pull_for_binding_cancellable(
                             program.positive_root(),
@@ -385,7 +384,6 @@ impl SuccessorSink for TlSuccessor<'_, '_, '_, '_> {
                     captures: self.captures,
                 },
                 1,
-                None,
                 |program, source| {
                     program.advance_pull_for_binding_cancellable(
                         TemporalBindingIdentity::new(0),

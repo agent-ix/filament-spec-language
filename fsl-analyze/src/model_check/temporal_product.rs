@@ -749,7 +749,7 @@ mod tests {
         row: fsl_eval_kernel::row_view::RowRef<'a>,
         target: &'a TemporalState,
         cancel: &'a Cancel,
-        closed: bool,
+        refused: bool,
     }
 
     impl SuccessorSink for ClosingVisit<'_, '_, '_, '_> {
@@ -767,44 +767,26 @@ mod tests {
             assert_eq!(context.current_state(), Some(self.row));
             let visit = || TemporalProductVisit {
                 position: 1,
-                counted_edge: false,
+                counted_edge: true,
                 active: false,
                 closure: TemporalClosure::Loop { target: self.target },
             };
-            let authorizations = std::cell::Cell::new(0);
-            let mut authorize = |scope: &tl_mltl::discrete::TemporalPullLoopScope<'_>| {
-                authorizations.set(authorizations.get() + 1);
-                scope.target() == self.target
-                    && scope.target_position() == 0
-                    && scope.closing_position() == 1
-                    && !scope.counted_edge()
-            };
-            let foreign = self.product.advance_checked_loop(
-                self.target, visit(), &context, self.foreign.predicate_reader(eval), self.cancel, &mut authorize,
+            let foreign = self.product.advance(
+                self.target, visit(), &context, self.foreign.predicate_reader(eval), self.cancel,
             );
             assert!(matches!(foreign, Err(TemporalProductError::Read(TemporalRowError::Observation(_)))));
-            assert_eq!(authorizations.get(), 0);
-
-            let stale = self.product.advance_checked_loop(
+            let ordinary = self.product.advance(
                 self.target, visit(), &context, self.relation.predicate_reader(eval), self.cancel,
-                &mut |scope| scope.closing_position() == 2,
             );
-            assert!(matches!(stale, Err(TemporalProductError::Temporal(TemporalError::InvalidClosure))));
-
-            self.product.advance_checked_loop(
-                self.target, visit(), &context, self.relation.predicate_reader(eval), self.cancel, &mut authorize,
-            )?.emit_successors(&mut |_, edge: TemporalProductEdge| {
-                self.closed |= edge.loop_target.as_ref() == Some(self.target);
-                Ok::<_, ProgressFailure>(())
-            })?;
-            assert_eq!(authorizations.get(), 1);
+            assert!(matches!(ordinary, Err(TemporalProductError::Temporal(TemporalError::InvalidClosure))));
+            self.refused = true;
             Ok(())
         }
     }
 
     #[test]
     #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
-    fn c5_checked_loop_uses_the_closing_loan_and_rejects_stale_authority() {
+    fn c5_bounded_ordinary_loop_is_refused_with_its_real_closing_row() {
         with_counter_product(
             "eventually[0,0] holds(c.value = 1)",
             "post Inc using v on M::Counter::inc { self.value = pre(self.value) }\n",
@@ -815,7 +797,7 @@ mod tests {
                     cutoff: None,
                     active: true,
                 },
-                distance: DistanceMode::Counted,
+                distance: DistanceMode::Position,
                 activation: TemporalActivationMode::Origin,
             },
             |product, relation, foreign, initial, eval| {
@@ -838,10 +820,10 @@ mod tests {
                     };
                     let parent = relation.context(NativeParentOrdinal(0), root.row())?;
                     let mut sink = ClosingVisit {
-                        product, relation, foreign, row: root.row(), target, cancel: &cancel, closed: false,
+                        product, relation, foreign, row: root.row(), target, cancel: &cancel, refused: false,
                     };
                     relation.expand(root.row(), &parent, eval, &mut ExpansionScratch::new(&mut []), &mut sink)?;
-                    assert!(sink.closed);
+                    assert!(sink.refused);
                     Ok::<_, ProgressFailure>(())
                 }).unwrap();
             },
