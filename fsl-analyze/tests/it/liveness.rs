@@ -583,6 +583,24 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     ));
 }
 
+#[test]
+#[trace("TC-521", "FR-126-AC-5")]
+fn the_automaton_limit_counts_distinct_countdown_remainders() {
+    let fixture = counter(document(false), "", "eventually[5,*] holds(c.value = 0)");
+    let mut limits = ModelCheckLimits::default();
+    limits.max_automaton_states = 2;
+    let outcome = fixture.run(is_zero, None, limits, UNLIMITED, &Cancel::new())
+        .expect("the checked countdown is runnable");
+    let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+        panic!("the third distinct remainder exceeds the configured bound: {outcome:?}");
+    };
+    crate::liveness_support::assert_stop(
+        stop,
+        ModelCheckLimit::MaxAutomatonStates.stop_record(2, None),
+    );
+    assert_eq!(stats.automaton_states, 2);
+}
+
 /// FR-126 "Determinism" for a TP-4 item: two runs of one request give equal
 /// outcomes and byte-equal counterexamples.
 #[trace("TC-521")]

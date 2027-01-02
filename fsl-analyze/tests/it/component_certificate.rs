@@ -1224,6 +1224,13 @@ fn reached_history_debts_are_checked_across_the_counter_product() {
             ..
         })
     ));
+
+    let before_origin = counter(
+        crate::counter::document(false),
+        "",
+        "eventually once[1,2] eventually[0,2] holds(c.value = 3)",
+    );
+    before_origin.certified(is_three);
 }
 
 #[test]

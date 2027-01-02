@@ -5642,6 +5642,9 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
+            AutomatonError::Allocation { requested } => stopped_refusal(Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes: requested },
+            )).into(),
             AutomatonError::Cancelled(source) => Finish::Stopped(cancelled_stop(source)).into(),
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
