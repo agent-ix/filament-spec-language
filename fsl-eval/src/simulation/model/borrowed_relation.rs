@@ -672,7 +672,15 @@ impl BorrowedRelation<'_, '_> {
                 return Err(stop(BROKEN).into());
             }
             sink.preflight_complete(eval)?;
-            StagedStep::publish(&prepared, self, row, context, eval, sink)?;
+            StagedStep::publish(
+                &prepared,
+                self,
+                row,
+                context,
+                fsl_foundation::native_execution_limits::ResidentUsage::default(),
+                eval,
+                sink,
+            )?;
             return Ok(ExpansionSummary {
                 #[cfg(feature = "engine-probe")]
                 binding_positions: 1,

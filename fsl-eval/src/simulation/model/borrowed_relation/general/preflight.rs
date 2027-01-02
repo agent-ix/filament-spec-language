@@ -539,6 +539,7 @@ impl StagedStep {
         relation: &BorrowedRelation<'_, '_>,
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
+        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -548,7 +549,7 @@ impl StagedStep {
             action,
             arguments: &staged.arguments,
         };
-        Self::publish_labeled(staged, relation, parent, context, &label, eval, sink)
+        Self::publish_labeled(staged, relation, parent, context, &label, usage, eval, sink)
     }
 
     pub(super) fn publish_labeled<S: SuccessorSink>(
@@ -557,6 +558,7 @@ impl StagedStep {
         parent: RowRef<'_>,
         context: &ObservationContext<'_>,
         label: &dyn TransitionLabel,
+        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
@@ -571,49 +573,49 @@ impl StagedStep {
             .unwrap_or(parent);
         let layout = &*relation.layout;
         let post_state = layout.canonical_row_view(post).map_err(read_failure)?;
-        let loans = try_collect(
-            step.arguments
-                .iter()
-                .map(|(_, value)| ValueLoan::new(layout, relation.system.types, value, eval)),
-        )?
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-        let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
-        let result = step
-            .result
-            .as_ref()
-            .map(|result| ValueLoan::new(layout, relation.system.types, result, eval))
-            .transpose()?;
-        let ranks = action.ranks(step.binding);
-        let effects = try_collect(step.effects.iter().map(Effect::view))?;
-        let loan = StepRef {
-            parent,
-            post_state,
-            operation: &action.application.key,
-            receiver: Some(&action.receiver),
-            arguments: &arguments,
-            exact_arguments: &step.arguments,
-            argument_ranks: &ranks,
-            occurrence: step.occurrence,
-            choice: NativeRank::Present(step.choice),
-            result: result.as_ref().map(ValueLoan::view),
-            exact_result: step.result.as_ref(),
-            effects: StepEffects::Bound(&effects),
-            prepared: Some(staged),
-            parent_origins: context.parent_origins,
-            origins: step.origins.as_ref(),
-            authenticated_origins: context.origin_custody.is_authenticated(),
-            history: context.history,
-            clocks: context.clocks,
-            label,
-        };
-        sink.observe(
-            if step.unchanged {
-                ExpansionEvent::EnabledSelfLoop(loan)
-            } else {
-                ExpansionEvent::Enabled(loan)
-            },
+        with_step_loans(
+            layout,
+            relation.system.types,
+            action,
+            step.binding,
+            &step.arguments,
+            step.result.as_ref(),
+            step.effects.iter().map(Effect::view),
+            step.effects.len(),
+            usage,
             eval,
+            sink,
+            |arguments, result, ranks, effects, eval, sink| {
+                let loan = StepRef {
+                    parent,
+                    post_state,
+                    operation: &action.application.key,
+                    receiver: Some(&action.receiver),
+                    arguments,
+                    exact_arguments: &step.arguments,
+                    argument_ranks: ranks,
+                    occurrence: step.occurrence,
+                    choice: NativeRank::Present(step.choice),
+                    result,
+                    exact_result: step.result.as_ref(),
+                    effects: StepEffects::Bound(effects),
+                    prepared: Some(staged),
+                    parent_origins: context.parent_origins,
+                    origins: step.origins.as_ref(),
+                    authenticated_origins: context.origin_custody.is_authenticated(),
+                    history: context.history,
+                    clocks: context.clocks,
+                    label,
+                };
+                sink.observe(
+                    if step.unchanged {
+                        ExpansionEvent::EnabledSelfLoop(loan)
+                    } else {
+                        ExpansionEvent::Enabled(loan)
+                    },
+                    eval,
+                )
+            },
         )
     }
 }

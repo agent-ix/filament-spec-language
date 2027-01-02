@@ -91,6 +91,7 @@ impl Ord for Selected {
 
 pub(super) struct Reselection {
     pub(super) phase: Phase,
+    pub(super) delivery_usage: ResidentUsage,
     after: Option<(Key, StorageLease, Option<StorageLease>)>,
     selected: BinaryHeap<Selected>,
     backing: Option<StorageLease>,
@@ -114,6 +115,7 @@ impl Reselection {
     pub(super) fn new(phase: Phase) -> Self {
         Self {
             phase,
+            delivery_usage: ResidentUsage::default(),
             after: None,
             selected: BinaryHeap::new(),
             backing: None,
@@ -839,6 +841,7 @@ impl Reselection {
                 relation,
                 parent,
                 context,
+                self.delivery_usage,
                 eval,
                 sink,
             )?;
@@ -881,7 +884,16 @@ impl Reselection {
             else {
                 return Err(stop(BROKEN).into());
             };
-            finding |= publish_event(&event, None, relation, parent, context, eval, sink)?;
+            finding |= publish_event(
+                &event,
+                None,
+                relation,
+                parent,
+                context,
+                self.delivery_usage,
+                eval,
+                sink,
+            )?;
             self.rank_watermark = Some(source);
         }
     }
@@ -907,6 +919,7 @@ fn publish_event<S: SuccessorSink>(
     relation: &BorrowedRelation<'_, '_>,
     parent: RowRef<'_>,
     context: &ObservationContext<'_>,
+    usage: ResidentUsage,
     eval: &mut EvalContext<'_>,
     sink: &mut S,
 ) -> Result<bool, S::Error> {
@@ -930,10 +943,10 @@ fn publish_event<S: SuccessorSink>(
             observe_rejection(*occurrence, reason.as_deref(), eval, sink)?;
         }
         Event::Successor(step) => match key {
-            Some(key) => {
-                StagedStep::publish_labeled(step, relation, parent, context, key, eval, sink)?
-            }
-            None => StagedStep::publish(step, relation, parent, context, eval, sink)?,
+            Some(key) => StagedStep::publish_labeled(
+                step, relation, parent, context, key, usage, eval, sink,
+            )?,
+            None => StagedStep::publish(step, relation, parent, context, usage, eval, sink)?,
         },
     }
     Ok(false)

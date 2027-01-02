@@ -41,7 +41,8 @@ use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 /// Typed refusal from encoding a checked state into its canonical row.
 pub type PackedLayoutEncodeError = super::super::runtime_contract::RowLayoutError;
 type AdmitRowPayload<'a> = dyn FnMut(usize, usize) -> Result<(), PackedLayoutEncodeError> + 'a;
-type AdmitPayloadScratch<'a> = dyn FnMut(usize) -> Result<(), PackedLayoutEncodeError> + 'a;
+pub(super) type AdmitPayloadScratch<'a> =
+    dyn FnMut(usize) -> Result<(), PackedLayoutEncodeError> + 'a;
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -122,7 +123,7 @@ struct EncodedPayload {
     clocks: Vec<(usize, filament_exact::UniverseId)>,
 }
 
-struct PayloadGrowth<'a, 'f> {
+pub(super) struct PayloadGrowth<'a, 'f> {
     base: usize,
     admit: &'a mut AdmitPayloadScratch<'f>,
 }
@@ -132,6 +133,9 @@ fn capacity_bytes<T>(values: &Vec<T>) -> usize {
 }
 
 impl<'f> PayloadGrowth<'_, 'f> {
+    pub(super) fn new<'a>(admit: &'a mut AdmitPayloadScratch<'f>) -> PayloadGrowth<'a, 'f> {
+        PayloadGrowth { base: 0, admit }
+    }
     fn nested(&mut self, bytes: usize) -> PayloadGrowth<'_, 'f> {
         PayloadGrowth {
             base: self.base.saturating_add(bytes),
@@ -2067,7 +2071,7 @@ impl PackedLayout {
         Self::node_identity_bytes_inner(key, bounds, None)
     }
 
-    fn node_identity_bytes_admitted(
+    pub(super) fn node_identity_bytes_admitted(
         key: &filament_exact::NodeKey,
         bounds: &Bounds,
         growth: &mut PayloadGrowth<'_, '_>,
@@ -2219,7 +2223,7 @@ impl PackedLayout {
         )
     }
 
-    fn reference_identity_bytes_admitted(
+    pub(super) fn reference_identity_bytes_admitted(
         reference: &ObjectReference,
         bounds: &Bounds,
         growth: &mut PayloadGrowth<'_, '_>,

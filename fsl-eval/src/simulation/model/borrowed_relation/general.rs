@@ -779,6 +779,99 @@ fn try_collect<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, Expansio
     Ok(values)
 }
 
+fn step_array<T>(capacity: usize) -> Result<Vec<T>, ExpansionFailure> {
+    let mut array = Vec::new();
+    array.try_reserve_exact(capacity).map_err(|_| {
+        ExpansionFailure::allocation(capacity.saturating_mul(std::mem::size_of::<T>()))
+    })?;
+    Ok(array)
+}
+
+fn with_step_loans<'a, S: SuccessorSink>(
+    layout: &'a PackedLayout,
+    types: &TypeEnvironment,
+    action: &ActionBinding<'_>,
+    rank: u128,
+    exact_arguments: &'a [(String, Value)],
+    exact_result: Option<&'a Value>,
+    effects: impl Iterator<Item = RowUpdate<'a>>,
+    effect_count: usize,
+    base: ResidentUsage,
+    eval: &mut EvalContext<'_>,
+    sink: &mut S,
+    publish: impl FnOnce(
+        &[ValueRef<'_>],
+        Option<ValueRef<'_>>,
+        &[NativeRank],
+        &[RowUpdate<'_>],
+        &mut EvalContext<'_>,
+        &mut S,
+    ) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    let array_bytes = exact_arguments
+        .len()
+        .saturating_mul(std::mem::size_of::<ValueLoan<'_>>() + std::mem::size_of::<ValueRef<'_>>())
+        .saturating_add(
+            action
+                .radices
+                .len()
+                .saturating_mul(std::mem::size_of::<NativeRank>()),
+        )
+        .saturating_add(effect_count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()));
+    let reserve = |sink: &mut S, bytes: usize| {
+        let mut usage = base;
+        usage.merge_workspace_bytes += bytes as u128;
+        sink.resize_producer(usage)
+    };
+    let published = (|| {
+        reserve(sink, array_bytes)?;
+        let mut loans = step_array(exact_arguments.len())?;
+        let mut held = array_bytes;
+        for (_, value) in exact_arguments {
+            let loan = ValueLoan::new(layout, types, value, eval, &mut |bytes| {
+                reserve(sink, held.saturating_add(bytes))
+            })?;
+            held = held.saturating_add(loan.retained_identity_bytes());
+            loans.push(loan);
+        }
+        let result = exact_result
+            .map(|value| {
+                ValueLoan::new(layout, types, value, eval, &mut |bytes| {
+                    reserve(sink, held.saturating_add(bytes))
+                })
+            })
+            .transpose()?;
+        held = held.saturating_add(
+            result
+                .as_ref()
+                .map_or(0, ValueLoan::retained_identity_bytes),
+        );
+        reserve(sink, held)?;
+        let mut arguments = step_array(loans.len())?;
+        arguments.extend(loans.iter().map(ValueLoan::view));
+        let ranks = action.ranks(rank);
+        let mut updates = step_array(effect_count)?;
+        for effect in effects {
+            if updates.len() == effect_count {
+                return Err(stop(BROKEN).into());
+            }
+            updates.push(effect);
+        }
+        publish(
+            &arguments,
+            result.as_ref().map(ValueLoan::view),
+            &ranks,
+            &updates,
+            eval,
+            sink,
+        )
+    })();
+    let released = sink.resize_producer(base);
+    published?;
+    released?;
+    Ok(())
+}
+
 impl ActionBinding<'_> {
     fn can_report_findings(&self) -> bool {
         let clauses = &self.application.clauses;
@@ -1189,23 +1282,27 @@ impl BorrowedRelation<'_, '_> {
                                     sink: &mut S| {
                         let mut usage = projection.resident_usage(base_usage);
                         sink.resize_producer(usage)?;
-                        let mut capacity = StageCapacity {
-                            usage: &mut usage,
-                            resize: &mut |usage| sink.resize_producer(usage),
+                        let expanded = {
+                            let mut capacity = StageCapacity {
+                                usage: &mut usage,
+                                resize: &mut |usage| sink.resize_producer(usage),
+                            };
+                            self.traverse_general(
+                                parent,
+                                context,
+                                eval,
+                                scratch,
+                                Distribution::<NoSink>::Reselect {
+                                    packed: &packed,
+                                    projection,
+                                    observes_disabled,
+                                    capacity: &mut capacity,
+                                },
+                                owner,
+                            )
                         };
-                        self.traverse_general(
-                            parent,
-                            context,
-                            eval,
-                            scratch,
-                            Distribution::<NoSink>::Reselect {
-                                packed: &packed,
-                                projection,
-                                observes_disabled,
-                                capacity: &mut capacity,
-                            },
-                            owner,
-                        )
+                        projection.delivery_usage = usage;
+                        expanded
                     };
                     if projection.rank_only() {
                         summary.finding |=
@@ -3051,6 +3148,17 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                         system.types,
                         &action_label,
                         unchanged,
+                        if self.candidate_payload_bytes == 0 {
+                            ResidentUsage::default()
+                        } else {
+                            ResidentUsage {
+                                candidate_tile_rows: 1,
+                                candidate_tile_bytes: layout.row_schema().byte_len() as u128
+                                    + self.candidate_payload_bytes,
+                                merge_workspace_bytes: self.candidate_scratch_bytes,
+                                ..ResidentUsage::default()
+                            }
+                        },
                         eval,
                         *sink,
                     )?;
@@ -3948,54 +4056,56 @@ impl StepLoan<'_> {
         types: &TypeEnvironment,
         label: &dyn TransitionLabel,
         unchanged: bool,
+        usage: ResidentUsage,
         eval: &mut EvalContext<'_>,
         sink: &mut S,
     ) -> Result<(), S::Error> {
         let action = self.invocation.action;
         let exact_arguments = self.invocation.arguments;
-        let loans = try_collect(
-            exact_arguments
-                .iter()
-                .map(|(_, value)| ValueLoan::new(layout, types, value, eval)),
-        )?
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-        let arguments = try_collect(loans.iter().map(ValueLoan::view))?;
-        let result = self
-            .result
-            .map(|value| ValueLoan::new(layout, types, value, eval))
-            .transpose()?;
-        let ranks = action.ranks(self.invocation.rank);
-        let effects = try_collect(self.effects.updates())?;
         let post_state = layout.canonical_row_view(self.post).map_err(read_failure)?;
-        let step = StepRef {
-            parent,
-            post_state,
-            operation: &action.application.key,
-            receiver: Some(&action.receiver),
-            arguments: &arguments,
+        with_step_loans(
+            layout,
+            types,
+            action,
+            self.invocation.rank,
             exact_arguments,
-            argument_ranks: &ranks,
-            occurrence: self.occurrence,
-            choice: NativeRank::Present(self.choice),
-            result: result.as_ref().map(ValueLoan::view),
-            exact_result: self.result,
-            effects: StepEffects::Bound(&effects),
-            prepared: None,
-            parent_origins: context.parent_origins,
-            origins: self.origins,
-            authenticated_origins: context.origin_custody.is_authenticated(),
-            history: context.history,
-            clocks: context.clocks,
-            label,
-        };
-        sink.observe(
-            if unchanged {
-                ExpansionEvent::EnabledSelfLoop(step)
-            } else {
-                ExpansionEvent::Enabled(step)
-            },
+            self.result,
+            self.effects.updates(),
+            self.effects.len(),
+            usage,
             eval,
+            sink,
+            |arguments, result, ranks, effects, eval, sink| {
+                let step = StepRef {
+                    parent,
+                    post_state,
+                    operation: &action.application.key,
+                    receiver: Some(&action.receiver),
+                    arguments,
+                    exact_arguments,
+                    argument_ranks: ranks,
+                    occurrence: self.occurrence,
+                    choice: NativeRank::Present(self.choice),
+                    result,
+                    exact_result: self.result,
+                    effects: StepEffects::Bound(effects),
+                    prepared: None,
+                    parent_origins: context.parent_origins,
+                    origins: self.origins,
+                    authenticated_origins: context.origin_custody.is_authenticated(),
+                    history: context.history,
+                    clocks: context.clocks,
+                    label,
+                };
+                sink.observe(
+                    if unchanged {
+                        ExpansionEvent::EnabledSelfLoop(step)
+                    } else {
+                        ExpansionEvent::Enabled(step)
+                    },
+                    eval,
+                )
+            },
         )
     }
 }
@@ -4010,13 +4120,44 @@ enum ValueLoan<'a> {
 }
 
 impl<'a> ValueLoan<'a> {
+    fn encode_identity(
+        admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>,
+        encode: impl FnOnce(
+            &mut super::super::packed::PayloadGrowth<'_, '_>,
+        ) -> Result<Vec<u8>, super::super::packed::PackedLayoutEncodeError>,
+    ) -> Result<Vec<u8>, ExpansionFailure> {
+        let mut refusal = None;
+        let encoded = encode(&mut super::super::packed::PayloadGrowth::new(
+            &mut |bytes| {
+                admit(bytes).map_err(|failure| {
+                    refusal = Some(failure);
+                    crate::simulation::runtime_contract::RowLayoutError::new(
+                        crate::simulation::runtime_contract::RowLayoutErrorCode::Stopped,
+                    )
+                })
+            },
+        ));
+        if let Some(failure) = refusal {
+            return Err(failure);
+        }
+        encoded.map_err(read_failure)
+    }
+
     #[implements("FR-1070-AC-13", "FR-1097-AC-9")]
     fn new(
         layout: &'a PackedLayout,
         types: &TypeEnvironment,
         value: &'a Value,
         eval: &EvalContext<'_>,
+        admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>,
     ) -> Result<Self, ExpansionFailure> {
+        let node =
+            |key: &filament_exact::NodeKey,
+             admit: &mut dyn FnMut(usize) -> Result<(), ExpansionFailure>| {
+                Self::encode_identity(admit, |growth| {
+                    PackedLayout::node_identity_bytes_admitted(key, eval.bounds(), growth)
+                })
+            };
         let view = match value {
             Value::Boolean(value) => ValueRef::Bool(*value),
             Value::Integer(value) => ValueRef::BoundedInteger {
@@ -4025,8 +4166,7 @@ impl<'a> ValueLoan<'a> {
             },
             Value::Enum(value) => {
                 return Ok(Self::Enumeration(
-                    PackedLayout::node_identity_bytes(value.variant().owner(), eval.bounds())
-                        .map_err(read_failure)?,
+                    node(value.variant().owner(), admit)?,
                     value.rank(),
                 ))
             }
@@ -4038,8 +4178,13 @@ impl<'a> ValueLoan<'a> {
                 return Ok(Self::Reference(
                     layout,
                     reference,
-                    PackedLayout::reference_identity_bytes(reference, eval.bounds())
-                        .map_err(read_failure)?,
+                    Self::encode_identity(admit, |growth| {
+                        PackedLayout::reference_identity_bytes_admitted(
+                            reference,
+                            eval.bounds(),
+                            growth,
+                        )
+                    })?,
                 ))
             }
             Value::Option(option) => ValueRef::Optional {
@@ -4053,9 +4198,7 @@ impl<'a> ValueLoan<'a> {
                     .composites()
                     .find(|declaration| declaration.key() == *value.declaration())
                     .ok_or_else(|| stop(BROKEN))?;
-                let identity =
-                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
-                        .map_err(read_failure)?;
+                let identity = node(value.declaration(), admit)?;
                 return match declaration.shape() {
                     CompositeShape::Record(_) => Ok(Self::Record(identity)),
                     CompositeShape::Tuple(_) => Ok(Self::Tuple(identity)),
@@ -4075,8 +4218,7 @@ impl<'a> ValueLoan<'a> {
                     .position(|member| member.identifier() == value.member().identifier())
                     .ok_or_else(|| stop(BROKEN))?;
                 return Ok(Self::Union(
-                    PackedLayout::node_identity_bytes(value.declaration(), eval.bounds())
-                        .map_err(read_failure)?,
+                    node(value.declaration(), admit)?,
                     ordinal as u128,
                 ));
             }
@@ -4090,6 +4232,17 @@ impl<'a> ValueLoan<'a> {
             _ => return Err(stop(BROKEN)),
         };
         Ok(Self::Borrowed(view))
+    }
+
+    fn retained_identity_bytes(&self) -> usize {
+        match self {
+            Self::Borrowed(_) => 0,
+            Self::Enumeration(bytes, _)
+            | Self::Reference(_, _, bytes)
+            | Self::Record(bytes)
+            | Self::Tuple(bytes)
+            | Self::Union(bytes, _) => bytes.capacity(),
+        }
     }
 
     fn view(&self) -> ValueRef<'_> {

@@ -1011,13 +1011,14 @@ impl Delivery<'_, '_, '_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let group = &self.groups[entry.group as usize];
         let reconstructed = entry.saved & COMPACT_BIT != 0;
+        let mut live = usage;
         let step = if reconstructed {
             self.compact[(entry.saved & !COMPACT_BIT) as usize].reopen(
                 group,
                 self.relation,
                 self.parent,
                 self.context,
-                |bytes| admit_reconstructed(usage, bytes, sink),
+                |bytes| admit_reconstructed(&mut live, usage.staged_output_bytes, bytes, sink),
                 eval,
             )?
         } else {
@@ -1031,6 +1032,7 @@ impl Delivery<'_, '_, '_, '_> {
             self.parent,
             self.context,
             group,
+            live,
             eval,
             sink,
         );
@@ -1267,7 +1269,7 @@ impl Delivery<'_, '_, '_, '_> {
                 self.parent,
                 post,
                 self.context,
-                |bytes| admit_reconstructed(live, bytes, sink),
+                |bytes| admit_reconstructed(&mut live, usage.staged_output_bytes, bytes, sink),
                 eval,
             )?;
             StagedStep::publish_labeled(
@@ -1276,6 +1278,7 @@ impl Delivery<'_, '_, '_, '_> {
                 self.parent,
                 self.context,
                 group,
+                live,
                 eval,
                 sink,
             )
@@ -1291,12 +1294,16 @@ impl Delivery<'_, '_, '_, '_> {
 }
 
 fn admit_reconstructed(
-    mut usage: ResidentUsage,
+    usage: &mut ResidentUsage,
+    staged: u128,
     bytes: usize,
     sink: &mut impl SuccessorSink,
 ) -> Result<(), ExpansionFailure> {
-    usage.staged_output_bytes += bytes as u128;
-    sink.resize_producer(usage)
+    let mut next = *usage;
+    next.staged_output_bytes = staged + bytes as u128;
+    sink.resize_producer(next)?;
+    *usage = next;
+    Ok(())
 }
 
 fn replay_field_workspace(

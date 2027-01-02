@@ -1773,6 +1773,9 @@ fn checked_membership_pages_keep_absolute_choice_and_remove_effect() {
 #[test]
 #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
 fn checked_pages_reopen_the_selected_reference_result_rank() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+    };
     let bound = super::super::order::WINDOW_EDGES as i64;
     let model = Model {
         package: "test/checked-result-rank",
@@ -1853,6 +1856,86 @@ fn checked_pages_reopen_the_selected_reference_result_rank() {
     let mut eval = EvalContext::route_root_with_owner(&bounds, storage);
     let row = relation.root().row_view().unwrap();
     let context = relation.context(NativeParentOrdinal(19), row).unwrap();
+
+    struct LoanBudget<'a> {
+        lease: ResidentLease<'a>,
+        peak: u128,
+    }
+    impl SuccessorSink for LoanBudget<'_> {
+        type Error = ExpansionFailure;
+
+        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), Self::Error> {
+            self.peak = self.peak.max(usage.merge_workspace_bytes);
+            self.lease
+                .resize(usage)
+                .map_err(|stop| ExpansionFailure::Stopped(*stop))
+        }
+
+        fn observe(
+            &mut self,
+            _: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            panic!("the low-level loan test publishes through its callback")
+        }
+    }
+
+    let action = relation.general.actions.last().unwrap();
+    let retained_result = Value::Reference(action.receiver.clone());
+    let mut budgeted_loan = |limit: u64, accepted: bool| {
+        let limits = NativeExecutionLimitsV1 {
+            merge_workspace_bytes: limit,
+            ..NativeExecutionLimitsV1::default()
+        };
+        let budget = NativeExecutionBudget::new(limits);
+        let base = ResidentUsage::default();
+        let mut sink = LoanBudget {
+            lease: budget.reserve(base).unwrap(),
+            peak: 0,
+        };
+        let mut visited = false;
+        let before = eval.builder().live();
+        let result = with_step_loans(
+            &relation.layout,
+            relation.system.types,
+            action,
+            action.bindings.start,
+            &[],
+            Some(&retained_result),
+            std::iter::empty(),
+            0,
+            base,
+            &mut eval,
+            &mut sink,
+            |_, result, _, _, _, _| {
+                assert!(matches!(result, Some(ValueRef::Reference(_))));
+                visited = true;
+                Ok(())
+            },
+        );
+        if accepted {
+            result.unwrap();
+        } else {
+            let Err(ExpansionFailure::Stopped(record)) = result else {
+                panic!("expected the typed limit for reference loan workspace");
+            };
+            assert_eq!(
+                NativeExecutionLimit::from_stop(&record),
+                Some(NativeExecutionLimit::MergeWorkspaceBytes)
+            );
+        }
+        assert_eq!(visited, accepted);
+        assert_eq!(
+            sink.lease.available().merge_workspace_bytes,
+            u128::from(limit)
+        );
+        assert_eq!(eval.builder().live(), before);
+        u64::try_from(sink.peak).unwrap()
+    };
+    let exact = budgeted_loan(64 * 1024, true);
+    budgeted_loan(exact - 1, false);
+    budgeted_loan(exact, true);
+
     let mut sink = Sink {
         relation: &relation,
         records: Vec::new(),
