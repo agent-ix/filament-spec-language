@@ -509,13 +509,23 @@ past/future nesting faithful to SM-7/SM-8 without retaining model states.
 
 #### Retained history assertions in a Büchi key
 
-A checked liveness formula whose past operands have reachable future work
-SHALL use the closed `["history-buchi/v1",phase,branch,assertions,acceptance]`
+A checked liveness formula with future work under past, a positive-lower
+open future interval, or a zero-lower finite future interval over a temporal
+operand SHALL use the closed
+`["history-buchi/v1",phase,branch,assertions,acceptance]`
 alternative. The checked activation context determines whether `phase` is
 `"origin"`, `"waiting"`, or `"active"`. When waiting, the branch may retain
 past memory but SHALL contain no selected-root obligation or window.
 Its separately listed history assertions can have future obligations in
-any phase. A transition into an active phase keeps those assertions.
+any phase. A transition into an active phase keeps those assertions. In this
+form distinct pending shifts of one signed open-upper occurrence may coexist.
+Its completed unbounded continuation may also coexist with those shifts.
+The completed continuation and each distinct positive shift represent
+different obligations. Duplicate copies of one shift remain malformed.
+Only purely Boolean operands are eligible for the lower-zero finite-window
+deadline or extent reduction in this form. A temporal operand leaves the
+remaining offset pairs distinct, including where that operand uses an
+implicit unbounded interval.
 
 Each history assertion identifies a checked signed past occurrence, its
 ordered operand index, a signed future occurrence below that operand, and

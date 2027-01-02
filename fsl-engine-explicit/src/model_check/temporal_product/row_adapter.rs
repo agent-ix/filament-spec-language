@@ -8,10 +8,10 @@ use filament_checked::model::temporal::{
 use filament_exact::{Stop, Value};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{AtomStop, C4MaterializedPosition, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     BorrowedPredicateError, BorrowedPredicateReader, BoundAtomReader, BoundPredicateReader,
-    ClauseOutcome, ModelSimState, PredicateReading, PreparedClauseLetters,
+    ClauseOutcome, PredicateReading, PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::ObservationContext;
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -412,7 +412,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         &self,
         letters: &dyn ModelLetters,
         instance: &ModelInstance,
-        state: &ModelSimState,
+        observation: C4MaterializedPosition<'_>,
         read: TemporalPositionRead<'_>,
         position: u64,
         eval: &mut EvalContext<'_>,
@@ -433,7 +433,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         };
         let mut progress = Some(progress);
         let mut outcome = None;
-        letters.with_c4_position(instance, state, eval, &mut |bound| {
+        letters.with_c4_position(instance, observation, eval, &mut |bound| {
             let Some(progress) = progress.take() else {
                 outcome = Some(Err(materialized_fault("reused-temporal-position-loan")));
                 return;

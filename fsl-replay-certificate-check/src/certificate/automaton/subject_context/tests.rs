@@ -422,6 +422,35 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
 }
 
 #[test]
+#[trace("FR-338-AC-5", "FR-338-AC-7")]
+fn checker_history_keys_retain_multiple_open_shifts_and_the_completed_debt() {
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually always[2,*] holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker extended proof form");
+    let occurrence = Occurrence::new(vec![0], Polarity::Negative);
+    let state = HistoryBuchiState {
+        phase: None,
+        branch: Configuration {
+            obligations: vec![Obligation::Current(occurrence.clone())],
+            past: Vec::new(),
+            windows: vec![Window::Shift(occurrence.clone(), 1), Window::Shift(occurrence, 2)],
+            acceptance: Vec::new(),
+        },
+        assertions: Vec::new(),
+        acceptance: Vec::new(),
+    };
+    let key = keys.history_key(&state).expect("distinct pending and completed shifts");
+    assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
+    let duplicated = altered(&key, |wire| wire[2][2][2][1] = wire[2][2][2][0].clone());
+    assert_eq!(keys.admit_history(&duplicated), Err(KeyRefusal::Order));
+}
+
+#[test]
 #[trace("FR-338-AC-6", "FR-338-AC-28")]
 fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
     let open = |remaining| BoundedState::Open { remaining };

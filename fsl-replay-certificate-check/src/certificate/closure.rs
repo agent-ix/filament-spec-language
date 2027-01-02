@@ -2047,7 +2047,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         }
         let keys = &translation.keys;
         let automaton = &translation.automaton;
-        let (key, accepting) = if keys.has_mixed_history() {
+        let (key, accepting) = if keys.needs_history_form() {
             let facts = automaton.history_state(state, keys.max_key_bytes()).map_err(key_error)?;
             let key = keys.history_key(&facts).map_err(ClosureRefusal::from)?;
             let accepting = if record {

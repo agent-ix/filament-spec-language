@@ -127,7 +127,7 @@ use fsl_eval::automaton::{
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
-use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
+use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
     ModelSystem,
@@ -183,6 +183,10 @@ use super::graph::{
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
+use super::temporal_product::{
+    LiveTemporalProduct, TemporalPositionProgress, TemporalPositionRead, TemporalProduct,
+    TemporalProductBinding, TemporalProductError, TemporalProductVisit, TemporalRowError,
+};
 use super::quotient::{
     Analysis as QuotientAnalysis, Analyzer, Quotient, QuotientConstraint, QuotientEdge,
     QuotientStateId, QuotientStateIds, QuotientStop,
@@ -783,6 +787,15 @@ fn model_state_retained_bytes(
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
+    /// Lend the observation of the actual transition target. The transition
+    /// is absent at roots and synthetic stutters.
+    fn with_c4_observation<R>(
+        &self,
+        state: &Self::State,
+        transition: Option<&Tr<Self>>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> R;
+
     /// Heap storage owned by a successor state beyond its canonical key.
     #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
@@ -930,6 +943,15 @@ fn retained<'l, S: LiveSubject>(
 
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
+
+    fn with_c4_observation<R>(
+        &self,
+        state: &Self::State,
+        _transition: Option<&ModelTransition>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> R {
+        visit(C4MaterializedPosition::Model(state))
+    }
 
     #[implements("FR-255-AC-42")]
     #[implements("FR-259-AC-7")]
@@ -1188,6 +1210,16 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    fn with_c4_observation<R>(
+        &self,
+        state: &Self::State,
+        transition: Option<&ProtocolTransition>,
+        visit: impl FnOnce(C4MaterializedPosition<'_>) -> R,
+    ) -> R {
+        let observation = self.c4_observation(state, transition);
+        visit(C4MaterializedPosition::Protocol(&observation))
+    }
 
     const COUNTED_STEPS: bool = true;
 
@@ -2165,6 +2197,34 @@ struct LassoSystem<'r, S: LiveSubject> {
 type RawExpansionKey = StateKey;
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
+    fn read_live_position(
+        &self,
+        product: &LiveTemporalProduct<'_, '_, '_>,
+        state: &S::State,
+        transition: Option<&Tr<S>>,
+        previous: Option<&tl_mltl::discrete::TemporalLiveState>,
+        visit: &TemporalProductVisit<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TemporalPositionProgress<tl_mltl::discrete::TemporalLiveTransition>, TemporalProductError> {
+        let read = TemporalPositionRead::Liveness {
+            guard: self.letters.prepared_clause().is_some_and(|prepared| {
+                matches!(
+                    prepared.clause().activation(),
+                    filament_checked::model::temporal::Activation::Each { guarded: true }
+                )
+            }),
+            initialize_captures: match self.captured {
+                CaptureSite::Never => false,
+                CaptureSite::Origin => previous.is_none(),
+                CaptureSite::Activations => true,
+            },
+            captures: None,
+        };
+        self.system.with_c4_observation(state, transition, |observation| {
+            product.visit_materialized(self.letters, observation, previous, visit, read, ctx)
+        })
+    }
+
     #[implements("FR-101-AC-2")]
     fn encoded_key(
         &self,
@@ -3526,6 +3586,71 @@ struct Run<'r, S: LiveSubject> {
 }
 
 impl<'r, S: LiveSubject> Run<'r, S> {
+    fn prepare_live_product(
+        &self,
+        binding: &'r Binding,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<LiveTemporalProduct<'r, 'r, 'r>, TemporalProductError> {
+        use filament_checked::model::temporal::Activation;
+        use tl_mltl::discrete::{
+            DistanceMode, ExecutionRegistryIdentity, ExecutionStream, PreparationLimits,
+            TemporalActivationMode, TemporalBindingContext, TemporalBindingIdentity, TemporalLimits,
+        };
+        use tl_syntax::formula::discrete::{
+            DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity,
+        };
+
+        let prepared = self.letters.prepared_clause().ok_or_else(|| {
+            TemporalRowError::Observation(fsl_eval::model_subject::AtomStop::Fault(
+                InternalFault::new("liveness", "missing-checked-c4-preparation"),
+            ).into())
+        })?;
+        let ordinal = self.bindings.iter().position(|candidate| std::ptr::eq(candidate, binding))
+            .and_then(|ordinal| u64::try_from(ordinal).ok())
+            .ok_or(TemporalRowError::Index)?;
+        let activation = match self.clause.activation() {
+            Activation::Origin => TemporalActivationMode::Origin,
+            Activation::Each { .. } => TemporalActivationMode::Each,
+        };
+        TemporalProduct::prepare(
+            prepared,
+            ExecutionRegistryIdentity::new(0),
+            PreparedFormulaIdentity::new(0),
+            PreparationLimits {
+                graph: DiscreteGraphLimits {
+                    max_nodes: u64::MAX,
+                    max_atom_slots: u64::MAX,
+                    max_work: u64::MAX,
+                },
+                max_work: u64::MAX,
+                max_plan_bytes: u64::MAX,
+            },
+            TemporalProductBinding {
+                instance: &binding.instance,
+                captures: &[],
+                identity: TemporalBindingIdentity::new(ordinal),
+                context: TemporalBindingContext {
+                    stream: ExecutionStream {
+                        extent: DiscreteExtent::Open { origin: 0 },
+                        origin: 0,
+                        cutoff: None,
+                        active: true,
+                    },
+                    distance: if S::COUNTED_STEPS { DistanceMode::Counted } else { DistanceMode::Position },
+                    activation,
+                },
+                limits: TemporalLimits {
+                    max_states: self.request.limits.max_automaton_states,
+                    max_marks: u64::MAX,
+                    max_work: u64::MAX,
+                    max_past_positions: u64::MAX,
+                },
+                negated: true,
+            },
+            ctx,
+        )?.for_liveness()
+    }
+
     /// Fairness set retained with counterexamples and consumed by any
     /// certificate, independent of a diagnostic search selection.
     fn recorded_fairness(&self) -> &[Fair<S>] {

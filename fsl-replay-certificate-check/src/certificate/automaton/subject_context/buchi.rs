@@ -103,7 +103,7 @@ impl BuchiKeys {
         let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
-        let history_catalog = shape.has_mixed_history().then(|| {
+        let history_catalog = shape.needs_history_form().then(|| {
             shape.history_catalog(form != BuchiForm::Origin, subject, max_bytes)
         }).transpose().map_err(TranslationRefusal::Key)?;
         Ok(Self {
@@ -122,7 +122,7 @@ impl BuchiKeys {
         self.max_bytes
     }
 
-    pub(crate) fn has_mixed_history(&self) -> bool {
+    pub(crate) fn needs_history_form(&self) -> bool {
         self.history_catalog.is_some()
     }
 

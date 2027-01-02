@@ -1390,6 +1390,12 @@ pub struct ProtocolState<M: MemoryModel> {
     initial_findings: Vec<ModelFinding>,
 }
 
+/// A protocol-issued temporal observation of the reached model row and step.
+pub struct ProtocolC4Observation<'a> {
+    pub(crate) row: Cow<'a, ModelSimState>,
+    pub(crate) step: Option<fsl_semantics::model::object_environment::StepPosition>,
+}
+
 /// Compact reconstruction data for a retained protocol state. The model
 /// payload is represented by its canonical key; protocol control metadata is
 /// copied so restoration never expands the state graph.
@@ -2484,6 +2490,20 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// Lend the original protocol step context and materialized model row as
+    /// one C4 observation. A root or terminal stutter has no transition.
+    #[implements("FR-1097-AC-10", "FSpec-FR-828-AC-3")]
+    pub fn c4_observation<'state>(
+        &self,
+        state: &'state ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+    ) -> ProtocolC4Observation<'state> {
+        ProtocolC4Observation {
+            row: self.atom_state(state),
+            step: self.step_position(transition),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn set_empty_over_values_for_test(&mut self) {
         self.over_values = crate::simulation::model::BoundedDomain::empty_for_test();

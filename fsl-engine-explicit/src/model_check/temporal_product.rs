@@ -15,9 +15,9 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 };
 use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{C4MaterializedPosition, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    BorrowedPredicateReader, BorrowedRelation, ModelRowId, ModelSimState, PreparedClauseLetters,
+    BorrowedPredicateReader, BorrowedRelation, ModelRowId, PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, RowRef};
 use ix_trace_rs::implements;
@@ -638,7 +638,7 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
     pub(crate) fn visit_materialized(
         &self,
         letters: &dyn ModelLetters,
-        state: &ModelSimState,
+        observation: C4MaterializedPosition<'_>,
         previous: Option<&TemporalLiveState>,
         visit: &TemporalProductVisit<'_>,
         read: TemporalPositionRead<'_>,
@@ -646,7 +646,7 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
     ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
         let cancel = eval.bounds().cancel().clone();
         self.product.adapter.progress_materialized(
-            letters, self.product.binding.instance, state, read, visit.position, eval,
+            letters, self.product.binding.instance, observation, read, visit.position, eval,
             |program, atoms| self.advance(program, atoms, previous, visit, &cancel),
         ).map_err(progress_failure)
     }

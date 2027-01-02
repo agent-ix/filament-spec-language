@@ -376,6 +376,7 @@ struct Shaped {
     boolean_compound: bool,
     /// Whether an operand's subtree holds an interval operator.
     nested_interval: bool,
+    temporal_operand: bool,
     /// Whether the occurrence is read at positive and at negative polarity
     /// from a positive root.
     positive: bool,
@@ -397,9 +398,13 @@ enum PastClass {
 }
 
 impl FormulaShape {
-    pub(super) fn has_mixed_history(&self) -> bool {
+    pub(super) fn needs_history_form(&self) -> bool {
         self.nodes.iter().any(|(path, node)| {
-            node.is_future() && self.nearest_past(path).is_some()
+            node.is_future() && (self.nearest_past(path).is_some()
+                || node.interval.is_some_and(|window| {
+                    (window.lower != 0 && window.upper.is_none())
+                        || (window.lower == 0 && window.upper.is_some() && node.temporal_operand)
+                }))
         })
     }
 
@@ -521,12 +526,18 @@ impl FormulaShape {
         // reverse pass folds every subtree.
         let mut holds_interval: Vec<bool> =
             shaped.iter().map(|node| node.interval.is_some()).collect();
+        let mut holds_temporal: Vec<bool> = shaped.iter().map(|node| node.op.is_some()).collect();
         for index in (0..entries.len()).rev() {
             let reaches = *holds_interval.get(index)?;
+            let temporal = *holds_temporal.get(index)?;
             if let Some(parent) = entries.get(index)?.parent {
                 if reaches {
                     *holds_interval.get_mut(parent)? = true;
                     shaped.get_mut(parent)?.nested_interval = true;
+                }
+                if temporal {
+                    *holds_temporal.get_mut(parent)? = true;
+                    shaped.get_mut(parent)?.temporal_operand = true;
                 }
             }
         }
@@ -624,6 +635,7 @@ fn shape_of(node: &FormulaNode) -> Option<Shaped> {
                 | FormulaNode::Implies(..)
         ),
         nested_interval: false,
+        temporal_operand: false,
         positive: false,
         negative: false,
     })
@@ -859,7 +871,7 @@ impl Reader<'_> {
         let configuration = Configuration {
             obligations: set(obligations, self.max_bytes, |entry| self.obligation(entry))?,
             past: set(past, self.max_bytes, |entry| self.past(entry))?,
-            windows: set(windows, self.max_bytes, |entry| self.window(entry))?,
+            windows: set(windows, self.max_bytes, |entry| self.window(entry, discharged))?,
             acceptance: set(acceptance, self.max_bytes, |entry| self.accepted(entry))?,
         };
         self.coherent(&configuration, discharged)?;
@@ -873,6 +885,11 @@ impl Reader<'_> {
     fn coherent(&self, configuration: &Configuration, discharged: bool) -> Result<(), KeyRefusal> {
         let mut windowed: Vec<&Occurrence> = Vec::new();
         for window in &configuration.windows {
+            if discharged && matches!(window, Window::Shift(..)) {
+                // This form stores each distinct pending shift, including
+                // alongside the completed shift's unbounded continuation.
+                continue;
+            }
             if windowed.contains(&window.checker_occurrence()) {
                 return Err(KeyRefusal::Members);
             }
@@ -1038,7 +1055,7 @@ impl Reader<'_> {
 
     /// `[o,s,kind,payload]`.
     #[ix_trace_rs::string_edge]
-    fn window(&self, entry: NodeRef<'_>) -> Result<Window, KeyRefusal> {
+    fn window(&self, entry: NodeRef<'_>, extended: bool) -> Result<Window, KeyRefusal> {
         let [path, polarity, kind, payload] =
             exactly(members(entry)?.into_iter()).ok_or(KeyRefusal::Members)?;
         let (occurrence, node) = self.checker_occurrence(path, polarity)?;
@@ -1047,7 +1064,8 @@ impl Reader<'_> {
             return Err(KeyRefusal::Unresolved);
         };
         let eventual = node.least_fixed_point(occurrence.polarity);
-        let common = checked.lower == 0 && !node.nested_interval;
+        let nested = if extended { node.temporal_operand } else { node.nested_interval };
+        let common = checked.lower == 0 && !nested;
         match (kind, checked.upper) {
             ("deadline" | "extent", Some(upper)) => {
                 let wants_deadline = kind == "deadline";
@@ -1101,7 +1119,7 @@ impl Reader<'_> {
                 matches!(tag.node(), Node::String("deadline" | "extent" | "offsets" | "shift"))
             });
             let debt = if is_window {
-                let window = self.window(debt)?;
+                let window = self.window(debt, true)?;
                 let occurrence = window.checker_occurrence();
                 self.check_history_path(&owner, occurrence)?;
                 if !matches!(window, Window::Shift(..))

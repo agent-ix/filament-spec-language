@@ -31,7 +31,7 @@ use crate::simulation::model::{
     BorrowedPredicateError, BoundPredicateReader, ClauseOutcome, ModelSimState,
     ModelSimulationRequest, PreparedClauseLetters,
 };
-use crate::simulation::protocol::{ResolvedMemory, StepReads};
+use crate::simulation::protocol::{ProtocolC4Observation, ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop, UndefinedCause};
 
@@ -66,6 +66,14 @@ pub enum TimedLetter {
     Defined(Letter),
     /// The first undefined evaluation and its original checked locus.
     Undefined(TimedLetterLocus, UndefinedCause),
+}
+
+/// A row observation from a materialized C3 route.
+pub enum C4MaterializedPosition<'a> {
+    /// An ordinary model position.
+    Model(&'a ModelSimState),
+    /// A protocol position retaining its checked step context.
+    Protocol(&'a ProtocolC4Observation<'a>),
 }
 
 /// Read the single atom demanded by a timed invariant or window position.
@@ -321,7 +329,7 @@ pub trait ModelLetters {
     fn with_c4_position(
         &self,
         _instance: &ModelInstance,
-        _state: &ModelSimState,
+        _position: C4MaterializedPosition<'_>,
         _ctx: &mut EvalContext<'_>,
         _visit: &mut dyn FnMut(&mut BoundPredicateReader<'_, '_, '_, '_>),
     ) -> Result<(), BorrowedPredicateError> {

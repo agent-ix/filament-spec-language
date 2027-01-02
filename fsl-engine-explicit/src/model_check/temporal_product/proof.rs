@@ -21,10 +21,10 @@ use tl_mltl::discrete::{
 pub(super) struct LivenessProof<'a> {
     formula: &'a CheckedFormula,
     paths: Vec<Vec<CheckedPath>>,
-    nested_interval: Vec<bool>,
+    temporal_operand: Vec<bool>,
     counted: bool,
     guarded: bool,
-    mixed_history: bool,
+    history_form: bool,
     keys: &'a BuchiStates,
     acceptance: Vec<(usize, ProofAcceptance)>,
     acceptance_count: usize,
@@ -78,22 +78,16 @@ impl<'a> LivenessProof<'a> {
         let mut paths = Vec::new();
         reserve(&mut paths, nodes.len())?;
         paths.resize_with(nodes.len(), Vec::new);
-        let mut nested_interval = Vec::new();
-        reserve(&mut nested_interval, nodes.len())?;
-        nested_interval.resize(nodes.len(), false);
+        let mut temporal_operand = Vec::new();
+        reserve(&mut temporal_operand, nodes.len())?;
+        temporal_operand.resize(nodes.len(), false);
         for (index, node) in nodes.iter().enumerate().rev() {
             for operand in node.operands() {
                 let child = nodes.get(operand.index()).ok_or(KeyRefusal::Unresolved)?;
-                nested_interval[index] |= nested_interval[operand.index()]
+                temporal_operand[index] |= temporal_operand[operand.index()]
                     || matches!(
                         child,
-                        FormulaNode::Unary {
-                            interval: Some(_),
-                            ..
-                        } | FormulaNode::Binary {
-                            interval: Some(_),
-                            ..
-                        }
+                        FormulaNode::Unary { .. } | FormulaNode::Binary { .. }
                     );
             }
         }
@@ -109,7 +103,7 @@ impl<'a> LivenessProof<'a> {
                 },
             ),
         )?;
-        let mut mixed_history = false;
+        let mut history_form = false;
         let mut path_count = 0u64;
         while let Some((node, path)) = stack.pop() {
             let path_size = u64::try_from(path.steps.len()).map_err(|_| KeyRefusal::Encoding)?;
@@ -121,7 +115,12 @@ impl<'a> LivenessProof<'a> {
                 return Err(KeyRefusal::Encoding);
             }
             let formula = nodes.get(node.index()).ok_or(KeyRefusal::Unresolved)?;
-            mixed_history |= path.past_depth.is_some() && is_future(formula);
+            if is_future(formula) {
+                let (lower, upper) = interval(formula)?;
+                history_form |= path.past_depth.is_some()
+                    || (lower != 0 && upper.is_none())
+                    || (lower == 0 && upper.is_some() && temporal_operand[node.index()]);
+            }
             let past_depth = if past_operator(formula).is_some() {
                 Some(path.steps.len())
             } else {
@@ -157,10 +156,10 @@ impl<'a> LivenessProof<'a> {
         let mut projection = Self {
             formula,
             paths,
-            nested_interval,
+            temporal_operand,
             counted,
             guarded,
-            mixed_history,
+            history_form,
             keys,
             acceptance: Vec::new(),
             acceptance_count: catalog.len(),
@@ -278,7 +277,7 @@ impl<'a> LivenessProof<'a> {
                 )?;
             }
         }
-        if self.mixed_history {
+        if self.history_form {
             self.keys.history_key(&HistoryBuchiState {
                 phase,
                 branch,
@@ -327,7 +326,9 @@ impl<'a> LivenessProof<'a> {
     ) -> Result<impl Iterator<Item = (HistoryAssertionOwner, Occurrence)> + '_, KeyRefusal> {
         let (index, _) = self.source_node(source.source)?;
         let (owner_index, owner_node) = self.source_node(owner.past.source)?;
-        let sampled = owner_node.operands().nth(usize::from(owner.operand))
+        let sampled = owner_node
+            .operands()
+            .nth(usize::from(owner.operand))
             .ok_or(KeyRefusal::Unresolved)?;
         Ok(self.paths[index].iter().filter_map(move |path| {
             let depth = path.past_depth?;
@@ -373,7 +374,7 @@ impl<'a> LivenessProof<'a> {
                 ..
             }
         ) == fact.occurrence.positive;
-        let common = lower == 0 && !self.nested_interval[index];
+        let common = lower == 0 && !self.temporal_operand[index];
         if !upper.is_some_and(|upper| end <= upper) || interval.start > lower {
             return Err(KeyRefusal::Unresolved);
         }

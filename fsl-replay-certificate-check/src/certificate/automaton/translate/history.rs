@@ -87,7 +87,7 @@ impl HistoryProjection {
         max_key_bytes: u64,
     ) -> Result<HistoryBuchiState, AutomatonError> {
         let phase = translator.activation_root.map(|root| {
-            if config.selected.must.contains(&root) {
+            if config.selected.carries(root) {
                 BuchiPhase::Waiting
             } else {
                 BuchiPhase::Active
