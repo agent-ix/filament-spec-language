@@ -326,11 +326,13 @@ impl<'a> LivenessProof<'a> {
         owner: LiveHistoryOwner,
     ) -> Result<impl Iterator<Item = (HistoryAssertionOwner, Occurrence)> + '_, KeyRefusal> {
         let (index, _) = self.source_node(source.source)?;
-        let (owner_index, _) = self.source_node(owner.past.source)?;
-        let operand = u64::from(owner.operand);
+        let (owner_index, owner_node) = self.source_node(owner.past.source)?;
+        let sampled = owner_node.operands().nth(usize::from(owner.operand))
+            .ok_or(KeyRefusal::Unresolved)?;
         Ok(self.paths[index].iter().filter_map(move |path| {
             let depth = path.past_depth?;
-            if path.steps.get(depth) != Some(&operand) {
+            let operand = *path.steps.get(depth)?;
+            if owner_node.operands().nth(usize::try_from(operand).ok()?)? != sampled {
                 return None;
             }
             let parent = self.paths[owner_index]
