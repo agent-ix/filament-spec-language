@@ -132,13 +132,13 @@ and a plan's own fields cannot act as the trust root for that binding.
 - Bind each demanded invariant reader during preparation, independently of
   packed action coverage. The reader SHALL preserve the checked clause and
   receiver binding and evaluate only at its demanded C4 observation.
-- While native-kernel preparation is active, the EN-1 router SHALL charge
-  `code_bytes` for the
-  exact output bytes before retaining generated executable code or immutable
+- While native-kernel preparation is active, the EN-1 router SHALL enforce the
+  `code_bytes` size limit against the exact output bytes before retaining
+  generated executable code or immutable
   tables. This bound is supplied through `NativePreparationLimits`, is
   configured by `model_check.native_prepare_code_bytes`, and is independent of
   `prepare.compile_steps` and `prepare.code_bytes`.
-- When native-kernel preparation reaches either configured bound, it SHALL
+- When native-kernel preparation exceeds the configured code-size bound, it SHALL
   return the typed `NativePreparationFailure::Limit` with the limit kind,
   configured bound and a `NativePreparationNeeded` value. EN-1 SHALL surface
   it as an incomplete result with FR-286's common `storage-limit` stop record
@@ -175,7 +175,7 @@ and a plan's own fields cannot act as the trust root for that binding.
 Direct, compiled and evaluated sites SHALL share FR-1097's prepared
 `ActionKernel` and C4 observation contracts. The same occurrence cursor
 supplies exhaustive expansion, grouped delivery and selected-choice execution.
-Keep the parent finding barrier and original semantic charge points across
+Keep the parent finding barrier and original semantic search-bound behavior across
 these projections. Native capability selection SHALL introduce no additional
 membership store, frontier, scheduler or settlement map. C2 owns publication
 and storage, and engines own their respective search and product policies.

@@ -461,7 +461,7 @@ fn bounded_protocol_replay_keeps_the_closing_step_observation_in_the_periodic_wo
 /// A fair fork/join cycle has no counted transition. The interval in this
 /// TP-4 obligation therefore never reaches distance one, even though its
 /// atom holds at every protocol position.
-#[trace("FR-126-AC-35")]
+#[trace("FR-126-AC-40")]
 #[test]
 fn tp4_interval_proof_uses_protocol_counted_transitions() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(

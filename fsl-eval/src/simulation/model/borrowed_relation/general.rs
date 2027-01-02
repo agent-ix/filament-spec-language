@@ -513,9 +513,11 @@ impl<'s> PreparedApplication<'s> {
             }
         };
         if let PreparedAction::Interpreted { kernel, decline } = &implementation {
-            if let Some(ty) = application.declaration.result() {
-                if system.value_domain(ty, references, ctx)?.is_none() {
-                    return decline_action(decline);
+            if compile_actions {
+                if let Some(ty) = application.declaration.result() {
+                    if system.value_domain(ty, references, ctx)?.is_none() {
+                        return decline_action(decline);
+                    }
                 }
             }
             // The interpreter still needs an exact row domain for every write

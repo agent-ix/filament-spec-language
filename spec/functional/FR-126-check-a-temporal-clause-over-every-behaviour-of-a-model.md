@@ -103,6 +103,7 @@ pub struct ModelCheckRequest<'a> {
     pub max_live_instances: Option<u64>,    // FR-209: method bound
     pub workers: usize,                     // Own worker rule and FR-255: `model_check.workers`, default 1
     pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
+    pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound
     pub max_messages: Option<u64>,          // FR-225: method bound
     pub limits: ModelCheckLimits,
@@ -138,10 +139,10 @@ pub fn check_model(
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal>;
 ```
 
-The fingerprint option applies to every exact state-key exploration in this
-model-checking lane, independent of item kind and request adapter. Each adapter
-carries the option into every underlying state or product search; it does not
-silently fall back to exact search for a route or an alias.
+The fingerprint and spill options apply to every exact state-key exploration
+in this model-checking lane, independent of item kind and request adapter. Each
+adapter carries both options into every underlying state or product search; it
+does not silently fall back to exact in-memory search for a route or an alias.
 
 The request adapter passes the paired `EvidenceMode` separately to the engine (FR-127). `Off` is the default; `Checked`
 requests both evidence construction/emission and independent checking where
@@ -162,7 +163,7 @@ same in both modes.
 The named settlement owners retain the same FSpec `inconclusive` /
 `fingerprint-collision-bound` result for a clean inexact completion. A replayed
 candidate uses that route's ordinary evidence and verdict mapping. These routes
-all preserve the requested width and seed through their request
+all preserve the requested width, seed and spill ceiling through their request
 adapters; none may translate a completed fingerprint search into exhaustive
 proof, refutation, or a state-graph trap solely because no candidate was found.
 
@@ -220,6 +221,15 @@ Counting every occurrence keeps the reported `N` sound without requiring the
 inexact store to distinguish exact keys after a collision. This is a
 collision-risk bound, not a proof certificate.
 
+`spill_memory_ceiling_bytes` is absent for the in-memory strategy and, when
+present, is a positive caller-selected ceiling for the resident frontier and
+seen-set stores, including their indexes and buffers. The engine spills those
+stores as needed; it preserves FR-101's canonical breadth-first discovery and
+budget order when reading them back. The ceiling does not change the model,
+item, limits, successors or answer. Its `0` value is refused before
+exploration. FR-139 permits only the run-scoped scratch writes and cleanup
+specified there.
+
 `ModelCheckRefusal` holds FR-106's `AdmissionFailure` from building the
 subject's `ModelSystem`, FR-101's `NotSimulated::RequiresBound`, or
 `CaptureRead { clause, capture }` (FR-337 "Capture observation"), the
@@ -236,6 +246,12 @@ checking, closing or cleanup fails. `store` is `frontier` or `seen-set`;
 `other`; `segment` is the run-local segment ordinal when one exists. The
 refusal contains no path or platform-specific error text. It returns before
 any terminal record or certificate is produced. It is not a model verdict.
+A positive ceiling reached when exploration cannot continue within it even
+after spilling returns `Stopped { cause: ResourceExhausted, limit:
+Some(ReachedLimit { limit: SpillMemoryBytes, value: ceiling_bytes }) }`;
+FR-127 settles it `incomplete` with setting
+`model_check.spill_memory_ceiling_bytes`. A zero or malformed ceiling is
+refused before exploration.
 
 ## Outputs
 
@@ -256,11 +272,11 @@ any terminal record or certificate is produced. It is not a model verdict.
   `max_depth`, `depth` being that horizon, with no counterexample (V-5);
 - `Undecided(InconclusiveCause)`: `UndecidedSuccessor`, `NoInitialState` or `NoInstance`
   (V-6);
-- `Stopped { cause: IncompleteCause, limit: Option<ReachedLimit>, evaluation_stop: Option<StopRecord> }`: a model-check bound, evaluator bound or cancellation stopped the run before it completed its method (all settle V-7, `incomplete`, FR-127). `ReachedLimit{limit: ModelCheckLimit, value: u64}` names a model-check or expansion limit and its configured value. `ModelCheckLimit` is `MaxStates`, `MaxTransitions` or `MaxAutomatonStates` (members of `ModelCheckLimits`), or `MaxCandidates` from `ExpansionLimits`. Evaluation stops use FR-286's common `StopRecord`; it identifies the reached value, search, live-frame, storage or deadline bound, carries its setting and bound, and contains no kernel counter or charge point. Each model-check limit has exactly one FR-255 setting that raises it,
+- `Stopped { cause: IncompleteCause, limit: Option<ReachedLimit>, evaluation_stop: Option<StopRecord> }`: a model-check bound, evaluator bound or cancellation stopped the run before it completed its method (all settle V-7, `incomplete`, FR-127). `ReachedLimit{limit: ModelCheckLimit, value: u64}` names a model-check or expansion limit and its configured value. `ModelCheckLimit` is `MaxStates`, `MaxTransitions` or `MaxAutomatonStates` (members of `ModelCheckLimits`), `SpillMemoryBytes` for `spill_memory_ceiling_bytes`, or `MaxCandidates` from `ExpansionLimits`. Evaluation stops use FR-286's common `StopRecord`; it identifies the reached value, search, live-frame, storage or deadline bound, carries its setting and bound, and contains no kernel counter or charge point. Each model-check limit has exactly one FR-255 setting that raises it,
   which FR-127 writes in the record: `model_check.max_states`,
   `model_check.max_transitions` and `model_check.max_automaton_states` for
-  the three `ModelCheckLimits` members and `expansion.max_candidates` for
-  `MaxCandidates`.
+  the three `ModelCheckLimits` members, `model_check.spill_memory_ceiling_bytes`
+  for `SpillMemoryBytes`, and `expansion.max_candidates` for `MaxCandidates`.
   Evaluation stops retain the setting carried by the common `StopRecord`;
   model-check and candidate bounds retain their named settings. Cancellation
   has `limit: None`.
@@ -796,11 +812,11 @@ certificate construction, evidence writing, or independent checking.
 | FR-126-AC-31 | A cancellation overrides an earlier binding's outcome. Over AC-27's subject, `always eventually holds(mod_defined(c.versionNumber))` with no fairness constraint and `max_depth` 1 over `[a, b]`, with the run cancelled when binding `b` is first read, returns `Stopped{cause: Cancelled, limit: None}`, not binding `a`'s `BoundReached{depth: 1}`. | Test (TC-1085) |
 | FR-126-AC-32 | During explicit-state exploration, an expanded state's live payload is released after its successors are recorded, while the retained graph keeps the canonical identity and first-parent information needed to reconstruct states for counterexample and certificate production without expanding a state a second time. | Test |
 | FR-126-AC-33 | Across every exact state-key model-checking route listed above, independent of item kind, absence of `fingerprint` selects exact state-key identity; `fingerprint` with `bits` 64 or 128 and a 64-digit lowercase hexadecimal seed selects that width and seed; another width or a malformed seed refuses before any state is constructed. The same request and seed produce the same candidate order and key-input occurrence count. A found candidate is handled by that route's ordinary evidence and replay path; a clean inexact completion reports width, seed and `fingerprint_key_inputs` `N`, with collision bound `min(1, N(N - 1) / 2^(b + 1) + Adv^prf_HMAC-SHA-256(q,t))`, where `q <= N` is the number of distinct adaptive key queries and `t` is the run's work bound. Its route's named settlement owner returns FSpec `inconclusive` with cause `fingerprint-collision-bound` and no proof basis, certificate, exhaustive `Holds`, refutation or trap. Witness-only sampling (FR-166), which does not use an exact state-key search, remains outside this criterion. | Test (TC-3244) |
-| FR-126-AC-34 | Over the `Counter` subject and a `DeadlockFreedom` item with a finite, fully explored graph, low-level exact state-store controls using in-memory and spill-backed backends preserve discovery order, values, errors, verdicts, findings and canonical result order; the same semantic results hold in fingerprint mode for an equal seed and width. When proof evidence is explicitly requested, each run writes evidence accepted by its checker. The in-memory backend creates no spill files. | Test (TC-3245) |
-| FR-126-AC-35 | Over the protocol subject whose only cycle is `fork` then `join` around two empty branches, `always eventually[1,1] holds(k.v = 0)` is `Violated`: the atom holds at every protocol position, but neither transition advances counted interval distance, so no position at distance one satisfies the eventuality. | Test |
+| FR-126-AC-34 | Over the `Counter` subject and a `DeadlockFreedom` item with a finite, fully explored graph, exact in-memory and spill-backed runs preserve discovery order, values, errors, verdicts, findings and canonical result order; the same semantic results hold in fingerprint mode for an equal seed and width. When proof evidence is explicitly requested, each run writes evidence accepted by its checker. A run without the ceiling creates no spill files. | Test (TC-3245) |
+| FR-126-AC-35 | A valid positive `spill_memory_ceiling_bytes` reached when spilling cannot continue returns `Stopped{ResourceExhausted, {SpillMemoryBytes, ceiling_bytes}}`, which FR-127 settles `incomplete` with `limit_reached{limit: spill_memory_bytes, setting: model_check.spill_memory_ceiling_bytes, value: ceiling_bytes}`. A zero or malformed ceiling is refused before exploration. Injected create, read, write, flush, verify, close and remove failures return `ModelCheckRefusal::SpillStorage` with the affected store, operation, stable category and segment when available; no such refusal returns a model verdict or certificate. | Test (TC-3245) |
+| FR-126-AC-40 | Over the protocol subject whose only cycle is `fork` then `join` around two empty branches, `always eventually[1,1] holds(k.v = 0)` is `Violated`: the atom holds at every protocol position, but neither transition advances counted interval distance, so no position at distance one satisfies the eventuality. | Test |
 | FR-126-AC-36 | Repeating a request over the same counter model, including after changing `max_candidates` or requesting another item, preserves each request's values, errors, verdicts, findings and canonical result order. Each request applies its own search bound and reports its own search-bound outcome when reached. | Test |
 | FR-126-AC-37 | One analyze request with two `always` and two `possible` claims over the Counter model, whose value counts from 0 to 3, and four requests with one claim each preserve the same per-claim semantic outcomes and canonical result order. The source route and a request that selects the compiled package preserve those outcomes; no engine expansion or dispatch count is part of the contract. | Test |
-| FR-126-AC-38 | Injected create, read, write, flush, verify, close and remove failures return `ModelCheckRefusal::SpillStorage` with the affected store, operation, stable category and segment when available; no such refusal returns a model verdict or certificate. | Test (TC-3245) |
 
 ## Dependencies
 
