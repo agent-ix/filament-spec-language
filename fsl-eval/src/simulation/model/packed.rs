@@ -1131,10 +1131,40 @@ impl PackedValueType {
     }
 }
 
+/// A candidate reference belongs to exactly one declared population slot.
+pub(super) fn reference_population<'a>(
+    populations: &'a [StatePopulation],
+    universes: &BTreeMap<DeclarationKey, Vec<String>>,
+    reference: &ObjectReference,
+) -> Option<&'a DeclarationKey> {
+    let original = reference.object_type().original();
+    let object = reference.object().as_str();
+    let mut matches = populations.iter().filter(|population| {
+        population.member_types.iter().any(|member_type| {
+            member_type.package == original.package() && member_type.node == original.node()
+        }) && universes
+            .get(&population.key)
+            .is_some_and(|keys| keys.iter().any(|key| key == object))
+    });
+    let owner = &matches.next()?.key;
+    matches.next().is_none().then_some(owner)
+}
+
 pub(super) fn checked_type_has_references(
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     bounds: &Bounds,
+) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+    checked_type_any_reference(value_type, types, bounds, |_| Ok(true))
+}
+
+pub(super) fn checked_type_any_reference(
+    value_type: &ValueType,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    bounds: &Bounds,
+    mut matches: impl FnMut(
+        &EffectiveId,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError>,
 ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
     use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
     use filament_semantic_value::declaration::CompositeShape;
@@ -1147,7 +1177,11 @@ pub(super) fn checked_type_has_references(
     while let Some(current) = pending.pop() {
         bounds.poll().map_err(RowLayoutError::stopped)?;
         match current {
-            ValueType::Reference(_) => return Ok(true),
+            ValueType::Reference(target) => {
+                if matches(target)? {
+                    return Ok(true);
+                }
+            }
             ValueType::Option(inner) => {
                 pending
                     .try_reserve(1)
@@ -4483,29 +4517,11 @@ impl PackedLayout {
                 };
                 reference_universes.push(universe);
             }
-            let original = reference.object_type().original();
-            let object_key = reference.object().as_str();
-            let mut owner = None;
-            let mut owner_count = 0usize;
-            for population in populations {
-                let member_type = population.member_types.iter().any(|member_type| {
-                    member_type.package == original.package() && member_type.node == original.node()
-                });
-                let member_key = universes
-                    .get(&population.key)
-                    .is_some_and(|keys| keys.iter().any(|key| key == object_key));
-                if member_type && member_key {
-                    owner = Some(population.key.clone());
-                    owner_count = owner_count.saturating_add(1);
-                }
-            }
-            if owner_count == 1 {
-                if let Some(owner) = owner {
-                    population_references
-                        .entry(owner)
-                        .or_insert_with(Vec::new)
-                        .push(reference.clone());
-                }
+            if let Some(owner) = reference_population(populations, universes, reference) {
+                population_references
+                    .entry(owner.clone())
+                    .or_insert_with(Vec::new)
+                    .push(reference.clone());
             }
         }
         let reference_count = population_references

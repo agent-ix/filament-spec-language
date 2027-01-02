@@ -91,6 +91,26 @@ discards its uncommitted page, and releases its candidate, staging, and merge
 reservations. Already committed pages remain valid, but cannot make children
 eligible until the parent visit completes.
 
+### Checked finite-domain loans
+
+The admitted model SHALL lend its effective fields, potential receivers,
+and checked action declarations. The action loan SHALL preserve the argument
+and result descriptors and the original effect frame. Its choice domains
+SHALL cover every candidate field value permitted by that frame, including
+the fields of creatable types and distinct optional field absence. The
+concrete cursor decides membership, anchored writes, and accepted choices.
+
+When a value domain can be ranked, the loan SHALL expose the complete
+candidate domain in the existing checked ranker's order. The receiver loan
+SHALL use the shared population, object key, and effective type order.
+The model SHALL distinguish a complete empty domain from an incomplete
+domain or a stopped rank preparation. Incomplete reference coverage SHALL
+refuse a rank when a missing population can supply a reference conforming
+to a target in the checked type, including nested targets. Unrelated domain
+gaps SHALL leave complete ranks available. A loan SHALL refuse descriptors
+issued by another model owner, including a separately admitted copy of the
+same model.
+
 ### C2 exact identity and transactional publication
 
 Each search domain SHALL use owner-scoped stable logical IDs that do not
@@ -1222,6 +1242,7 @@ their existing exact paths and result contracts until their own cutover.
 | FR-1097-AC-27 | Under forced fingerprint collisions, equal complete typed targets return the same stable owner-scoped ID and unequal rows or product remainders remain distinct, including across growth, compaction, or spill. A successful duplicate hit preserves the first predecessor and appends each required edge occurrence, even at the state cap. If a hit-edge reservation fails or precommit cancellation fires, no new edge is appended, the first predecessor and prior graph remain unchanged, and temporary reservations are released. On a miss, inject failure or cancellation at each fallible reservation/staging point: no row, ID, predecessor, edge, or FIFO entry is exposed and all reservations are released. A later successful retry publishes exactly once. Submit synthetic and alias targets with a foreign or stale issuer, parent, or context and verify typed refusal before any ID, predecessor, edge, or FIFO change. | Test and Inspection |
 | FR-1097-AC-28 | With a parent containing enabled, disabled, and enabled positions, suspend immediately before a disabled position and resume the same request-bound parent visit. The disabled occurrence is neither executed nor charged before resume; after resume it is observed once, subsequent findings and emissions are not repeated, and the original occurrence and canonical output orders match uninterrupted execution. A typed failure at the page boundary leaves the continuation failed and nonresumable, and releases its uncommitted page and reservations. Cancel one paused visit and drop a separate paused visit without resuming either; both continuations become nonresumable and release their uncommitted page, candidate, staging, and merge reservations. | Test |
 | FR-1097-AC-29 | With a variable-key parent whose output exceeds the total staging budget, candidate spill denied, and only a bounded page budget available, commit pages in parent/page order without staging the whole parent. First inject a parent finding during the full parent-finding preflight and verify that it settles before any child C2 publication, with zero child IDs published. In separate runs, inject a later-page storage refusal and cancellation. Each run preserves only the already committed prefix, does not release that parent's children to the FIFO, leaves its edge range unreadable, and releases all uncommitted staging/reservations; no completed result is reported. Resume a paused run under the same request and parent visit and verify no repeated evaluation or charge. | Test and Inspection |
+| FR-1097-AC-30 | Lend the admitted fields, receivers, arguments, result and frame choices in their checked order. Preserve optional absence and distinguish empty, incomplete, cancelled and foreign domains. An unrelated field without finite ranks does not prevent ranking an otherwise complete receiver or value domain. | Test and inspection |
 
 ## Dependencies
 
