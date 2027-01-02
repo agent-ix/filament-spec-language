@@ -268,7 +268,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         Ok(())
     }
 
-    fn check_position_binding(
+    pub(crate) fn check_instance(
         &self,
         instance: &ModelInstance,
     ) -> Result<(), BorrowedPredicateError> {
@@ -281,6 +281,14 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         {
             return Err(stop(BROKEN).into());
         }
+        Ok(())
+    }
+
+    fn check_position_binding(
+        &self,
+        instance: &ModelInstance,
+    ) -> Result<(), BorrowedPredicateError> {
+        self.check_instance(instance)?;
         if matches!(
             self.node,
             ClauseSource::Package {

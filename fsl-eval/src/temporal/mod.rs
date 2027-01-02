@@ -45,7 +45,10 @@ mod input;
 mod ledger;
 mod letters;
 mod loop_admission;
-pub use loop_admission::{CompleteLoopObservation, ZeroCountProtocolAdmission};
+pub use loop_admission::{
+    CheckedProtocolLasso, CheckedProtocolWalk, CompleteLoopObservation, ProtocolWalkError, ReplayedPosition,
+    ZeroCountProtocolAdmission,
+};
 mod numbers;
 pub(crate) use numbers::Numbers;
 mod observed;
@@ -242,6 +245,21 @@ pub fn evaluate_with_enabledness<L: TemporalLetters>(
         letters,
         ctx,
     )
+}
+
+/// Evaluate a checked bounded protocol lasso after FR-217's scheduler check.
+#[implements("FR-1097-AC-11")]
+pub fn evaluate_checked_protocol_lasso<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    trace: TemporalTrace,
+    admission: &CheckedProtocolLasso<'_>,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    if !admission.admits(clause, trace) {
+        return Err(TemporalRefusal::LassoUnderBoundedProfile { profile: clause.profile() });
+    }
+    evaluate_with_enabledness(clause, trace, letters, ctx)
 }
 
 /// [`evaluate_with_enabledness`] that also finds the decisive atom of a

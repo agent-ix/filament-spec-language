@@ -85,6 +85,15 @@ fn replay_selecting(
     payload: &TemporalCounterexample<ProtocolTransition>,
     stutter_closure: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_input(case, payload, stutter_closure, false)
+}
+
+fn replay_input(
+    case: &Case,
+    payload: &TemporalCounterexample<ProtocolTransition>,
+    stutter_closure: bool,
+    package_input: bool,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let unit = crate::fill::unit_text(&case.body).into_bytes();
     let node = &case.checked.checked().temporal_clauses()[0];
     let clause_node = node.identity().clone();
@@ -95,37 +104,90 @@ fn replay_selecting(
         "P"
     };
     let subject = case.subject(protocol);
-    crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
-        request(
-            &case.checked,
-            &case.temporal_clock_selections,
-            &document(),
-            case.documents.snapshots.iter(),
-            &unit,
-        ),
-        &ProtocolTraceSubject {
-            model: ModelTraceSubject {
-                timed: None,
-                initial: case.initial.clone(),
-                universes: universe(&["c"]),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
-                },
-                stutter_closure,
-            },
-            protocol: protocol.to_owned(),
-            over: instance("c"),
-            roles: subject.roles,
-            capacities: Vec::new(),
-            memory: subject.memory,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
-        &envelope_at(payload.fixture_copy(), clause_node, occurrence),
-        None,
+    let mut wire = request(
+        &case.checked,
         &case.temporal_clock_selections,
-        ReplayLimits::default(),
+        &document(),
+        case.documents.snapshots.iter(),
+        &unit,
+    );
+    let subject = ProtocolTraceSubject {
+        model: ModelTraceSubject {
+            timed: None,
+            initial: case.initial.clone(),
+            universes: universe(&["c"]),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure,
+        },
+        protocol: protocol.to_owned(),
+        over: instance("c"),
+        roles: subject.roles,
+        capacities: Vec::new(),
+        memory: subject.memory,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let envelope = envelope_at(payload.fixture_copy(), clause_node, occurrence);
+    if !package_input {
+        return crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
+            wire,
+            &subject,
+            &envelope,
+            None,
+            &case.temporal_clock_selections,
+            ReplayLimits::default(),
+        );
+    }
+    let emit = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit(
+        &case.checked,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&case.temporal_clock_selections),
+            ..fsl_package::EmitRequest::new(emit)
+        }
+        .through_original_operation(),
+    )
+    .expect("the fixture emits the original checked package");
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let read = fsl_package::read_evaluation_emission(
+        &case.checked,
+        &emission,
+        fsl_semantics::library::LibraryName::new(case.checked.checked().package_name()).unwrap(),
+        &case.documents.packages,
+        limits,
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the emitted fixture admits");
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let supply = fsl_package::source_supply(&read, ctx.bounds(), ctx.builder()).unwrap();
+    let equality = supply
+        .equality_bytes(&read, ctx.bounds(), ctx.builder())
+        .unwrap();
+    wire.byte_provision.clear();
+    let packages = crate::model_intake_support::packages_for_wire(&wire);
+    fsl_replay::replay_protocol_trace_from_package(
+        fsl_replay::ReplayRequestInput {
+            wire,
+            packages: &packages,
+        },
+        fsl_replay::HandoffSupply {
+            dependencies: supply.dependencies(),
+            identities: supply.identity_bytes(),
+            equality: Some(&equality),
+            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        },
+        &subject,
+        &envelope,
+        fsl_replay::ReplayControls {
+            reference_budget: None,
+            replay_limits: ReplayLimits::default(),
+            ctx: &mut ctx,
+        },
     )
 }
 
@@ -139,7 +201,12 @@ fn refutation(
     } else {
         "P"
     };
-    match case.check(protocol, letters) {
+    let outcome = if case.clause().profile().is_bounded() && letters.prepared_clause().is_none() {
+        case.check_checked(protocol)
+    } else {
+        case.check(protocol, letters)
+    };
+    match outcome {
         ModelCheckOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {:?}", other.stats()),
     }
@@ -290,6 +357,7 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
 
     // `p` false at every position: no position at distance 1.
     assert_reproduced_at(replay(&false_case, &payload), 0);
+    assert_reproduced_at(replay_input(&false_case, &payload, false, true), 0);
 
     // `p` true at position 0 (and every position): `[0,1]` is met at distance
     // 0, `[1,1]` is not, since the loop never reaches distance 1.
@@ -297,6 +365,11 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
     assert_clause_holds(replay(&met, &payload));
     let unreachable = fork_join("eventually[1,1] holds(k.v = 0)");
     assert_reproduced_at(replay(&unreachable, &payload), 0);
+    let ModelCheckOutcome::Violated { counterexample, .. } = unreachable.check_checked("P") else {
+        panic!("the fair zero-count cycle never reaches distance one");
+    };
+    assert_eq!(counterexample.prefix, payload.prefix);
+    assert_eq!(counterexample.lasso, payload.lasso);
 
     // `p` true only at a loop position: positions of the replayed lasso, the
     // steps' real `counts` flags.
@@ -314,6 +387,32 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
         Ok(TemporalOutcome::Violated { at }) => assert_eq!(at.index(), 0),
         actual => panic!("expected violated outcome, got {actual:?}"),
     };
+}
+
+#[trace("FR-1097-AC-11", "FR-329-AC-8", "FR-128-AC-16")]
+#[test]
+fn a_bounded_protocol_lasso_retains_history_before_a_later_guarded_activation() {
+    let run = format!(
+        "sequence Run {{ {} {FORK_JOIN} }}",
+        attempt("A", "inc", "IncPre, IncPost", "a", "true"),
+    );
+    let claim = claim("once[1,1] holds(k.v = 0) implies eventually[1,1] holds(k.v = 1)")
+        .replace("on origin", "on each (q: M::Cell) when (q.v = 1)");
+    let case = Case::new(&(contracts("self.v <= 1") + &protocol("P", "", &run, "d") + &claim));
+    let ModelCheckOutcome::Violated { counterexample, .. } = case.check_checked("P") else {
+        panic!("the first activation sees the initial history and cannot meet its future interval");
+    };
+    let lasso = counterexample
+        .lasso
+        .as_ref()
+        .expect("the bounded interval remains open");
+    assert_eq!(lasso.entry, 1);
+    assert!(counterexample.prefix[0].transition.counts());
+    assert!(counterexample.prefix[1..]
+        .iter()
+        .all(|step| !step.transition.counts()));
+    assert_reproduced_at(replay(&case, &counterexample), 1);
+    assert_reproduced_at(replay_input(&case, &counterexample, false, true), 1);
 }
 
 /// A fair fork/join cycle has no counted transition. The interval in this

@@ -35,7 +35,7 @@ sha2 = "0.10.9"
 smallvec = "1.16.0"
 allocation-counter = { version = "0.8.1", optional = true }
 thiserror = "2.0.20"
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "a223e2f72e46aeef7195320a953368bb0427c1f1", features = ["infinite-trace"] }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "d631e4ad49258cb489cbd779b955d8bc3c8a2ddb", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax", rev = "9e73795cf1b4b48c26a1b12078285ce504f750e1" }
 triomphe = "=0.1.17"
 

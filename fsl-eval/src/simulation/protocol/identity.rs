@@ -2043,6 +2043,12 @@ impl ProtocolTransition {
         self.kind.counts()
     }
 
+    /// Match the native transition identity and the originally recorded actor.
+    #[implements("FR-217-AC-13")]
+    pub fn matches_recorded_step(&self, recorded: &Self) -> bool {
+        self == recorded && self.actor() == recorded.actor()
+    }
+
     /// For a compensation step, its template's qualified name.
     pub fn template(&self) -> Option<&str> {
         self.registration().map(|key| key.template.as_str())

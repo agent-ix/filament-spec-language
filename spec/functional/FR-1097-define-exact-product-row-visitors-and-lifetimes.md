@@ -1086,6 +1086,13 @@ loop edge contributes zero count. The shared temporal checker in
 `fsl-eval::temporal` SHALL own the sealed issuer and verify the original
 request and complete loop before issuance. Replay and product adapters
 SHALL use this owner through the same types re-exported by the engine kernel.
+For the selected bounded EN-1 protocol witness, the shared checker SHALL
+reconstruct the ordered stem and loop through real protocol expansions,
+match every recorded post key, and confirm the item's cycle key closes.
+The product SHALL retain the selected branch's original TL entry state and
+authorize its closing visit with the issued transition and that transition's
+own child observation. FR-217 SHALL issue its own admission after independent
+reconstruction and scheduler checking.
 Its private request and edge binding SHALL
 prevent substitution of another request or loop. A consumer SHALL require the
 admission for the protocol exception and SHALL NOT infer it from an edge's

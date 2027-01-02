@@ -30,12 +30,13 @@ use tl_mltl::discrete::{
 };
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
+mod bounded_loop;
 pub(crate) mod proof;
+pub(super) use bounded_loop::close_bounded_protocol_witness;
 mod row_adapter;
 pub use row_adapter::{
-    reserve_temporal_storage, TemporalPositionAtoms,
-    TemporalPositionProgress, TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter,
-    TemporalRowError,
+    reserve_temporal_storage, TemporalPositionAtoms, TemporalPositionProgress,
+    TemporalPositionRead, TemporalPositionReading, TemporalRowAdapter, TemporalRowError,
 };
 
 /// One binding of the checked property to a model instance.
