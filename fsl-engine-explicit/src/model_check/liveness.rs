@@ -99,7 +99,7 @@ mod roots;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
@@ -692,6 +692,7 @@ fn decide_bindings<S: LiveSubject>(
         fairness: bound.fairness,
         diagnostic_fairness: bound.diagnostic_fairness,
         letters: bound.letters,
+        temporal_template: OnceCell::new(),
         bindings: bound.bindings,
         memory_bound: bound.memory_bound,
         message_bound: bound.message_bound,
@@ -3496,6 +3497,7 @@ struct Run<'r, S: LiveSubject> {
     fairness: &'r [Fair<S>],
     diagnostic_fairness: Option<&'r [Fair<S>]>,
     letters: &'r dyn ModelLetters,
+    temporal_template: OnceCell<TemporalProduct<'r, 'r, 'r>>,
     bindings: &'r [Binding],
     memory_bound: Option<MemoryBound>,
     message_bound: Option<MemoryBound>,
@@ -3539,11 +3541,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             DiscreteExtent, DiscreteGraphLimits, PreparedFormulaIdentity,
         };
 
-        let prepared = self.letters.prepared_clause().ok_or_else(|| {
-            TemporalRowError::Observation(fsl_eval::model_subject::AtomStop::Fault(
-                InternalFault::new("liveness", "missing-checked-c4-preparation"),
-            ).into())
-        })?;
         let ordinal = self.bindings.iter().position(|candidate| std::ptr::eq(candidate, binding))
             .and_then(|ordinal| u64::try_from(ordinal).ok())
             .ok_or(TemporalRowError::Index)?;
@@ -3551,7 +3548,37 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Activation::Origin => TemporalActivationMode::Origin,
             Activation::Each { .. } => TemporalActivationMode::Each,
         };
-        TemporalProduct::prepare(
+        let binding = TemporalProductBinding {
+            instance: &binding.instance,
+            captures: &[],
+            identity: TemporalBindingIdentity::new(ordinal),
+            context: TemporalBindingContext {
+                stream: ExecutionStream {
+                    extent: DiscreteExtent::Open { origin: 0 },
+                    origin: 0,
+                    cutoff: None,
+                    active: true,
+                },
+                distance: if S::COUNTED_STEPS { DistanceMode::Counted } else { DistanceMode::Position },
+                activation,
+            },
+            limits: TemporalLimits {
+                max_states: self.request.limits.max_automaton_states,
+                max_marks: u64::MAX,
+                max_work: u64::MAX,
+                max_past_positions: u64::MAX,
+            },
+            negated: true,
+        };
+        if let Some(template) = self.temporal_template.get() {
+            return template.with_binding(binding).for_liveness();
+        }
+        let prepared = self.letters.prepared_clause().ok_or_else(|| {
+            TemporalRowError::Observation(fsl_eval::model_subject::AtomStop::Fault(
+                InternalFault::new("liveness", "missing-checked-c4-preparation"),
+            ).into())
+        })?;
+        let template = TemporalProduct::prepare(
             prepared,
             ExecutionRegistryIdentity::new(0),
             PreparedFormulaIdentity::new(0),
@@ -3564,30 +3591,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 max_work: u64::MAX,
                 max_plan_bytes: u64::MAX,
             },
-            TemporalProductBinding {
-                instance: &binding.instance,
-                captures: &[],
-                identity: TemporalBindingIdentity::new(ordinal),
-                context: TemporalBindingContext {
-                    stream: ExecutionStream {
-                        extent: DiscreteExtent::Open { origin: 0 },
-                        origin: 0,
-                        cutoff: None,
-                        active: true,
-                    },
-                    distance: if S::COUNTED_STEPS { DistanceMode::Counted } else { DistanceMode::Position },
-                    activation,
-                },
-                limits: TemporalLimits {
-                    max_states: self.request.limits.max_automaton_states,
-                    max_marks: u64::MAX,
-                    max_work: u64::MAX,
-                    max_past_positions: u64::MAX,
-                },
-                negated: true,
-            },
+            binding,
             ctx,
-        )?.for_liveness()
+        )?;
+        self.temporal_template.get_or_init(|| template).with_binding(binding).for_liveness()
     }
 
     /// Fairness set retained with counterexamples and consumed by any

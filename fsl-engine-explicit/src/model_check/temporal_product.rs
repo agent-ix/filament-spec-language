@@ -37,6 +37,7 @@ pub use row_adapter::{
 };
 
 /// One binding of the checked property to a model instance.
+#[derive(Clone, Copy)]
 pub struct TemporalProductBinding<'a> {
     /// Original C4 instance.
     pub instance: &'a ModelInstance,
@@ -388,16 +389,25 @@ impl<'a, 's, 'm> TemporalProduct<'a, 's, 'm> {
             limits,
             eval,
         )?;
+        Ok(Self::bind(adapter, binding))
+    }
+
+    /// Reuse the immutable checked plan for another binding of this item.
+    pub(crate) fn with_binding(&self, binding: TemporalProductBinding<'a>) -> Self {
+        Self::bind(self.adapter.clone(), binding)
+    }
+
+    fn bind(adapter: TemporalRowAdapter<'a, 's, 'm>, binding: TemporalProductBinding<'a>) -> Self {
         let root = if binding.negated {
             adapter.program().negative_root()
         } else {
             adapter.program().positive_root()
         };
-        Ok(Self {
+        Self {
             adapter,
             binding,
             root,
-        })
+        }
     }
 
     pub(crate) fn for_liveness(self) -> Result<LiveTemporalProduct<'a, 's, 'm>, TemporalProductError> {

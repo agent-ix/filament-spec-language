@@ -1390,8 +1390,8 @@ pub struct ProtocolState<M: MemoryModel> {
     /// undefined expression at that position is settled by the ordinary
     /// finding path, with the empty prefix.
     initial_findings: Vec<ModelFinding>,
-    /// Custody shared with the exact C4 successor transition that reached this row.
-    c4_visit: Option<Arc<()>>,
+    /// Original step observation shared with the transition that reached this row.
+    c4_visit: Option<Arc<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 /// Compact reconstruction data for a retained protocol state. The model
@@ -2498,18 +2498,21 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         transition: Option<&ProtocolTransition>,
     ) -> Result<C4MaterializedPosition<'state>, BorrowedPredicateError> {
         self.model.check_c4_owner(&state.model)?;
-        if let Some(transition) = transition {
-            if !matches!((&transition.c4_visit, &state.c4_visit),
-                (Some(step), Some(row)) if Arc::ptr_eq(step, row))
-            {
-                return Err(AtomStop::Fault(InternalFault::new(
-                    "protocol-c4", "foreign-materialized-successor",
-                )).into());
+        let step = if let Some(transition) = transition {
+            match (&transition.c4_visit, &state.c4_visit) {
+                (Some(step), Some(row)) if Arc::ptr_eq(step, row) => Some(Arc::clone(row)),
+                _ => {
+                    return Err(AtomStop::Fault(InternalFault::new(
+                        "protocol-c4", "foreign-materialized-successor",
+                    )).into());
+                }
             }
-        }
+        } else {
+            self.step_position(None).map(Arc::new)
+        };
         Ok(C4MaterializedPosition {
             row: self.atom_state(state),
-            step: self.step_position(transition).map(Arc::new),
+            step,
         })
     }
 
@@ -2528,9 +2531,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         })?;
         let (mut expansion, cut) = self.successors_bounded_with_identity(state, identity, ctx)?;
         for (transition, child) in &mut expansion.successors {
-            let owner = Arc::new(());
-            transition.c4_visit = Some(Arc::clone(&owner));
-            child.c4_visit = Some(owner);
+            let step = self.step_position(Some(transition))
+                .ok_or_else(|| crate::simulation::model::ModelKeyExpansionError::Expansion(
+                    ProtocolRefusal::fault("materialized-protocol-step-position").into(),
+                ))?;
+            let observation = Arc::new(step);
+            transition.c4_visit = Some(Arc::clone(&observation));
+            child.c4_visit = Some(observation);
         }
         Ok((expansion, cut))
     }

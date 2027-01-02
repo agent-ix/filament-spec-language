@@ -226,9 +226,10 @@ impl TemporalPositionAtoms<'_, '_, '_> {
 }
 
 /// One compiled TL property and its C4 atom mapping for a checked occurrence.
+#[derive(Clone)]
 pub struct TemporalRowAdapter<'a, 's, 'm> {
     prepared: &'a PreparedClauseLetters<'s, 'm>,
-    plan: TemporalRowPlan,
+    plan: std::sync::Arc<TemporalRowPlan>,
 }
 
 /// The checked occurrence's TL program and slot map, independent of how C4
@@ -312,7 +313,7 @@ impl<'a, 's, 'm> TemporalRowAdapter<'a, 's, 'm> {
         eval: &mut EvalContext<'_>,
     ) -> Result<Self, TemporalRowError> {
         let plan = TemporalRowPlan::prepare(prepared.clause(), extent, registry, identity, limits, eval)?;
-        Ok(Self { prepared, plan })
+        Ok(Self { prepared, plan: std::sync::Arc::new(plan) })
     }
 
     /// The compiled property for ordered TL initial and successor transitions.

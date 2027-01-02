@@ -1148,7 +1148,7 @@ pub struct ProtocolTransition {
     /// metadata, outside the identity (QSL-4251).
     started: Option<u64>,
     /// Custody of the original materialized successor, outside identity and transport.
-    pub(super) c4_visit: Option<std::sync::Arc<()>>,
+    pub(super) c4_visit: Option<std::sync::Arc<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 /// Resolver metadata for a shared RA load. It is deliberately outside the
