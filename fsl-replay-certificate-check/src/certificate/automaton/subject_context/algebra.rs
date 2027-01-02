@@ -14,7 +14,7 @@ pub(super) use fsl_eval::automaton::{
 };
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 const MAX_PATHS: usize = 1 << 16;
 
 pub(super) trait PolarityOps {
@@ -308,7 +308,7 @@ fn path_enc(path: &[u64]) -> Enc {
 /// `items` as an array sorted by complete canonical octets, without
 /// duplicates.
 #[implements("FR-259-AC-7")]
-fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
+pub(super) fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         let octets = filament_canonical::to_vec(&item, Limits::new(max_bytes))
@@ -1003,6 +1003,7 @@ impl Reader<'_> {
         &self,
         node: NodeRef<'_>,
     ) -> Result<Vec<HistoryAssertion>, KeyRefusal> {
+        let mut windowed = HashSet::new();
         set(node, self.max_bytes, |entry| {
             let [owner, debt] = exactly(members(entry)?.into_iter()).ok_or(KeyRefusal::Members)?;
             let owner = self.history_owner(owner)?;
@@ -1012,7 +1013,13 @@ impl Reader<'_> {
             });
             let debt = if is_window {
                 let window = self.window(debt)?;
-                self.check_history_path(&owner, window.checker_occurrence())?;
+                let occurrence = window.checker_occurrence();
+                self.check_history_path(&owner, occurrence)?;
+                if !matches!(window, Window::Shift(..))
+                    && !windowed.insert((owner.clone(), occurrence.clone()))
+                {
+                    return Err(KeyRefusal::NonNormal);
+                }
                 HistoryDebt::Window(window)
             } else {
                 let obligation = self.obligation(debt)?;

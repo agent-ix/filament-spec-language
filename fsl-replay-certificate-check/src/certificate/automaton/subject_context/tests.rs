@@ -8,10 +8,11 @@ use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
 use super::algebra::{
-    Configuration, Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
+    Configuration, HistoryAssertion, HistoryAssertionOwner, HistoryDebt, HistoryMembership,
+    Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
 };
 use super::bounded::{Bounded, BoundedState, CheckerOnEachStep};
-use super::buchi::{BuchiKeys, BuchiPhase, BuchiState};
+use super::buchi::{BuchiKeys, BuchiPhase, BuchiState, HistoryBuchiState};
 use super::context::{
     self, AutomatonStateKey, ContextBinding, KeyRefusal, StateContext, SubjectKind,
 };
@@ -333,6 +334,56 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         wire[2][1] = Json::String("waiting".to_owned())
     });
     assert_eq!(keys.admit(&waiting_shift), Err(KeyRefusal::Members));
+}
+
+#[test]
+#[trace("FR-338-AC-5", "FR-338-AC-7")]
+fn checker_mixed_history_waiting_key_keeps_only_owned_history_debts() {
+    let unit = fixture(
+        INFINITE,
+        "on each (q: Counter)",
+        "eventually once eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("mixed-history checker TP-4");
+    let owner = HistoryAssertionOwner {
+        past: Occurrence::new(vec![0], Polarity::Negative),
+        operand: 0,
+    };
+    let future = Occurrence::new(vec![0, 0], Polarity::Positive);
+    let mut branch = empty();
+    branch.past.push(PastMemory::Flag {
+        path: vec![0],
+        operator: PastOperator::Once,
+        value: true,
+    });
+    let state = HistoryBuchiState {
+        phase: Some(BuchiPhase::Waiting),
+        branch,
+        assertions: vec![HistoryAssertion {
+            owner: owner.clone(),
+            debt: HistoryDebt::Obligation(Obligation::Current(future.clone())),
+        }],
+        acceptance: vec![HistoryMembership {
+            owner,
+            occurrence: future,
+        }],
+    };
+    let key = keys.history_key(&state).expect("waiting history key");
+    assert_eq!(keys.admit_history(key.as_bytes()), Ok((key.clone(), state)));
+
+    let wrong_owner = altered(&key, |wire| wire[2][3][0][0][0] = serde_json::json!([]));
+    assert_eq!(keys.admit_history(&wrong_owner), Err(KeyRefusal::Unresolved));
+
+    let wrong_acceptance =
+        altered(&key, |wire| wire[2][4][0][1][1] = serde_json::json!("negative"));
+    assert_eq!(keys.admit_history(&wrong_acceptance), Err(KeyRefusal::Unresolved));
+
+    let waiting_root_debt = altered(&key, |wire| {
+        wire[2][2][0] = serde_json::json!([[[], "negative"]]);
+    });
+    assert_eq!(keys.admit_history(&waiting_root_debt), Err(KeyRefusal::Members));
 }
 
 #[test]

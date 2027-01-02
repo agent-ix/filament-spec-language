@@ -3,7 +3,7 @@
 
 use super::key::KeyRefusal;
 use super::key_buchi::BuchiPhase;
-use super::key_state::{sorted_set, Configuration, Obligation, Occurrence, Window};
+use super::key_state::{normal, sorted_set, Configuration, Obligation, Occurrence, Window};
 use crate::Enc;
 
 /// The checked past occurrence and the exact operand claiming a truth.
@@ -86,16 +86,45 @@ impl HistoryBuchiState {
             Some(BuchiPhase::Waiting) => "waiting",
             Some(BuchiPhase::Active) => "active",
         };
-        let assertions = self.assertions.iter().map(|entry| {
-            Ok(Enc::Array(vec![entry.owner.enc(), entry.debt.enc(max_bytes)?]))
-        }).collect::<Result<_, KeyRefusal>>()?;
-        let acceptance = self.acceptance.iter().map(|entry| {
-            Enc::Array(vec![entry.owner.enc(), Enc::Array(entry.occurrence.enc())])
-        }).collect();
+        let mut facts: Vec<HistoryAssertion> = Vec::new();
+        for assertion in &self.assertions {
+            if let HistoryDebt::Window(window) = &assertion.debt {
+                if facts.iter_mut().any(|fact| {
+                    if fact.owner != assertion.owner {
+                        return false;
+                    }
+                    match &mut fact.debt {
+                        HistoryDebt::Window(held) => held.merge(window),
+                        HistoryDebt::Obligation(_) => false,
+                    }
+                }) {
+                    continue;
+                }
+            }
+            facts.push(assertion.clone());
+        }
+        let assertions = facts
+            .iter()
+            .map(|entry| {
+                Ok(Enc::Array(vec![
+                    entry.owner.enc(),
+                    entry.debt.enc(max_bytes)?,
+                ]))
+            })
+            .collect::<Result<_, KeyRefusal>>()?;
+        let acceptance = self
+            .acceptance
+            .iter()
+            .map(|entry| Enc::Array(vec![entry.owner.enc(), Enc::Array(entry.occurrence.enc())]))
+            .collect();
+        let branch = normal(std::slice::from_ref(&self.branch), max_bytes)?
+            .into_iter()
+            .next()
+            .ok_or(KeyRefusal::Members)?;
         Ok(Enc::Array(vec![
             Enc::text("history-buchi/v1"),
             Enc::text(phase),
-            self.branch.enc(max_bytes)?,
+            branch.enc(max_bytes)?,
             sorted_set(assertions, max_bytes)?,
             sorted_set(acceptance, max_bytes)?,
         ]))

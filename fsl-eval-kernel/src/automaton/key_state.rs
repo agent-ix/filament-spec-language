@@ -126,6 +126,21 @@ pub enum Window {
 }
 
 impl Window {
+    /// Merge another counter for this signed occurrence when their shapes
+    /// have a single normal form. Separate shifts retain separate offsets.
+    pub(super) fn merge(&mut self, other: &Self) -> bool {
+        if self.occurrence() != other.occurrence() {
+            return false;
+        }
+        match (self, other) {
+            (Self::Deadline(_, kept), Self::Deadline(_, new)) => *kept = (*kept).min(*new),
+            (Self::Extent(_, kept), Self::Extent(_, new)) => *kept = (*kept).max(*new),
+            (Self::Offsets(_, kept), Self::Offsets(_, new)) => kept.extend(new.iter().copied()),
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn occurrence(&self) -> &Occurrence {
         match self {
             Self::Deadline(occurrence, _)
@@ -843,21 +858,8 @@ pub fn normal(
         .map(|branch| {
             let mut windows: Vec<Window> = Vec::new();
             for window in &branch.windows {
-                let held = windows.iter_mut().find(|held| {
-                    std::mem::discriminant(*held) == std::mem::discriminant(window)
-                        && held.occurrence() == window.occurrence()
-                });
-                match (held, window) {
-                    (Some(Window::Deadline(_, kept)), Window::Deadline(_, new)) => {
-                        *kept = (*kept).min(*new);
-                    }
-                    (Some(Window::Extent(_, kept)), Window::Extent(_, new)) => {
-                        *kept = (*kept).max(*new);
-                    }
-                    (Some(Window::Offsets(_, kept)), Window::Offsets(_, new)) => {
-                        kept.extend(new.iter().copied());
-                    }
-                    _ => windows.push(window.clone()),
+                if !windows.iter_mut().any(|held| held.merge(window)) {
+                    windows.push(window.clone());
                 }
             }
             Configuration {

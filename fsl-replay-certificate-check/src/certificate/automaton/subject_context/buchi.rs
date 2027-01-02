@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned Büchi state keys and checked-formula admission.
-use super::algebra::{normal, ConfigurationOps, FormulaShape, Polarity, Reader};
+use super::algebra::{
+    normal, sorted_set, ConfigurationOps, FormulaShape, HistoryAssertionOwner, HistoryDebt,
+    ObligationOps, OccurrenceOps, Polarity, Reader, WindowOps,
+};
 use super::context::{
     self, admit_envelope, canonical_state_key, exactly, text, AutomatonStateKey, ContextActivation,
     KeyRefusal, NotTranslated, StateContext, SubjectKind, TranslationRefusal,
@@ -166,6 +169,49 @@ impl BuchiKeys {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
         })
+    }
+
+    /// Write a mixed-history key from facts reconstructed by the checker.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    pub(crate) fn history_key(
+        &self,
+        state: &HistoryBuchiState,
+    ) -> Result<AutomatonStateKey, KeyRefusal> {
+        fn owner_enc(owner: &HistoryAssertionOwner) -> Enc {
+            let mut fields = owner.past.checker_enc();
+            fields.push(text(owner.operand.to_string()));
+            Enc::Array(fields)
+        }
+
+        let phase = match state.phase {
+            None => "origin",
+            Some(BuchiPhase::Waiting) => "waiting",
+            Some(BuchiPhase::Active) => "active",
+        };
+        let assertions = state.assertions.iter().map(|assertion| {
+            let debt = match &assertion.debt {
+                HistoryDebt::Obligation(obligation) => obligation.checker_enc(),
+                HistoryDebt::Window(window) => window.checker_enc(self.max_bytes)?,
+            };
+            Ok(Enc::Array(vec![owner_enc(&assertion.owner), debt]))
+        }).collect::<Result<_, KeyRefusal>>()?;
+        let acceptance = state.acceptance.iter().map(|member| {
+            Enc::Array(vec![
+                owner_enc(&member.owner),
+                Enc::Array(member.occurrence.checker_enc()),
+            ])
+        }).collect();
+        let body = Enc::Array(vec![
+            text("history-buchi/v1"),
+            text(phase),
+            state.branch.checker_enc(self.max_bytes)?,
+            sorted_set(assertions, self.max_bytes)?,
+            sorted_set(acceptance, self.max_bytes)?,
+        ]);
+        let key = canonical_state_key(&self.context, body, self.max_bytes)
+            .map_err(|error| context::canonical_error(&error, self.max_bytes))?;
+        self.admit_history(key.as_bytes())?;
+        Ok(key)
     }
 
     /// Admit facts from the mixed-history form under the original checked scope.
