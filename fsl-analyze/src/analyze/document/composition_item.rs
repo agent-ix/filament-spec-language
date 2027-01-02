@@ -37,7 +37,7 @@ use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{
     composition_premises, scope_of, AdmittedDeclarationRefusal, DerivedSlot, DocumentDigest,
     ItemKey, PackageComposition, PackageCompositionRefusal, PlannerDeclaration, ScopeAnswer,
-    SlotKey, SlotRole,
+    SlotBacking, SlotKey, SlotRole,
 };
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
@@ -51,6 +51,7 @@ use super::{
     candidate_list, invalid_kind, resolve_one, unknown_option, ItemSelection, ResolvedClaim,
     ResolvedItem, SubjectSelection,
 };
+use super::{ItemKindSelection, TemporalSelection};
 use crate::analyze::{
     AnalyzeLimits, ClaimItem, CompositionItem, DispositionDiagnostic, GraphUnavailable, ItemForm,
     ItemOptions, Payload, SubjectBinding,
@@ -100,13 +101,31 @@ pub struct ComponentOwner {
 
 /// A component-guarantee entry of a composition's `premises` and the item
 /// that settles it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Guarantee {
     /// The entry's index in the composition's `premises`.
     pub premise: u64,
     /// The request index of the item whose typed slot key (assumptions
     /// included) is the entry's.
     pub item: RequestIndex,
+    /// The checked implementation guarantee associated with this temporal
+    /// clause, and the item-backed slots of that guarantee in declaration
+    /// order. `None` for a premise which is not an implementation guarantee.
+    pub(super) implementation: Option<ImplementationGuaranteePlan>,
+}
+
+/// The child declaration and its already numbered item-backed slots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ImplementationGuaranteePlan {
+    /// The checked implementation guarantee declaration.
+    pub declaration: PlannerDeclaration,
+    /// The exact temporal item key which names the implementation guarantee's
+    /// checked clause.
+    pub root: ItemKey,
+    /// Item-backed FR-488 slots as `(declaration slot, exact item key,
+    /// request item)` in declaration order. Other slot kinds remain in
+    /// `declaration`.
+    pub slots: Vec<(usize, ItemKey, RequestIndex)>,
 }
 
 /// The facts of one `compose` declaration the composition analysis reads
@@ -402,6 +421,20 @@ pub(super) trait CompositionFront {
         identity: &str,
     ) -> Result<GuaranteeResolution, Self::Error>;
 
+    /// Resolve one item-backed slot of a checked component implementation
+    /// guarantee, using the exact derived slot identity.
+    fn implementation_slot_item(
+        &mut self,
+        index: RequestIndex,
+        identity: &str,
+        declaration: &PlannerDeclaration,
+        slot: &DerivedSlot,
+    ) -> Result<ResolvedItem, Self::Error> {
+        let _ = identity;
+        let _ = slot;
+        Ok(failed(index, declaration.package()))
+    }
+
     /// The content digest of each snapshot and universe document the
     /// request's default subject names, each once, in subject order.
     fn documents(&self) -> Vec<DocumentDigest>;
@@ -418,6 +451,9 @@ pub(super) enum GuaranteeResolution {
         claim: Box<ResolvedClaim>,
         /// The model package owning the claim within the component.
         owning_model: Option<String>,
+        /// The checked implementation guarantee's declaration, when the
+        /// component clause is admitted by that declaration.
+        implementation: Option<PlannerDeclaration>,
     },
 }
 
@@ -534,6 +570,14 @@ impl CompositionFront for Context<'_> {
         else {
             return Ok(GuaranteeResolution::Settled(failed(index, &clause.name)));
         };
+        let implementation = component
+            .checker_record()
+            .implementation_guarantees()
+            .iter()
+            .find(|guarantee| guarantee.clause().node == clause.node)
+            .and_then(|guarantee| {
+                PlannerDeclaration::from_package(&component, guarantee.node()).ok()
+            });
         let resolved = resolve_one(
             &component,
             self.subject,
@@ -553,7 +597,93 @@ impl CompositionFront for Context<'_> {
         Ok(GuaranteeResolution::Claim {
             claim,
             owning_model,
+            implementation,
         })
+    }
+
+    fn implementation_slot_item(
+        &mut self,
+        index: RequestIndex,
+        identity: &str,
+        declaration: &PlannerDeclaration,
+        slot: &DerivedSlot,
+    ) -> Result<ResolvedItem, Self::Error> {
+        let Some(component) = LibraryName::new(identity)
+            .ok()
+            .and_then(|library| self.package.dependencies().get(&library).cloned())
+        else {
+            return Ok(failed(index, declaration.package()));
+        };
+        let SlotKey::Item(key) = &slot.key else {
+            return Ok(failed(index, declaration.package()));
+        };
+        if slot.backing != SlotBacking::Item
+            || key
+                .component_package
+                .as_deref()
+                .is_some_and(|package| package != declaration.package())
+            || declaration.package() != identity
+        {
+            return Ok(failed(index, declaration.package()));
+        }
+        let Some(name) = super::declarations(&component)
+            .into_iter()
+            .find_map(|(name, node)| (node == *key.claim.node()).then_some(name))
+        else {
+            return Ok(failed(index, declaration.package()));
+        };
+        let wire = match key.to_wire() {
+            Ok(wire) => wire,
+            Err(_) => return Ok(failed(index, &name)),
+        };
+        let temporal = key.temporal.as_ref().and_then(|temporal| {
+            let subject = serde_json::from_str(&temporal.subject).ok()?;
+            let item_kind = match temporal.item_kind {
+                fsl_replay::planner::TemporalItemKind::Formula => ItemKindSelection::Formula,
+                fsl_replay::planner::TemporalItemKind::DeadlockFreedom => {
+                    ItemKindSelection::DeadlockFreedom
+                }
+                fsl_replay::planner::TemporalItemKind::TimeLockFreedom => {
+                    ItemKindSelection::TimeLockFreedom
+                }
+                fsl_replay::planner::TemporalItemKind::RaceFreedom => {
+                    ItemKindSelection::RaceFreedom
+                }
+                fsl_replay::planner::TemporalItemKind::Refinement => ItemKindSelection::Refinement,
+            };
+            Some(TemporalSelection {
+                item_kind: Some(item_kind),
+                subject: Some(subject),
+                stutter_closure: temporal.stutter_closure.then_some(true),
+                ..TemporalSelection::default()
+            })
+        });
+        if key.temporal.is_some() && temporal.is_none() {
+            return Ok(failed(index, &name));
+        }
+        let selection = ItemSelection {
+            claim: Some(name.clone()),
+            kind: Some(key.kind.as_str().to_owned()),
+            temporal,
+            correspondence: wire.get("correspondence").cloned(),
+            ..ItemSelection::default()
+        };
+        let resolved = super::resolve_item::resolve_one_at_occurrence(
+            &component,
+            self.subject,
+            index,
+            &selection,
+            self.registry,
+            self.binding,
+            Some(key.claim.clone()),
+            self.exec,
+        );
+        match resolved {
+            ResolvedItem::Claim(claim) if claim.item.claim == key.claim => {
+                Ok(ResolvedItem::Claim(claim))
+            }
+            _ => Ok(failed(index, &name)),
+        }
     }
 
     #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
@@ -1021,6 +1151,8 @@ pub(super) fn premise_items<F: CompositionFront>(
     first: usize,
 ) -> Result<Vec<ResolvedItem>, F::Error> {
     let mut written: HashMap<ItemKey, RequestIndex> = HashMap::new();
+    let mut implementation_by_item: HashMap<RequestIndex, Option<ImplementationGuaranteePlan>> =
+        HashMap::new();
     let mut items = Vec::new();
     for (composition, premises) in groups {
         let mut required = Vec::new();
@@ -1032,14 +1164,54 @@ pub(super) fn premise_items<F: CompositionFront>(
                 Some(index) => *index,
                 None => {
                     let index = RequestIndex::new(first + items.len());
-                    written.insert(run, index);
-                    items.push(premise_item(front, index, premise)?);
+                    let root_key = run.clone();
+                    written.insert(run.clone(), index);
+                    let (item, implementation) = premise_item(front, index, premise)?;
+                    items.push(item);
+                    let implementation = if let Some((identity, declaration)) = implementation {
+                        let mut child_slots = Vec::new();
+                        for (slot_index, child_slot) in declaration.slots().iter().enumerate() {
+                            if child_slot.backing != SlotBacking::Item {
+                                continue;
+                            }
+                            let SlotKey::Item(child_key) = &child_slot.key else {
+                                continue;
+                            };
+                            let mut child_run = child_key.clone();
+                            child_run.assumptions.clear();
+                            let child_index = match written.get(&child_run) {
+                                Some(child_index) => *child_index,
+                                None => {
+                                    let child_index = RequestIndex::new(first + items.len());
+                                    let child_item = front.implementation_slot_item(
+                                        child_index,
+                                        &identity,
+                                        &declaration,
+                                        child_slot,
+                                    )?;
+                                    written.insert(child_run, child_index);
+                                    items.push(child_item);
+                                    child_index
+                                }
+                            };
+                            child_slots.push((slot_index, child_key.clone(), child_index));
+                        }
+                        Some(ImplementationGuaranteePlan {
+                            declaration,
+                            root: root_key,
+                            slots: child_slots,
+                        })
+                    } else {
+                        None
+                    };
+                    implementation_by_item.insert(index, implementation);
                     index
                 }
             };
             required.push(Guarantee {
                 premise: slot,
                 item: index,
+                implementation: implementation_by_item.get(&index).cloned().flatten(),
             });
         }
         if let Some(ResolvedItem::Composition(claim)) = resolved.get_mut(composition.get()) {
@@ -1054,32 +1226,37 @@ fn premise_item<F: CompositionFront>(
     front: &mut F,
     index: RequestIndex,
     premise: Premise,
-) -> Result<ResolvedItem, F::Error> {
+) -> Result<(ResolvedItem, Option<(String, PlannerDeclaration)>), F::Error> {
     match premise.kind {
-        PremiseKind::Unresolved { composition } => Ok(failed(index, &composition)),
+        PremiseKind::Unresolved { composition } => Ok((failed(index, &composition), None)),
         PremiseKind::Guarantee { clause, identity } => {
-            let (claim, owning_model) = match front.guarantee_item(index, &clause, &identity)? {
-                GuaranteeResolution::Settled(settled) => return Ok(settled),
-                GuaranteeResolution::Claim {
-                    claim,
-                    owning_model,
-                } => (claim, owning_model),
-            };
-            Ok(ResolvedItem::Composition(Box::new(CompositionClaim {
-                claim: *claim,
-                owner: Some(ComponentOwner {
-                    identity,
-                    owning_model,
-                    // FSpec FR-491: a component guarantee is a temporal
-                    // clause (the checker admits no other guarantee), so its
-                    // family is `temporal-trace` on either route.
-                    family: Some(DeclarationFamily::TemporalTrace),
-                }),
-                settled: None,
-                required: Vec::new(),
-                components: ComponentPackages::default(),
-                native: None,
-            })))
+            let (claim, owning_model, implementation) =
+                match front.guarantee_item(index, &clause, &identity)? {
+                    GuaranteeResolution::Settled(settled) => return Ok((settled, None)),
+                    GuaranteeResolution::Claim {
+                        claim,
+                        owning_model,
+                        implementation,
+                    } => (claim, owning_model, implementation),
+                };
+            Ok((
+                ResolvedItem::Composition(Box::new(CompositionClaim {
+                    claim: *claim,
+                    owner: Some(ComponentOwner {
+                        identity: identity.clone(),
+                        owning_model,
+                        // FSpec FR-491: a component guarantee is a temporal
+                        // clause (the checker admits no other guarantee), so its
+                        // family is `temporal-trace` on either route.
+                        family: Some(DeclarationFamily::TemporalTrace),
+                    }),
+                    settled: None,
+                    required: Vec::new(),
+                    components: ComponentPackages::default(),
+                    native: None,
+                })),
+                implementation.map(|declaration| (identity, declaration)),
+            ))
         }
     }
 }

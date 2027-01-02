@@ -98,7 +98,9 @@ pub use key::{
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
 pub use mismatch_wire::InterfaceMismatchWire;
-pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
+pub use native::{
+    settle_native, NativePremise, NativeSettlementReceipt, NATIVE_COMPOSITION_BACKEND,
+};
 pub use request::{
     charge_original_json, dependency_graphs, read_context_dependency_graph,
     read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,

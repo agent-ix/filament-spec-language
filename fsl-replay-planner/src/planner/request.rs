@@ -86,6 +86,15 @@ pub struct PremiseResult {
     pub(crate) diagnostic: Option<Value>,
     /// Exact request/result pair when read from a settlement request.
     pub(crate) wire: Option<Value>,
+    /// The native FR-488 settlement receipt retained for a component
+    /// guarantee. A wire reference alone is not evidence that its child
+    /// model and implementation premises were settled.
+    pub(crate) native_settlement: Option<super::native::NativeSettlementReceipt>,
+    /// Whether native composition settlement requires a checked child
+    /// implementation receipt for this premise.
+    pub(crate) native_settlement_required: bool,
+    /// Whether the exact child receipt and slot census were admitted.
+    pub(crate) native_settlement_admitted: bool,
 }
 
 /// Keep native custody distinct from an immutable decoded observation.
@@ -132,6 +141,9 @@ impl PremiseResult {
             assumptions_used: Vec::new(),
             diagnostic: None,
             wire: None,
+            native_settlement: None,
+            native_settlement_required: false,
+            native_settlement_admitted: false,
         }
     }
 
@@ -148,6 +160,9 @@ impl PremiseResult {
             diagnostic: entry.diagnostic,
             record: PremiseRecord::Supplied(entry.record),
             wire: Some(wire),
+            native_settlement: None,
+            native_settlement_required: false,
+            native_settlement_admitted: false,
         }
     }
 }

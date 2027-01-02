@@ -7254,6 +7254,7 @@ mod composition_gate_tests {
             .map(|(premise, item)| Guarantee {
                 premise: u64::try_from(premise).unwrap_or(u64::MAX),
                 item: index(*item),
+                implementation: None,
             })
             .collect()
     }
