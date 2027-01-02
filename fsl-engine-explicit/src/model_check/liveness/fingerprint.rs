@@ -3,7 +3,7 @@
 
 use filament_canonical::{CanonicalValue, Encode, Error, Sink, Writer};
 use fsl_eval::simulation::StateKey;
-use fsl_replay_base::model_check::fingerprint::{FingerprintOptions, FingerprintSink};
+use fsl_replay_base::model_check::fingerprint::{FingerprintOptions, FingerprintWriter};
 use ix_trace_rs::implements;
 use tl_mltl::discrete::{
     HistoryTransform, LiveOccurrence, LivePastMemory, LivePhase, PreviousRegion,
@@ -25,7 +25,7 @@ pub(super) fn digest(
         model_key.as_bytes(),
         max_bytes,
     )?;
-    let mut sink = FingerprintSink::new(options);
+    let mut sink = FingerprintWriter::new(options);
     ProductKey::write_canonical_with_model_value(
         &mut sink,
         &model,
