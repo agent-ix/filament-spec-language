@@ -181,7 +181,7 @@ fn finite_domain_loan_distinguishes_empty_incomplete_foreign_and_cancelled() {
             ],
             modifies: Vec::new(),
         }],
-        body: "invariant Live using v on M::Cell at current { true }".into(),
+        body: String::new(),
         initial: json!({"mark": {"boolean": false}}),
     };
     let fixture = World::with_population(&model, &[], |document| {
