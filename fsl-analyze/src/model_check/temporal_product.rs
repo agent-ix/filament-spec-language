@@ -843,7 +843,6 @@ mod tests {
 
     #[test]
     #[trace("FR-1097-AC-10", "FR-1097-AC-11")]
-    #[trace("TC-3319", "FR-1097-AC-1", "FR-1097-AC-11")]
     fn qsl5113_c5_empty_letter_authenticates_before_emitting_zero_branches() {
         let document = counter::document(false);
         let package = counter::package_with_profiles(
