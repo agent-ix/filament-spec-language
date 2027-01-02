@@ -4581,6 +4581,17 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
+        let timed_clause_route = matches!(
+            route.as_ref(),
+            Some(Route::Clause { subject, protocol: None })
+                if subject.facts().time_binding().is_some()
+        );
+        let digital_clause_route = timed_clause_route
+            && item
+                .options
+                .backend_options
+                .get(crate::zone_check::manifest::METHOD)
+                .is_some_and(|method| method == crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
         if super::super::state_graph_item::symbolic_requested(negotiated) {
@@ -4827,11 +4838,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
                 if subject.facts().time_binding().is_some() {
-                    let digital = item.options.backend_options
-                        .get(crate::zone_check::manifest::METHOD)
-                        .is_some_and(|method| method == crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
                     let subject = subject.configured(form);
-                    if digital {
+                    if digital_clause_route {
                         subject.digital_item(item.request_index, self.evidence_mode)
                     } else {
                         subject.zone_item(item.request_index, self.evidence_mode)
@@ -5081,6 +5089,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let expected = match &item.form {
             _ if operation_contract_route => Some(crate::contract_check::manifest::BACKEND_ID),
             _ if time_lock_route => Some(crate::zone_check::manifest::BACKEND_ID),
+            _ if digital_clause_route => Some(crate::model_check::manifest::BACKEND_ID),
             _ if matches!(
                 item.kind,
                 Capability::GlobalConformance
@@ -5137,6 +5146,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         built.family = family;
         built.claim = Some(item.claim.clone());
         built.mode = match item.extent {
+            _ if timed_clause_route => fsl_route::Mode::Bounded,
             ExtentClassification::Bounded => fsl_route::Mode::Bounded,
             ExtentClassification::Unbounded { .. } => fsl_route::Mode::Unbounded,
         };

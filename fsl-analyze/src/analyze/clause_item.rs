@@ -1876,7 +1876,7 @@ impl<'a> PackageClauseSubject<'a> {
         evidence_mode: fsl_foundation::evidence::EvidenceMode,
     ) -> AnalyzeItem<'a> {
         use super::digital_item::{
-            digital_form_supported, digital_limits, digital_refusal, finish_digital,
+            digital_claim_report, digital_form_supported, digital_limits, digital_refusal, finish_digital,
             settle_digital_unchecked,
         };
         use super::timed_item::subject_refusal;
@@ -1939,7 +1939,8 @@ impl<'a> PackageClauseSubject<'a> {
                 let outcome = match check_digital_with_search(&request, search, Some(&mut accounting), &mut exec) {
                     Ok(outcome) => outcome,
                     Err(refusal) => {
-                        return Ok(EngineReport::Refused(digital_refusal(&refusal, &exec))
+                        let report = EngineReport::Refused(digital_refusal(&refusal, &exec));
+                        return Ok(digital_claim_report(&letters, &self.occurrence, report)
                             .with_accounting(accounting));
                     }
                 };

@@ -760,7 +760,7 @@ mod tests {
             event: ExpansionEvent<'_>,
             eval: &mut EvalContext<'_>,
         ) -> Result<(), Self::Error> {
-            let ExpansionEvent::Enabled(step) = event else {
+            let ExpansionEvent::EnabledSelfLoop(step) = event else {
                 return Ok(());
             };
             let context = self.relation.step_observation_context(NativeParentOrdinal(0), step)?;

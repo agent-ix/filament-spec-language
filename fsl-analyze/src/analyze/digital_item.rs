@@ -132,7 +132,11 @@ pub(super) fn digital_clause_item<'a>(
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => {
-                            return Ok(EngineReport::Refused(digital_refusal(&refusal, &exec)))
+                            return Ok(digital_claim_report(
+                                &letters,
+                                &output_claim,
+                                EngineReport::Refused(digital_refusal(&refusal, &exec)),
+                            ));
                         }
                     };
                     let confirm_inexact_finding = search.fingerprint.is_some()
@@ -290,11 +294,20 @@ pub(super) fn finish_digital(
         Ok(over) => over.flatten(),
         Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
     };
-    let report = super::reference_output::clause(system, Box::new(record), over, non_zeno, Some(claim), exec);
-    Ok(match letters.take_use_failure() {
+    let report =
+        super::reference_output::clause(system, Box::new(record), over, non_zeno, Some(claim), exec);
+    Ok(digital_claim_report(letters, claim, report))
+}
+
+pub(super) fn digital_claim_report(
+    letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
+    claim: &OccurrenceKey,
+    report: EngineReport,
+) -> EngineReport {
+    match letters.take_use_failure() {
         Some(failure) => super::reference_output::consuming_use(report, failure, claim),
         None => report,
-    })
+    }
 }
 
 /// FR-243 "Refusals": a strict constraint or interval declines the item
