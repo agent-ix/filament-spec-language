@@ -157,6 +157,11 @@ impl ModelSystem<'_> {
             .get()
             .or_else(|| self.native_successors.get())
         {
+            installed.admit_reuse(preparation).map_err(|_| {
+                FusedPrepareError::Preparation(NativeModelPreparationError::Compile(
+                    super::NativeKernelCompileError::PreparationStopped,
+                ))
+            })?;
             return Ok(Some(installed));
         }
         let Some(compiler) = self.input().native_kernel_compiler() else {

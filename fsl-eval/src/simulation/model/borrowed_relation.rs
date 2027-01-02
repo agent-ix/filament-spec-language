@@ -320,9 +320,6 @@ impl<'s> BorrowedRelation<'s, '_> {
         } else if plan.root().to_le_bytes().as_slice() != root.bytes() {
             return Err(broken());
         }
-        if let Some(probe) = self.system.input().native_probe() {
-            probe.scalar_ready(plan.action_count(), plan.key_bits());
-        }
         if plan.position_executor().is_none() {
             return Ok(coverage);
         }
@@ -354,7 +351,11 @@ impl<'s> BorrowedRelation<'s, '_> {
             .retain_code(positions.retained_table_bytes().ok_or_else(broken)?)
             .map_err(preparation_stopped)?;
         check_fused_preparation(meter)?;
+        let ready = (positions.plan.action_count(), positions.plan.key_bits());
         self.general.install_packed_positions(positions);
+        if let Some(probe) = self.system.input().native_probe() {
+            probe.scalar_ready(ready.0, ready.1);
+        }
         Ok(coverage)
     }
 }

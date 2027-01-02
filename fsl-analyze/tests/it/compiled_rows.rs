@@ -854,7 +854,7 @@ fn prepared_positions_ignore_disabled_frame_size_but_charge_real_candidates() {
 }
 
 #[test]
-#[trace("FR-1070-AC-17", "FR-1097-AC-9", "FR-1097-AC-10")]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn prepared_word_and_fixed_stride_preserve_the_cross_word_write() {
     for (wide, force_stride) in [(false, false), (false, true), (true, false)] {
         let mut model = fsl_bench::mc::ring(1, 3, false, "");
@@ -924,7 +924,7 @@ fn prepared_word_and_fixed_stride_preserve_the_cross_word_write() {
 }
 
 #[test]
-#[trace("FR-1070-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+#[trace("FR-1070-AC-7", "FR-1070-AC-9", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
     use std::time::Instant;
 
@@ -932,6 +932,7 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
     struct Retained {
         visits: u64,
         bytes: u64,
+        ceiling: Option<u64>,
     }
     impl NativeKernelPreparationMeter for Retained {
         fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
@@ -940,7 +941,11 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
         }
 
         fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.bytes = self.bytes.checked_add(bytes).unwrap();
+            let next = self.bytes.checked_add(bytes).unwrap();
+            if self.ceiling.is_some_and(|limit| next > limit) {
+                return Err(NativeKernelPreparationStopped);
+            }
+            self.bytes = next;
             Ok(())
         }
     }
@@ -973,6 +978,32 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
         assert_eq!(candidates, source.operations.len() as u64);
         assert_eq!(output.steps.len(), 2, "begin and the labeled no-op");
         assert_eq!(relation.packed_action_execution(), (false, true));
+        // The system now holds the action kernel. A new relation must admit
+        // that kernel, its own position tables and its own C4 batch.
+        for limit in [meter.bytes - 1, meter.bytes] {
+            let mut fresh = Retained {
+                ceiling: Some(limit),
+                ..Default::default()
+            };
+            let mut next = system
+                .borrowed_relation(initial, "TypeSafety", &mut ctx)
+                .unwrap()
+                .unwrap();
+            let result = next.prepare_invariant(initial, &mut ctx, &mut fresh);
+            if limit == meter.bytes {
+                result.unwrap();
+                assert_eq!(fresh.bytes, meter.bytes);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(fsl_eval::simulation::model::FusedPrepareError::Preparation(
+                        fsl_eval::simulation::NativeModelPreparationError::Compile(
+                            NativeKernelCompileError::PreparationStopped
+                        )
+                    ))
+                ));
+            }
+        }
         eprintln!(
             "Commit n={size} positions={} preparation_us={} retained_code_and_tables={} visits={}",
             source.operations.len(),

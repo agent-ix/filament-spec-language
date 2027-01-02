@@ -414,7 +414,7 @@ fn multi_object_native_preparation_limit_stops_before_search() {
 }
 
 #[test]
-#[trace("FR-1070-AC-17", "FR-1097-AC-9", "FR-1097-AC-10")]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9", "FR-1097-AC-10")]
 fn named_constraint_keeps_packed_actions_and_reads_only_the_demanded_claim() {
     let model = Model {
         package: "test/native-invariant-state-constraint",
