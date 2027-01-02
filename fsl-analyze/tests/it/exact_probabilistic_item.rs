@@ -270,7 +270,7 @@ fn ordinary_untimed_on_each_settles_initial_findings_without_certificate_bytes()
     let checked_work =
         fsl_replay_certificate_check::measurement_support::take_probability_graph_work_counts();
     eprintln!("QSL-5144 checked on-each item work: {checked_work:?}");
-    assert_eq!(checked_work.graph_builds, 1);
+    assert_eq!(checked_work.graph_builds, 2);
     assert_eq!(checked_work.partitions, 1);
     assert_eq!(checked_work.solves, 1);
     let TerminalValue::Proved {

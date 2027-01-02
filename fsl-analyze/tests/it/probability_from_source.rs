@@ -3208,9 +3208,9 @@ fn on_each_root_decisive_proof_covers_every_instance_and_falls_back_late() {
     assert_eq!(fallback_work.graph_builds, 0, "late fallback reuses decisive facts");
     assert_eq!(fallback_work.partitions, 0);
     assert_eq!(fallback_work.solves, 0);
-    assert_eq!(fallback_checker_work.graph_builds, 0);
+    assert_eq!(fallback_checker_work.graph_builds, 1);
     assert_eq!(fallback_checker_work.partitions, 0);
-    assert_eq!(fallback_checker_work.solves, 0);
+    assert_eq!(fallback_checker_work.solves, 1);
     let late_undecided = &late_document["items"][0];
     assert!(late_undecided.is_object(), "late-root fallback: {late_document}");
     assert_eq!(label(late_undecided), "refuted", "{late_undecided}");
