@@ -1489,7 +1489,9 @@ impl Translator {
         counted: bool,
     ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
         if !self.independent_live {
-            return self.expand_sample(config, counted, SampleChoice::default());
+            return self
+                .expand_sample(config, counted, SampleChoice::default())
+                .map(LeasedVec::into_vec);
         }
         let samples: Vec<_> = self
             .history_samples
@@ -1507,8 +1509,8 @@ impl Translator {
         for seed in seeds.drain() {
             for sample in SampleChoice::enumerate(&samples) {
                 self.poll_live()?;
-                let row = self.expand_sample(&seed, counted, sample)?;
-                for transition in row {
+                let mut row = self.expand_sample(&seed, counted, sample)?;
+                for transition in row.drain() {
                     transitions.push(transition).map_err(scratch_error)?;
                 }
             }
@@ -1524,7 +1526,7 @@ impl Translator {
         config: &Config,
         counted: bool,
         sample: SampleChoice,
-    ) -> Result<Vec<(Guard, Config)>, AutomatonError> {
+    ) -> Result<LeasedVec<(Guard, Config)>, AutomatonError> {
         let truths = self.truths(&config.memory, counted, &sample.truths)?;
         let memories = Self::memories(&truths);
         let mut inherited = config.history.clone();
@@ -1535,12 +1537,16 @@ impl Translator {
                 .must
                 .insert(assertion.signed);
         }
-        let mut histories = vec![(Guard::checker_always(), BTreeMap::new())];
+        let mut histories = self.live_rows()?;
+        histories
+            .push((Guard::checker_always(), BTreeMap::new()))
+            .map_err(scratch_error)?;
         for (owner, debt) in inherited {
             let successors = self.branches(&debt, &truths, counted)?;
-            let mut extended = Vec::new();
-            for (guard, history) in histories {
+            let mut extended = self.live_rows()?;
+            for (guard, history) in histories.drain() {
                 for (successor_guard, successor) in &successors {
+                    self.poll_live()?;
                     let joined = guard.checker_conjoined(*successor_guard);
                     if !joined.checker_is_satisfiable() {
                         continue;
@@ -1549,30 +1555,33 @@ impl Translator {
                     if !successor.is_empty() {
                         history.insert(owner, successor.clone());
                     }
-                    extended.push((joined, history));
+                    extended.push((joined, history)).map_err(scratch_error)?;
                 }
             }
             histories = extended;
         }
-        let mut transitions = Vec::new();
+        let mut transitions = self.live_rows()?;
         for (cube, next) in self.branches(&config.selected, &truths, counted)? {
             for (memory_cube, memory) in &memories {
                 let guard = cube.checker_conjoined(*memory_cube);
                 if !guard.checker_is_satisfiable() {
                     continue;
                 }
-                for (sample_guard, history) in &histories {
+                for (sample_guard, history) in histories.as_slice() {
+                    self.poll_live()?;
                     let guard = guard.checker_conjoined(*sample_guard);
                     if guard.checker_is_satisfiable() {
-                        transitions.push((
-                            guard,
-                            Config {
-                                selected: next.clone(),
-                                memory: memory.clone(),
-                                history: history.clone(),
-                                before_origin: false,
-                            },
-                        ));
+                        transitions
+                            .push((
+                                guard,
+                                Config {
+                                    selected: next.clone(),
+                                    memory: memory.clone(),
+                                    history: history.clone(),
+                                    before_origin: false,
+                                },
+                            ))
+                            .map_err(scratch_error)?;
                     }
                 }
             }

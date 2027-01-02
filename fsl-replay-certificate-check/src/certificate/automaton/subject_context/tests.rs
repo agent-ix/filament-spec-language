@@ -509,6 +509,23 @@ fn checker_bounds_and_cancels_the_virtual_history_frontier() {
     use filament_exact::{Cancel, StorageBudget, StorageClass};
     use fsl_eval::automaton::AutomatonError;
 
+    let small = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,2] eventually[0,2] holds(c.level = 1)",
+    );
+    let mut one_reached = translate_live(declaration(&small).clause(), 1, SubjectKind::Ordinary)
+        .expect("the formula lowers");
+    one_reached.bind_resources(
+        Cancel::new(),
+        StorageBudget::new(StorageClass::Builder, 1 << 20),
+    );
+    let initial = one_reached.initial().expect("the seed is admitted");
+    assert!(one_reached
+        .demanded_guards(initial)
+        .expect("scratch is independent of reached states")
+        .is_some());
+
     let unit = fixture(
         INFINITE,
         "on origin",
