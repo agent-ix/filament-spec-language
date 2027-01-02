@@ -472,7 +472,11 @@ fn named_constraint_keeps_packed_actions_and_reads_only_the_demanded_claim() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &mut TestRoot::new().exec(),
+        &mut TestRoot::with_limits(
+            fsl_foundation::setting::default_value_limits(),
+            &filament_exact::Cancel::new(),
+        )
+        .exec(),
     )
     .expect("the selected invariant uses independent preparation");
     assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);

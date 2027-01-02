@@ -936,7 +936,14 @@ mod tests {
                     self.parent,
                     NativeParentOrdinal(0),
                 ));
-                assert!(step.bound_choice().prepared.is_none());
+                // Compact pages and saved occurrences both lend the same
+                // authenticated selection when reopening an ordered edge.
+                let choice = step.bound_choice();
+                assert_eq!(choice.occurrence(), step.occurrence());
+                assert!(choice
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|saved| { saved.same_selection(step.occurrence(), eval) }));
                 step.post_state().check_publication().unwrap();
                 self.first_edge_live.get_or_insert(eval.builder().live());
                 let ordinal = step.occurrence().ordinal();

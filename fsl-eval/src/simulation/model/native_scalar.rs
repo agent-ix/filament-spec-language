@@ -410,7 +410,7 @@ mod tests {
                 parameters: vec![],
                 modifies: vec!["ready"],
             }],
-            body: "constraint Population using v on M::Cell at current { self.ready }\n\
+            body: "constraint Admitted using v on M::Cell at current { not self.ready }\n\
                    invariant First using v on M::Cell at current { not self.ready }\n\
                    post Advance using v on M::Cell::advance { self.ready = true }"
                 .to_owned(),
