@@ -2075,9 +2075,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// unknown when an atom form has no supported anchor derivation.
     anchor_reads: Option<BTreeSet<AnchorName>>,
     temporal: LiveTemporalProduct<'r, 'r, 'r>,
+    max_automaton_states: u64,
     guarded: bool,
     each: bool,
-    readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
     /// states, and charged to the run's one retained-byte budget.
     expansions: SharedExpansions<S>,
@@ -2196,10 +2196,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             TemporalProductError::Temporal(TemporalError::Cancelled) => ctx.bounds().cancel().cause()
                 .map(|cause| self.record(Halt::Cancelled(cause)))
                 .unwrap_or_else(|| self.record(Halt::Refusal(fault("temporal-cancellation-cause")))),
-            TemporalProductError::Temporal(TemporalError::Allocation)
-            | TemporalProductError::Read(TemporalRowError::Allocation(_)) => {
-                self.record(Halt::Refusal(ModelCheckRefusal::Encoding(EncodingRefusal::Allocation { requested: 0 })))
+            TemporalProductError::Temporal(TemporalError::StateLimit) => {
+                self.record(Halt::Automaton(self.max_automaton_states))
             }
+            TemporalProductError::Temporal(TemporalError::Allocation | TemporalError::PastMemoryLimit)
+            | TemporalProductError::Read(TemporalRowError::Allocation(_)) => self.record(Halt::ResourceExhausted),
             _ => self.record(Halt::Refusal(fault("temporal-product-progression"))),
         }
     }
@@ -2213,20 +2214,35 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         copy_product_key(state.model_key.as_bytes())
     }
 
-    /// Record why the run stops, keeping the first reason, and return the
-    /// stop the exploration engine takes.
-    /// Charge a product state to the item's `analysis.retained_bytes` before
-    /// the graph stores it: the fixed entry overhead, its key as the graph and
-    /// the index each hold it, and its model state's key.
+    /// Reserve the reached TL state and model key under the retained-byte bound.
     #[implements("FR-255-AC-42")]
     fn admit(
         &self,
         retained: &Budget,
         state: &LState<S::State>,
-        key_len: usize,
+        _key_len: usize,
     ) -> Result<(), CatalogCode> {
-        let bytes = widen(key_len)
-            .saturating_mul(2)
+        use std::mem::{size_of, size_of_val};
+        use tl_mltl::discrete::{HistoryBand, LivePastMemory};
+
+        let property_bytes = match &state.property {
+            Property::After(temporal) => {
+                let view = temporal.proof_view();
+                let mut bytes = size_of::<TemporalLiveState>()
+                    .saturating_add(size_of_val(view.assertions))
+                    .saturating_add(size_of_val(view.history))
+                    .saturating_add(size_of_val(view.accepting))
+                    .saturating_add(size_of_val(view.correlations));
+                for (_, memory) in view.history {
+                    if let LivePastMemory::Window { bands, .. } = memory {
+                        bytes = bytes.saturating_add(bands.capacity().saturating_mul(size_of::<HistoryBand>()));
+                    }
+                }
+                bytes
+            }
+            Property::Undefined { .. } => 0,
+        };
+        let bytes = widen(property_bytes)
             .saturating_add(widen(state.model_key.as_bytes().len()))
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);
         let halt = match retained.charge(Setting::AnalysisRetainedBytes, bytes) {
@@ -2428,112 +2444,75 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         }
     }
 
-    /// The letter of `state`, `initial` when it is position 0 of the trace.
-    /// Only an `on origin` clause's captures read differently there.
+    /// Check the conditions required after the last live property branch.
     #[implements("FR-126-AC-35")]
     fn reading_at(
         &self,
         state: &S::State,
+        transition: Option<&Tr<S>>,
         initial: bool,
-        counted: bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(StateKey, Reading), ExpansionFailure> {
-        self.reading_at_with_key(state, initial, counted, None, ctx)
-    }
+    ) -> Result<Reading, ExpansionFailure> {
+        use fsl_eval::simulation::model::BoundPredicateReader;
 
-    #[implements("FR-126-AC-35")]
-    fn reading_at_with_key(
-        &self,
-        state: &S::State,
-        initial: bool,
-        counted: bool,
-        known_key: Option<&StateKey>,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<(StateKey, Reading), ExpansionFailure> {
-        let state_key = match known_key {
-            Some(state_key) => state_key.clone(),
-            None => self.state_key_of(state, ctx)?,
-        };
-        let key = (
-            state_key,
-            initial && self.captured == CaptureSite::Origin,
-            counted,
-        );
-        if let Some(known) = self.readings.borrow().get(&key) {
-            return Ok((key.0.clone(), known.clone()));
-        }
-        let state = self.system.atom_state(state);
-        let state = state.as_ref();
-        let mut active = true;
+        self.poll(ctx)?;
         let mut reading = None;
-        // UE-1: a guarded activation's condition is read before the atoms.
-        if self.guarded {
-            self.poll(ctx)?;
-            let value = match self.letters.activation(self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
-            };
-            match value {
-                AtomReading::True => {}
-                AtomReading::False => active = false,
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Activation,
-                        cause,
-                    });
+        let mut read = |bound: &mut BoundPredicateReader<'_, '_, '_, '_>| {
+            let mut check = || {
+                let active = if self.guarded {
+                    match bound.read_activation().map_err(TemporalRowError::Activation)? {
+                        AtomReading::True => true,
+                        AtomReading::False => false,
+                        AtomReading::Undefined(cause) => {
+                            return Ok(Reading::Undefined { locus: UndefinedLocus::Activation, cause });
+                        }
+                    }
+                } else {
+                    true
+                };
+                let capturing = match self.captured {
+                    CaptureSite::Never => false,
+                    CaptureSite::Origin => initial,
+                    CaptureSite::Activations => active,
+                };
+                if capturing {
+                    let (captures, _) = bound.read_captures().map_err(TemporalRowError::Captures)?;
+                    if let CaptureReading::Undefined { capture, cause } = captures {
+                        return Ok(Reading::Undefined { locus: UndefinedLocus::Capture(capture), cause });
+                    }
                 }
-            }
-        }
-        // FR-337: the captures are fixed once, at an activation.
-        let capturing = match self.captured {
-            CaptureSite::Never => false,
-            CaptureSite::Origin => initial,
-            CaptureSite::Activations => active,
+                bound.with_uncaptured_atoms(|atom_reader| {
+                    for &atom in &self.atoms {
+                        #[cfg(feature = "engine-probe")]
+                        if let Some(probe) = self.probe {
+                            probe.liveness_atom();
+                        }
+                        let predicate = atom_reader(atom)
+                            .map_err(|source| TemporalRowError::Read { atom, source })?;
+                        match predicate {
+                            PredicateReading::True | PredicateReading::False => {}
+                            PredicateReading::Undefined { cause, .. } => {
+                                return Ok(Reading::Undefined {
+                                    locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
+                                    cause,
+                                });
+                            }
+                            reading @ PredicateReading::Refused(_) => {
+                                return Err(TemporalRowError::NonBoolean { atom, reading });
+                            }
+                        }
+                    }
+                    Ok(Reading::Defined)
+                })
+            };
+            reading = Some(check());
         };
-        if capturing && reading.is_none() {
-            self.poll(ctx)?;
-            let value = match self.letters.captures(self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
-            };
-            if let CaptureReading::Undefined { capture, cause } = value {
-                reading = Some(Reading::Undefined {
-                    locus: UndefinedLocus::Capture(capture),
-                    cause,
-                });
-            }
-        }
-        for atom in &self.atoms {
-            if reading.is_some() {
-                break;
-            }
-            self.poll(ctx)?;
-            #[cfg(feature = "engine-probe")]
-            if let Some(probe) = self.probe {
-                probe.liveness_atom();
-            }
-            let value = match self.letters.atom(*atom, self.binding, state, ctx) {
-                Ok(value) => value,
-                Err(stop) => return Err(self.atom_stop(stop, ctx)),
-            };
-            match value {
-                AtomReading::True | AtomReading::False => {}
-                AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined {
-                        locus: UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(
-                            atom.index(),
-                        )),
-                        cause,
-                    });
-                    break;
-                }
-            }
-        }
-        let reading = reading.unwrap_or(Reading::Defined);
-        self.readings
-            .borrow_mut()
-            .insert(key.clone(), reading.clone());
-        Ok((key.0, reading))
+        self.system.with_c4_observation(state, transition, |observation| {
+            self.letters.with_c4_position(self.binding, observation, ctx, &mut read)
+        }).map_err(|error| self.atom_stop(self.letters.c4_stop(error), ctx))?;
+        reading
+            .ok_or_else(|| self.record(Halt::Refusal(fault("missing-materialized-reading"))))?
+            .map_err(|error| self.temporal_failure(TemporalProductError::Read(error), ctx))
     }
 
     /// The initial product states: each initial model state paired with each
@@ -3391,6 +3370,7 @@ impl Depths {
 /// leaves: how it was reached, from a root or from another such state.
 struct DeadNode<State, T> {
     model: State,
+    reading: Option<Reading>,
     parent: Option<(usize, T)>,
     root: usize,
 }
@@ -4261,9 +4241,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             atoms,
             anchor_reads,
             temporal,
+            max_automaton_states: self.request.limits.max_automaton_states,
             guarded: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { guarded: true }),
             each: matches!(self.clause.activation(), filament_checked::model::temporal::Activation::Each { .. }),
-            readings: RefCell::new(BTreeMap::new()),
             expansions: Rc::clone(&self.expansions),
             retained: self.retained,
             successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
@@ -4622,6 +4602,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 frontier.insert((entry.depth, nodes.len()));
                 nodes.push(DeadNode {
                     model: entry.model.clone(),
+                    reading: None,
                     parent: None,
                     root,
                 });
@@ -4638,18 +4619,29 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             if bound.is_some_and(|live_depth| depth >= live_depth) {
                 break;
             }
-            let Some(model) = nodes.get(index).map(|node| node.model.clone()) else {
+            let Some(node) = nodes.get(index) else {
                 return Err(fault("a-frontier-index-names-a-node"));
             };
+            let model = node.model.clone();
             if run.product.poll(ctx).is_err() {
                 stop(&mut phase, ctx)?;
                 return Ok(phase);
             }
-            let (_, reading) = match run.product.reading_at(&model, false, true, ctx) {
-                Ok(reading) => reading,
-                Err(_) => {
-                    stop(&mut phase, ctx)?;
-                    return Ok(phase);
+            let reading = match &node.reading {
+                Some(reading) => reading.clone(),
+                None => {
+                    let entry = &roots[node.root];
+                    let transition = entry.via.as_ref().and_then(|(_, _, transition)| match transition {
+                        ProductTransition::Model(step) => Some(step),
+                        ProductTransition::TerminalStutter | ProductTransition::StutterClosure => None,
+                    });
+                    match run.product.reading_at(&model, transition, entry.via.is_none(), ctx) {
+                        Ok(reading) => reading,
+                        Err(_) => {
+                            stop(&mut phase, ctx)?;
+                            return Ok(phase);
+                        }
+                    }
                 }
             };
             let mut constraint_undefined = None;
@@ -4793,22 +4785,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         return Ok(phase);
                     }
                     *states_left -= 1;
-                    let undefined = match run.product.reading_at_with_key(
-                        &next,
-                        false,
-                        true,
-                        Some(&next_key),
-                        ctx,
-                    ) {
-                        Ok((_, reading)) => matches!(reading, Reading::Undefined { .. }),
+                    let reading = match run.product.reading_at(&next, Some(&transition), false, ctx) {
+                        Ok(reading) => reading,
                         Err(_) => {
                             stop(&mut phase, ctx)?;
                             return Ok(phase);
                         }
                     };
+                    let undefined = matches!(reading, Reading::Undefined { .. });
                     frontier.insert((depth.saturating_add(1), nodes.len()));
                     nodes.push(DeadNode {
                         model: next,
+                        reading: Some(reading),
                         parent: Some((index, transition)),
                         root,
                     });

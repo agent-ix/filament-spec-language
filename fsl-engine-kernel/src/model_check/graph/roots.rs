@@ -65,9 +65,9 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
             |_| Ok(PreparedRetainedPayload(None)),
             |_, _| {
                 admit(&state, label.len())
-                    .map_err(|cause| ExactStoreError::Preparation(RetainedPreparationError::Admission(cause)))?;
+                    .map_err(|cause| ExactStoreError::Projection(RetainedPreparationError::Admission(cause)))?;
                 let reconstruction = system.reconstruction_with_identity(&state, identity, ctx)
-                    .map_err(|error| ExactStoreError::Preparation(RetainedPreparationError::Reconstruction(error)))?;
+                    .map_err(|error| ExactStoreError::Projection(RetainedPreparationError::Reconstruction(error)))?;
                 let mut graph = graph.borrow_mut();
                 graph.reserve_materialized_position(true)?;
                 Ok(PreparedRetainedPayload(Some(reconstruction)))
@@ -91,7 +91,7 @@ pub(super) fn admit_typed<S: RetainedTransitionSystem>(
                         return Ok(Some(Outcome::Bounded { stats, frontier: frontier(), limit: Limit::States(max_states) }));
                     }
                     ExactStoreError::Store(error) => return Err(error.into()),
-                    ExactStoreError::Projection(error) | ExactStoreError::Preparation(error) => match error {
+                    ExactStoreError::Projection(error) => match error {
                         RetainedPreparationError::Admission(cause) => {
                             return Ok(Some(Outcome::Stopped { stats, frontier: frontier(), cause }));
                         }

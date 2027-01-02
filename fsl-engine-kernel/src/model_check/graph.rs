@@ -1828,7 +1828,8 @@ where
                 .map_err(identity_store_failure)?;
                 let discovery = {
                     let graph = std::cell::RefCell::new(&mut graph);
-                    let mut prepare = |child: &S::State, key_size: usize| {
+                    let mut prepare = |child: &S::State, key_size: usize|
+                        -> Result<S::Reconstruction, RetainedPreparationError> {
                         admit(child, key_size).map_err(RetainedPreparationError::Admission)?;
                         let reconstruction = system
                             .reconstruction_with_identity(child, identity_limits, ctx)
@@ -1852,11 +1853,11 @@ where
                                 },
                                 |_| Ok(PreparedRetainedPayload(None)),
                                 |_, child| prepare(child, 0).map(Some).map(PreparedRetainedPayload)
-                                    .map_err(ExactStoreError::Preparation),
+                                    .map_err(ExactStoreError::Projection),
                                 || Ok(()),
                             ).map_err(|error| match error {
                                 ExactStoreError::Store(error) => RetainedDiscoveryError::Store(error),
-                                ExactStoreError::Preparation(error) | ExactStoreError::Projection(error) =>
+                                ExactStoreError::Projection(error) =>
                                     RetainedDiscoveryError::Preparation(error),
                             }).and_then(|discovery| match discovery {
                                 TypedDiscovery::Existing(id) => Ok(RetainedDiscovery::Existing(id)),
