@@ -64,8 +64,13 @@ item carry its verdict, witness or counterexample and certificate.
 
 ## Behavior
 
-- **Bounded Possible.** For an ordinary untimed bounded source request with
-  sampling disabled and automatic method selection, EN-1 uses packed
+- **Bounded Possible.** An omitted walk count permits symbolic selection.
+  A positive count requests explicit sampling. A seed or walk-step limit
+  with no count requests sampling with the published count. An explicit
+  zero disables sampling even with a seed or a walk-step limit. Explicit
+  exploration, including fallback, uses the original FR-166 sampling settings.
+  For an ordinary untimed bounded source request without requested sampling
+  and with automatic method selection, EN-1 uses packed
   exploration below depth 8. At depth 8 or more, EN-1 attempts the complete
   symbolic encoding when the finite checked subject is in its fragment and
   the primary solver is configured. EN-1 searches transition depths from
@@ -76,7 +81,8 @@ item carry its verdict, witness or counterexample and certificate.
   witness, breaking ties by FR-168 edge order, and replays each path before
   settling. A bounded-open result retains the replayed witness as evidence
   of the hit and reports the item as inconclusive. The record identifies the
-  actual method. Automatic selection uses the existing state-graph route for
+  actual method, effective walk count and selection or decline reason.
+  Automatic selection uses the existing state-graph route for
   requests requiring independent certification, unavailable or inconclusive
   symbolic executions, and rejected symbolic witness proposals. Typed
   resource stops during concrete replay retain their existing settlement.
@@ -120,7 +126,7 @@ item carry its verdict, witness or counterexample and certificate.
 | FR-628-AC-3 | `temporal.witness_samples` 3 with seed 7 on `possible (value = 3)` over the Counter fixture (one instance, one initial state) gives exactly one sampled witness, whose source names seed 7 and a trace index below 3; the record names `witness_samples` 3 and seed 7; two runs give equal evidence. | Test (TC-1588) |
 | FR-628-AC-4 | The evidence of AC-1's proof has `instance` `{"type": "instance", "parameter": "c", "key": K}`, `K` counter `a`'s universe key in FSpec FR-181 typed canonical form, an object reference with `identity` `"61"` and never a bare string; the evidence validates against FSpec's `ItemEvidence`; the claim-level item carries the selected instance in the same shape even when its selected non-proved record has no evidence. A `possible` claim whose target calls `r(3 - c.value)`, where `function r using v(x: Integer): Integer pure { 1 div x }` is checked under `CheckMode::Kernel` (the unit checked under `CheckMode::Kernel` through the library compile entry and its package bytes selected through the analyze request's `package` member, FR-850, FR-952) and the Linked target calls it (a bare division by `3 - c.value` in the target is refused `undefined_expression`/`unproved-nonzero` at S3, FR-495-AC-3, FR-952), settles `refuted` with an `undefined` arm whose `where` carries `position`, `state_key`, `predicate` `"P"` and the `locus` of the division in `r`'s body, reached at `value = 3`. | Test (TC-2291) |
 | FR-628-AC-5 | With `temporal.limits.max_states` 2, `possible (value = 3)` with the default `witness_samples` settles `inconclusive` `well-definedness-unchecked`, never `proved` and never `incomplete`; `always possible (value = 0)` under the same limit settles `incomplete` `LimitReached{max_states}`. | Test (TC-2291) |
-| FR-628-AC-6 | With the primary solver configured and sampling disabled, automatic selection identifies packed exploration for the split-action commit fixture at participant count and horizon pairs `(3,4)`, `(3,5)`, `(5,6)`, and `(5,7)`, and `symbolic-possible` at `(7,8)` and `(7,9)`. The pre-hit horizon settles `inconclusive` with `bound-reached` for an open frontier. At the first-hit horizon with an open frontier the shortest canonically ordered path from every admitted initial state replays and the record settles `inconclusive` with `well-definedness-unchecked` and witness evidence. On a closed-graph Possible request that the symbolic method cannot decide, automatic selection gives the replayed packed refutation. Explicitly requiring `symbolic-possible` for that request or an unsupported form yields `unsupported_construct` with the method in its detail. | Test (TC-1588) |
+| FR-628-AC-6 | With the primary solver configured and the walk count omitted or zero, automatic selection identifies packed exploration for the split-action commit fixture at participant count and horizon pairs `(3,4)`, `(3,5)`, `(5,6)`, and `(5,7)`, and `symbolic-possible` at `(7,8)` and `(7,9)`. A positive count keeps explicit sampling. A missing solver restores explicit exploration with the requested count or its published default. The record identifies the selection or decline reason. The pre-hit horizon settles `inconclusive` with `bound-reached` for an open frontier. At the first-hit horizon with an open frontier the shortest canonically ordered path from every admitted initial state replays and the record settles `inconclusive` with `well-definedness-unchecked` and witness evidence. On a closed-graph Possible request that the symbolic method cannot decide, automatic selection gives the replayed packed refutation. Explicitly requiring `symbolic-possible` for that request or an unsupported form yields `unsupported_construct` with the method in its detail. | Test (TC-1588) |
 
 ## Dependencies
 

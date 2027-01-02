@@ -32,7 +32,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::evidence::EvidenceMode;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{RequestIndex, Setting};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
@@ -224,19 +224,71 @@ enum SymbolicSelection {
     Required,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SymbolicDecline {
+    IneligibleRequest,
+    RequestedSampling,
+    BelowMinDepth,
+    SolverUnconfigured,
+    SolverDeclined,
+    ReplayRejected,
+}
+
+impl SymbolicDecline {
+    #[implements("FR-628-AC-6")]
+    fn reason(self) -> &'static str {
+        match self {
+            Self::IneligibleRequest => "ineligible-request",
+            Self::RequestedSampling => "requested-sampling",
+            Self::BelowMinDepth => "below-min-depth",
+            Self::SolverUnconfigured => "solver-unconfigured",
+            Self::SolverDeclined => "solver-declined",
+            Self::ReplayRejected => "replay-rejected",
+        }
+    }
+}
+
+/// Only explicit exploration supplies the published walk count by default.
+/// Explicit zero turns sampling off even when a seed or step bound is present.
+#[cfg(unix)]
+#[implements("FR-628-AC-6")]
+fn sampling_requested(form: &TemporalItem, engines: &super::EngineBounds) -> bool {
+    match form.witness_samples {
+        Some(count) => count != 0,
+        None => {
+            form.seed.is_some()
+                || engines.get(Setting::ModelCheckMaxWalkSteps).is_some()
+                || form
+                    .requested_limits
+                    .contains(&fsl_replay::ModelCheckLimit::MaxWalkSteps)
+                || form.limits.max_walk_steps != fsl_replay::DEFAULT_MAX_WALK_STEPS
+                || form.limits.witness_samples != fsl_replay::DEFAULT_WITNESS_SAMPLES
+        }
+    }
+}
+
 #[cfg(unix)]
 #[implements("FR-628-AC-6")]
 fn try_symbolic(
     read: &Run<'_, '_>,
     system: &ModelSystem<'_>,
     request: &StateGraphRequest<'_>,
+    limits: fsl_replay::ModelCheckLimits,
     exec: &mut EvalContext<'_>,
-) -> Option<StateGraphRun> {
-    let horizon = request.max_depth?;
+) -> Result<StateGraphRun, SymbolicDecline> {
+    let horizon = request
+        .max_depth
+        .ok_or(SymbolicDecline::IneligibleRequest)?;
+    if sampling_requested(read.form, &read.limits.engines) {
+        return Err(SymbolicDecline::RequestedSampling);
+    }
+    if read.symbolic == SymbolicSelection::Automatic
+        && horizon < en1::AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH
+    {
+        return Err(SymbolicDecline::BelowMinDepth);
+    }
     let published = AnalyzeLimits::published(read.limits.deadline);
     if read.symbolic == SymbolicSelection::Disabled
-        || (read.symbolic == SymbolicSelection::Automatic
-            && horizon < en1::AUTOMATIC_SYMBOLIC_POSSIBLE_MIN_DEPTH)
         || read.timed
         || read.digital
         || !matches!(
@@ -255,22 +307,32 @@ fn try_symbolic(
         || request.limits.identity != fsl_replay::ModelCheckLimits::default().identity
         || read.limits.value != published.value
         || read.limits.evaluation != published.evaluation
-        || read.limits.engines != published.engines
+        // The item has absorbed both sampling settings. Every other override
+        // still requires an engine that enforces it.
+        || super::ENGINE_SETTINGS.iter().any(|&setting| {
+            !matches!(
+                setting,
+                Setting::ModelCheckWitnessSamples | Setting::ModelCheckMaxWalkSteps
+            ) && read.limits.engines.get(setting).is_some()
+        })
         || !read.input.terminals.as_ref().is_ok_and(Vec::is_empty)
         || !read.input.probabilistic.random_parameters().is_empty()
     {
-        return None;
+        return Err(SymbolicDecline::IneligibleRequest);
     }
-    let solver = std::path::PathBuf::from(std::env::var_os("FSL_CVC5")?);
+    let solver = std::env::var_os("FSL_CVC5")
+        .filter(|path| !path.is_empty())
+        .ok_or(SymbolicDecline::SolverUnconfigured)?;
     fsl_engine_explicit::model_check::check_symbolic_possible(
         system,
         read.claim,
-        request.limits,
+        limits,
         read.form.max_candidates,
         horizon,
-        &solver,
+        std::path::Path::new(&solver),
         exec,
     )
+    .ok_or(SymbolicDecline::SolverDeclined)
     .map(|mut run| {
         run.seed = request.seed.unwrap_or(run.seed);
         run
@@ -282,15 +344,20 @@ fn try_symbolic(
     _: &Run<'_, '_>,
     _: &ModelSystem<'_>,
     _: &StateGraphRequest<'_>,
+    _: fsl_replay::ModelCheckLimits,
     _: &mut EvalContext<'_>,
-) -> Option<StateGraphRun> {
-    None
+) -> Result<StateGraphRun, SymbolicDecline> {
+    Err(SymbolicDecline::IneligibleRequest)
 }
 
-fn symbolic_unavailable() -> EngineReport {
+#[implements("FR-628-AC-6")]
+fn symbolic_unavailable(decline: SymbolicDecline) -> EngineReport {
     EngineReport::Refused(Refusal::unsupported_with_detail(
         super::items::NOT_YET,
-        serde_json::Map::from_iter([("method".to_owned(), en1::METHOD_SYMBOLIC_POSSIBLE.into())]),
+        serde_json::Map::from_iter([
+            ("method".to_owned(), en1::METHOD_SYMBOLIC_POSSIBLE.into()),
+            ("reason".to_owned(), decline.reason().into()),
+        ]),
     ))
 }
 
@@ -316,7 +383,7 @@ pub(super) fn refuse_symbolic_item<'a>(
         family,
         fsl_route::Mode::Bounded,
         en1::BACKEND_ID,
-        |_| symbolic_unavailable(),
+        |_| symbolic_unavailable(SymbolicDecline::IneligibleRequest),
     )
     .report_only()
     .claimed(item.claim.clone())
@@ -405,7 +472,7 @@ fn run_with_accounting(
     }
     if read.timed {
         if read.symbolic == SymbolicSelection::Required {
-            return Ok(symbolic_unavailable());
+            return Ok(symbolic_unavailable(SymbolicDecline::IneligibleRequest));
         }
         return Ok(run_timed(read, cancel, exec, accounting, owner));
     }
@@ -451,17 +518,32 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let mut symbolic = try_symbolic(read, &system, &request, exec);
-    if symbolic.is_none() && read.symbolic == SymbolicSelection::Required {
-        return Ok(match exec.poll() {
-            Ok(()) => symbolic_unavailable(),
-            Err(stop) => {
-                EngineReport::Refused(Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped {
-                    stop,
-                }))
-            }
-        });
-    }
+    // Keep the original sampling budget for explicit fallback, including a
+    // retry after concrete replay rejects a symbolic proposal.
+    let symbolic_limits = fsl_replay::ModelCheckLimits {
+        witness_samples: 0,
+        ..model_limits
+    };
+    let attempt = try_symbolic(read, &system, &request, symbolic_limits, exec);
+    let (mut symbolic, mut selection) = match attempt {
+        Ok(run) => {
+            let reason = if read.symbolic == SymbolicSelection::Required {
+                "required"
+            } else {
+                "automatic"
+            };
+            (Some(run), reason)
+        }
+        Err(decline) if read.symbolic == SymbolicSelection::Required => {
+            return Ok(match exec.poll() {
+                Ok(()) => symbolic_unavailable(decline),
+                Err(stop) => EngineReport::Refused(Refusal::Incomplete(
+                    fsl_replay::IncompleteCause::Stopped { stop },
+                )),
+            });
+        }
+        Err(decline) => (None, decline.reason()),
+    };
     let mut explicit = Some(request);
     let (settled, used_symbolic) = loop {
         let used_symbolic = symbolic.is_some();
@@ -470,7 +552,11 @@ fn run_with_accounting(
         };
         let max_depth = request.max_depth;
         let clocks = request.temporal_clock_selections.clone();
-        let limits = request.limits;
+        let limits = if used_symbolic {
+            symbolic_limits
+        } else {
+            request.limits
+        };
         let state_constraint = request.reductions.constraint.is_some();
         let initial_count = request.subject.simulation.initial.len();
         #[expect(
@@ -630,8 +716,9 @@ fn run_with_accounting(
             )));
         }
         if read.symbolic == SymbolicSelection::Required {
-            return Ok(symbolic_unavailable());
+            return Ok(symbolic_unavailable(SymbolicDecline::ReplayRejected));
         }
+        selection = SymbolicDecline::ReplayRejected.reason();
     };
     let (Some(records), Some(instances)) = (settled.records.first(), settled.run.items.first())
     else {
@@ -649,13 +736,20 @@ fn run_with_accounting(
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     accounting::update(accounting, |core| {
+        let tool = super::linked_tool().with_option("symbolic_possible_selection", selection);
         if used_symbolic {
             core.set_search_depth(record.max_depth())?;
-            core.set_tool(super::linked_tool().with_option(
+            core.set_sampling(record.seed(), Some(record.witness_samples()))?;
+            core.set_tool(tool.with_option(
                 crate::zone_check::manifest::METHOD,
                 en1::METHOD_SYMBOLIC_POSSIBLE,
             ))?;
         } else {
+            if form.max_depth.is_some()
+                && matches!(claim.form().view(), StateGraphFormView::Possible { .. })
+            {
+                core.set_tool(tool)?;
+            }
             core.set_method(
                 settlement::accounting::exploration_method(record.value()),
                 record.max_depth(),
@@ -686,20 +780,16 @@ fn run_with_accounting(
                     ..
                 }
         );
-    // This result cause is issued only after concrete replay reproduced every
-    // path. Keep those paths for a completed, horizon-open Possible search.
-    let bounded_witness = model_limits.witness_samples == 0
-        && matches!(
-            record.value().native_value(),
-            TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. }
-            )
-        )
-        && matches!(
-            &instance.outcome,
-            StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
-                if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
-        );
+    // The open horizon limits the verdict. A retained path still carries
+    // its original sampled, explored or unrolled source.
+    let bounded_witness = matches!(
+        record.value().native_value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. })
+    ) && matches!(
+        &instance.outcome,
+        StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
+            if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
+    );
     let witnessed = proved_witness || bounded_witness;
     let wire = spelled.and_then(Result::ok);
     if (refuted || witnessed) && wire.is_none() {
