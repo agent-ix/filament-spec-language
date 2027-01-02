@@ -7206,47 +7206,10 @@ impl<T> WitnessPrefix<T> {
         })
     }
 
-    fn copy_ordered<E>(
-        &self,
-        nodes: &[WitnessPrefixNode<T>],
-        limit: u64,
-        mut copy: impl FnMut(&T) -> Result<E, ProbabilityDocumentError>,
-    ) -> Result<Vec<E>, ProbabilityDocumentError> {
-        let mut reversed = Vec::new();
-        reversed.try_reserve(self.len).map_err(|_| {
-            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: limit,
-            }))
-        })?;
-        let mut node = self.tail;
-        while let Some(index) = node {
-            let Some(current) = nodes.get(index) else {
-                return Err(ProbabilityDocumentError::Malformed);
-            };
-            reversed.push(current.value.as_ref().ok_or(ProbabilityDocumentError::Malformed)?);
-            node = current.parent;
-        }
-        if reversed.len() != self.len {
-            return Err(ProbabilityDocumentError::Malformed);
-        }
-        let mut ordered = Vec::new();
-        ordered.try_reserve(self.len).map_err(|_| {
-            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Limit {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: limit,
-            }))
-        })?;
-        for value in reversed.into_iter().rev() {
-            ordered.push(copy(value)?);
-        }
-        Ok(ordered)
-    }
-
     fn copy_or_move_ordered<E>(
         &self,
         nodes: &mut [WitnessPrefixNode<T>],
-        unique: &[bool],
+        uses: &[usize],
         limit: u64,
         mut copy: impl FnMut(&T) -> Result<E, ProbabilityDocumentError>,
         mut take: impl FnMut(T) -> Result<E, ProbabilityDocumentError>,
@@ -7277,7 +7240,7 @@ impl<T> WitnessPrefix<T> {
             }))
         })?;
         for index in reversed.into_iter().rev() {
-            if unique.get(index).copied().unwrap_or(false) {
+            if uses.get(index).copied().ok_or(ProbabilityDocumentError::Malformed)? == 1 {
                 let value = nodes[index]
                     .value
                     .take()
@@ -7298,6 +7261,7 @@ impl<T> WitnessPrefix<T> {
 #[cfg(test)]
 mod witness_prefix_tests {
     use super::WitnessPrefix;
+    use std::cell::Cell;
 
     fn single_chain_has_linear_append_and_materialization_counts(length: usize) {
         let mut prefix = WitnessPrefix::empty();
@@ -7307,18 +7271,32 @@ mod witness_prefix_tests {
             prefix = prefix.push(&mut nodes, position).expect("append one step");
             appended += 1;
         }
-        let mut copied = 0;
+        let copied = Cell::new(0);
+        let taken = Cell::new(0);
+        let uses = vec![1; nodes.len()];
         let materialized = prefix
-            .copy_ordered(&nodes, 1_000_000, |step| {
-                copied += 1;
-                Ok(*step)
-            })
+            .copy_or_move_ordered(
+                &mut nodes,
+                &uses,
+                1_000_000,
+                |step| {
+                    copied.set(copied.get() + 1);
+                    Ok(*step)
+                },
+                |step| {
+                    taken.set(taken.get() + 1);
+                    Ok(step)
+                },
+            )
             .expect("materialize the selected witness");
         assert_eq!(appended, length);
-        assert_eq!(copied, length);
+        assert_eq!(taken.get(), length);
+        assert_eq!(copied.get(), 0);
         assert_eq!(materialized, (0..length).collect::<Vec<_>>());
         eprintln!(
-            "QSL-5142 witness-prefix L={length} nodes_appended={appended} selected_steps_materialized={copied}"
+            "QSL-5142 witness-prefix L={length} nodes_appended={appended} steps_taken={} steps_copied={}",
+            taken.get(),
+            copied.get(),
         );
     }
 
@@ -7338,18 +7316,54 @@ mod witness_prefix_tests {
         let shared_prefix_nodes = prefix.len();
         let first = prefix.push(&mut nodes, 10_001).unwrap();
         let second = prefix.push(&mut nodes, 10_002).unwrap();
-        let first = first.copy_ordered(&nodes, 1_000_000, |step| Ok(*step)).unwrap();
-        let second = second.copy_ordered(&nodes, 1_000_000, |step| Ok(*step)).unwrap();
-        assert_eq!(first.len(), 257);
-        assert_eq!(second.len(), 257);
-        assert_eq!(first[0], 0);
-        assert_eq!(first[255], 255);
-        assert_eq!(first[256], 10_001);
-        assert_eq!(second[256], 10_002);
+        let mut uses = vec![2; shared_prefix_nodes];
+        uses.extend([1, 1]);
+        let copied = Cell::new(0);
+        let taken = Cell::new(0);
+        let first = first
+            .copy_or_move_ordered(
+                &mut nodes,
+                &uses,
+                1_000_000,
+                |step| {
+                    copied.set(copied.get() + 1);
+                    Ok(*step)
+                },
+                |step| {
+                    taken.set(taken.get() + 1);
+                    Ok(step)
+                },
+            )
+            .unwrap();
+        let second = second
+            .copy_or_move_ordered(
+                &mut nodes,
+                &uses,
+                1_000_000,
+                |step| {
+                    copied.set(copied.get() + 1);
+                    Ok(*step)
+                },
+                |step| {
+                    taken.set(taken.get() + 1);
+                    Ok(step)
+                },
+            )
+            .unwrap();
+        let mut first_expected = (0..256).collect::<Vec<_>>();
+        first_expected.push(10_001);
+        let mut second_expected = (0..256).collect::<Vec<_>>();
+        second_expected.push(10_002);
+        assert_eq!(first, first_expected);
+        assert_eq!(second, second_expected);
+        assert_eq!(copied.get(), 2 * shared_prefix_nodes);
+        assert_eq!(taken.get(), 2);
         eprintln!(
-            "QSL-5142 witness-branches shared_prefix_nodes={shared_prefix_nodes} branch_nodes={} emitted_path_steps={}",
+            "QSL-5142 witness-branches shared_prefix_nodes={shared_prefix_nodes} branch_nodes={} emitted_path_steps={} prefix_steps_copied={} branch_steps_taken={}",
             nodes.len() - shared_prefix_nodes,
             first.len() + second.len(),
+            copied.get(),
+            taken.get(),
         );
     }
 }
@@ -9062,7 +9076,28 @@ fn replay_produced_witness<
             }
             partials = next;
         }
-        let mut uses = vec![0usize; witness_nodes.len()];
+        let mut uses = Vec::new();
+        let use_count_len = witness_nodes.len();
+        let use_count_bytes = use_count_len.saturating_mul(std::mem::size_of::<usize>());
+        if let Err(issue) = reserve_witness_storage(
+            &mut producer_storage,
+            use_count_bytes,
+            limits,
+            cancel,
+        ) {
+            return settled(*issue, subject, exec);
+        }
+        if uses.try_reserve_exact(use_count_len).is_err() {
+            return settled(
+                ExactProbBuildIssue::Limit {
+                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: limits.document.storage_bytes,
+                },
+                subject,
+                exec,
+            );
+        }
+        uses.resize(use_count_len, 0usize);
         for (_, steps) in &partials {
             let mut node = steps.tail;
             let mut traversed = 0usize;
@@ -9081,7 +9116,6 @@ fn replay_produced_witness<
                 return broken();
             }
         }
-        let unique = uses.iter().map(|count| *count == 1).collect::<Vec<_>>();
         for (_, steps) in partials {
             let mut copied_post_key_bytes = 0usize;
             let mut node = steps.tail;
@@ -9114,7 +9148,7 @@ fn replay_produced_witness<
             }
             let copied = match steps.copy_or_move_ordered(
                 &mut witness_nodes,
-                &unique,
+                &uses,
                 limits.document.storage_bytes,
                 |step| copy_probability_witness_step(exec, step),
                 Ok,
