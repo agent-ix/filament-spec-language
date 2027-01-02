@@ -33,8 +33,7 @@ pub(super) struct ProveInventory {
 }
 
 impl SettledLedger {
-    /// Retain the complete typed prove inventory under the route's existing
-    /// storage owner. Ordinary analyze and prove calls use the default ledger.
+    /// Retain the complete typed prove inventory for supervised proof recovery.
     pub fn observing_prove() -> Self {
         Self {
             observe_prove: true,
