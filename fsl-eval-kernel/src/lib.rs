@@ -7,6 +7,7 @@ mod encoding;
 pub mod exact_key_index;
 pub mod fairness;
 mod key;
+pub mod model_check;
 pub mod model_rows;
 mod order;
 pub mod policy_budget;

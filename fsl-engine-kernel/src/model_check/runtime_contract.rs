@@ -415,14 +415,6 @@ pub trait OrderedEdges<E> {
     ) -> Result<(), StoreError>;
 }
 
-/// The queue owner validates discovery IDs and completes each parent exactly once.
-pub trait DiscoveryFrontier {
-    /// First unfinished parent in discovery order.
-    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError>;
-    /// Commit a completed parent only after its findings are settled.
-    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError>;
-}
-
 /// Worker-owned scratch for advancing one property product.
 pub use fsl_eval::simulation::runtime_contract::ExpansionScratch as ProductScratch;
 
@@ -677,5 +669,4 @@ mod compile_controls {
         changed.property.protocol_configuration = None;
         assert_ne!(base, changed, "enabled protocol configuration is retained");
     }
-
 }

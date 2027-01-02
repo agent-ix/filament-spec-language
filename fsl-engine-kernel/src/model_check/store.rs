@@ -16,9 +16,9 @@ use ix_trace_rs::implements;
 
 use super::graph::RetainedSuccessor;
 use super::runtime_contract::{
-    next_store_owner, CandidateDiscovery, CheckedStepDiscovery, DiscoveryFrontier, Insertion,
-    Predecessor, PredecessorDetails, PredecessorRecord, PredecessorView, RetainedPredecessorStep,
-    RootOrdinal, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+    next_store_owner, CandidateDiscovery, CheckedStepDiscovery, Insertion, Predecessor,
+    PredecessorDetails, PredecessorRecord, PredecessorView, RetainedPredecessorStep, RootOrdinal,
+    StateStore, StoreError, StoreErrorCode, StoreProductStateId,
 };
 use fsl_replay_base::model_check::spill::{
     Frontier, PreparedFrontierPush, Scratch, SpillStorageError,
@@ -2061,19 +2061,23 @@ where
     }
 }
 
-impl<K, B: ExactKeyBackend<K>> DiscoveryFrontier for ExactStateStore<K, B> {
-    fn next_parent(&mut self) -> Result<Option<StoreProductStateId>, StoreError> {
+impl<K, B: ExactKeyBackend<K>> fsl_eval_kernel::model_check::ordered_frontier::DiscoveryFrontier
+    for ExactStateStore<K, B>
+{
+    type Id = StoreProductStateId;
+    type Error = StoreError;
+
+    fn next_parent(&mut self) -> Result<Option<Self::Id>, Self::Error> {
         self.queued_at(0)
     }
 
-    fn finish_parent(&mut self, parent: StoreProductStateId) -> Result<(), StoreError> {
+    fn finish_parent(&mut self, parent: Self::Id) -> Result<(), Self::Error> {
         if self.queued_at(0)? != Some(parent) {
             return Err(StoreError::new(StoreErrorCode::UnknownId));
         }
         self.dequeue().map(|_| ())
     }
 }
-
 
 #[implements("FR-1097-AC-8")]
 impl<K, B, Q> CandidateDiscovery<K, Q> for ExactStateStore<K, B>

@@ -38,8 +38,6 @@ mod initial;
 mod liveness;
 pub mod manifest;
 mod native_prepare;
-#[path = "check/ordered_frontier.rs"]
-pub mod ordered_frontier;
 #[cfg(feature = "engine-probe")]
 mod probe;
 mod quotient;
