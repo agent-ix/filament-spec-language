@@ -65,7 +65,6 @@ impl Negotiate for Recording {
         item: &ClaimItem,
         candidates: &CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.calls.borrow_mut().push(item.request_index.get());

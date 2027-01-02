@@ -102,7 +102,6 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-            _storage: &filament_exact::StorageBudget,
             _cancel: &filament_exact::Cancel,
         ) -> Result<
             (

@@ -203,7 +203,6 @@ fn native_monitor(samples: &[serde_json::Value]) -> (bool, usize) {
             _: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             _: &filament_exact::Bounds,
-            _: &filament_exact::StorageBudget,
             _: &Cancel,
         ) -> Result<
             (

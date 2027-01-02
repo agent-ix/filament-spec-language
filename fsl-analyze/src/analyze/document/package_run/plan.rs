@@ -164,7 +164,6 @@ pub(crate) fn settle_plan_step(
             &resolved.item,
             &resolved.candidates,
             bounds,
-            exec.builder(),
             bounds.cancel(),
         )
         .map_err(|stop| super::super::stopped(&exec, stop))?;

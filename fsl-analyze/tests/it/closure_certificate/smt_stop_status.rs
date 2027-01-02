@@ -1233,7 +1233,6 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<
         (

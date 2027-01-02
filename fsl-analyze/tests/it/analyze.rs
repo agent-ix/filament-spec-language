@@ -1074,7 +1074,6 @@ fn an_interrupt_during_negotiation_keeps_the_settled_records() {
             item: &ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
             bounds: &filament_exact::Bounds,
-            storage: &filament_exact::StorageBudget,
             cancel: &Cancel,
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {

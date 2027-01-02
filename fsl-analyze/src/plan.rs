@@ -1156,7 +1156,7 @@ impl Execution<'_> {
         }
         let bounds = exec.bounds();
         let (disposition, diagnostic) = negotiate
-            .negotiate(&item, &candidates, bounds, exec.builder(), bounds.cancel())
+            .negotiate(&item, &candidates, bounds, bounds.cancel())
             .map_err(StageFailure::Stopped)?;
         let request = AnalyzeRequest {
             binding: binding.clone(),

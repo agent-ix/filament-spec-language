@@ -35,7 +35,6 @@ where
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
         _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
     ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.count.set(self.count.get() + 1);

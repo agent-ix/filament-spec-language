@@ -14,29 +14,6 @@ use fsl_semantics::model::intake::admit_units;
 use fsl_semantics::model::key::object_type_node_key;
 use ix_trace_rs::trace;
 
-struct StorageStopNegotiation;
-
-impl fsl_analyze::analyze::document::Negotiate for StorageStopNegotiation {
-    fn negotiate(
-        &mut self,
-        _item: &fsl_analyze::analyze::ClaimItem,
-        _candidates: &fsl_route::CandidateOutcome,
-        _bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-    ) -> Result<
-        (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ),
-        filament_exact::Stop,
-    > {
-        Err(storage
-            .reserve(1)
-            .expect_err("the caller's storage budget is zero"))
-    }
-}
-
 pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDeclarations {
     let context = fsl_cst::ParserContext::new();
     let fixture = FixtureContext::new();
@@ -410,67 +387,6 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             "settlement observes cancellation on the caller's context"
         );
 
-        let storage_cancel = Cancel::new();
-        let storage_bounds = fsl_replay_spine::route::route_bounds(limits.value, &storage_cancel);
-        let mut storage_owner = fsl_replay_spine::route::route_ctx(
-            &storage_bounds,
-            filament_eval::StorageLimits {
-                builder_bytes: 0,
-                pending_bytes: 0,
-            },
-        );
-        let storage_result = fsl_analyze::analyze::document::settle_run(
-            AnalyzeRun {
-                source_observation: None,
-                package,
-                binding: binding.clone(),
-                provision,
-                items: fresh_items(),
-                engines: &engines,
-                limits,
-                certification: Default::default(),
-                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
-                invocation: None,
-                selections: &selections,
-            },
-            &mut StorageStopNegotiation,
-            &mut storage_owner,
-        );
-        assert!(
-            match storage_result {
-                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-                    stop:
-                        Some(filament_exact::Stop::Physical(
-                            filament_exact::PhysicalStop::WorkspaceLimit {
-                                class: filament_exact::StorageClass::Builder,
-                                ..
-                            },
-                        )),
-                    record,
-                }) => {
-                    record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                        && record.setting == Some("storage.builder_bytes")
-                        && record.bound == Some(0)
-                }
-                Ok(settled) => {
-                    let values: Vec<_> = settled
-                        .records
-                        .iter()
-                        .map(|record| record.value())
-                        .collect();
-                    values.iter().any(|value| {
-                        matches!(
-                            value,
-                            fsl_replay::TerminalValue::Incomplete(
-                                fsl_replay::IncompleteCause::Stopped { stop }
-                            ) if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                        )
-                    })
-                }
-                Err(_) => false,
-            },
-            "settlement observes storage exhaustion on the caller's context"
-        );
         let provided = fsl_package::provide_package(package, &[], limits.subject.emit, &cancel)
             .expect("the original source compiler provides its package");
         let AnalysisEmission::Complete(emission) = provided.emission else {
