@@ -2664,7 +2664,7 @@ impl ProtocolReplay<'_> {
 }
 
 fn walk_refusal(error: ProtocolWalkError, ctx: &EvalContext<'_>) -> ReplayRefusal {
-    use fsl_eval::simulation::model::ModelKeyExpansionError;
+    use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 
     match error {
         ProtocolWalkError::Initial(error) => refused(ModelTraceRefusal::Protocol(error.into())),
@@ -2677,6 +2677,12 @@ fn walk_refusal(error: ProtocolWalkError, ctx: &EvalContext<'_>) -> ReplayRefusa
         ProtocolWalkError::Expansion(ModelKeyExpansionError::Expansion(error)) => {
             native_construction(error)
         }
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+            error,
+        ))) => refused(ModelTraceRefusal::Encoding(error)),
         ProtocolWalkError::Expansion(ModelKeyExpansionError::Key(_)) => {
             fault("protocol-walk-key-expansion")
         }

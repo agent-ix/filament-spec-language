@@ -415,6 +415,29 @@ fn a_bounded_protocol_lasso_retains_history_before_a_later_guarded_activation() 
     assert_reproduced_at(replay_input(&case, &counterexample, false, true), 1);
 }
 
+#[trace("FR-1097-AC-11", "FR-217-AC-13")]
+#[test]
+fn a_bounded_protocol_lasso_rejects_a_reordered_transition_and_an_open_close() {
+    let (case, payload) = zero_counted_lasso();
+    let mut reordered = payload.fixture_copy();
+    reordered.prefix.reverse();
+    let mut truncated = payload.fixture_copy();
+    truncated.prefix.pop();
+
+    for package_input in [false, true] {
+        assert!(matches!(
+            replay_input(&case, &reordered, false, package_input),
+            Err(ReplayRefusal::ModelTrace(refusal))
+                if matches!(*refusal, ModelTraceRefusal::ProtocolNotEnabled { step: 0, .. })
+        ));
+        assert!(matches!(
+            replay_input(&case, &truncated, false, package_input),
+            Err(ReplayRefusal::ModelTrace(refusal))
+                if matches!(*refusal, ModelTraceRefusal::LoopOpen { entry: 0, .. })
+        ));
+    }
+}
+
 /// A fair fork/join cycle has no counted transition. The interval in this
 /// TP-4 obligation therefore never reaches distance one, even though its
 /// atom holds at every protocol position.
