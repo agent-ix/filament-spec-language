@@ -3,13 +3,17 @@
 use std::{cell::Cell, rc::Rc};
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, RowExpansionFailure};
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, RowLayout, SuccessorSink,
 };
 use fsl_eval::simulation::{
     test_route::with_ctx, ExpansionFailure, NativeParentOrdinal, TransitionSystem,
 };
+use fsl_foundation::native_execution_limits::{
+    NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentUsage,
+};
+use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 use ix_trace_rs::trace;
 
 use crate::counter::{self, CounterStarts as _};
@@ -40,18 +44,20 @@ fn cancellation_during_root_retention_does_not_publish_c1_or_c2() {
             .unwrap()
             .unwrap();
         let mut store = ProductDiscoveryStore::new(&relation, 8);
-        let result = relation.with_admitted_root(&start, ctx, |root, ctx| {
-            Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
-                root,
-                ctx,
-                |_, ctx| {
-                    ctx.bounds()
-                        .cancel()
-                        .cancel(filament_exact::CancelCause::Requested);
-                    Ok::<_, ()>(())
-                },
-            ))
-        }).unwrap();
+        let result = relation
+            .with_admitted_root(&start, ctx, |root, ctx| {
+                Ok::<_, fsl_eval::simulation::model::RowKeyExpansionError>(store.discover_root(
+                    root,
+                    ctx,
+                    |_, ctx| {
+                        ctx.bounds()
+                            .cancel()
+                            .cancel(filament_exact::CancelCause::Requested);
+                        Ok::<_, ()>(())
+                    },
+                ))
+            })
+            .unwrap();
         assert!(matches!(
             result,
             Err(DiscoveryError::Cancelled(stop))
@@ -680,5 +686,105 @@ fn composite_admission_gates_physical_row_publication() {
         failed_insert_keeps_custody_unchanged(&relation, &start, ctx);
         ordinary_ceiling_refuses_before_c1_allocation(&relation, &start, ctx);
         mismatched_fingerprint_retains_no_root(&relation, &start, ctx);
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn native_budget_denies_root_and_fingerprint_projection_before_publication() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&counter::document(false)).unwrap();
+    let lower = format!("1{}", "0".repeat(80));
+    let upper = format!("1{}3", "0".repeat(79));
+    let level_type = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|value| value["identity"] == format!("ix://{}/Level", counter::PACKAGE))
+        .unwrap();
+    level_type["constraints"][0]["operands"]["value"] = lower.clone().into();
+    level_type["constraints"][1]["operands"]["value"] = upper.into();
+    let document = serde_json::to_vec(&document).unwrap();
+    let source = format!(
+        "{}invariant Safe using v on M::Counter at current {{ self.value >= 0 }}\n",
+        counter::CONTRACT
+    );
+    let package = counter::package_with_mode(&document, &source, CheckMode::Linked);
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.write(
+        "initial",
+        counter::PACKAGE,
+        vec![serde_json::json!({
+            "population": format!("ix://{}/counters", counter::PACKAGE),
+            "complete": true,
+            "objects": [{
+                "key": "a",
+                "type": format!("ix://{}/Counter", counter::PACKAGE),
+                "fields": {"value": {"integer": lower}}
+            }]
+        })],
+    )];
+    let subject = counter::subject(&package, &documents, initial, &["a"]);
+
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(subject.simulation, ctx).unwrap();
+        let start = system.try_initial(ctx).unwrap().into_iter().next().unwrap();
+        let relation = system
+            .borrowed_relation(&start, "Safe", ctx)
+            .unwrap()
+            .unwrap();
+        let denied_limits = NativeExecutionLimitsV1 {
+            merge_workspace_bytes: 0,
+            ..NativeExecutionLimitsV1::default()
+        };
+
+        let root_budget = NativeExecutionBudget::new(denied_limits);
+        let mut root_lease = root_budget.reserve(ResidentUsage::default()).unwrap();
+        let mut root_store = ProductDiscoveryStore::new(&relation, 4);
+        let root_result =
+            relation.with_funded_root(&start, Some(&mut root_lease), ctx, |root, ctx| {
+                Ok::<_, RowKeyExpansionError>(root_store.discover_root(root, ctx, |_, _| {
+                    panic!("a denied root projection cannot reach retention")
+                }))
+            });
+        let Err(RowKeyExpansionError::Expansion(RowExpansionFailure::Expansion(
+            ExpansionFailure::Stopped(stop),
+        ))) = root_result
+        else {
+            panic!("root intake must preserve its native workspace refusal");
+        };
+        assert_eq!(
+            NativeExecutionLimit::from_stop(&stop),
+            Some(NativeExecutionLimit::MergeWorkspaceBytes)
+        );
+        assert_eq!(root_lease.available(), ResidentUsage::default());
+        assert_eq!(root_store.store().backend_len(), 0);
+        assert!(root_store.rows.row_arenas.lock().unwrap().is_empty());
+        drop(root_lease);
+
+        let candidate_budget = NativeExecutionBudget::new(denied_limits);
+        let mut candidate_store = ProductDiscoveryStore::new(&relation, 4)
+            .with_fingerprint(Some(FingerprintOptions {
+                bits: FingerprintBits::Bits128,
+                seed: FingerprintSeed::from_hex(&"31".repeat(32)).unwrap(),
+            }))
+            .with_native_budget(&candidate_budget);
+        let candidate_result = relation.with_admitted_root(&start, ctx, |root, ctx| {
+            Ok(candidate_store.discover_root(root, ctx, |_, _| {
+                panic!("a denied fingerprint projection cannot reach retention")
+            }))
+        });
+        let Ok(Err(DiscoveryError::Projection(RowKeyExpansionError::Expansion(
+            RowExpansionFailure::Expansion(ExpansionFailure::Stopped(stop)),
+        )))) = candidate_result
+        else {
+            panic!("fingerprint admission must preserve its native workspace refusal");
+        };
+        assert_eq!(
+            NativeExecutionLimit::from_stop(&stop),
+            Some(NativeExecutionLimit::MergeWorkspaceBytes)
+        );
+        assert_eq!(candidate_store.store().backend_len(), 0);
+        assert!(candidate_store.rows.row_arenas.lock().unwrap().is_empty());
     });
 }

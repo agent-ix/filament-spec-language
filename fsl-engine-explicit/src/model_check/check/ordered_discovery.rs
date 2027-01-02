@@ -75,6 +75,7 @@ struct Successors<'a, 'budget, Publish> {
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     selected: &'a mut Option<PendingFinding>,
+    budget: &'budget NativeExecutionBudget,
     producer_lease: &'a mut ResidentLease<'budget>,
     preflight_done: bool,
 }
@@ -257,6 +258,7 @@ impl<'s> SearchRoots<'s> {
     fn publish(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
+        budget: &NativeExecutionBudget,
         ctx: &mut EvalContext<'_>,
         mut publish: impl for<'loan> FnMut(
             AdmittedRoot<'loan>,
@@ -264,9 +266,14 @@ impl<'s> SearchRoots<'s> {
         ) -> Result<usize, DiscoveryFailure>,
     ) -> Result<(), DiscoveryFailure> {
         let mut admit = |initial: &ModelSimState, ctx: &mut EvalContext<'_>| {
+            let mut lease = budget
+                .reserve(ResidentUsage::default())
+                .map_err(|stop| DiscoveryFailure::from(ExpansionFailure::Stopped(*stop)))?;
             // Keep publisher failures separate from failures issuing the C3 loan.
             let distinct =
-                relation.with_admitted_root(initial, ctx, |root, ctx| Ok(publish(root, ctx)))??;
+                relation.with_funded_root(initial, Some(&mut lease), ctx, |root, ctx| {
+                    Ok(publish(root, ctx))
+                })??;
             self.discovered.set(distinct);
             Ok::<_, DiscoveryFailure>(())
         };
@@ -592,6 +599,17 @@ where
         Some(self.producer_lease.available())
     }
 
+    fn with_label_reservation<R>(
+        &mut self,
+        visit: impl FnOnce(&mut Self, Option<ResidentLease<'_>>) -> R,
+    ) -> R {
+        let lease = self
+            .budget
+            .reserve(ResidentUsage::default())
+            .expect("an empty native reservation always fits its limits");
+        visit(self, Some(lease))
+    }
+
     fn native_provider_failure(&mut self, error: NativeExpansionProviderStop) -> Self::Error {
         DiscoveryFailure::NativeProvider(error)
     }
@@ -720,7 +738,7 @@ impl<
             store: &mut *self.store,
             selected: None,
         };
-        let admission = roots.publish(self.relation, ctx, |root, ctx| {
+        let admission = roots.publish(self.relation, self.budget, ctx, |root, ctx| {
             publisher.observe(root, ctx)?;
             Ok(publisher.store.store().backend_len())
         });
@@ -817,6 +835,7 @@ impl<
                     limits: self.limits,
                     stats: &mut self.stats,
                     selected: &mut self.selected,
+                    budget: self.budget,
                     producer_lease: &mut self.producer_lease,
                     preflight_done: false,
                 };
@@ -1309,7 +1328,8 @@ fn decide_borrowed_invariant<'a>(
             spill,
         )
         .with_retained_limit(retained_limit)
-        .with_fingerprint(fingerprint);
+        .with_fingerprint(fingerprint)
+        .with_native_budget(&execution_budget);
         settle_rows(
             system,
             &relation,
@@ -1331,7 +1351,8 @@ fn decide_borrowed_invariant<'a>(
     } else {
         let adapter = ProductDiscoveryStore::new(&relation, limits.limits.max_states)
             .with_retained_limit(retained_limit)
-            .with_fingerprint(fingerprint);
+            .with_fingerprint(fingerprint)
+            .with_native_budget(&execution_budget);
         settle_rows(
             system,
             &relation,

@@ -8,6 +8,8 @@ use fsl_engine_kernel::model_check::store::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyFingerprint,
     ExactKeyView, ExactStoreError,
 };
+use fsl_eval::simulation::ExpansionFailure;
+use fsl_foundation::native_execution_limits::ResidentUsage;
 use fsl_replay_base::model_check::fingerprint::{FingerprintOptions, FingerprintWriter};
 use std::cell::RefCell;
 
@@ -59,6 +61,7 @@ impl OrdinaryProbe {
         store: &ExactStateStore<Vec<u8>, B>,
         producer: &BorrowedRelation<'_, '_>,
         row: RowRef<'_>,
+        budget: Option<&NativeExecutionBudget>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, DiscoveryError<E>>
     where
@@ -73,9 +76,18 @@ impl OrdinaryProbe {
         row.check_publication()
             .map_err(|error| DiscoveryError::Row(error.into()))?;
         let mut writer = FingerprintWriter::new(fingerprint.options);
-        producer
-            .write_canonical_key(row, ctx, &mut writer)
-            .map_err(DiscoveryError::Projection)?;
+        if let Some(budget) = budget {
+            let mut lease = budget.reserve(ResidentUsage::default()).map_err(|stop| {
+                DiscoveryError::Projection(ExpansionFailure::Stopped(*stop).into())
+            })?;
+            producer
+                .write_funded_canonical_key(row, ctx, &mut lease, &mut writer)
+                .map_err(DiscoveryError::Projection)?;
+        } else {
+            producer
+                .write_canonical_key(row, ctx, &mut writer)
+                .map_err(DiscoveryError::Projection)?;
+        }
         let digest = StateDigest(writer.finish());
         fingerprint.inputs = fingerprint
             .inputs
