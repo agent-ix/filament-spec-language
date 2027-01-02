@@ -822,7 +822,7 @@ impl<
             Ok(_summary) => {
                 #[cfg(feature = "engine-probe")]
                 if let Some(count) = self.positions.as_mut() {
-                    *count = count.saturating_add(_summary.candidates);
+                    *count = count.saturating_add(_summary.binding_positions);
                 }
                 Ok(!self
                     .selected

@@ -1282,6 +1282,10 @@ pub enum ExpansionEvent<'a> {
 /// Semantic result summary for one parent expansion.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ExpansionSummary {
+    /// Live receiver, operation and argument bindings visited by the cursor.
+    /// A binding has one position even when its checked frame spans many rows.
+    #[cfg(feature = "engine-probe")]
+    pub binding_positions: u64,
     /// Number of admitted candidate occurrences.
     pub candidates: u64,
     /// Whether any operation was enabled, including an enabled self-loop.

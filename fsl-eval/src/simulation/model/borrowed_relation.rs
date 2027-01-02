@@ -629,6 +629,8 @@ impl BorrowedRelation<'_, '_> {
             sink.preflight_complete(eval)?;
             StagedStep::publish(&prepared, self, row, context, eval, sink)?;
             return Ok(ExpansionSummary {
+                #[cfg(feature = "engine-probe")]
+                binding_positions: 1,
                 candidates: 1,
                 enabled: true,
                 finding: false,

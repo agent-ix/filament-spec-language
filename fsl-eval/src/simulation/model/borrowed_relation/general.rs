@@ -1401,7 +1401,7 @@ impl BorrowedRelation<'_, '_> {
                     continue;
                 }
                 let revisited = traversal.charged_prefix != 0;
-                traversal.charge_attempt(eval)?;
+                traversal.charge_binding(eval)?;
                 let multiple_results = matches!(traversal.result_policy, ResultPolicy::AllResults)
                     && action.application.declaration.result().is_some();
                 let invocation = Invocation {
@@ -2108,7 +2108,7 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         let start = binding * self.stride;
         let frame = position.direct_frame().ok_or_else(|| stop(BROKEN))?;
         if charge {
-            self.charge_attempt(eval)?;
+            self.charge_binding(eval)?;
         } else {
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         }
@@ -2223,6 +2223,18 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
             eval,
         )?;
         self.summary.enabled = true;
+        Ok(())
+    }
+
+    // A packed position and an interpreted invocation have the same binding
+    // identity. Candidate metering also covers each result and frame rank.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    fn charge_binding(&mut self, eval: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        self.charge_attempt(eval)?;
+        #[cfg(feature = "engine-probe")]
+        if !self.distribution.reselecting() {
+            self.summary.binding_positions += 1;
+        }
         Ok(())
     }
 

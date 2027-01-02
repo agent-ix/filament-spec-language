@@ -34,7 +34,8 @@ pub struct OrderedDiscoveryCounts {
     pub workers: usize,
     /// Distinct positions in the shared C2 store at this prefix.
     pub states: Option<u64>,
-    /// Candidate positions from completed C3 expansion summaries at this prefix.
+    /// Live action bindings in completed C3 parents, including disabled actions.
+    /// Checked frame width and page replay do not multiply this count.
     pub positions: Option<u64>,
     /// Successfully published transitions, including duplicate targets.
     pub transitions: Option<u64>,
