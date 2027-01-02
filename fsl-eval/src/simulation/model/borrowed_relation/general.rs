@@ -13,6 +13,7 @@ use filament_exact::{FieldValue, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::row_view::{RowObject, ValueRef};
+use fsl_foundation::native_execution_limits::ResidentUsage;
 use fsl_semantics::model::state::StateField;
 use ix_trace_rs::implements;
 
@@ -52,6 +53,7 @@ use super::NativeIrExportError;
 mod order;
 mod packed_positions;
 mod preflight;
+mod producer_capacity;
 mod rank_domain;
 mod reselection;
 pub(super) use packed_positions::PackedPositions;
@@ -80,6 +82,7 @@ pub(in crate::simulation) struct FixedStageWorkspace {
     occurrences: Scratch<(u128, u128)>,
     owner: Option<filament_exact::StorageLease>,
     page_capacity: usize,
+    stride: usize,
 }
 
 impl std::fmt::Debug for FixedStageWorkspace {
@@ -88,73 +91,6 @@ impl std::fmt::Debug for FixedStageWorkspace {
             .debug_struct("FixedStageWorkspace")
             .field("has_storage_owner", &self.owner.is_some())
             .finish_non_exhaustive()
-    }
-}
-
-impl FixedStageWorkspace {
-    fn prepare(
-        &mut self,
-        stride: usize,
-        positions: usize,
-        eval: &EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        let owner = eval
-            .builder()
-            .reserve(0)
-            .map_err(ExpansionFailure::from_stop)?;
-        let new_owner = match &mut self.owner {
-            Some(previous) => previous.merge(owner).err(),
-            None => Some(owner),
-        };
-        if let Some(owner) = new_owner {
-            *self = Self {
-                owner: Some(owner),
-                ..Self::default()
-            };
-        }
-        let retained = self
-            .rows
-            .retained_bytes()
-            .saturating_add(self.occurrences.retained_bytes());
-        let available = eval
-            .builder()
-            .bound()
-            .saturating_sub(eval.builder().live())
-            .saturating_add(retained);
-        let per_position = stride
-            .checked_add(std::mem::size_of::<(u128, u128)>())
-            .ok_or_else(allocation::<u8>)?;
-        // Allow for the spare row and geometric buffer growth while leaving
-        // room for discovery to reserve a newly admitted row.
-        let allowance = usize::try_from(available / 4).unwrap_or(usize::MAX);
-        let mut capacity = (allowance.saturating_sub(stride) / per_position).min(positions);
-        if retained > available / 2 {
-            self.rows = Scratch::default();
-            self.occurrences = Scratch::default();
-        }
-        loop {
-            self.occurrences.clear();
-            let bytes = capacity
-                .checked_add(1)
-                .and_then(|count| count.checked_mul(stride))
-                .ok_or_else(allocation::<u8>)?;
-            let reserved = self
-                .occurrences
-                .reserve(capacity, eval)
-                .and_then(|()| self.rows.resize(bytes, 0, eval));
-            match reserved {
-                Ok(()) => {
-                    self.page_capacity = capacity;
-                    return Ok(());
-                }
-                Err(failure) if capacity > 0 && reselection::builder_pressure(&failure) => {
-                    self.rows = Scratch::default();
-                    self.occurrences = Scratch::default();
-                    capacity /= 2;
-                }
-                Err(failure) => return Err(failure),
-            }
-        }
     }
 }
 
@@ -169,11 +105,12 @@ impl std::fmt::Debug for FrameArmWorkspace {
 }
 
 impl FrameArmWorkspace {
-    #[implements("FR-1097-AC-9")]
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
     fn prepare(
         &mut self,
         relation: &BorrowedRelation<'_, '_>,
         eval: &EvalContext<'_>,
+        mut admit: impl FnMut(u128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         if !relation.general.has_frame_arms || relation.root_limits != *eval.bounds().limits() {
             if self.owner.is_some() {
@@ -204,7 +141,7 @@ impl FrameArmWorkspace {
                 .iter()
                 .filter_map(|action| action.alternatives.as_ref())
             {
-                self.inner.reserve(arms, eval)?;
+                self.inner.reserve(arms, eval, &mut admit)?;
             }
             self.relation = Some(relation.binding);
         }
@@ -1014,10 +951,17 @@ impl BorrowedRelation<'_, '_> {
                 .as_ref()
                 .ok_or_else(|| stop(BROKEN))?;
             let order = plan.direct_order().ok_or_else(|| stop(BROKEN))?;
+            if scratch.frame_arms.owner.is_some() {
+                scratch.frame_arms = FrameArmWorkspace::default();
+                scratch.successor = CheckedRowBuffer::new();
+                sink.resize_producer(scratch.fixed_stage.retained_usage())?;
+            }
             if plan.plan.fixed_root().is_some() {
+                record_action_flags(&self.action_execution, ENTERED_STAGED);
                 let stage = &mut scratch.fixed_stage;
-                stage.prepare(parent.bytes().len(), order.len(), eval)?;
-                return self.traverse_general(
+                stage.prepare(parent.bytes().len(), order.len(), eval, sink)?;
+                let paged = stage.page_capacity < order.len();
+                let result = self.traverse_general(
                     parent,
                     context,
                     eval,
@@ -1029,23 +973,87 @@ impl BorrowedRelation<'_, '_> {
                     },
                     &mut owner,
                 );
+                if paged {
+                    let released = sink.resize_producer(scratch.fixed_stage.retained_usage());
+                    let summary = result?;
+                    released?;
+                    return Ok(summary);
+                }
+                return result;
             } else {
-                sink.preflight_complete(eval)?;
-                return self.traverse_general(
-                    parent,
-                    context,
-                    eval,
-                    scratch,
-                    Distribution::Direct {
-                        sink,
+                record_action_flags(&self.action_execution, ENTERED_DIRECT);
+                let retained = scratch.fixed_stage.retained_usage();
+                let mut usage = retained;
+                usage.candidate_tile_rows += 1;
+                usage.candidate_tile_bytes += std::mem::size_of::<u64>() as u128;
+                sink.resize_producer(usage)?;
+                let result = sink.preflight_complete(eval).and_then(|()| {
+                    self.traverse_general(
+                        parent,
                         context,
-                        staged: false,
-                    },
-                    &mut owner,
-                );
+                        eval,
+                        scratch,
+                        Distribution::Direct {
+                            sink,
+                            context,
+                            staged: false,
+                        },
+                        &mut owner,
+                    )
+                });
+                let released = sink.resize_producer(retained);
+                let summary = result?;
+                released?;
+                return Ok(summary);
             }
         }
-        scratch.frame_arms.prepare(self, eval)?;
+        record_action_flags(&self.action_execution, ENTERED_STAGED);
+        if scratch.fixed_stage.owner.is_some() {
+            scratch.fixed_stage = FixedStageWorkspace::default();
+        }
+        let mut usage = ResidentUsage {
+            candidate_tile_rows: 1,
+            candidate_tile_bytes: self.layout.row_schema().byte_len() as u128,
+            merge_workspace_bytes: scratch.frame_arms.inner.resident_bytes(),
+            ..ResidentUsage::default()
+        };
+        sink.resize_producer(usage)?;
+        let prepared = scratch.frame_arms.prepare(self, eval, |bytes| {
+            usage.merge_workspace_bytes = bytes;
+            sink.resize_producer(usage)
+        });
+        usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
+        let reconciled = sink.resize_producer(usage);
+        prepared?;
+        reconciled?;
+        let result = self.expand_staged(
+            parent,
+            context,
+            eval,
+            scratch,
+            sink,
+            observes_disabled,
+            &mut owner,
+            usage,
+        );
+        let released = sink.resize_producer(usage);
+        let summary = result?;
+        released?;
+        Ok(summary)
+    }
+
+    #[implements("FR-1070-AC-14", "FR-1097-AC-9")]
+    fn expand_staged<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+        observes_disabled: bool,
+        owner: &mut ParentCursor,
+        mut usage: ResidentUsage,
+    ) -> Result<ExpansionSummary, S::Error> {
         let mut order = order::CheckedOrder::default();
         let finding_bearing = self.general.can_report_findings;
         let mut findings = preflight::Preflight::default();
@@ -1062,6 +1070,8 @@ impl BorrowedRelation<'_, '_> {
             &self.general,
             self.predicates.has_compiled_preconditions(),
             eval,
+            &mut usage,
+            sink,
         )?;
         let free = eval.builder().bound().saturating_sub(eval.builder().live());
         let stage_limit = free / 2;
@@ -1085,7 +1095,7 @@ impl BorrowedRelation<'_, '_> {
                     stage_limit,
                     stage_retained: &mut stage_retained,
                 },
-                &mut owner,
+                owner,
             );
             match result {
                 Ok(summary) => break summary,
@@ -1112,7 +1122,7 @@ impl BorrowedRelation<'_, '_> {
             ];
             for phase in phases.into_iter().flatten() {
                 let mut projection = reselection::Reselection::new(phase);
-                if matches!(result_policy, ResultPolicy::AllResults) {
+                if matches!(owner.result_policy, ResultPolicy::AllResults) {
                     projection.distinguish_results();
                 }
                 loop {
@@ -1128,7 +1138,7 @@ impl BorrowedRelation<'_, '_> {
                                 projection,
                                 observes_disabled,
                             },
-                            &mut owner,
+                            owner,
                         )
                     };
                     if projection.rank_only() {
@@ -1174,12 +1184,20 @@ impl BorrowedRelation<'_, '_> {
             }
         } else {
             drop(packed);
+            usage.merge_workspace_bytes = scratch.frame_arms.inner.resident_bytes();
             if finding_bearing {
                 summary.finding = findings.publish_findings(eval, sink)?;
             }
             rejections.publish(eval, sink)?;
-            let published =
-                order.publish(self, parent, context, &mut scratch.successor, eval, sink);
+            let published = order.publish(
+                self,
+                parent,
+                context,
+                &mut scratch.successor,
+                eval,
+                sink,
+                usage,
+            );
             scratch.successor.clear_graph_component();
             published?;
         }
@@ -1227,7 +1245,7 @@ impl BorrowedRelation<'_, '_> {
         scratch: &mut ExpansionScratch<'_>,
     ) -> Result<(), ExpansionFailure> {
         self.validate_general_parent(parent, context)?;
-        scratch.frame_arms.prepare(self, eval)
+        scratch.frame_arms.prepare(self, eval, |_| Ok(()))
     }
 
     fn validate_general_parent(
@@ -1866,6 +1884,8 @@ const PACKED_STAGED: u8 = 4;
 const PACKED_DIRECT: u8 = 8;
 const COMPLETED_STAGED: u8 = 16;
 const COMPLETED_DIRECT: u8 = 32;
+const ENTERED_STAGED: u8 = 64;
+const ENTERED_DIRECT: u8 = 128;
 
 /// Delivery modes that finished an exhaustive parent expansion on this relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1903,11 +1923,22 @@ impl BorrowedRelation<'_, '_> {
     /// A failed or interrupted parent contributes no completed delivery mode.
     #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
     pub fn completed_delivery(&self) -> Option<CompletedDelivery> {
+        self.delivery_modes(COMPLETED_DIRECT, COMPLETED_STAGED)
+    }
+
+    /// Modes entered by exhaustive expansion, including an interrupted first
+    /// parent. Scalar execution has its own observation at the provider call.
+    #[implements("FR-1070-AC-1", "FR-1097-AC-9")]
+    pub fn entered_delivery(&self) -> Option<CompletedDelivery> {
+        self.delivery_modes(ENTERED_DIRECT, ENTERED_STAGED)
+    }
+
+    fn delivery_modes(&self, direct_flag: u8, staged_flag: u8) -> Option<CompletedDelivery> {
         let observed = self
             .action_execution
             .load(std::sync::atomic::Ordering::Relaxed);
-        let direct = observed & COMPLETED_DIRECT != 0;
-        let staged = observed & COMPLETED_STAGED != 0;
+        let direct = observed & direct_flag != 0;
+        let staged = observed & staged_flag != 0;
         let schema = self.layout.row_schema();
         (direct || staged).then_some(CompletedDelivery {
             direct,

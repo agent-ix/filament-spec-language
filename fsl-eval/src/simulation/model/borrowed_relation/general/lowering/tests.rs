@@ -672,6 +672,65 @@ fn lowered_action_orders_canonical_keys_across_windows_and_selects_a_staged_choi
 
 #[test]
 #[trace("FR-1070-AC-14", "FR-1097-AC-9")]
+fn candidate_refusal_precedes_exact_workspace_and_publication() {
+    use fsl_foundation::native_execution_limits::{
+        NativeExecutionBudget, NativeExecutionLimit, NativeExecutionLimitsV1, ResidentLease,
+        ResidentUsage,
+    };
+    struct Denied<'a>(ResidentLease<'a>);
+    impl SuccessorSink for Denied<'_> {
+        type Error = ExpansionFailure;
+
+        fn resize_producer(&mut self, usage: ResidentUsage) -> Result<(), ExpansionFailure> {
+            self.0
+                .resize(usage)
+                .map_err(|record| ExpansionFailure::Stopped(*record))
+        }
+
+        fn observe(
+            &mut self,
+            _: ExpansionEvent<'_>,
+            _: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            panic!("the coordinator refused the first candidate")
+        }
+    }
+    let fixture = integer_frame_fixture(5, "");
+    let system = fixture.system();
+    let root = initial(&system);
+    crate::simulation::test_route::with_ctx(|eval| {
+        let relation = system
+            .interpreted_borrowed_relation(&root, "Live", eval)
+            .unwrap()
+            .unwrap();
+        let row = relation.root().row_view().unwrap();
+        let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+        let limits = NativeExecutionLimitsV1 {
+            candidate_tile_rows: 0,
+            candidate_tile_bytes: 0,
+            ..NativeExecutionLimitsV1::default()
+        };
+        let budget = NativeExecutionBudget::new(limits);
+        let mut owner = Denied(budget.reserve(ResidentUsage::default()).unwrap());
+        let mut scratch = ExpansionScratch::new(&mut []);
+        let before = eval.builder().live();
+        let Err(ExpansionFailure::Stopped(record)) =
+            relation.expand(row, &context, eval, &mut scratch, &mut owner)
+        else {
+            panic!("the checked frame must admit its candidate before traversal");
+        };
+        assert_eq!(
+            NativeExecutionLimit::from_stop(&record),
+            Some(NativeExecutionLimit::CandidateTileRows)
+        );
+        assert_eq!(eval.builder().live(), before);
+        assert!(relation.entered_delivery().unwrap().staged);
+        assert_eq!(relation.completed_delivery(), None);
+    });
+}
+
+#[test]
+#[trace("FR-1070-AC-14", "FR-1097-AC-9")]
 fn lowered_action_lends_the_first_edge_under_a_small_builder() {
     let fixture = integer_frame_fixture(2_048, "");
     let system = fixture.system();

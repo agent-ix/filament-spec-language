@@ -905,6 +905,11 @@ mod tests {
             assert!(sink.provider_failed);
             assert_eq!(*invoked.lock().unwrap(), [0, 1]);
             assert!(relation.completed_delivery().is_none());
+            let entered = relation
+                .entered_delivery()
+                .expect("the failed parent entered C3");
+            assert!(entered.staged);
+            assert!(!entered.direct);
         });
     }
 
