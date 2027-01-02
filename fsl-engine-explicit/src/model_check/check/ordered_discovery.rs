@@ -27,7 +27,7 @@ use fsl_eval::simulation::{
     NativeParentOrdinal, StateKey, SubjectSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_eval_kernel::model_check::ordered_frontier::{self, OrderedProducer};
+use fsl_engine_kernel::model_check::ordered_frontier::{self, OrderedProducer};
 use fsl_eval_kernel::model_rows::ModelRowError;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::evidence::EvidenceMode;
