@@ -10,7 +10,9 @@ use crate::simulation::model::{
 use crate::simulation::protocol::{
     MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
-use crate::simulation::{ExpansionFailure, StateKey, StateKeyError, SubjectSystem};
+use crate::simulation::{
+    ExpansionFailure, StateKey, StateKeyError, SubjectSystem, TransitionSystem,
+};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Stop;
 use fsl_foundation::{eval_storage::LeasedVec, stop_record::StopRecord};
