@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, Value};
 use fsl_engine_explicit::model_check::row_discovery::{
-    DiscoveryError, ParentPublisher, ProductDiscoveryStore, ProductRootPublisher,
+    CompositeRowKey, DiscoveryError, ParentPublisher, ProductDiscoveryStore, ProductRootPublisher,
 };
 use fsl_engine_kernel::model_check::graph::{
     ProductEdgeReservation, ProductGraph, ProductPositionReservation,
@@ -112,25 +112,26 @@ pub(crate) type SharedTemporalProductGraph = Rc<RefCell<TemporalProductGraph>>;
 
 /// C5 capability pairing one C2 parent ID with the publisher issued for that
 /// exact parent by `ProductDiscoveryStore::with_parent`.
-pub(crate) struct TemporalParentPublisher<'scope, 'parent, 'r, 's, 'm, B, K> {
+pub(crate) struct TemporalParentPublisher<'scope, 'parent, 'r, 's, 'm, B, R> {
     parent_id: StoreProductStateId,
-    publisher: &'scope mut ParentPublisher<'parent, 'r, 's, 'm, B, K>,
+    publisher: &'scope mut ParentPublisher<'parent, 'r, 's, 'm, B, CompositeRowKey<R>>,
 }
 
 /// Bind the graph parent ID and C2 publisher at the scoped parent-loan seam.
-pub(crate) fn with_temporal_parent<'r, 's, 'm, B, K, T, E>(
-    discovery: &mut ProductDiscoveryStore<'r, 's, 'm, B, K>,
+pub(crate) fn with_temporal_parent<'r, 's, 'm, B, R, T, E>(
+    discovery: &mut ProductDiscoveryStore<'r, 's, 'm, B, CompositeRowKey<R>>,
     parent_id: StoreProductStateId,
     visit: impl for<'scope, 'parent> FnOnce(
         RowRef<'parent>,
         ObservationContext<'parent>,
-        &mut TemporalParentPublisher<'scope, 'parent, 'r, 's, 'm, B, K>,
+        &mut TemporalParentPublisher<'scope, 'parent, 'r, 's, 'm, B, R>,
     ) -> Result<T, E>,
 ) -> Result<T, DiscoveryError<E>>
 where
-    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<K>
-        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<K>,
-    K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<CompositeRowKey<R>>
+        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<CompositeRowKey<R>>,
+    R: fsl_engine_kernel::model_check::store::ExactKeyView
+        + fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
 {
     discovery.with_parent(parent_id, |row, context, publisher| {
         let mut scoped = TemporalParentPublisher {
@@ -258,17 +259,18 @@ where
 /// one reusable C2 publisher. Hits reserve and append the edge occurrence;
 /// misses reserve graph capacity and atomically commit the new position plus
 /// its ordered edge when C2 issues the product ID.
-pub(crate) fn publish_temporal_step_branches<'p, 'r, 's, 'm, B, K>(
-    parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, K>,
+pub(crate) fn publish_temporal_step_branches<'p, 'r, 's, 'm, B, R>(
+    parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, R>,
     step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
     ctx: &mut EvalContext<'_>,
     graph: &SharedTemporalProductGraph,
     branches: impl IntoIterator<Item = (TemporalState, TemporalProductEdge)>,
 ) -> Result<(), DiscoveryError<TemporalProductError>>
 where
-    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<K>
-        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<K>,
-    K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<CompositeRowKey<R>>
+        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<CompositeRowKey<R>>,
+    R: fsl_engine_kernel::model_check::store::ExactKeyView
+        + fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
 {
     let parent_id = parent.parent_id;
     parent
@@ -325,8 +327,8 @@ where
 /// Publish one C5 terminal or requested stutter alias over its retained C1
 /// parent row. The synthetic occurrence remains in the C5 edge payload even
 /// when its full composite target is already present.
-pub(crate) fn publish_temporal_alias_branch<'p, 'r, 's, 'm, B, K>(
-    parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, K>,
+pub(crate) fn publish_temporal_alias_branch<'p, 'r, 's, 'm, B, R>(
+    parent: &mut TemporalParentPublisher<'_, 'p, 'r, 's, 'm, B, R>,
     ctx: &mut EvalContext<'_>,
     graph: &SharedTemporalProductGraph,
     state: TemporalState,
@@ -334,9 +336,10 @@ pub(crate) fn publish_temporal_alias_branch<'p, 'r, 's, 'm, B, K>(
     occurrence: TemporalProductOccurrence,
 ) -> Result<CheckedStepDiscovery<StoreProductStateId>, DiscoveryError<TemporalProductError>>
 where
-    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<K>
-        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<K>,
-    K: fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
+    B: fsl_engine_kernel::model_check::store::ExactKeyBackend<CompositeRowKey<R>>
+        + fsl_engine_kernel::model_check::store::TypedExactKeyBackend<CompositeRowKey<R>>,
+    R: fsl_engine_kernel::model_check::store::ExactKeyView
+        + fsl_engine_kernel::model_check::store::ExactKeyFingerprint,
 {
     let parent_id = parent.parent_id;
     debug_assert!(matches!(
