@@ -1107,6 +1107,7 @@ fn evaluate_window_over(
 /// report equals the batch report over the prefix.
 #[derive(Clone, Debug, Default)]
 pub struct CarriedWindow {
+    provisional: bool,
     state: Option<super::finite_window::WindowState>,
     resume: Option<super::WindowProgressState>,
     /// The first undefined reading of each earlier evaluation: a summarized
@@ -1167,6 +1168,26 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// Fork an unpublished reading for a canonical listing. Its owner must
+    /// discard it on any prefix edit, progress change, refusal or rollback.
+    /// This copy is never used to assert progress or write a checkpoint.
+    #[implements("FR-643-AC-29")]
+    pub fn provisional_copy(&self) -> Self {
+        Self {
+            provisional: true,
+            ..self.clone()
+        }
+    }
+
+    /// Length of the derived prefix safe to extend under the same assertion.
+    #[implements("FR-643-AC-29")]
+    pub fn provisional_len(&self) -> Option<usize> {
+        self.state
+            .as_ref()?
+            .preview_len()
+            .filter(|_| self.provisional && self.undefined.is_none())
+    }
+
     /// Save the observed root in the existing progress and position-stream
     /// carriers. A typed undefined atom is recovered from its retained sample.
     pub fn observed_checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
@@ -1383,6 +1404,14 @@ impl CarriedWindow {
         };
         let observed = trace.observed().min(trace.len());
         let available = trace.position_base();
+        let stable = if self.provisional
+            && clause.clause().aggregates().is_empty()
+            && state.preview_append(&facts, trace)
+        {
+            Some(state.len())
+        } else {
+            None
+        };
         for position in trace
             .positions()
             .get(state.len().saturating_sub(available)..observed.saturating_sub(available))
@@ -1449,7 +1478,7 @@ impl CarriedWindow {
             if let Some(monitor) = &mut self.monitor {
                 use super::finite_window::{WindowBreach, WindowBreachReading};
                 let primary_undefined = letters.undefined.take();
-                match monitor.scan.check(&facts, trace, &mut letters, ctx) {
+                match monitor.scan.check(&facts, trace, &mut letters, ctx, stable) {
                     Ok(WindowBreachReading::Found(found)) => {
                         for breach in found {
                             match breach {

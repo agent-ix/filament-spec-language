@@ -2539,6 +2539,127 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(failed_outcome.ledger, control_outcome.ledger);
 }
 
+/// The breach at (5, 2) moves from rank 1 to 3 before the caller closes
+/// the window. Neither a rejected insertion nor a checkpoint fixes its rank.
+#[cfg(feature = "test-support")]
+#[test]
+#[trace(
+    "FR-501-AC-18",
+    "FR-501-AC-21",
+    "FR-643-AC-4",
+    "FR-643-AC-15",
+    "FR-643-AC-29"
+)]
+fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
+    use filament_exact::CancelCause::Deadline;
+
+    fn key(key: i64) -> spine::TimestampedOrderKey {
+        spine::TimestampedOrderKey {
+            authority: "fixture".into(),
+            key,
+        }
+    }
+
+    fn at(value: &str, stamp: u64, index: i64) -> MonitorObservation<'_> {
+        MonitorObservation {
+            order_key: Some(key(index)),
+            ..stamped(value, stamp)
+        }
+    }
+
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal Cool using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ always[0,0] holds(r.level < 2) }}"
+    ));
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let request = || MonitorOpen {
+        clauses: clauses(&["Cool"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut live = MonitorSession::open(world.unit.package(), request(), &base, &cancel).unwrap();
+    let initial = ProgressAssertion {
+        watermark: 0,
+        completeness: ProgressCompleteness::Incomplete,
+        scope: ProgressClosure::Open,
+        execution: ProgressClosure::Open,
+    };
+    let mut observed = Vec::new();
+    let mut restored = None;
+    for (stamp, index, level) in [(1, 0, 0), (5, 2, 2), (6, 0, 1), (3, 0, 1), (5, 1, 0)] {
+        if stamp == 3 {
+            let before = live.checkpoint().unwrap();
+            let rejected = text(9);
+            assert!(matches!(
+                live.step_with_test_timestamped_progress_allocation_failure(
+                    at(&rejected, stamp, index),
+                    &cancel,
+                    0,
+                ),
+                Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                    spine::NativeConstructionFailure::Allocation { .. }
+                )))
+            ));
+            assert_eq!(live.checkpoint().unwrap().as_bytes(), before.as_bytes());
+            let interrupted = Cancel::new();
+            assert!(matches!(
+                live.step_with_checkpoint(at(&rejected, stamp, index), &interrupted, &|| {
+                    interrupted.cancel(Deadline)
+                }),
+                Err(StageFailure::Cancelled(Deadline))
+            ));
+            assert_eq!(live.checkpoint().unwrap().as_bytes(), before.as_bytes());
+            restored = Some(
+                MonitorSession::resume(world.unit.package(), &before, request(), &base, &cancel)
+                    .unwrap(),
+            );
+        }
+        let reading = text(level);
+        observed.push(TimestampedObservation {
+            document: spine::sample_position(&reading),
+            stamp,
+            order_key: Some(key(index)),
+        });
+        let batch = qsl_2750_batch_over(
+            &world,
+            "Cool",
+            &qsl_2750_trace(observed.clone(), Vec::new(), initial),
+        );
+        for session in std::iter::once(&mut live).chain(restored.as_mut()) {
+            let step = session.step(at(&reading, stamp, index), &cancel).unwrap();
+            let status = &step.statuses[0].1;
+            assert!(!status.is_settled());
+            qsl_2750_assert_status(status, &batch, &mut None);
+        }
+    }
+    let close = ProgressAssertion {
+        scope: ProgressClosure::Closed,
+        execution: ProgressClosure::Closed,
+        ..progress(6)
+    };
+    let batch = qsl_2750_batch_over(&world, "Cool", &qsl_2750_trace(observed, Vec::new(), close));
+    assert!(matches!(
+        batch.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 3 })
+    ));
+    for mut session in [live, restored.unwrap()] {
+        let step = session.assert_progress(close, &cancel).unwrap();
+        let status = &step.statuses[0].1;
+        assert!(status.is_settled());
+        let mut frozen = None;
+        qsl_2750_assert_status(status, &batch, &mut frozen);
+        let outcome = session.finish(&cancel).unwrap();
+        qsl_2750_assert_finished(&outcome.records[0], &batch, &frozen);
+    }
+}
+
 #[cfg(feature = "test-support")]
 #[test]
 #[trace("FR-643-AC-29")]

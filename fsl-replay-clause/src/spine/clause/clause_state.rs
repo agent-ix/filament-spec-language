@@ -330,6 +330,9 @@ struct ProvisionalTraceCache {
     trace: TraceInput,
     dirty_from: usize,
     canonical_identities: Vec<(usize, String)>,
+    /// Derived from the same listing. Never part of asserted progress,
+    /// eviction, serialization or a transaction's semantic snapshot.
+    preview: Option<CarriedWindow>,
 }
 
 struct SeenTimestampedReadSource<'a> {
@@ -2963,6 +2966,7 @@ impl<'a> ClauseState<'a> {
                 trace: self.trace_shape(assertion, ctx)?,
                 dirty_from: 0,
                 canonical_identities: Vec::new(),
+                preview: None,
             });
         }
         let cache = cached
@@ -2974,8 +2978,23 @@ impl<'a> ClauseState<'a> {
         else {
             return Err(refusal::fault("provisional-trace-is-timestamped"));
         };
-        *progress = assertion;
         let dirty = cache.dirty_from.min(seen);
+        if *progress != assertion
+            || cache.preview.as_ref().is_some_and(|preview| {
+                preview.provisional_len().is_none_or(|end| {
+                    end > dirty || end == 0 || end >= seen || {
+                        // Equal stamps can extend a zero-width window, even when
+                        // the caller supplied a key that sorts after every peer.
+                        let prior = self.provisional_source_index(from, end - 1);
+                        let next = self.provisional_source_index(from, end);
+                        self.seen[prior].stamp >= self.seen[next].stamp
+                    }
+                })
+            })
+        {
+            cache.preview = None;
+        }
+        *progress = assertion;
         let projection_keep = cache
             .canonical_identities
             .partition_point(|(at, _)| *at < dirty);
@@ -3574,9 +3593,9 @@ impl<'a> ClauseState<'a> {
                     self.provisional_timestamped_trace(provisional_assertion, ctx)?;
                     self.order_covered(ctx, &mut mark, false)?;
                     self.provisional_timestamped_trace(provisional_assertion, ctx)?;
-                    let cached = self.provisional_trace.borrow();
+                    let mut cached = self.provisional_trace.borrow_mut();
                     let cache = cached
-                        .as_ref()
+                        .as_mut()
                         .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
                     let TraceInput::Timestamped {
                         progress, window, ..
@@ -3605,7 +3624,24 @@ impl<'a> ClauseState<'a> {
                         source_indices: None,
                         effective_arrivals: None,
                     };
-                    self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
+                    // Evaluate through the ordinary carried reader. The
+                    // transaction restores the authorized window separately.
+                    let preview = cache
+                        .preview
+                        .take()
+                        .unwrap_or_else(|| self.window.borrow().provisional_copy());
+                    let committed = self.window.replace(preview);
+                    let report = self.run_with_monitor_window_view(
+                        &cache.trace,
+                        self.seen.len(),
+                        &view,
+                        ctx,
+                    );
+                    let preview = self.window.replace(committed);
+                    if preview.provisional_len() == Some(self.seen.len()) {
+                        cache.preview = Some(preview);
+                    }
+                    report
                 } else {
                     self.order_covered(ctx, &mut mark, false)?;
                     let trace = self.trace_of(self.seen.len(), provisional_assertion, ctx)?;

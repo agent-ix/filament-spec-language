@@ -242,9 +242,11 @@ impl Encode for Head<'_> {
 fn digest(value: &impl Encode) -> Result<String, InternalFault> {
     let digest = filament_canonical::sha256(value, Limits::new(u64::MAX))
         .map_err(|_| fault("result-identity-encodes"))?;
-    let mut text = String::from("sha256:");
+    use std::fmt::Write;
+    let mut text = String::with_capacity("sha256:".len() + 2 * digest.as_bytes().len());
+    text.push_str("sha256:");
     for byte in digest.as_bytes() {
-        text.push_str(&format!("{byte:02x}"));
+        write!(&mut text, "{byte:02x}").map_err(|_| fault("result-identity-encodes"))?;
     }
     Ok(text)
 }
