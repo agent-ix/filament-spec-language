@@ -1055,7 +1055,7 @@ fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
     assert!(
         record
             .usage()
-            .is_some_and(|usage| usage.step.temporal_visits > 0),
+            .is_some_and(|usage| usage.step.temporal_visits >= 2),
         "the third append re-reads the previously masked refusing activation"
     );
 
