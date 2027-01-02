@@ -103,7 +103,7 @@ impl<'a> Boundary<'a> {
                 .checked_add(added)
                 .ok_or_else(|| invariant("virtual-span"))?;
             let value = |operand: AutomatonNodeId| booleans[operand.index()];
-            booleans[id.index()] = match node {
+            let virtual_value = match node {
                 Node::Constant(value) => Some(value),
                 Node::Atom(_) => Some(false),
                 Node::Not(operand) => value(operand).map(|truth| !truth),
@@ -119,6 +119,7 @@ impl<'a> Boundary<'a> {
                 },
                 Node::Past { .. } | Node::Future { .. } => None,
             };
+            booleans[id.index()] = translator.constants[id.index()].or(virtual_value);
         }
         Ok(Self {
             translator,

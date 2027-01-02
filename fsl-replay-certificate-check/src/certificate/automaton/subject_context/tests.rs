@@ -422,6 +422,35 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
 }
 
 #[test]
+#[trace("FR-338-AC-6", "FR-338-AC-7")]
+fn checker_mixed_history_carries_the_virtual_sample_into_real_positions() {
+    use super::super::letter::{Atom, Letter};
+    use super::super::translate::translate_history;
+
+    let unit = fixture(
+        INFINITE,
+        "on origin",
+        "eventually once[1,1] eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker virtual history keys");
+    let mut strategy = translate_history(node.clause(), 64).expect("checker virtual history lowering");
+    let start = strategy.initial().expect("virtual history origin");
+    let absent = Letter::default();
+    let present = absent.with(Atom::new(0).expect("first checked atom"));
+    assert!(strategy.successors(start, present).expect("real witness").is_empty());
+    let pending = strategy.successors(start, absent).expect("delayed real witness");
+    assert!(!pending.is_empty());
+    for state in pending {
+        let facts = strategy.history_state(state, keys.max_key_bytes()).expect("reached virtual history");
+        assert!(!facts.assertions.is_empty());
+        keys.history_key(&facts).expect("reached virtual history key");
+        assert!(strategy.successors(state, present).expect("eventual witness").is_empty());
+    }
+}
+
+#[test]
 #[trace("FR-338-AC-5", "FR-338-AC-7")]
 fn checker_history_keys_retain_multiple_open_shifts_and_the_completed_debt() {
     let unit = fixture(

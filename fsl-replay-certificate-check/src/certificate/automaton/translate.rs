@@ -331,6 +331,18 @@ impl PropertyAutomaton {
         Ok(states)
     }
 
+    /// Lend the checker-derived guards for a concrete live position's demand.
+    /// Computing this row never reads producer predicates or imports edges.
+    pub(crate) fn demanded_guards(&mut self, from: StateId) -> Result<Option<Vec<Guard>>, AutomatonError> {
+        if !self.translator.independent_live {
+            return Ok(None);
+        }
+        self.expand(from)?;
+        let row = self.expanded.get(from.0).and_then(Option::as_ref)
+            .ok_or_else(|| invariant("state-expanded"))?;
+        Ok(Some(row.iter().map(|(guard, _)| *guard).collect()))
+    }
+
     /// Every guarded transition out of `from`, each target numbered the first
     /// time it is reached: the row a caller that reasons over all letters at
     /// once reads, such as the bad-prefix [`Monitor`](crate::certificate::automaton::Monitor)
@@ -721,6 +733,11 @@ fn build_translation(
     } else {
         BTreeSet::new()
     };
+    let constants = if independent_live {
+        live_constants(&ir, &order, matches!(counting, Counting::ByKind))?
+    } else {
+        Vec::new()
+    };
     let translator = Translator {
         ir,
         order,
@@ -747,6 +764,7 @@ fn build_translation(
         history_projection,
         independent_live,
         common_intervals,
+        constants,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
@@ -988,6 +1006,35 @@ struct Translator {
     history_projection: Option<history::HistoryProjection>,
     independent_live: bool,
     common_intervals: BTreeSet<AutomatonNodeId>,
+    constants: Vec<Option<bool>>,
+}
+
+/// Checked constants that do not depend on a model letter or a time step.
+fn live_constants(
+    ir: &Ir,
+    order: &[AutomatonNodeId],
+    counted: bool,
+) -> Result<Vec<Option<bool>>, AutomatonError> {
+    let mut constants = vec![None; ir.len()];
+    for &id in order {
+        let value = |child: AutomatonNodeId| constants[child.index()];
+        constants[id.index()] = match ir.node(id)? {
+            Node::Constant(value) => Some(value),
+            Node::Atom(_) | Node::Past { .. } => None,
+            Node::Not(inner) => value(inner).map(|value: bool| !value),
+            Node::And(left, right) => value(left).zip(value(right)).map(|(left, right)| left && right),
+            Node::Or(left, right) => value(left).zip(value(right)).map(|(left, right)| left || right),
+            Node::Future { kind, window, left, right } => {
+                value(right).filter(|&witness| match kind {
+                    FutureKind::Eventually => !witness || window.lower() == 0 || !counted,
+                    FutureKind::Always => witness || window.lower() == 0 || !counted,
+                    FutureKind::Until | FutureKind::Release => left.and_then(value).is_some()
+                        && (window.lower() == 0 || witness != kind.is_eventuality()),
+                })
+            }
+        };
+    }
+    Ok(constants)
 }
 
 impl Translator {
@@ -1632,6 +1679,9 @@ impl Translator {
     ) -> Result<Progress, AutomatonError> {
         if !branch.asserted.insert(id) {
             return Ok(Progress::Continue(vec![branch]));
+        }
+        if let Some(constant) = self.constants.get(id.index()).copied().flatten() {
+            return Ok(Progress::Continue(if constant { vec![branch] } else { Vec::new() }));
         }
         if !self.ir.has_future(id) {
             let branches = truths

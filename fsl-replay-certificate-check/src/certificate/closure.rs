@@ -1168,6 +1168,20 @@ struct MonitoredPending<S: SubjectSystem> {
 /// index each has.
 type Reached = IdentityMap<(StateKey, StateId), usize>;
 
+enum LetterSource<'a> {
+    Monitor(&'a PropertyAutomaton),
+    Liveness(&'a mut PropertyAutomaton, StateId),
+}
+
+impl LetterSource<'_> {
+    fn automaton(&self) -> &PropertyAutomaton {
+        match self {
+            Self::Monitor(automaton) => automaton,
+            Self::Liveness(automaton, _) => automaton,
+        }
+    }
+}
+
 /// A product state of a bounded instance, as the run tells two apart.
 type BoundedKey = (StateKey, BoundedState, u64);
 
@@ -1471,7 +1485,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             self.poll()?;
             self.at_step(None);
             let Some(letter) = self.property_letter(
-                &translation.automaton,
+                LetterSource::Liveness(&mut translation.automaton, start),
                 *letters,
                 clause,
                 binding,
@@ -1547,7 +1561,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 let counted = self.system.counts_step(&transition);
                 self.at_step(Some(&transition));
                 let Some(letter) = self.property_letter(
-                    &translation.automaton,
+                    LetterSource::Liveness(&mut translation.automaton, pending.automaton),
                     *letters,
                     clause,
                     binding,
@@ -1626,7 +1640,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             self.poll()?;
             self.at_step(None);
             let letter = self.property_letter(
-                run.monitor.automaton(),
+                LetterSource::Monitor(run.monitor.automaton()),
                 *letters,
                 clause,
                 binding,
@@ -1736,7 +1750,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         };
         let (state, state_key) = edge.unwrap_or((&pending.state, &pending.at.model_state));
         let letter = self.property_letter(
-            run.monitor.automaton(),
+            LetterSource::Monitor(run.monitor.automaton()),
             *letters,
             clause,
             run.binding,
@@ -1845,7 +1859,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
     ) -> Step<()> {
         self.at_step(None);
         let letter = self.property_letter(
-            &translation.automaton,
+            LetterSource::Liveness(&mut translation.automaton, pending.automaton),
             letters,
             clause,
             binding,
@@ -1890,7 +1904,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
     #[allow(clippy::too_many_arguments)]
     fn property_letter(
         &self,
-        automaton: &PropertyAutomaton,
+        mut source: LetterSource<'_>,
         letters: &dyn ModelLetters,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         binding: &fsl_eval::model_subject::ModelInstance,
@@ -1901,7 +1915,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         let state = self.system.atom_state(state);
         let state = state.as_ref();
         let mut letter = Letter::default();
-        let when = automaton.when();
+        let when = source.automaton().when();
         let active = if let Some(when) = when {
             self.poll()?;
             match self
@@ -1957,7 +1971,29 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 Err(AtomStop::Unobservable(stop)) => return Err(self.expansion_stop(stop)),
             }
         }
-        for (index, atom) in automaton.atoms().iter().enumerate() {
+        let uncounted = source.automaton().uncounted();
+        if !counted {
+            if let Some(uncounted) = uncounted {
+                letter = letter.with(uncounted);
+            }
+        }
+        let mut known = when.into_iter().chain(uncounted)
+            .fold(0u64, |mask, atom| mask | (1 << atom.index()));
+        let mut guards = match &mut source {
+            LetterSource::Monitor(_) => None,
+            LetterSource::Liveness(automaton, from) => automaton.demanded_guards(*from)
+                .map_err(|error| self.automaton_error(error))?,
+        };
+        for (index, atom) in source.automaton().atoms().iter().enumerate() {
+            let bit = 1u64 << index;
+            if let Some(guards) = &mut guards {
+                let yes = letter.bits();
+                let no = known & !yes;
+                guards.retain(|guard| guard.required & no == 0 && guard.forbidden & yes == 0);
+                if guards.iter().all(|guard| (guard.required | guard.forbidden) & bit == 0) {
+                    continue;
+                }
+            }
             let Some(holds) = self.atom(letters, *atom, binding, state)? else {
                 return Ok(None);
             };
@@ -1965,11 +2001,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 let atom = Atom::new(index).map_err(|_| fault("letter-atom-in-range"))?;
                 letter = letter.with(atom);
             }
-        }
-        if !counted {
-            if let Some(uncounted) = automaton.uncounted() {
-                letter = letter.with(uncounted);
-            }
+            known |= bit;
         }
         Ok(Some(letter))
     }
