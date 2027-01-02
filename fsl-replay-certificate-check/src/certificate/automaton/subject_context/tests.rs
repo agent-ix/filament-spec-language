@@ -401,14 +401,19 @@ fn checker_mixed_history_expands_the_signed_operand_at_its_sample() {
         "on origin",
         "eventually once[0,0] eventually holds(c.level = 1)",
     );
-    let mut strategy = translate_history(declaration(&unit).clause(), 64)
-        .expect("checker history lowering");
+    let node = declaration(&unit);
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
+        .expect("checker history keys");
+    let mut strategy = translate_history(node.clause(), 64).expect("checker history lowering");
     let start = strategy.initial().expect("origin");
     let false_letter = Letter::default();
     let true_letter = false_letter.with(Atom::new(0).expect("first checked atom"));
     let after_origin = strategy.successors(start, false_letter).expect("false atom");
     assert!(!after_origin.is_empty(), "an absent witness can still continue");
     for state in after_origin {
+        let facts = strategy.history_state(state, keys.max_key_bytes()).expect("reached history");
+        assert!(!facts.assertions.is_empty(), "the negative sample still owes its dual");
+        keys.history_key(&facts).expect("independently reconstructed key");
         assert!(
             strategy.successors(state, true_letter).expect("true atom").is_empty(),
             "the witnessed eventuality contradicts the older negative assertion",

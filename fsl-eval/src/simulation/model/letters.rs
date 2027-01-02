@@ -2049,6 +2049,20 @@ impl ClauseLetters<'_, '_> {
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    fn prepared_clause(&self) -> Option<&PreparedClauseLetters<'_, '_>> {
+        Some(&self.preparation)
+    }
+
+    fn with_c4_position(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut dyn FnMut(&mut BoundPredicateReader<'_, '_, '_, '_>),
+    ) -> Result<(), BorrowedPredicateError> {
+        self.with_materialized_position(instance, state, ctx, visit)
+    }
+
     #[implements("FR-1097-AC-10")]
     fn read_timed_position(
         &self,

@@ -29,9 +29,12 @@
 //! reached, so an interval of any length costs only the counter values the
 //! product visits.
 
+mod history;
+
 use super::letter::CheckerGuard;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use fsl_eval::automaton::HistoryBuchiState;
 
 use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
@@ -110,6 +113,19 @@ pub(crate) struct PropertyAutomaton {
 }
 
 impl PropertyAutomaton {
+    /// Export independently reached facts for comparison with an imported
+    /// mixed-history product key.
+    pub(crate) fn history_state(
+        &self,
+        state: StateId,
+        max_key_bytes: u64,
+    ) -> Result<HistoryBuchiState, AutomatonError> {
+        let config = self.reached.key(state).ok_or(AutomatonError::UnknownState { state })?;
+        self.translator.history_projection.as_ref()
+            .ok_or_else(|| invariant("mixed-history-state-has-checked-paths"))?
+            .reached(&self.translator, config, max_key_bytes)
+    }
+
     /// Every generated state of this exact shape has a satisfying suffix:
     /// an eventuality can discharge its deadline on the next observation,
     /// and an always obligation can keep its atom true through its extent.
@@ -652,20 +668,25 @@ fn build_translation(
         Counting::ByKind if intervals => Some(Atom::new(next_atom)?),
         Counting::ByKind | Counting::Every => None,
     };
+    let (occurrences, dual) = if target_is_negative {
+        (negative_occurrences, positive_occurrences)
+    } else {
+        (positive_occurrences, negative_occurrences)
+    };
+    let past_occurrences = if target_is_negative {
+        negative_past_occurrences
+    } else {
+        positive_past_occurrences
+    };
+    let history_projection = (!history_samples.is_empty()).then(|| {
+        history::HistoryProjection::prepare(&occurrences, &dual, &past_occurrences)
+    }).transpose()?;
     let translator = Translator {
         ir,
         order,
         uncounted,
-        occurrences: if target_is_negative {
-            negative_occurrences
-        } else {
-            positive_occurrences
-        },
-        past_occurrences: if target_is_negative {
-            negative_past_occurrences
-        } else {
-            positive_past_occurrences
-        },
+        occurrences,
+        past_occurrences,
         nested_intervals: if target_is_negative {
             negative_nested_intervals
         } else {
@@ -687,6 +708,7 @@ fn build_translation(
             Activation::Each { guarded } => Some(guarded),
         },
         history_samples,
+        history_projection,
     };
     let eventualities: Vec<AutomatonNodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
@@ -759,6 +781,17 @@ struct Next {
     must: BTreeSet<AutomatonNodeId>,
     counters: BTreeMap<AutomatonNodeId, Counter>,
     shifts: BTreeMap<AutomatonNodeId, BTreeSet<u64>>,
+    discharged: BTreeSet<AutomatonNodeId>,
+}
+
+impl Next {
+    fn carries(&self, id: AutomatonNodeId) -> bool {
+        self.must.contains(&id) || self.counters.contains_key(&id) || self.shifts.contains_key(&id)
+    }
+
+    fn member(&self, id: AutomatonNodeId) -> bool {
+        !self.carries(id) || self.discharged.contains(&id)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -893,6 +926,7 @@ struct Translator {
     /// that remain are the clause body's own.
     synthetic_root: Option<AutomatonNodeId>,
     history_samples: Vec<HistoryOperandPlan>,
+    history_projection: Option<history::HistoryProjection>,
 }
 
 impl Translator {
@@ -936,14 +970,60 @@ impl Translator {
         max_key_bytes: u64,
     ) -> Result<Configuration, AutomatonError> {
         let mut branch = Configuration::default();
+        self.project_debts(&config.selected, &self.occurrences, &mut branch)?;
+        self.project_memory(&config.memory, max_key_bytes, &mut branch)?;
 
-        for node in &config.selected.must {
-            if Some(*node) == self.activation_root || Some(*node) == self.synthetic_root {
+        for eventuality in eventualities {
+            if Some(*eventuality) == self.activation_root || !config.selected.member(*eventuality) {
                 continue;
             }
             let occurrences = self
                 .occurrences
-                .get(node)
+                .get(eventuality)
+                .ok_or_else(|| invariant("state-acceptance-has-source-occurrence"))?;
+            branch
+                .acceptance
+                .extend(occurrences.iter().map(|source| source.key.clone()));
+        }
+
+        // The protocol safety monitor keeps its finite F/U debt in counters
+        // and records membership even though it owns no Büchi set.
+        if self.protocol_safety_debts {
+            let mut finite = BTreeSet::new();
+            for id in &self.order {
+                if let Node::Future { kind, window, .. } = self.ir.node(*id)? {
+                    if kind.is_eventuality() && !matches!(window, Window::From { .. }) {
+                        finite.insert(self.ir.core(*id));
+                    }
+                }
+            }
+            for core in finite {
+                if config.selected.carries(core) {
+                    continue;
+                }
+                let occurrences = self
+                    .occurrences
+                    .get(&core)
+                    .ok_or_else(|| invariant("state-acceptance-has-source-occurrence"))?;
+                branch
+                    .acceptance
+                    .extend(occurrences.iter().map(|source| source.key.clone()));
+            }
+        }
+        Ok(branch)
+    }
+
+    fn project_debts(
+        &self,
+        debts: &Next,
+        aliases: &BTreeMap<AutomatonNodeId, Vec<SourceOccurrence>>,
+        branch: &mut Configuration,
+    ) -> Result<(), AutomatonError> {
+        for node in &debts.must {
+            if Some(*node) == self.activation_root || Some(*node) == self.synthetic_root {
+                continue;
+            }
+            let occurrences = aliases.get(node)
                 .ok_or_else(|| invariant("state-obligation-has-source-occurrence"))?;
             branch.obligations.extend(
                 occurrences
@@ -952,10 +1032,8 @@ impl Translator {
             );
         }
 
-        for (node, counter) in &config.selected.counters {
-            let occurrences = self
-                .occurrences
-                .get(node)
+        for (node, counter) in &debts.counters {
+            let occurrences = aliases.get(node)
                 .ok_or_else(|| invariant("state-window-has-source-occurrence"))?;
             match counter {
                 Counter::Deadline(counter) if counter.is_pending() => {
@@ -988,10 +1066,8 @@ impl Translator {
             }
         }
 
-        for (node, remaining) in &config.selected.shifts {
-            let occurrences = self
-                .occurrences
-                .get(node)
+        for (node, remaining) in &debts.shifts {
+            let occurrences = aliases.get(node)
                 .ok_or_else(|| invariant("state-shift-has-source-occurrence"))?;
             for offset in remaining {
                 for occurrence in occurrences {
@@ -1020,8 +1096,16 @@ impl Translator {
                 }
             }
         }
+        Ok(())
+    }
 
-        for (node, memory) in &config.memory {
+    fn project_memory(
+        &self,
+        memory: &BTreeMap<AutomatonNodeId, Memory>,
+        max_key_bytes: u64,
+        branch: &mut Configuration,
+    ) -> Result<(), AutomatonError> {
+        for (node, memory) in memory {
             let occurrences = self
                 .past_occurrences
                 .get(node)
@@ -1040,59 +1124,7 @@ impl Translator {
             );
         }
 
-        for eventuality in eventualities {
-            if Some(*eventuality) == self.activation_root
-                || config.selected.shifts.contains_key(eventuality)
-                || config.selected.must.contains(eventuality)
-                || config.selected.counters.contains_key(eventuality)
-            {
-                continue;
-            }
-            let occurrences = self
-                .occurrences
-                .get(eventuality)
-                .ok_or_else(|| invariant("state-acceptance-has-source-occurrence"))?;
-            branch
-                .acceptance
-                .extend(occurrences.iter().map(|source| source.key.clone()));
-        }
-
-        // FR-338: on a protocol subject a finite `F`/`U` has an acceptance
-        // set in the `["safety", ..]` key too, though the safety monitor
-        // keeps its debt in counters and owns no Büchi set. Its membership
-        // is the occurrence not being carried: no current obligation, no
-        // pending shift and no pending window.
-        if self.protocol_safety_debts {
-            let mut finite = BTreeSet::new();
-            for id in &self.order {
-                if let Node::Future { kind, window, .. } = self.ir.node(*id)? {
-                    if kind.is_eventuality() && !matches!(window, Window::From { .. }) {
-                        finite.insert(self.ir.core(*id));
-                    }
-                }
-            }
-            for core in finite {
-                let pending = match config.selected.counters.get(&core) {
-                    Some(Counter::Deadline(counter)) => counter.is_pending(),
-                    Some(Counter::Extent(counter)) => counter.is_pending(),
-                    None => false,
-                };
-                if pending
-                    || config.selected.shifts.contains_key(&core)
-                    || config.selected.must.contains(&core)
-                {
-                    continue;
-                }
-                let occurrences = self
-                    .occurrences
-                    .get(&core)
-                    .ok_or_else(|| invariant("state-acceptance-has-source-occurrence"))?;
-                branch
-                    .acceptance
-                    .extend(occurrences.iter().map(|source| source.key.clone()));
-            }
-        }
-        Ok(branch)
+        Ok(())
     }
 
     /// The unbounded `eventually` and `until` cores: what a state may carry
@@ -1389,7 +1421,12 @@ impl Translator {
         let mut frontier = vec![start];
         while let Some(branch) = frontier.pop() {
             match self.advance(branch, config, truths)? {
-                Progress::Finished(branch) => finished.push((branch.cube, branch.next)),
+                Progress::Finished(mut branch) => {
+                    let mut discharged = std::mem::take(&mut branch.next.discharged);
+                    discharged.retain(|&id| branch.next.carries(id));
+                    branch.next.discharged = discharged;
+                    finished.push((branch.cube, branch.next));
+                }
                 Progress::Continue(branches) => frontier.extend(branches),
             }
         }
@@ -1520,6 +1557,9 @@ impl Translator {
                 postponed.next.must.insert(id);
                 self.exclude(&mut postponed, right)?;
                 branch.todo.push(Task::Assert(right));
+                if !self.history_samples.is_empty() {
+                    branch.next.discharged.insert(id);
+                }
                 vec![branch, postponed]
             }
             FutureKind::Until => {
@@ -1528,6 +1568,9 @@ impl Translator {
                 postponed.todo.push(Task::Assert(guard()?));
                 self.exclude(&mut postponed, right)?;
                 branch.todo.push(Task::Assert(right));
+                if !self.history_samples.is_empty() {
+                    branch.next.discharged.insert(id);
+                }
                 vec![branch, postponed]
             }
             FutureKind::Always => {
@@ -1597,6 +1640,9 @@ impl Translator {
                 match step(true) {
                     Ok(held) => {
                         Self::set(&mut claimed, id, Counter::Deadline(held));
+                        if exact && !self.history_samples.is_empty() {
+                            claimed.next.discharged.insert(id);
+                        }
                         branches.push(claimed);
                     }
                     Err(Expired) if exact => {}

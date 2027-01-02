@@ -122,6 +122,23 @@ impl BuchiKeys {
         self.max_bytes
     }
 
+    pub(crate) fn has_mixed_history(&self) -> bool {
+        self.history_catalog.is_some()
+    }
+
+    /// Reachability supplies the state. The checker's catalog supplies the
+    /// order of membership bits used by the component checker.
+    pub(crate) fn history_membership(&self, state: &HistoryBuchiState) -> Result<Vec<bool>, KeyRefusal> {
+        let catalog = self.history_catalog.as_ref().ok_or(KeyRefusal::Members)?;
+        Ok(catalog.iter().map(|member| {
+            match member {
+                BuchiAcceptance::Activation => state.phase == Some(BuchiPhase::Active),
+                BuchiAcceptance::Root(member) => state.branch.acceptance.contains(member),
+                BuchiAcceptance::History(member) => state.acceptance.contains(member),
+            }
+        }).collect())
+    }
+
     /// The canonical key of `state`.
     ///
     /// # Errors

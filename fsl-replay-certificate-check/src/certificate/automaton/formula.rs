@@ -207,6 +207,7 @@ fn stopped(stop: filament_exact::Stop) -> PlanRegionFailure {
 struct LoweringStorage<'a, W> {
     exec: Option<&'a dyn Route>,
     plan_keys: Vec<(Node<W>, AutomatonNodeId)>,
+    preserve_occurrences: bool,
 }
 
 impl<W: Copy + Ord> LoweringStorage<'_, W> {
@@ -243,6 +244,9 @@ impl<W: Copy + Ord> LoweringStorage<'_, W> {
         core: Option<AutomatonNodeId>,
     ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         let Some(exec) = self.exec else {
+            if self.preserve_occurrences && matches!(node, Node::Past { .. } | Node::Future { .. }) {
+                return Ok(ir.push_node(node, future, core, Vec::new()));
+            }
             return Ok(ir.intern(node, future, core));
         };
         let (mut start, mut end) = (0, self.plan_keys.len());
@@ -352,6 +356,18 @@ impl<W: Copy + Ord> Ir<W> {
         if let Some(&id) = self.interned.get(&node) {
             return id;
         }
+        let id = self.push_node(node, future, core, operands);
+        self.interned.insert(node, id);
+        id
+    }
+
+    fn push_node(
+        &mut self,
+        node: Node<W>,
+        future: bool,
+        core: Option<AutomatonNodeId>,
+        operands: Vec<AutomatonNodeId>,
+    ) -> AutomatonNodeId {
         let id = AutomatonNodeId(self.nodes.len());
         if let Some(held) = &mut self.operands {
             held.push(operands);
@@ -359,7 +375,6 @@ impl<W: Copy + Ord> Ir<W> {
         self.nodes.push(node);
         self.has_future.push(future);
         self.cores.push(core.unwrap_or(id));
-        self.interned.insert(node, id);
         id
     }
 
@@ -381,6 +396,7 @@ impl<W: Copy + Ord> Ir<W> {
             &mut LoweringStorage {
                 exec: None,
                 plan_keys: Vec::new(),
+                preserve_occurrences: false,
             },
         )
         .map_err(ordinary_lowering)
@@ -432,6 +448,7 @@ impl<W: Copy + Ord> Ir<W> {
             &mut LoweringStorage {
                 exec: None,
                 plan_keys: Vec::new(),
+                preserve_occurrences: false,
             },
         )
         .map_err(ordinary_lowering)
@@ -549,6 +566,7 @@ impl<W: Copy + Ord> Ir<W> {
             &mut LoweringStorage {
                 exec: None,
                 plan_keys: Vec::new(),
+                preserve_occurrences: false,
             },
         )
         .unwrap_or_else(|original| {
@@ -822,6 +840,7 @@ fn lower_pairs<W: Copy + Ord>(
     let mut storage = LoweringStorage {
         exec,
         plan_keys: Vec::new(),
+        preserve_occurrences: past_over_future && exec.is_none(),
     };
     let mut atoms = Vec::new();
     let mut letters = storage.initialized(formula.nodes().len(), None)?;

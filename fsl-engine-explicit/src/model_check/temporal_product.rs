@@ -15,9 +15,9 @@ use fsl_engine_kernel::model_check::runtime_contract::{
 };
 use fsl_engine_kernel::model_check::store::PreparedProductCommit;
 use fsl_eval::context::EvalContext;
-use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    BorrowedPredicateReader, BorrowedRelation, ModelRowId, PreparedClauseLetters,
+    BorrowedPredicateReader, BorrowedRelation, ModelRowId, ModelSimState, PreparedClauseLetters,
 };
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, RowRef};
 use ix_trace_rs::implements;
@@ -27,8 +27,8 @@ use std::rc::Rc;
 use tl_mltl::discrete::{
     ExecutionRegistryIdentity, PreparationLimits, TemporalBindingContext,
     TemporalBindingIdentity, TemporalCancellation, TemporalClosure, TemporalError, TemporalLimits,
-    TemporalLiveState, TemporalLiveTransition, TemporalLiveness, TemporalMark, TemporalState,
-    TemporalTransition, TemporalVisit,
+    TemporalLiveState, TemporalLiveTransition, TemporalLiveness, TemporalMark, TemporalProgram,
+    TemporalReadError, TemporalState, TemporalTransition, TemporalVisit,
 };
 use tl_syntax::formula::discrete::PreparedFormulaIdentity;
 
@@ -622,14 +622,6 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
         read: TemporalPositionRead<'_>,
         cancel: &Cancel,
     ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
-        let observation = TemporalVisit {
-            position: visit.position,
-            progressed: true,
-            counted_edge: visit.counted_edge,
-            active: visit.active,
-            closure: visit.closure,
-        };
-        let cancel = CallerCancel(cancel);
         self.product.adapter.progress_position(
             &mut reader,
             self.product.binding.instance,
@@ -637,20 +629,51 @@ impl<'s, 'm> LiveTemporalProduct<'_, 's, 'm> {
             read,
             visit.position,
             None,
-            |program, atoms| {
-                let observation = TemporalVisit {
-                    active: observation.active && atoms.activation_eligible().unwrap_or(true),
-                    ..observation
-                };
-                match previous {
-                    Some(state) => program.advance_live(
-                        &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
-                    ),
-                    None => program.initial_live(
-                        &self.plan, observation, atoms, self.product.binding.limits, &cancel,
-                    ),
-                }
-            },
+            |program, atoms| self.advance(program, atoms, previous, visit, cancel),
         ).map_err(progress_failure)
+    }
+
+    /// Progress a liveness visit over the original materialized observation.
+    #[implements("FR-1097-AC-10", "FR-1097-AC-11")]
+    pub(crate) fn visit_materialized(
+        &self,
+        letters: &dyn ModelLetters,
+        state: &ModelSimState,
+        previous: Option<&TemporalLiveState>,
+        visit: &TemporalProductVisit<'_>,
+        read: TemporalPositionRead<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<TemporalPositionProgress<TemporalLiveTransition>, TemporalProductError> {
+        let cancel = eval.bounds().cancel().clone();
+        self.product.adapter.progress_materialized(
+            letters, self.product.binding.instance, state, read, visit.position, eval,
+            |program, atoms| self.advance(program, atoms, previous, visit, &cancel),
+        ).map_err(progress_failure)
+    }
+
+    fn advance(
+        &self,
+        program: &TemporalProgram,
+        atoms: &mut TemporalPositionAtoms<'_, '_, '_>,
+        previous: Option<&TemporalLiveState>,
+        visit: &TemporalProductVisit<'_>,
+        cancel: &Cancel,
+    ) -> Result<Vec<TemporalLiveTransition>, TemporalReadError<TemporalRowError>> {
+        let observation = TemporalVisit {
+            position: visit.position,
+            progressed: true,
+            counted_edge: visit.counted_edge,
+            active: visit.active && atoms.activation_eligible().unwrap_or(true),
+            closure: visit.closure,
+        };
+        let cancel = CallerCancel(cancel);
+        match previous {
+            Some(state) => program.advance_live(
+                &self.plan, state, observation, atoms, self.product.binding.limits, &cancel,
+            ),
+            None => program.initial_live(
+                &self.plan, observation, atoms, self.product.binding.limits, &cancel,
+            ),
+        }
     }
 }

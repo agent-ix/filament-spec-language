@@ -1990,7 +1990,9 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         if let Some(index) = visited.get(&(state_key.clone(), automaton)) {
             return Ok((*index, None));
         }
-        let at = self.product_liveness(translation, state_key.clone(), automaton)?;
+        let (at, accepting) = self.liveness_position(
+            translation, state_key.clone(), automaton, self.recording.is_some(),
+        )?;
         if self.reached >= self.limits.limits.max_states {
             return Err(stopped(
                 ModelCheckLimit::MaxStates,
@@ -2003,9 +2005,6 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         }
         let index = match &mut self.recording {
             Some(recording) => {
-                let accepting: Vec<bool> = (0..translation.automaton.acceptance_set_count())
-                    .map(|set| translation.automaton.is_accepting_in(set, automaton))
-                    .collect();
                 recording
                     .reach(&at, &accepting)
                     .ok_or_else(|| fault("tp4-instances-share-acceptance-sets"))?
@@ -2030,18 +2029,46 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         state_key: StateKey,
         state: StateId,
     ) -> Step<ProductStateRef> {
-        let buchi = match translation
-            .automaton
-            .buchi_state(state, translation.keys.max_key_bytes())
-        {
-            Ok(buchi) => buchi,
-            Err(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. }) => {
-                return Err(ClosureRefusal::Encoding.into());
+        self.liveness_position(translation, state_key, state, false).map(|(key, _)| key)
+    }
+
+    fn liveness_position(
+        &mut self,
+        translation: &LivenessTranslation,
+        state_key: StateKey,
+        state: StateId,
+        record: bool,
+    ) -> Step<(ProductStateRef, Vec<bool>)> {
+        fn key_error(error: fsl_eval::automaton::AutomatonError) -> Halt {
+            match error {
+                fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => ClosureRefusal::Encoding.into(),
+                _ => fault("tp4-state-key-bridge").into(),
             }
-            Err(_) => return Err(fault("tp4-state-key-bridge").into()),
+        }
+        let keys = &translation.keys;
+        let automaton = &translation.automaton;
+        let (key, accepting) = if keys.has_mixed_history() {
+            let facts = automaton.history_state(state, keys.max_key_bytes()).map_err(key_error)?;
+            let key = keys.history_key(&facts).map_err(ClosureRefusal::from)?;
+            let accepting = if record {
+                keys.history_membership(&facts).map_err(ClosureRefusal::from)?
+            } else {
+                Vec::new()
+            };
+            (key, accepting)
+        } else {
+            let facts = automaton.buchi_state(state, keys.max_key_bytes()).map_err(key_error)?;
+            let key = keys.key(&facts).map_err(ClosureRefusal::from)?;
+            let accepting = if record {
+                (0..automaton.acceptance_set_count())
+                    .map(|set| automaton.is_accepting_in(set, state))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (key, accepting)
         };
-        let key = translation.keys.key(&buchi).map_err(ClosureRefusal::from)?;
-        self.product_of(state_key, key)
+        Ok((self.product_of(state_key, key)?, accepting))
     }
 
     fn automaton_error(&self, error: fsl_eval::automaton::AutomatonError) -> Halt {

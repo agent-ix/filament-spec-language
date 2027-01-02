@@ -27,7 +27,10 @@ use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::automaton::{Atom, Letter};
-use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
+use crate::simulation::model::{
+    BorrowedPredicateError, BoundPredicateReader, ClauseOutcome, ModelSimState,
+    ModelSimulationRequest, PreparedClauseLetters,
+};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop, UndefinedCause};
@@ -308,6 +311,26 @@ impl From<AtomStop> for LetterStop {
 /// ([`crate::simulation::model::ModelSystem::instances`]), never supplied
 /// here.
 pub trait ModelLetters {
+    /// Borrow the checked clause used by this position reader. Execution
+    /// routes can compile predicates only from the preparation that reads them.
+    fn prepared_clause(&self) -> Option<&PreparedClauseLetters<'_, '_>> {
+        None
+    }
+
+    /// Scope C4 to one materialized observation supplied by the model owner.
+    fn with_c4_position(
+        &self,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _ctx: &mut EvalContext<'_>,
+        _visit: &mut dyn FnMut(&mut BoundPredicateReader<'_, '_, '_, '_>),
+    ) -> Result<(), BorrowedPredicateError> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "materialized-c4-position-reader-disconnected",
+        )).into())
+    }
+
     /// Read a timed claim's requested letter under one observation binding.
     ///
     /// The caller owns the timed automaton and its requested atom table.
