@@ -71,8 +71,12 @@ fn a_behaviour_that_ends_is_the_lasso_whose_loop_is_the_terminal_stutter_step() 
     let fixture = counter(document(false), "", "always eventually holds(c.value = 0)");
     let outcome = fixture.decide(is_zero).expect("checked");
     let counterexample = violated(&outcome);
+    let repeated_outcome = fixture.decide(is_zero).expect("same liveness request");
+    let repeated = violated(&repeated_outcome);
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
     assert_eq!(fixture.values(counterexample, "c"), [0, 1, 2, 3]);
+    assert_eq!(counterexample.prefix, repeated.prefix);
+    assert_eq!(lasso_of(counterexample), lasso_of(repeated));
     assert_eq!(
         counterexample.lasso,
         Some(Lasso {
@@ -315,7 +319,10 @@ fn a_weak_constraint_forces_the_loop_through_the_operation() {
     let free = counter(document_with_ranged_parameter(), "", formula);
     let outcome = free.decide(is_three).expect("checked");
     let counterexample = violated(&outcome);
+    let repeated_outcome = free.decide(is_three).expect("same liveness request");
+    let repeated = violated(&repeated_outcome);
     assert_eq!(free.values(counterexample, "c"), [0, 0]);
+    assert_eq!(free.values(repeated, "c"), [0, 0]);
     assert_eq!(
         lasso_of(counterexample),
         Lasso {
@@ -325,6 +332,8 @@ fn a_weak_constraint_forces_the_loop_through_the_operation() {
         }
     );
     assert!(applies(&counterexample.prefix[0], "setTo"));
+    assert_eq!(counterexample.prefix, repeated.prefix);
+    assert_eq!(lasso_of(counterexample), lasso_of(repeated));
     assert!(counterexample.fairness.is_empty());
 
     for (fairness, each) in [
@@ -335,7 +344,10 @@ fn a_weak_constraint_forces_the_loop_through_the_operation() {
         let fixture = counter(document_with_ranged_parameter(), fairness, formula);
         let outcome = fixture.decide(is_three).expect("checked");
         let counterexample = violated(&outcome);
+        let repeated_outcome = fixture.decide(is_three).expect("same fair request");
+        let repeated = violated(&repeated_outcome);
         assert_eq!(fixture.values(counterexample, "c"), [0, 1, 0], "{fairness}");
+        assert_eq!(fixture.values(repeated, "c"), [0, 1, 0], "{fairness}");
         assert_eq!(
             lasso_of(counterexample),
             Lasso {
@@ -346,6 +358,15 @@ fn a_weak_constraint_forces_the_loop_through_the_operation() {
         );
         assert!(applies(&counterexample.prefix[0], "inc"));
         assert!(applies(&counterexample.prefix[1], "setTo"));
+        assert_eq!(
+            counterexample.prefix, repeated.prefix,
+            "{fairness}: the canonical loop is stable"
+        );
+        assert_eq!(
+            lasso_of(counterexample),
+            lasso_of(repeated),
+            "{fairness}: the loop entry and terminal marker are stable"
+        );
         assert_eq!(counterexample.fairness.len(), 1);
         assert_weakly_fair(&fixture, counterexample, "inc", each);
         assert_eq!(counterexample.len(), 2);

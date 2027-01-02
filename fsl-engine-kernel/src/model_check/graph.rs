@@ -9,6 +9,7 @@
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::HashMap;
 
+use super::ordered_frontier::{self, OrderedProducer};
 use super::runtime_contract::{next_store_owner, StoreError, StoreErrorCode};
 use super::store::ExactStateStore;
 use filament_canonical::Encode;
@@ -32,7 +33,13 @@ use fsl_replay_base::model_check::spill::{
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
+mod product;
 mod roots;
+
+pub use product::{
+    PreparedProductPublication, ProductEdgeReservation, ProductGraph, ProductPositionReservation,
+    ProductRootOccurrence,
+};
 
 /// C2 identity ownership for graph products that may spill to disk.
 pub type GraphIdentityStore = ExactStateStore<Vec<u8>, SeenSetBackend<Vec<u8>>>;
@@ -140,6 +147,43 @@ impl<'step, T, S> RetainedSuccessor<'step, T, S> {
 pub fn drive_fifo<E>(mut step: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
     while step()? {}
     Ok(())
+}
+
+struct RetainedGraphProducer<'store, Publish> {
+    store: &'store mut GraphIdentityStore,
+    publish: Publish,
+}
+
+impl<Publish> OrderedProducer<EvalContext<'_>> for RetainedGraphProducer<'_, Publish>
+where
+    Publish: for<'eval> FnMut(
+        &mut GraphIdentityStore,
+        ProductStateId,
+        &mut EvalContext<'eval>,
+    ) -> Result<bool, RetainError>,
+{
+    type Frontier = GraphIdentityStore;
+    type Error = RetainError;
+
+    fn admit_roots(&mut self, _eval: &mut EvalContext<'_>) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+
+    fn frontier(&mut self) -> &mut Self::Frontier {
+        self.store
+    }
+
+    fn publish_parent(
+        &mut self,
+        parent: ProductStateId,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Error> {
+        (self.publish)(self.store, parent, eval)
+    }
+
+    fn store_error(error: StoreError) -> Self::Error {
+        RetainError::SpillStorage(identity_store_failure(error))
+    }
 }
 
 /// Check a lightweight candidate identity before constructing its retained
@@ -715,6 +759,10 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// `identity`, no `parent` edge and no `initial` list; the producer keeps
     /// whatever of those it needs in its own payload.
     pub fn store() -> Self {
+        Self::empty(next_store_owner())
+    }
+
+    fn empty(owner: u64) -> Self {
         Self {
             states: Vec::new(),
             edges: Vec::new(),
@@ -723,7 +771,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             initial: Vec::new(),
             fingerprint_key_inputs: 0,
             fingerprint_identity: false,
-            owner: next_store_owner(),
+            owner,
             identity_store: None,
         }
     }
@@ -789,6 +837,31 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         Ok(())
     }
 
+    pub(super) fn push_edge_reserved(
+        &mut self,
+        source: ProductStateId,
+        target: ProductStateId,
+        label: T,
+    ) {
+        let source_index = self
+            .index_of(source)
+            .expect("reserved product edge source belongs to its graph");
+        assert!(self.index_of(target).is_some());
+        let transition = self.transitions.len();
+        self.transitions.push(label);
+        self.outgoing[source_index].push(self.edges.len());
+        self.edges.push(RetainedEdge {
+            source,
+            transition,
+            target,
+            permutation: None,
+            occurrence: None,
+            choice: None,
+            owner: self.owner,
+            _transition: std::marker::PhantomData,
+        });
+    }
+
     /// The payload of a stored state.
     pub fn payload(&self, id: ProductStateId) -> Option<&S> {
         self.state(id)?.state.as_ref()
@@ -842,6 +915,20 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         self.outgoing.push(Vec::new());
     }
 
+    pub(super) fn insert_product_at(
+        &mut self,
+        id: ProductStateId,
+        state: S,
+        reconstruction: R,
+        depth: usize,
+        root: bool,
+    ) {
+        self.insert_at(id, state, reconstruction, depth);
+        if root {
+            self.initial.push(id);
+        }
+    }
+
     fn stats(&self, transitions: usize) -> Stats {
         Stats {
             states: self.states.len(),
@@ -878,7 +965,10 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
                 .map_err(identity_store_failure)?;
             frontier.push(StateKey::from_canonical_bytes(identity));
             next = queue
-                .queued_at(frontier.len() - 1)
+                // The shared driver leaves the active head queued until its
+                // publication completes. The snapshot already inserted that
+                // head, so continue at the next queue ordinal.
+                .queued_at(frontier.len())
                 .map_err(identity_store_failure)?
                 .map(ProductStateId::index);
         }
@@ -1118,11 +1208,10 @@ pub struct RetainConfig {
 }
 
 /// Callbacks used while expanding, keying, and admitting states in a retained graph.
-pub struct RetainHooks<S, Prefetch, Poll, Key, Admit>
+pub struct RetainHooks<S, Poll, Key, Admit>
 where
     S: TransitionSystem,
 {
-    prefetch: Prefetch,
     poll: Poll,
     key: Key,
     /// Called with a new state and its key length before the graph stores it;
@@ -1131,14 +1220,13 @@ where
     _system: std::marker::PhantomData<fn(&S)>,
 }
 
-impl<S, Prefetch, Poll, Key, Admit> RetainHooks<S, Prefetch, Poll, Key, Admit>
+impl<S, Poll, Key, Admit> RetainHooks<S, Poll, Key, Admit>
 where
     S: TransitionSystem,
 {
-    /// Assemble the transition prefetch, cancellation poll, key encoder, and admission callback.
-    pub fn new(prefetch: Prefetch, poll: Poll, key: Key, admit: Admit) -> Self {
+    /// Assemble cancellation, keying, and admission callbacks.
+    pub fn new(poll: Poll, key: Key, admit: Admit) -> Self {
         Self {
-            prefetch,
             poll,
             key,
             admit,
@@ -1315,13 +1403,12 @@ where
     S::State: Clone,
 {
     let identity = config.identity;
-    let hooks = RetainHooks::<S, _, _, _, _>::new(
-        |_: &S, _: &[S::State], _: usize| {},
+    let hooks = RetainHooks::<S, _, _, _>::new(
         poll,
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key_with_accounting(system, reduction, config, 1, hooks, accounting, ctx)
+    retain_reduced_with_key_with_accounting(system, reduction, config, hooks, accounting, ctx)
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -1334,41 +1421,37 @@ where
     "FR-126-AC-35"
 )]
 #[cfg(test)]
-pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
+pub(super) fn retain_reduced_with_key<S, Poll, Key, Admit>(
     system: &S,
     reduction: Reduction<'_, S>,
     config: RetainConfig,
-    workers: usize,
-    hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    hooks: RetainHooks<S, Poll, Key, Admit>,
     ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S: RetainedTransitionSystem,
     S::State: Clone,
-    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
-    retain_reduced_with_key_with_accounting(system, reduction, config, workers, hooks, None, ctx)
+    retain_reduced_with_key_with_accounting(system, reduction, config, hooks, None, ctx)
 }
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
 #[implements("FR-621-AC-37")]
 #[implements("FR-126-AC-34")]
-pub fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
+pub fn retain_reduced_with_key_with_accounting<S, Poll, Key, Admit>(
     system: &S,
     reduction: Reduction<'_, S>,
     config: RetainConfig,
-    workers: usize,
-    hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    hooks: RetainHooks<S, Poll, Key, Admit>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> RetainResult<S>
 where
     S: RetainedTransitionSystem,
     S::State: Clone,
-    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
@@ -1377,7 +1460,6 @@ where
         system,
         reduction,
         config,
-        workers,
         hooks,
         accounting,
         SeenSet::new(),
@@ -1385,12 +1467,11 @@ where
     )
 }
 
-fn retain_reduced_with_key_with_seen_set<S, Prefetch, Poll, Key, Admit>(
+fn retain_reduced_with_key_with_seen_set<S, Poll, Key, Admit>(
     system: &S,
     reduction: Reduction<'_, S>,
     config: RetainConfig,
-    workers: usize,
-    hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    hooks: RetainHooks<S, Poll, Key, Admit>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     initial_seen: SeenSet,
     ctx: &mut EvalContext<'_>,
@@ -1398,14 +1479,12 @@ fn retain_reduced_with_key_with_seen_set<S, Prefetch, Poll, Key, Admit>(
 where
     S: RetainedTransitionSystem,
     S::State: Clone,
-    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
     let Reduction { group, ample } = reduction;
     let RetainHooks {
-        mut prefetch,
         mut poll,
         key,
         mut admit,
@@ -1485,37 +1564,28 @@ where
             known.enqueue(*id).map_err(identity_store_failure)?;
         }
         let mut transitions = 0;
-        let outcome = 'run: loop {
-            let Some(source) = known.dequeue().map_err(identity_store_failure)? else {
-                break Outcome::Exhaustive(graph.stats(transitions));
-            };
-            let source = graph.id(source.index());
+        let mut stopped = None;
+        let publish = |frontier: &mut GraphIdentityStore,
+                       source: ProductStateId,
+                       ctx: &mut EvalContext<'_>|
+         -> Result<bool, RetainError> {
             let source_index = source.index();
             let depth = graph.states[source_index].depth;
             if let Some(horizon) = max_depth.filter(|horizon| depth >= *horizon) {
-                break Outcome::BoundReached {
+                stopped = Some(Outcome::BoundReached {
                     stats: graph.stats(transitions),
                     depth: horizon,
-                    frontier: graph.frontier(source, &known)?,
-                };
+                    frontier: graph.frontier(source, frontier)?,
+                });
+                return Ok(false);
             }
             if poll() {
-                break Outcome::Cancelled {
+                stopped = Some(Outcome::Cancelled {
                     stats: graph.stats(transitions),
-                    frontier: graph.frontier(source, &known)?,
+                    frontier: graph.frontier(source, frontier)?,
                     cause: CatalogCode::new("cancelled", "caller-cancelled"),
-                };
-            }
-            if workers > 1 && spill_memory_ceiling_bytes.is_none() {
-                prefetch_frontier(
-                    system,
-                    &graph,
-                    &known,
-                    source,
-                    workers,
-                    max_depth,
-                    &mut prefetch,
-                )?;
+                });
+                return Ok(false);
             }
             let source_state = graph.states[source_index]
                 .state
@@ -1526,11 +1596,12 @@ where
                 Err(stop) => {
                     let cause = stop.catalog_code();
                     failure = Some(stop);
-                    break Outcome::Stopped {
+                    stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &known)?,
+                        frontier: graph.frontier(source, frontier)?,
                         cause,
-                    };
+                    });
+                    return Ok(false);
                 }
             };
             let mut successors = match canonicalize_successors(
@@ -1547,11 +1618,12 @@ where
             )? {
                 Ok(successors) => successors,
                 Err(cause) => {
-                    break 'run Outcome::Stopped {
+                    stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &known)?,
+                        frontier: graph.frontier(source, frontier)?,
                         cause,
-                    };
+                    });
+                    return Ok(false);
                 }
             };
             match apply_ample_choice(
@@ -1559,16 +1631,17 @@ where
                 &source_state,
                 &expansion.findings,
                 &mut successors,
-                &known,
+                frontier,
                 ctx,
             )? {
                 Ok(()) => {}
                 Err(cause) => {
-                    break 'run Outcome::Stopped {
+                    stopped = Some(Outcome::Stopped {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &known)?,
+                        frontier: graph.frontier(source, frontier)?,
                         cause,
-                    };
+                    });
+                    return Ok(false);
                 }
             }
             for (order, state_key, state_identity, transition, state, permutation, occurrence) in
@@ -1580,11 +1653,12 @@ where
                 let retained_occurrence = retained_step.occurrence();
                 let retained_choice = retained_step.choice();
                 if transitions >= limits.max_transitions {
-                    break 'run Outcome::Bounded {
+                    stopped = Some(Outcome::Bounded {
                         stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &known)?,
+                        frontier: graph.frontier(source, frontier)?,
                         limit: Limit::Transitions(limits.max_transitions),
-                    };
+                    });
+                    return Ok(false);
                 }
                 transitions += 1;
                 let identity = state_identity.as_deref().unwrap_or(&state_key);
@@ -1603,7 +1677,7 @@ where
                     order,
                 )
                 .map_err(identity_store_failure)?;
-                let discovery = known.discover_retained(&retained_step, identity, |_, child| {
+                let discovery = frontier.discover_retained(&retained_step, identity, |_, child| {
                     let raw = key(child).map_err(RetainedPreparationError::Key)?;
                     admit(child, raw.len()).map_err(RetainedPreparationError::Admission)?;
                     let retained = match fingerprint_options {
@@ -1632,13 +1706,14 @@ where
                     Err(super::store::RetainedDiscoveryError::Store(error))
                         if error.code == StoreErrorCode::Bound =>
                     {
-                        let mut frontier = graph.frontier(source, &known)?;
-                        frontier.push(StateKey::from_canonical_bytes(state_key));
-                        break 'run Outcome::Bounded {
+                        let mut open = graph.frontier(source, frontier)?;
+                        open.push(StateKey::from_canonical_bytes(state_key));
+                        stopped = Some(Outcome::Bounded {
                             stats: graph.stats(transitions),
-                            frontier,
+                            frontier: open,
                             limit: Limit::States(limits.max_states),
-                        };
+                        });
+                        return Ok(false);
                     }
                     Err(super::store::RetainedDiscoveryError::Store(error)) => {
                         return Err(identity_store_failure(error).into());
@@ -1652,11 +1727,12 @@ where
                     Err(super::store::RetainedDiscoveryError::Preparation(
                         RetainedPreparationError::Admission(cause),
                     )) => {
-                        break 'run Outcome::Stopped {
+                        stopped = Some(Outcome::Stopped {
                             stats: graph.stats(transitions),
-                            frontier: graph.frontier(source, &known)?,
+                            frontier: graph.frontier(source, frontier)?,
                             cause,
-                        };
+                        });
+                        return Ok(false);
                     }
                     Err(super::store::RetainedDiscoveryError::Preparation(
                         RetainedPreparationError::Reconstruction(ReconstructionError::Encoding(
@@ -1670,11 +1746,12 @@ where
                     )) => {
                         let cause = stop.catalog_code();
                         failure = Some(stop);
-                        break 'run Outcome::Stopped {
+                        stopped = Some(Outcome::Stopped {
                             stats: graph.stats(transitions),
-                            frontier: graph.frontier(source, &known)?,
+                            frontier: graph.frontier(source, frontier)?,
                             cause,
-                        };
+                        });
+                        return Ok(false);
                     }
                 };
                 let target = match discovery {
@@ -1700,7 +1777,18 @@ where
             }
             graph.states[source_index].findings = expansion.findings;
             graph.states[source_index].expanded = true;
+            Ok(true)
         };
+        let mut producer = RetainedGraphProducer {
+            store: &mut known,
+            publish,
+        };
+        ordered_frontier::explore(&mut producer, ctx)?;
+        let RetainedGraphProducer {
+            store: known,
+            publish: _,
+        } = producer;
+        let outcome = stopped.unwrap_or_else(|| Outcome::Exhaustive(graph.stats(transitions)));
         known.finish_queue().map_err(identity_store_failure)?;
         Ok(GraphExploration {
             graph,
@@ -1831,51 +1919,6 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
     }
 }
 
-fn prefetch_frontier<S, Prefetch>(
-    system: &S,
-    graph: &RetainedGraph<
-        <S as TransitionSystem>::State,
-        <S as TransitionSystem>::TransitionId,
-        <S as TransitionSystem>::Finding,
-        <S as RetainedTransitionSystem>::Reconstruction,
-    >,
-    queue: &GraphIdentityStore,
-    source: ProductStateId,
-    workers: usize,
-    max_depth: Option<usize>,
-    prefetch: &mut Prefetch,
-) -> Result<(), SpillStorageError>
-where
-    S: RetainedTransitionSystem,
-    S::State: Clone,
-    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
-{
-    let queued = queue
-        .queued_front(workers.saturating_sub(1))
-        .map_err(identity_store_failure)?;
-    let batch_capacity = workers.min(queued.len().saturating_add(1));
-    let mut batch = Vec::with_capacity(batch_capacity);
-    batch.push(
-        graph.states[source.index()]
-            .state
-            .as_ref()
-            .expect("frontier states retain their payload")
-            .clone(),
-    );
-    batch.extend(queued.iter().filter_map(|id| {
-        let state = &graph.states[id.index()];
-        (!max_depth.is_some_and(|horizon| state.depth >= horizon)).then(|| {
-            state
-                .state
-                .as_ref()
-                .expect("frontier payload exists")
-                .clone()
-        })
-    }));
-    prefetch(system, &batch, workers);
-    Ok(())
-}
-
 enum PreparedTransition<T> {
     Existing(usize),
     New {
@@ -1966,7 +2009,7 @@ fn commit_transition<S, T, F, R>(
 }
 
 #[cfg(test)]
-mod worker_capacity_tests {
+mod retained_graph_tests {
     use super::*;
     use fsl_eval::simulation::{Expansion, Plain};
     use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
@@ -2054,9 +2097,7 @@ mod worker_capacity_tests {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                 },
-                1,
-                RetainHooks::<OneState, _, _, _, _>::new(
-                    |_: &OneState, _: &[u8], _: usize| {},
+                RetainHooks::<OneState, _, _, _>::new(
                     || false,
                     // Reuse an already minted canonical key: reconstruction still
                     // has to honor this operation's actual allowance.
@@ -2105,10 +2146,8 @@ mod worker_capacity_tests {
         }
     }
 
-    /// A valid maximal worker count is bounded by the available frontier.
-    #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
-    fn usize_max_stepsers_on_a_one_state_frontier_exhausts_without_panicking() {
+    fn one_state_frontier_exhausts_without_panicking() {
         let bounds = crate::test_route::bounds();
         let mut ctx = crate::test_route::root(&bounds);
         let exploration = retain_reduced_with_key(
@@ -2124,9 +2163,7 @@ mod worker_capacity_tests {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
             },
-            usize::MAX,
-            RetainHooks::<OneState, _, _, _, _>::new(
-                |_: &OneState, _: &[u8], _: usize| {},
+            RetainHooks::<OneState, _, _, _>::new(
                 || false,
                 |state: &u8| encode(state, IdentityLimits::default()),
                 |_: &u8, _: usize| Ok(()),
@@ -2213,9 +2250,7 @@ mod worker_capacity_tests {
                 }),
                 spill_memory_ceiling_bytes: None,
             },
-            1,
             RetainHooks::new(
-                |_: &OneState, _: &[u8], _: usize| {},
                 || false,
                 |state: &u8| encode(state, IdentityLimits::default()),
                 |_: &u8, _: usize| Ok(()),
@@ -2698,9 +2733,7 @@ mod frontier_payload_tests {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: admit_spill(ceiling, None, None).unwrap(),
                 },
-                1,
-                RetainHooks::<Chain, _, _, _, _>::new(
-                    |_: &Chain, _: &[TrackedState], _: usize| {},
+                RetainHooks::<Chain, _, _, _>::new(
                     || false,
                     |state: &TrackedState| encode(&state.terminal, IdentityLimits::default()),
                     |_: &TrackedState, _: usize| Ok(()),
@@ -2789,9 +2822,7 @@ mod frontier_payload_tests {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: admit_spill(ceiling, None, None).unwrap(),
                 },
-                1,
-                RetainHooks::<Diamond, _, _, _, _>::new(
-                    |_: &Diamond, _: &[u8], _: usize| {},
+                RetainHooks::<Diamond, _, _, _>::new(
                     || false,
                     |state: &u8| encode(state, IdentityLimits::default()),
                     |_: &u8, _: usize| Ok(()),

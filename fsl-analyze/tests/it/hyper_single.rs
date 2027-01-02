@@ -1988,6 +1988,8 @@ fn the_explored_lasso_is_the_canonical_one() {
     let result = single(&two, unsampled());
     let lassos = witnessed(&result.outcome);
     let lasso = &lassos[0].lasso;
+    let repeated = single(&two, unsampled());
+    assert_eq!(lassos[0].lasso, witnessed(&repeated.outcome)[0].lasso);
     assert_eq!(
         (
             lasso.loop_entry,
@@ -2009,6 +2011,8 @@ fn the_explored_lasso_is_the_canonical_one() {
     let result = single(&both, unsampled());
     let lassos = witnessed(&result.outcome);
     let lasso = &lassos[0].lasso;
+    let repeated = single(&both, unsampled());
+    assert_eq!(lassos[0].lasso, witnessed(&repeated.outcome)[0].lasso);
     assert_eq!(
         (
             lasso.loop_entry,

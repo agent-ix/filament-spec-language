@@ -2,6 +2,10 @@
 //! ADR-018 SM-3, SM-4 and EN-1: a product over the existing transition seam.
 
 use super::graph::{ReconstructionError, RetainedTransitionSystem, StateRebuildError};
+use super::runtime_contract::{
+    ProductEdgeSink, ProductScratch, ProductStutter, RowProduct, StoreProductStateId,
+};
+use super::store::{ExactKeyBackend, ExactStateStore, ExactStoreError};
 use filament_canonical as canonical_api;
 use filament_canonical::{Encode, Sink, Writer};
 use fsl_eval::context::EvalContext;
@@ -9,19 +13,55 @@ use fsl_eval::hyper::{
     HyperProduct, HyperReconstruction, HyperReconstructionError, ProjectedProduct, WitnessProduct,
 };
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
+use fsl_eval::simulation::runtime_contract::{ExpansionSummary, ObservationContext, StepRef};
 use fsl_eval::simulation::{
     Expansion, ExpansionFailure, Footprint, InitialStream, OfferedReductions, PackedPayload,
     TransitionSystem,
 };
+use fsl_eval_kernel::model_rows::ModelRowId;
 use ix_trace_rs::implements;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// Both components of a product state, preserved independently.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ProductState<M, P> {
     /// The original model state.
     pub model: M,
     /// The property state after reading this position.
     pub property: P,
+}
+
+/// Borrowed position identity over an ordered tuple of C1 rows.
+pub type RowProductIdentity<'a, P> = ProductState<&'a [ModelRowId], &'a P>;
+
+impl<P: Eq + Hash> RowProductIdentity<'_, P> {
+    /// In-process fingerprint over the ordered row handles and complete
+    /// property state. C2 uses this value only to select comparison candidates.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    #[must_use]
+    pub fn membership_fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Check full equality against each candidate in the shared C2 index.
+    /// The retained position is borrowed from its existing discovery payload.
+    #[implements("FR-1097-AC-8", "FR-1097-AC-11")]
+    pub fn lookup<'a, K, B: ExactKeyBackend<K>, E>(
+        &self,
+        store: &ExactStateStore<K, B>,
+        mut retained: impl FnMut(StoreProductStateId) -> Result<RowProductIdentity<'a, P>, E>,
+    ) -> Result<Option<StoreProductStateId>, ExactStoreError<E>>
+    where
+        P: 'a,
+    {
+        store.lookup_by(self.membership_fingerprint(), |id| {
+            let candidate = retained(id)?;
+            Ok(self.model == candidate.model && self.property == candidate.property)
+        })
+    }
 }
 
 /// Independently supplied canonical keys of the two product components.
@@ -194,6 +234,150 @@ pub enum ProductTransition<T> {
     TerminalStutter,
     /// FR-380's abstract stutter closure, with no enabled model operation.
     StutterClosure,
+}
+
+/// Product data for one ordered edge offered to the retained graph sink.
+pub struct RowProductEdge<T, E> {
+    /// Original occurrence metadata or a synthetic edge kind.
+    pub transition: ProductTransition<T>,
+    /// Property data for this occurrence.
+    pub property: E,
+}
+
+/// Property observation and raw enabledness of a completed parent.
+pub struct CompletedProductParent<P: RowProduct> {
+    /// Reading at the original parent observation.
+    pub reading: P::Reading,
+    /// Enabled identities before product edge filtering.
+    pub enabled: P::Enabled,
+}
+
+/// A synthetic branch contradicted the producer's completed expansion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ProductCompletionError {
+    /// A product requested terminal repetition after an enabled occurrence.
+    #[error("terminal repetition was requested for a parent with an enabled step")]
+    TerminalWithEnabledStep,
+}
+
+/// Property state for one parent selected by the shared ordered coordinator.
+pub struct RowProductParent<'a, P: RowProduct> {
+    product: &'a P,
+    state: &'a P::State,
+    reading: P::Reading,
+    enabled: P::Enabled,
+}
+
+impl<'a, P: RowProduct> RowProductParent<'a, P> {
+    /// Classify the retained parent through its checked C4 reader.
+    pub fn read(
+        product: &'a P,
+        state: &'a P::State,
+        context: &ObservationContext<'_>,
+        visit: &P::Visit<'_>,
+        reader: &mut P::Reader<'_, '_>,
+    ) -> Result<Self, P::Error> {
+        Ok(Self {
+            product,
+            state,
+            reading: product.classify(state, context, visit, reader)?,
+            enabled: P::Enabled::default(),
+        })
+    }
+
+    /// Record a successful C3 occurrence before any product branch is filtered.
+    #[implements("FR-1097-AC-11")]
+    pub fn record_enabled(&mut self, step: StepRef<'_>) -> Result<(), P::Error> {
+        self.product.record_enabled(step, &mut self.enabled)
+    }
+
+    /// Offer every branch of the checked steps to the scoped sink in emission order.
+    #[implements("FR-1097-AC-11")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the checked step, witness occurrence, and product visit carry independent inputs"
+    )]
+    pub fn advance<T: Clone, S, E>(
+        &self,
+        steps: P::Steps<'_>,
+        occurrence: T,
+        context: &ObservationContext<'_>,
+        visit: &P::Visit<'_>,
+        reader: &mut P::Reader<'_, '_>,
+        scratch: &mut ProductScratch<'_>,
+        sink: &mut S,
+    ) -> Result<(), E>
+    where
+        S: ProductEdgeSink<P::State, RowProductEdge<T, P::Edge>, E>,
+        E: From<P::Error>,
+    {
+        self.product.advance(
+            self.state,
+            steps,
+            context,
+            visit,
+            reader,
+            scratch,
+            &mut |state, property| {
+                sink.emit(
+                    state,
+                    RowProductEdge {
+                        transition: ProductTransition::Model(occurrence.clone()),
+                        property,
+                    },
+                )
+            },
+        )
+    }
+
+    /// Offer synthetic branches after a complete, finding-free C3 expansion.
+    /// The graph may close the parent only after all such publications succeed.
+    #[implements("FR-1097-AC-11")]
+    pub fn finish<T, S, E>(
+        self,
+        summary: &ExpansionSummary,
+        visit: &P::Visit<'_>,
+        sink: &mut S,
+    ) -> Result<Option<CompletedProductParent<P>>, E>
+    where
+        S: ProductEdgeSink<P::State, RowProductEdge<T, P::Edge>, E>,
+        E: From<P::Error> + From<ProductCompletionError>,
+    {
+        if summary.finding {
+            return Ok(None);
+        }
+        self.product.finish_parent(
+            self.state,
+            &self.reading,
+            visit,
+            summary,
+            &self.enabled,
+            &mut |state, stutter| {
+                let (transition, property) = match stutter {
+                    ProductStutter::Terminal(_) if summary.enabled => {
+                        return Err(ProductCompletionError::TerminalWithEnabledStep.into());
+                    }
+                    ProductStutter::Terminal(property) => {
+                        (ProductTransition::TerminalStutter, property)
+                    }
+                    ProductStutter::Closure(property) => {
+                        (ProductTransition::StutterClosure, property)
+                    }
+                };
+                sink.emit(
+                    state,
+                    RowProductEdge {
+                        transition,
+                        property,
+                    },
+                )
+            },
+        )?;
+        Ok(Some(CompletedProductParent {
+            reading: self.reading,
+            enabled: self.enabled,
+        }))
+    }
 }
 
 impl<T: Encode> Encode for ProductTransition<T> {
