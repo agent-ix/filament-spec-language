@@ -779,6 +779,13 @@ fn public_ordered_product_reports_mixed_action_dispatch() {
     assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
 }
 
+fn packed_test_root() -> TestRoot {
+    TestRoot::with_limits(
+        fsl_foundation::setting::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    )
+}
+
 fn expand_prepared_root(
     relation: &fsl_eval::simulation::model::BorrowedRelation<'_, '_>,
     ctx: &mut EvalContext<'_>,
@@ -831,7 +838,7 @@ fn prepared_positions_ignore_disabled_frame_size_but_charge_real_candidates() {
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
-    let root = TestRoot::new();
+    let root = packed_test_root();
     let mut ctx = root.exec();
     let mut simulation = world.simulation();
     simulation.limits.expansion.max_candidates = 1;
@@ -872,7 +879,7 @@ fn prepared_word_and_fixed_stride_preserve_the_cross_word_write() {
         let world =
             fsl_bench::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
                 .unwrap();
-        let root = TestRoot::new();
+        let root = packed_test_root();
         let mut ctx = root.exec();
         let mut request = world.simulation();
         request.input = request
@@ -955,7 +962,7 @@ fn commit_preparation_tracks_retained_bytes_and_checked_positions() {
         let world =
             fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
                 .unwrap();
-        let root = TestRoot::new();
+        let root = packed_test_root();
         let mut ctx = root.exec();
         let mut simulation = world.simulation();
         simulation.input = simulation

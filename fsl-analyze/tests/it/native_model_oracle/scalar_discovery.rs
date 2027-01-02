@@ -671,6 +671,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
 enum Fault {
     Root,
+    Receiver,
     Membership,
     Disabled,
 }
@@ -724,7 +725,7 @@ impl NativeScalarPlan for Plan {
         (index == 0).then_some(&self.1)
     }
     fn action_binding(&self, index: u32) -> Option<(usize, usize, usize)> {
-        (index == 0).then_some((0, 0, 0))
+        (index == 0).then_some((0, usize::from(matches!(self.2, Fault::Receiver)), 0))
     }
     fn position_executor(&self) -> Option<&dyn NativeScalarPositionExecutor> {
         Some(self)
@@ -743,7 +744,7 @@ impl NativeScalarPositionExecutor for Plan {
     ) -> Result<NativeScalarPositionOutcome, NativeKernelProviderFailure> {
         assert_eq!(index, 0);
         match self.2 {
-            Fault::Root => panic!("wrong root must fail at preparation"),
+            Fault::Root | Fault::Receiver => panic!("wrong binding must fail at preparation"),
             Fault::Membership => {
                 post.copy_from_slice(parent);
                 post[0] ^= 1;
@@ -772,10 +773,17 @@ fn prepared_discovery_checks_provider_root_frame_and_disabled_stop() {
     let cancel = filament_exact::Cancel::new();
     let root = TestRoot::with_limits(fsl_foundation::setting::default_value_limits(), &cancel);
     let mut ctx = root.exec();
-    for fault in [Fault::Root, Fault::Membership, Fault::Disabled] {
+    for fault in [
+        Fault::Root,
+        Fault::Receiver,
+        Fault::Membership,
+        Fault::Disabled,
+    ] {
+        let probe = Arc::new(super::AdmissionProbe::default());
         let mut simulation = world.simulation();
         simulation.input = simulation
             .input
+            .with_native_probe(probe.clone())
             .with_native_kernel_compiler(Arc::new(fault));
         let system = ModelSystem::new(simulation, &mut ctx).unwrap();
         let initial = &system.initial_states(&ctx).unwrap()[0];
@@ -784,7 +792,15 @@ fn prepared_discovery_checks_provider_root_frame_and_disabled_stop() {
             .unwrap()
             .unwrap();
         let prepared = relation.prepare_invariant(initial, &mut ctx, &mut PreparationMeter);
-        if matches!(fault, Fault::Root) {
+        let invalid = matches!(fault, Fault::Root | Fault::Receiver);
+        assert_eq!(
+            probe
+                .positions_ready
+                .load(std::sync::atomic::Ordering::Relaxed),
+            u64::from(!invalid),
+            "only a fully installed plan can report readiness"
+        );
+        if invalid {
             assert!(prepared.is_err());
             continue;
         }
