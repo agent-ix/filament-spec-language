@@ -15,6 +15,7 @@ use fsl_analyze::monitor_session::{
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
+use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
@@ -245,7 +246,6 @@ impl<'a> MonitorSession<'a> {
 
 use crate::run_package_temporal;
 use crate::run_package_temporal_with_cancel;
-use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod long_session;
@@ -938,7 +938,7 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
 fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     let world = world_source(&format!(
         "{UNIT}\n\
-         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0,19] holds(r.level < 2) }}"
+         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(r.level < 2) }}"
     ));
     let cancel = Cancel::new();
     let limits = MonitorLimits {
@@ -976,19 +976,121 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
 
     let mut resumed =
         MonitorSession::resume(world.unit.package(), &before, request(), &limits, &cancel).unwrap();
-    let appended = text(5);
-    let original_step = original.step(stamped(&appended, 5), &cancel).unwrap();
-    let resumed_step = resumed.step(stamped(&appended, 5), &cancel).unwrap();
-    assert_eq!(
-        original_step.statuses[0].1.record().category,
-        resumed_step.statuses[0].1.record().category
-    );
+    let mut latest = None;
+    for stamp in [5, 6] {
+        let appended = text(0);
+        let original_step = original.step(stamped(&appended, stamp), &cancel).unwrap();
+        let resumed_step = resumed.step(stamped(&appended, stamp), &cancel).unwrap();
+        assert_eq!(
+            original_step.statuses[0].1.record().category,
+            resumed_step.statuses[0].1.record().category
+        );
+        let usage = original_step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("the retained suffix reports step usage");
+        let restored_usage = resumed_step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("the restored retained suffix reports step usage");
+        assert_eq!(usage.step.temporal_visits, restored_usage.step.temporal_visits);
+        assert_eq!(usage.step.trace_positions, restored_usage.step.trace_positions);
+        latest = Some((usage.step.temporal_visits, usage.step.trace_positions));
+    }
+    let (temporal_visits, trace_positions) = latest.unwrap();
+    assert!(temporal_visits <= 2 && trace_positions <= 2);
     original.assert_progress(progress(5), &cancel).unwrap();
     resumed.assert_progress(progress(5), &cancel).unwrap();
     assert_eq!(
         original.checkpoint().unwrap().as_bytes(),
         resumed.checkpoint().unwrap().as_bytes()
     );
+}
+
+#[test]
+#[trace("FR-501-AC-20", "FR-643-AC-29")]
+fn false_activation_masks_refusal_and_later_monotone_append_matches_batch() {
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile w = \"{STAMPED}\";\n\
+         record Reading {{ level: Int[0, 9]; }}\n\
+         type Zero = Int[0, 0];\n\
+         function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n\
+         function refusingCount using v(n: Integer): Zero pure {{ count<Zero>(m in ints(sequence[n]): m > 0) }}\n\
+         temporal RefusalProbe using w over (r: Reading) clock \"plant-ms\" on each (e: Reading) when (true) {{ holds(r.level >= 2 and refusingCount(r.level) = 0) }}"
+    );
+    let world = world_source_mode(&source, Some(CheckMode::Kernel));
+    let cancel = Cancel::new();
+    let request = || MonitorOpen {
+        clauses: clauses(&["RefusalProbe"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(
+        world.unit.package(),
+        request(),
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .unwrap();
+    let masked = session.step(stamped(&text(0), 1), &cancel).unwrap();
+    assert_eq!(masked.statuses[0].1.record().verdict, MonitorVerdict::Violated);
+    let changed = session.step(stamped(&text(2), 2), &cancel).unwrap();
+    let record = changed.statuses[0].1.record();
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
+    let final_step = session.step(stamped(&text(0), 3), &cancel).unwrap();
+    let record = final_step.statuses[0].1.record();
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
+    assert!(
+        record
+            .usage()
+            .is_some_and(|usage| usage.step.temporal_visits >= 2),
+        "the third append re-reads the previously masked refusing activation"
+    );
+
+    let observations = [(0, 1), (2, 2), (0, 3)]
+        .into_iter()
+        .map(|(value, stamp)| TimestampedObservation {
+            document: spine::sample_position(&text(value)),
+            stamp,
+            order_key: None,
+        })
+        .collect();
+    let batch_trace = TraceInput::Timestamped {
+        observations,
+        progress: ProgressAssertion {
+            watermark: 3,
+            completeness: ProgressCompleteness::Complete { through: 3 },
+            scope: ProgressClosure::Closed,
+            execution: ProgressClosure::Closed,
+        },
+        window: Box::new(TimestampedWindow {
+            binding: Some(stamped_binding()),
+            authoritative_origin: true,
+            cover: None,
+            missing_valuations: Vec::new(),
+            late: Default::default(),
+        }),
+    };
+    let batch = batch_over(&world, "RefusalProbe", &batch_trace);
+    assert_eq!(record.verdict, MonitorVerdict::Violated);
+    assert!(matches!(
+        &record.report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { .. })
+    ));
+    assert!(matches!(
+        &batch.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { .. })
+    ));
 }
 
 /// FR-501's repeated adjacent late arrivals preserve the carried work bound:
@@ -2537,6 +2639,182 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     }
     assert_eq!(failed_outcome.settlements, control_outcome.settlements);
     assert_eq!(failed_outcome.ledger, control_outcome.ledger);
+}
+
+/// Under the same incomplete assertion, exact point windows at strictly
+/// later stamps need only their own activations. A late reading still reopens
+/// the canonical suffix, and the next ordered append can reuse it again.
+#[test]
+#[trace("FR-820-AC-1")]
+fn timestamped_unconfirmed_point_window_reuses_the_unchanged_listing() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal Local using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ always[0,0] holds(r.level < 2) }}"
+    ));
+    let mut session = world
+        .open(
+            &["Local"],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let cancel = Cancel::new();
+    let mut work = Vec::new();
+    let mut history = Vec::new();
+    let provisional = ProgressAssertion {
+        watermark: 0,
+        completeness: ProgressCompleteness::Incomplete,
+        scope: ProgressClosure::Open,
+        execution: ProgressClosure::Open,
+    };
+    for stamp in (1..=48).map(|n| n * 2).chain([9, 98]) {
+        let reading = text(0);
+        history.push(TimestampedObservation {
+            document: spine::sample_position(&reading),
+            stamp,
+            order_key: None,
+        });
+        let batch = qsl_2750_batch_over(
+            &world,
+            "Local",
+            &qsl_2750_trace(history.clone(), Vec::new(), provisional),
+        );
+        let step = session.step(stamped(&reading, stamp), &cancel).unwrap();
+        let status = &step.statuses[0].1;
+        assert!(!status.is_settled());
+        qsl_2750_assert_status(status, &batch, &mut None);
+        let usage = &status.record().usage().expect("pending step").step;
+        work.push(usage.temporal_visits);
+    }
+    assert!(work[1] > 0);
+    assert!(work[1..48].iter().all(|work_at| *work_at <= work[1]), "{work:?}");
+    assert!(work[49] <= work[1], "{work:?}");
+}
+
+/// Reorder an open suffix after a rejected insertion and restoration, then
+/// append a conflicting keyed peer at the newest stamp. Match batch throughout.
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-643-AC-4", "FR-643-AC-15", "FR-643-AC-29", "FR-820-AC-1")]
+fn timestamped_unconfirmed_each_reorders_after_rollback_and_resume() {
+    use filament_exact::CancelCause::Deadline;
+
+    fn key(key: i64) -> spine::TimestampedOrderKey {
+        spine::TimestampedOrderKey {
+            authority: "fixture".into(),
+            key,
+        }
+    }
+
+    fn at(value: &str, stamp: u64, index: i64) -> MonitorObservation<'_> {
+        MonitorObservation {
+            order_key: Some(key(index)),
+            ..stamped(value, stamp)
+        }
+    }
+
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal Cool using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ always[0,0] holds(r.level < 2) }}"
+    ));
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let request = || MonitorOpen {
+        clauses: clauses(&["Cool"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut live = MonitorSession::open(world.unit.package(), request(), &base, &cancel).unwrap();
+    let initial = ProgressAssertion {
+        watermark: 0,
+        completeness: ProgressCompleteness::Incomplete,
+        scope: ProgressClosure::Open,
+        execution: ProgressClosure::Open,
+    };
+    let mut observed = Vec::new();
+    let mut restored = None;
+    let mut frozen = None;
+    // Stamp 3 changes canonical ranks, stamp 5 inserts before a peer,
+    // and the final 6 appends in order but reopens the earlier 6's scan.
+    for (stamp, index, level) in [
+        (1, 0, 0),
+        (5, 2, 0),
+        (6, 0, 1),
+        (3, 0, 1),
+        (5, 1, 0),
+        (6, 1, 2),
+    ] {
+        if stamp == 3 {
+            let before = live.checkpoint().unwrap();
+            let rejected = text(9);
+            assert!(matches!(
+                live.step_with_test_timestamped_progress_allocation_failure(
+                    at(&rejected, stamp, index),
+                    &cancel,
+                    0,
+                ),
+                Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                    spine::NativeConstructionFailure::Allocation { .. }
+                )))
+            ));
+            assert_eq!(live.checkpoint().unwrap().as_bytes(), before.as_bytes());
+            let interrupted = Cancel::new();
+            assert!(matches!(
+                live.step_with_checkpoint(at(&rejected, stamp, index), &interrupted, &|| {
+                    interrupted.cancel(Deadline)
+                }),
+                Err(StageFailure::Cancelled(Deadline))
+            ));
+            assert_eq!(live.checkpoint().unwrap().as_bytes(), before.as_bytes());
+            restored = Some(
+                MonitorSession::resume(world.unit.package(), &before, request(), &base, &cancel)
+                    .unwrap(),
+            );
+        }
+        let reading = text(level);
+        observed.push(TimestampedObservation {
+            document: spine::sample_position(&reading),
+            stamp,
+            order_key: Some(key(index)),
+        });
+        let batch = qsl_2750_batch_over(
+            &world,
+            "Cool",
+            &qsl_2750_trace(observed.clone(), Vec::new(), initial),
+        );
+        for session in std::iter::once(&mut live).chain(restored.as_mut()) {
+            let step = session.step(at(&reading, stamp, index), &cancel).unwrap();
+            let status = &step.statuses[0].1;
+            qsl_2750_assert_status(status, &batch, &mut frozen);
+        }
+    }
+    let close = ProgressAssertion {
+        scope: ProgressClosure::Closed,
+        execution: ProgressClosure::Closed,
+        ..progress(6)
+    };
+    let batch = qsl_2750_batch_over(&world, "Cool", &qsl_2750_trace(observed, Vec::new(), close));
+    assert!(matches!(
+        &batch.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Indeterminate {
+            at: 4,
+            reason: spine::TemporalIndeterminateReason::ConflictingValuation { position: 4, .. },
+        })
+    ));
+    for mut session in [live, restored.unwrap()] {
+        let step = session.assert_progress(close, &cancel).unwrap();
+        let status = &step.statuses[0].1;
+        qsl_2750_assert_status(status, &batch, &mut frozen);
+        let outcome = session.finish(&cancel).unwrap();
+        qsl_2750_assert_finished(&outcome.records[0], &batch, &frozen);
+    }
 }
 
 #[cfg(feature = "test-support")]

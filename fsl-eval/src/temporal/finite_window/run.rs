@@ -341,6 +341,8 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     monitor_origin: bool,
     /// Every change to `cells` and `undefined`, in order.
     pub(super) journal: Vec<Entry>,
+    /// A refused condition was masked by an earlier false activation.
+    masked_refusal: bool,
     /// The anchor of the activation being evaluated.
     pub(super) current: usize,
     plan: Plan,
@@ -572,6 +574,7 @@ impl MonitorWindows {
         trace: &TimestampedTrace,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
+        stable_prefix: Option<usize>,
     ) -> Result<WindowBreachReading, TemporalRefusal> {
         let whole = anchors(clause, trace, None);
         let plan = clause.formula().plan().map_err(TemporalRefusal::Fault)?;
@@ -588,7 +591,15 @@ impl MonitorWindows {
             Window::Closed { upper, .. } if trace.asserted.watermark.inclusive()
                 >= i128::from(trace.first) + i128::from(upper) + trace.margin())
         });
-        let needed = self.open.first().copied().unwrap_or(self.next);
+        // A speculative point-window append cannot resolve an old pending
+        // activation. Keep it for actual progress and scan only the suffix.
+        let stable = stable_prefix == Some(self.next);
+        let revisit = if stable {
+            &[][..]
+        } else {
+            self.open.as_slice()
+        };
+        let needed = revisit.first().copied().unwrap_or(self.next);
         if needed >= trace.observed {
             self.finished = closed || origin_complete;
             return Ok(WindowBreachReading::Found(Vec::new()));
@@ -622,8 +633,12 @@ impl MonitorWindows {
             run.monitor_origin = true;
         }
         let mut found = Vec::new();
-        let mut open = Vec::new();
-        for anchor in self.open.iter().copied().chain(self.next..trace.observed) {
+        let mut open = if stable {
+            self.open.clone()
+        } else {
+            Vec::new()
+        };
+        for anchor in revisit.iter().copied().chain(self.next..trace.observed) {
             if let Some(scan) = scan {
                 let Window::Closed { lower, upper } = scan.window else {
                     return Err(TemporalRefusal::Fault(fault(
@@ -688,6 +703,11 @@ impl MonitorWindows {
             .first()
             .copied()
             .unwrap_or(self.next.saturating_sub(1));
+        if stable && oldest < trace.base {
+            // The oldest pending anchor still pins the same retention floor.
+            // It predates the suffix lent to this reading.
+            return Ok(WindowBreachReading::Found(found));
+        }
         let lower = run
             .stamp(oldest)
             .map_err(TemporalRefusal::Fault)?
@@ -771,6 +791,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             anchors,
             monitor_origin: false,
             journal: Vec::new(),
+            masked_refusal: false,
             plan,
             reach,
             stamps,
@@ -836,6 +857,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
                         .iter()
                         .any(|activation| activation.result == Ending::False)
                 {
+                    self.masked_refusal = true;
                     Tail::Done
                 } else {
                     return Err(match population {
@@ -847,6 +869,10 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             Err(Stop::Refused(refusal)) => return Err(refusal),
         };
         Ok((done, tail))
+    }
+
+    pub(super) fn masked_refusal(&self) -> bool {
+        self.masked_refusal
     }
 }
 

@@ -18,6 +18,7 @@
 //! the batch run computes, in the same order.
 
 use crate::context::EvalContext;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_semantic_value::catalog::InternalFault;
@@ -63,6 +64,9 @@ pub struct WindowState {
     /// every instance below it, can read: once the progress establishes
     /// them, no later position or progress changes the activation.
     ahead: i128,
+    /// Only a disposable reading may summarize beyond caller progress.
+    /// The owner discards it on a changed assertion or canonical prefix.
+    provisional: bool,
 }
 
 /// A quiet finite-window evaluator's summarized prefix for monitor resume.
@@ -198,7 +202,41 @@ impl WindowState {
             terminal: None,
             back,
             ahead,
+            provisional: false,
         })
+    }
+
+    /// For an exact, point-local activation, a strictly newer stamp adds no
+    /// candidate to an older window. Keep its *current* result, including a
+    /// pending or missing reading, only in the speculative copy. The caller
+    /// checks the canonical prefix and assertion before every reuse.
+    #[implements("FR-820-AC-1", "FR-643-AC-29")]
+    pub(in crate::temporal) fn preview_append(
+        &mut self,
+        clause: &ClauseFacts,
+        trace: &TimestampedTrace,
+    ) -> bool {
+        self.provisional = self.back == 0
+            && self.ahead == 0
+            && matches!(
+                clause.activation(),
+                filament_checked::model::temporal::Activation::Each { .. }
+            )
+            && trace.clock.cover == super::cover::ClockCover::Exact
+            && trace.intervals.is_empty()
+            && trace.observed == trace.len()
+            && self.len() < trace.observed
+            && self.last_observed.is_none_or(|stamp| {
+                trace
+                    .position_at(self.len())
+                    .is_some_and(|next| next.stamp > stamp)
+            });
+        self.provisional
+    }
+
+    pub(in crate::temporal) fn preview_len(&self) -> Option<usize> {
+        (self.provisional && self.base == self.len() && self.terminal.is_none())
+            .then_some(self.base)
     }
 
     /// Admit `observation`, stamped above every watermark an earlier
@@ -362,7 +400,13 @@ impl WindowState {
         let mut journal = 0;
         let mut stopped = false;
         let ahead = self.ahead;
-        let settled = |anchor: usize| run.settled(anchor, ahead).map_err(TemporalRefusal::Fault);
+        let settled = |anchor: usize| {
+            if self.provisional {
+                Ok(true)
+            } else {
+                run.settled(anchor, ahead).map_err(TemporalRefusal::Fault)
+            }
+        };
         for finished in &done {
             if !settled(finished.anchor)? {
                 break;
@@ -391,8 +435,17 @@ impl WindowState {
         }
         let seed = run.seed_at(journal);
 
+        // A false activation can mask a refusal in a later activation. Keep
+        // the current provisional answer, but discard this preview so the
+        // next append replays the unread suffix with the ordinary evaluator.
+        if run.masked_refusal() {
+            self.provisional = false;
+        }
+
         // Freeze the positions no later activation reads.
-        let frontier = if stopped {
+        let frontier = if self.provisional {
+            cursor
+        } else if stopped {
             observed
         } else {
             let floor = progress.watermark.inclusive().saturating_add(1);
@@ -470,7 +523,7 @@ impl WindowState {
         self.prior = prior;
         self.seed = seed;
         self.identity = identity;
-        if stopped {
+        if stopped && !self.provisional {
             self.terminal = Some(std::sync::Arc::new(evaluation));
             let terminal = self.terminal.as_ref().expect("terminal report was stored");
             Ok(super::outcome::WindowEvaluationView::Shared(
