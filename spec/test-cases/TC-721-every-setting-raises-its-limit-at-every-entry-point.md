@@ -17,8 +17,8 @@ the settings operation refuses a malformed `--limit` operand before any
 stage runs, and that an
 unconfigured limit takes its default.
 
-Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24, FR-255-AC-25, FR-255-AC-51 and FR-255-AC-71; FR-644-AC-15 to FR-644-AC-19.
-Step 18 verifies FR-255-AC-82.
+Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-20, FR-255-AC-24, FR-255-AC-25 and FR-255-AC-71.
+Step 12 verifies FR-255-AC-82.
 
 ## Test Procedure
 
@@ -34,52 +34,28 @@ Step 18 verifies FR-255-AC-82.
    `s3.nodes=-1`, and with `s3.nodes=5` and `s3.nodes=6` together.
 3. Compile a unit with no limit configured and read the checked package's
    effective limits.
-4. Read the native identity-join fixture with explicit limits and no outer
-   I2 configuration (FR-255-AC-15), then with the outer configuration supplying
-   the table defaults.
-5. Set `i2.native_join_storage` and `i2.read_storage_bytes` independently
-   through the library, replay `stage_limits`, and the settings operation.
-   Exercise `handoff.native_join.storage` (FR-255-AC-16).
-6. Set each to `0` and to `u64::MAX` (FR-255-AC-17).
-7. Measure the fixture's native-join storage S and run at S and S - 1
-   (FR-255-AC-18).
-8. Retain the refused read's stage refusal, original owner stop and locus
-   (FR-255-AC-19).
-9. Supply each retired setting through the settings operation, CLI `--limit`,
+4. Read a checked package with `i2.input_bytes` equal to its encoded size
+   and one byte below it. Compare default and explicitly supplied bounds.
+5. Supply each retired setting through the settings operation, CLI `--limit`,
    replay `stage_limits`, and source and checked-package plans. Inspect
    settings discovery. For each plan route compare omission and an empty
    `i2` object on the same request (FR-255-AC-80).
 
-10. Exercise the strict read in export, synthesis and package-run with a
-    measured read-storage charge, one-byte-short bound and exact bound; verify
-    each rejection names `i2.read_storage_bytes` and that the logical join
-    storage allowance remains unchanged (FR-255-AC-51).
-
-11. Set `emit.output_bytes` through the emit limits' builder, a replay
+6. Set `emit.output_bytes` through the emit limits' builder, a replay
    request's `stage_limits` and the settings operation; read the outer
    configuration's default; set `0` and `u64::MAX` (FR-255-AC-20).
-12. For each of `analyze`, `monitor` and `replay`, construct the command's
+7. For each of `analyze`, `monitor` and `replay`, construct the command's
     caller-limit object from every exact setting in FR-255's “Lifecycle
     caller-limit coverage”. Verify each accepted name changes only its
     corresponding bound, and a recognized engine setting that the operation
-    does not execute is refused before work. For monitor, separately set
-    `monitor.preparation_work_units` and `monitor.preparation_storage` and
-    inspect the corresponding preparation bounds. For monitor requests with
+    does not execute is refused before work. For monitor requests with
     `target`, supply `monitor.max_activations` and inspect the matching plan
     activation capacity; omit `target` and verify that
-    `monitor.max_activations` is operation-unavailable while the preparation
-    settings cause no preparation. Verify `replay.input_bytes` reaches the
+    `monitor.max_activations` is operation-unavailable before plan preparation. Verify `replay.input_bytes` reaches the
     replay-reader argument and is not accepted in request `stage_limits`.
     Run a replay request whose `stage_limits` holds `evaluation.deadline_ms` 0,
     then 600000: the first stops with cause `deadline`, the second completes.
-13. For FR-644-AC-16's timed monitor request with a valid target and
-    `max_event_rate: null`, measure plan-preparation work W and storage S.
-    Run with work W and storage S; then independently run with work W-1 and
-    storage S-1. Confirm the refusal fields, setting names, and that no record
-    is read on either reached limit. Repeat the request without `target` and
-    confirm neither preparation counter is charged (FR-644-AC-15, AC-18,
-    AC-19; FR-255-AC-24).
-14. For each setting FR-255-AC-49 names, set it on `analyze`'s caller limits
+8. For each setting FR-255-AC-49 names, set it on `analyze`'s caller limits
     and read the bound each resolved item that reads it carries; run the
     `model_check.max_states` 1 request through `analyze`; and repeat with an
     item that states the same bound, once over an untimed and once over a
@@ -87,16 +63,14 @@ Step 18 verifies FR-255-AC-82.
     `hybrid.*` bound to 0, 9007199254740991 and 9007199254740992; and find and
     replay a conformance counterexample under `model_check.max_live_instances`
     5.
-15. Run `examples/protocol-recommendation/analyze.json` without a ceiling,
+9. Run `examples/protocol-recommendation/analyze.json` without a ceiling,
     then with `model_check.spill_memory_ceiling_bytes=1`. Its `Review` item
     requests `global-conformance` with `deadlock-freedom`. Repeat with TC-3245's
     `Bounded` temporal search before `Review`. Trace this step to TC-721 and
     FR-255-AC-71.
-16. Through the original-result reader, read a mixed recording result with
-    ordinary items at its measured storage allowance S and at S − 1. Exercise
-    requested cancellation and deadline on both the original and read-back
-    contexts. Tag this step `#[trace("TC-721", "FR-255-AC-67")]`.
-17. Exercise these controls with the owning route:
+10. Exercise requested cancellation and deadline in the original-result
+    producer and reader.
+11. Exercise these controls with the owning route:
     - Call the same nullary `seven` function from source and from its strict
       checked-package bytes. Use the measured frame need and one occurrence
       below it, and compare omitted limits to settings discovery.
@@ -114,7 +88,7 @@ Step 18 verifies FR-255-AC-82.
       reached preparation/native/result-copy, source/certificate and second
       fairness-phase cases in TC-778, TC-1165 and TC-531.
 
-18. Resolve `analysis.packing_workspace_bytes` through the settings
+12. Resolve `analysis.packing_workspace_bytes` through the settings
     operation with omission, zero, a positive byte count and `u64::MAX`.
     Compare the other resolved allowances. Give the supported caller
     routes the same positive value and observe it at the typed FR-126
@@ -125,7 +99,7 @@ Step 18 verifies FR-255-AC-82.
     `stage_limits`.
     Tag this step `#[trace("TC-721", "FR-255-AC-82")]`.
 
-19. Give `s1.work_units=1` through the caller-limit entry points for
+13. Give `s1.work_units=1` through the caller-limit entry points for
     `analyze`, `monitor`, `replay` and `compile`, and through a replay request's
     `stage_limits` member. Use source that exceeds the bound and verify each
     route applies it to S1 significant-token processing.
@@ -139,54 +113,36 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   stage runs.
 - Step 3: each stage ran at FR-255's defaults, and the recorded effective
   limits equal them.
-- Step 4: the outer defaults are `i2.native_join_storage=16777216` and
-  `i2.read_storage_bytes=268435456`. Library limits require explicit native
-  logical storage.
-- Step 5: each override changes only its matching allowance.
-- Step 6: zero refuses the relevant nonempty operation at the first positive
-  charge and `u64::MAX` admits it.
-- Step 7: S admits; S - 1 refuses naming `i2.native_join_storage`.
-- Step 8: the stage refusal retains bound and attempted count; the common stop
-  has cause `storage-limit`, with the original typed owner locus retained.
-- Step 9: discovery omits both settings. CLI and settings operands name the
+- Step 4: the exact encoded size admits the package. The smaller bound
+  reports `i2.input_bytes` with the configured bound and the encoded size.
+- Step 5: discovery omits both settings. CLI and settings operands name the
   refused setting. Replay refuses `unknown-member` naming exactly `i2.steps`
   or `i2.work_units` in `stage_limits`. Source and checked-package plans refuse
   `unknown-member` at `/request/synthesis/i2/steps` or
   `/request/synthesis/i2/work_units` before package intake and produce no plan
   document. Omitting `i2` and supplying `{}` give the same accepted outcome.
-- Step 10: zero and one byte below each measured strict-read heap request
-  refuse at export, synthesis, and package-run, naming `i2.read_storage_bytes`
-  with the configured bound and attempted count; the exact measured bound
-  admits each strict read, and logical join storage remains unchanged.
-- Step 11: each entry point changes only the output-byte bound; the outer
+- Step 6: each entry point changes only the output-byte bound; the outer
   configuration's default is 67108864; zero and `u64::MAX` are accepted;
   `EmitLimits` has no `Default`.
-- Step 12: each operation exposes exactly the names listed for it; accepted
+- Step 7: each operation exposes exactly the names listed for it; accepted
   values change their matching bounds, unavailable names refuse before work,
-  the monitor preparation bounds remain independent; a monitor target
+  a monitor target
   requires `monitor.max_activations`, the value reaches only
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
   Rows marked draft-only have no default and do not admit a caller route until
   calibration qualifies their values.
-- Step 13: a targetless monitor charges no preparation work or storage. With a
-  target, the exact measured work and storage bounds admit preparation, each
-  one-short bound refuses before reading records with `stage_limit_exceeded`
-  and its `kind`, `bound`, `actual` and setting fields, naming the corresponding
-  setting as FR-255 Behavior 1 states.
-- Step 14: each item carries the caller's bound, the run stops naming the
+- Step 8: each item carries the caller's bound, the run stops naming the
   limit and setting, the twice-stated bound refuses naming item and setting,
   and the timed item's `max_states` does not conflict with
   `model_check.max_states`.
-- Step 15: without the ceiling the protocol produces a replayable deadlock.
+- Step 9: without the ceiling the protocol produces a replayable deadlock.
   With the ceiling each search stops as `incomplete`, exit 22. Each stop
   names `spill_memory_bytes`, `model_check.spill_memory_ceiling_bytes` and
   the caller's value 1.
-- Step 16: the exact storage allowance admits the read. At one unit less,
-  the typed stop retains the read-back owner's storage class, configured bound
-  and needed amount. Both the original and read-back contexts preserve
-  `Requested` for requested cancellation and `Deadline` for a deadline.
-- Step 17: the exact live-occurrence bound admits both calls and one below
+- Step 10: the producer and reader preserve the original requested
+  cancellation and deadline causes.
+- Step 11: the exact live-occurrence bound admits both calls and one below
   stops with the same setting, configured bound and needed count. The same
   registered default reaches both call routes. The default `OWN_VALUE`
   reader reproduces the result and the one-byte reader refuses at `/package`
@@ -199,7 +155,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   at attempted count 6 and bound 5. Common stops retain the exact setting,
   bound and nullable needed amount on strict read-back. The reached
   cancellation cases return the original cause.
-- Step 18: the name maps to `Setting::AnalysisPackingWorkspaceBytes`.
+- Step 12: the name maps to `Setting::AnalysisPackingWorkspaceBytes`.
   The resolver leaves the capacity unset on omission, preserves an
   explicit zero and preserves each positive byte count. Other allowances
   keep their prior values. The same configured capacity reaches each typed
@@ -208,7 +164,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   evidence omit the packing setting and value. Replay refuses
   `invalid_runtime_input`/`unknown-member` naming the supplied
   `stage_limits` entry before replay work.
-- Step 19: each source-parsing route reaches the S1 parser limit at the
+- Step 13: each source-parsing route reaches the S1 parser limit at the
   configured bound and reports `s1.work_units` with that bound. The replay
   request's `stage_limits` override does the same; an omitted caller value
   retains the published parser default.

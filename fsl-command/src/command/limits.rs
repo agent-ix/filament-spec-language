@@ -147,16 +147,12 @@ impl MonitorPreparationLimits {
 
 impl SettingLimits for MonitorPreparationLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![
-            (Setting::MonitorPreparationSteps, self.work),
-            (Setting::MonitorPreparationStorage, self.storage),
-        ]
+        vec![(Setting::MonitorPreparationSteps, self.work)]
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         match setting {
             Setting::MonitorPreparationSteps => self.work = bound,
-            Setting::MonitorPreparationStorage => self.storage = bound,
             _ => return false,
         }
         true
@@ -236,8 +232,6 @@ const COMMON: &[Setting] = &[
     Setting::I2Edges,
     Setting::I2Occurrences,
     Setting::I2Diagnostics,
-    Setting::I2NativeJoinStorage,
-    Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
     Setting::DependencyImportEdges,
     Setting::DependencySourceBytes,
@@ -252,11 +246,7 @@ const COMMON: &[Setting] = &[
 
 /// What `analyze` consumes beyond [`COMMON`]: the replay read bound and the
 /// package emission bound.
-const ANALYZE_ONLY: &[Setting] = &[
-    Setting::ReplayInputBytes,
-    Setting::EmitOutputBytes,
-    Setting::EmitUseLocationStorage,
-];
+const ANALYZE_ONLY: &[Setting] = &[Setting::ReplayInputBytes, Setting::EmitOutputBytes];
 
 /// What `monitor` consumes beyond [`COMMON`].
 const MONITOR_ONLY: &[Setting] = &[
@@ -266,7 +256,6 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::ProgressCoveredPositions,
     Setting::MonitorMaxActivations,
     Setting::MonitorPreparationSteps,
-    Setting::MonitorPreparationStorage,
 ];
 
 /// What `replay` executes beyond [`COMMON`]: the reader bound, the package
@@ -275,7 +264,6 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
-    Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -418,7 +406,7 @@ impl CommandLimits {
                 LimitedOperation::Monitor => {
                     MONITOR_ONLY.contains(&setting)
                         || ENGINE_SETTINGS.contains(&setting)
-                        || setting.is_emission_limit()
+                        || setting == Setting::EmitOutputBytes
                 }
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
                 LimitedOperation::Generate => GENERATE_ONLY.contains(&setting),
@@ -782,8 +770,6 @@ mod tests {
         "i2.edges",
         "i2.occurrences",
         "i2.diagnostics",
-        "i2.native_join_storage",
-        "i2.read_storage_bytes",
         "dependency.libraries",
         "dependency.import_edges",
         "dependency.source_bytes",
@@ -841,11 +827,7 @@ mod tests {
     )]
     #[test]
     fn each_operation_exposes_the_settings_accepted_today() {
-        let mut analyze = vec![
-            "replay.input_bytes",
-            "emit.output_bytes",
-            "emit.use_location_storage",
-        ];
+        let mut analyze = vec!["replay.input_bytes", "emit.output_bytes"];
         analyze.extend(default_engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
         assert_eq!(
@@ -859,9 +841,7 @@ mod tests {
                 "monitor.retained_identities",
                 "progress.covered_positions",
                 "monitor.preparation_steps",
-                "monitor.preparation_storage",
                 "emit.output_bytes",
-                "emit.use_location_storage",
             ];
             monitor.extend(
                 default_engine_names().into_iter().filter(|name| {
@@ -875,7 +855,6 @@ mod tests {
             expected(&[
                 "replay.input_bytes",
                 "emit.output_bytes",
-                "emit.use_location_storage",
                 "model_check.max_states",
                 "model_check.max_transitions",
                 "model_check.max_automaton_states",
@@ -1105,16 +1084,22 @@ mod tests {
         }
     }
 
-    #[trace("TC-721", "FR-255-AC-51")]
+    #[trace("FR-255-AC-52")]
     #[test]
-    fn strict_read_storage_setting_reaches_spine_limits() {
-        let mut limits = CommandLimits::analyze();
-        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
-
-        let spine = limits.spine();
-        let default_storage = SpineLimits::default().imports.storage;
-        assert_eq!(spine.imports.read_storage_bytes, 0);
-        assert_eq!(spine.imports.storage, default_storage);
+    fn commands_omit_and_refuse_retired_storage_bounds() {
+        for mut limits in [CommandLimits::analyze(), CommandLimits::replay(), monitor()] {
+            for setting in [
+                Setting::AnalysisRetainedBytes,
+                Setting::I2NativeJoinStorage,
+                Setting::I2ReadStorageBytes,
+                Setting::EmitUseLocationStorage,
+                Setting::MonitorPreparationStorage,
+            ] {
+                assert!(!limits.exposes(setting));
+                assert!(!limits.set_bound(setting, 1));
+                assert!(!names(&limits).contains(&setting.name()));
+            }
+        }
     }
 
     /// TC-721 step 11, for the settings exposed today: a recognized setting the operation does not execute is
@@ -1203,65 +1188,6 @@ mod tests {
                 assert!(stage.is_empty());
             }
         }
-    }
-
-    /// TC-721 step 11: monitor preparation work and storage bounds are
-    /// independently caller-owned and name their setting when reached.
-    #[trace("TC-721")]
-    #[test]
-    fn monitor_preparation_work_and_storage_are_independent() {
-        let mut limits = monitor();
-        assert_eq!(
-            limits.preparation(),
-            MonitorPreparationLimits {
-                work: 16_777_216,
-                storage: 268_435_456
-            }
-        );
-        let before = limits.monitor_limits();
-        assert!(limits.set_bound(Setting::MonitorPreparationStorage, 125_611_543));
-        assert_eq!(
-            limits.preparation(),
-            MonitorPreparationLimits {
-                work: 16_777_216,
-                storage: 125_611_543
-            }
-        );
-        assert!(limits.set_bound(Setting::MonitorPreparationSteps, 5));
-        assert_eq!(
-            limits.preparation(),
-            MonitorPreparationLimits {
-                work: 5,
-                storage: 125_611_543
-            }
-        );
-        let after = limits.monitor_limits();
-        assert_eq!(
-            (
-                after.clause.max_window_values,
-                after.retained_positions,
-                after.retained_identities
-            ),
-            (
-                before.clause.max_window_values,
-                before.retained_positions,
-                before.retained_identities
-            )
-        );
-        let refusal = limits
-            .preparation()
-            .refusal(PreparationBound::Storage, 125_611_544);
-        assert_eq!(
-            refusal.to_string(),
-            "monitor preparation reached `monitor.preparation_storage` (bound 125611543, needed 125611544); raise it with `--limit monitor.preparation_storage=<n>`"
-        );
-        assert_eq!(
-            limits
-                .preparation()
-                .refusal(PreparationBound::Work, 6)
-                .to_string(),
-            "monitor preparation reached `monitor.preparation_steps` (bound 5, needed 6); raise it with `--limit monitor.preparation_steps=<n>`"
-        );
     }
 
     /// TC-721 step 11, for the settings exposed today: `replay.input_bytes` reaches the reader argument and is

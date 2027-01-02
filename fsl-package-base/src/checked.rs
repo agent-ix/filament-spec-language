@@ -104,14 +104,6 @@ impl fsl_foundation::SettingLimits for EmitLimits {
                 fsl_foundation::Setting::OutputProjectedNodes,
                 self.projected_nodes,
             ),
-            (
-                fsl_foundation::Setting::EmitUseLocationSteps,
-                self.use_location_steps,
-            ),
-            (
-                fsl_foundation::Setting::EmitUseLocationStorage,
-                self.use_location_storage,
-            ),
         ]
     }
 
@@ -119,10 +111,6 @@ impl fsl_foundation::SettingLimits for EmitLimits {
         match setting {
             fsl_foundation::Setting::EmitOutputBytes => self.output_bytes = bound,
             fsl_foundation::Setting::OutputProjectedNodes => self.projected_nodes = bound,
-            fsl_foundation::Setting::EmitUseLocationSteps => {
-                self.use_location_steps = bound
-            }
-            fsl_foundation::Setting::EmitUseLocationStorage => self.use_location_storage = bound,
             _ => return false,
         }
         true

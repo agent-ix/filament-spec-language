@@ -232,8 +232,6 @@ pub struct EngineLimits {
     /// `task_product.max_steps` (FR-249): the EN-6 concrete search's
     /// expansions.
     pub task_product_max_steps: u64,
-    /// `analysis.retained_bytes` (FR-255).
-    pub analysis_retained_bytes: u64,
     /// Optional workspace for packing typed product states (FR-101).
     pub analysis_packing_workspace_bytes: Option<u64>,
     /// `schedule.max_demand_points` (FR-247).
@@ -271,11 +269,6 @@ impl Default for EngineLimits {
             certificate: CertificateCheckLimits::default(),
             certificate_max_rank: DEFAULT_CERTIFICATE_MAX_RANK,
             task_product_max_steps: fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
-            analysis_retained_bytes: const {
-                Setting::AnalysisRetainedBytes
-                    .default_bound()
-                    .expect("FR-255 tabulates a default")
-            },
             analysis_packing_workspace_bytes: None,
             schedule_max_demand_points: 1_048_576,
             hybrid: [1_000_000, 60],
@@ -382,7 +375,7 @@ impl SettingLimits for EngineLimits {
                 self.certificate.max_check_work,
             ),
             (Setting::TaskProductMaxWork, self.task_product_max_steps),
-            (Setting::AnalysisRetainedBytes, self.analysis_retained_bytes),
+
             (
                 Setting::CertificateCheckMaxCertificateEdges,
                 self.certificate.max_certificate_edges,
@@ -417,7 +410,7 @@ impl SettingLimits for EngineLimits {
             ),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
-        bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
+
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
             bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
         }
@@ -478,7 +471,7 @@ impl SettingLimits for EngineLimits {
             | Setting::ZoneCheckMaxZoneBytes => return self.zone_check.set_bound(setting, bound),
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
             Setting::TaskProductMaxWork => self.task_product_max_steps = bound,
-            Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
+
             Setting::AnalysisPackingWorkspaceBytes => {
                 self.analysis_packing_workspace_bytes = Some(bound);
             }
@@ -505,10 +498,6 @@ impl SettingLimits for EngineLimits {
             Setting::PlanSearchMaxStates => self.plan_search[0] = bound,
             Setting::PlanSearchMaxCertificateEntries => self.plan_search[1] = bound,
             Setting::PlanSearchMaxStateKeyBytes => self.plan_search[2] = bound,
-            Setting::StorageCheckerBytes => self.storage[0] = bound,
-            Setting::StorageCacheBytes => self.storage[1] = bound,
-            Setting::StorageSessionBytes => self.storage[2] = bound,
-            Setting::StorageBuilderBytes => self.storage[3] = bound,
             _ => return false,
         }
         true
@@ -835,47 +824,31 @@ mod tests {
         for (setting, bound) in [
             (Setting::S1Tokens, 100_000),
             (Setting::EmitOutputBytes, 67_108_864),
-            (Setting::EmitUseLocationStorage, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
             (Setting::ZoneCheckMaxCheckWork, 10_000_000),
-            (Setting::AnalysisRetainedBytes, 4_294_967_296),
         ] {
             assert_eq!(bound_of(&limits, setting), bound, "{setting}");
         }
-        for operand in ["analysis.retained_bytes=0", "zone_check.max_check_work=0"] {
-            let refusal = CallerLimits::from_operands([operand]).unwrap_err();
-            assert_eq!(refusal.operand, operand);
-        }
+        let operand = "zone_check.max_check_work=0";
+        let refusal = CallerLimits::from_operands([operand]).unwrap_err();
+        assert_eq!(refusal.operand, operand);
     }
 
-    #[trace("TC-3312", "FR-255-AC-73")]
+    #[trace("FR-255-AC-52")]
     #[test]
-    fn the_settings_operation_lists_each_storage_owner_and_overrides_only_its_own() {
+    fn settings_omit_and_refuse_retired_storage_bounds() {
         let defaults = CallerLimits::from_operands([]).unwrap();
-        let published = [
-            (Setting::StorageCheckerBytes, 1_073_741_824),
-            (Setting::StorageCacheBytes, 268_435_456),
-            (Setting::StorageSessionBytes, 268_435_456),
-            (Setting::StorageBuilderBytes, 1_073_741_824),
-        ];
-        for (setting, bound) in published {
-            assert_eq!(bound_of(&defaults, setting), bound, "{setting}");
-        }
-        for (setting, _) in published {
+        for setting in [
+            Setting::AnalysisRetainedBytes,
+            Setting::StorageCheckerBytes,
+            Setting::StorageCacheBytes,
+            Setting::StorageSessionBytes,
+            Setting::StorageBuilderBytes,
+        ] {
+            assert!(defaults.bounds().iter().all(|(listed, _)| *listed != setting));
             let operand = format!("{}=7", setting.name());
-            let limits = CallerLimits::from_operands([operand.as_str()]).unwrap();
-            for (other, bound) in published {
-                let expected = if other == setting { 7 } else { bound };
-                assert_eq!(bound_of(&limits, other), expected, "{operand}: {other}");
-            }
-            let changed: Vec<_> = defaults
-                .bounds()
-                .into_iter()
-                .zip(limits.bounds())
-                .filter(|(before, after)| before != after)
-                .map(|(before, _)| before.0)
-                .collect();
-            assert_eq!(changed, [setting]);
+            let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
+            assert_eq!(refusal.operand, operand);
         }
     }
 
@@ -899,7 +872,6 @@ mod tests {
         mapped.set_bound(Setting::I2Edges, 21);
         mapped.set_bound(Setting::I2Occurrences, 22);
         mapped.set_bound(Setting::I2Diagnostics, 23);
-        mapped.set_bound(Setting::I2NativeJoinStorage, 43);
         mapped.set_bound(Setting::ExploreStates, 25);
         mapped.set_bound(Setting::ExploreTransitions, 26);
         mapped.set_bound(Setting::IdentityInputBytes, 27);
@@ -936,8 +908,7 @@ mod tests {
                     .with_nodes(20)
                     .with_edges(21)
                     .with_occurrences(22)
-                    .with_diagnostics(23)
-                    .with_storage(43),
+                    .with_diagnostics(23),
                 model: fsl_semantics::model::accounting::ModelNormalizationLimits {
                     intake: fsl_foundation::IntakeLimits::default().with_input_bytes(35),
                     ..SpineLimits::default().model

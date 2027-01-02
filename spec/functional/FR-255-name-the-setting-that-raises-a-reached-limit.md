@@ -68,15 +68,9 @@ relationships:
 
 A limit or stop outcome SHALL tell the caller the setting, bound and needed
 size or count needed to diagnose or raise it (ADR-030 D-3). Every configurable
-value, storage, live-frame and search limit of FSL has one stable setting
-name. The same name raises it from the library, replay request and driver CLI
-where each entry point accepts that setting. Evaluation exposes eight value
-size limits with finite practical defaults; this ticket uses explicit
-`TBD(measurement)` placeholders until QSL-4938 publishes measured values.
-`u64::MAX` is not a default. Each storage owner also has a separate finite
-byte limit reserved before growth and released when its retained value is
-dropped. Cumulative `work_units`, `result_units` and `projection_bytes` are
-not limits and have no setting names.
+value size, search bound and deadline has one stable setting name. The same
+name raises it at each entry point that accepts the setting. Cancellation and
+physical allocation failure preserve their own typed causes.
 
 The ecosystem rule that depth is never a limit kind, and that a reached
 limit names how to raise it, is FSpec's (ADR-030 D-1; FSpec FR-460 and
@@ -89,8 +83,7 @@ The resolved bounds of one resource group SHALL have one declared data type
 shared by its callers and engines. An envelope may combine that type with
 other groups, but SHALL NOT copy its members or keep a positional array with
 the same bounds. Its defaults and setting-name mapping SHALL come from the
-shared type. Request overlays and independently checked resource allowances
-remain distinct from a resolved view.
+shared type. Request overlays remain distinct from a resolved view.
 
 ## Setting names
 
@@ -127,11 +120,6 @@ engine limits and the typed inspection operation's limit have their own table
 | `value.normalized_scalars` | S6a | normalized scalars | `Bounds.normalized_scalars` | `TBD(measurement)` |
 | `value.value_occurrences` | S6a | value occurrences | `Bounds.value_occurrences` | `TBD(measurement)` |
 | `value.unit_edges` | S6a | unit-path edges | `Bounds.unit_edges` | `TBD(measurement)` |
-| `storage.builder_bytes` | S6a collection formation | retained bytes | collection-builder storage owner | 1073741824 bytes |
-| `storage.session_bytes` | S6a suspended evaluation | retained bytes | session storage owner | 268435456 bytes |
-| `storage.checker_bytes` | certificate checking | retained bytes | mandatory checker storage owner | 1073741824 bytes |
-| `storage.cache_bytes` | evaluation caches | retained bytes | optional cache storage owner | 268435456 bytes |
-| `storage.single_projection_bytes` | output projection | retained bytes | per-projection storage owner | `TBD(measurement)` |
 | `extraction.source_bytes` | S0 | input bytes | `fsl_source::SourceReadLimits.source_bytes` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 1048576 bytes |
 | `extraction.lines` | S0 | line count | `fsl_source::SourceReadLimits.lines` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 4096 lines |
 | `s1.input_bytes` | S1 | input bytes | `fsl_cst::SyntaxLimits` source bytes | 1048576 bytes |
@@ -193,12 +181,8 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.edges` | I2 v2 reader | edge count | the v2 read limits' edges | 100000 edges |
 | `i2.occurrences` | I2 v2 reader | occurrence count | the v2 read limits' occurrences | 100000 occurrences |
 | `i2.diagnostics` | I2 v2 reader | diagnostic count | the v2 read limits' diagnostics | 10000 diagnostics |
-| `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
-| `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 268435456 bytes |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 67108864 bytes |
 | `output.projected_nodes` | checked authoring output admission | projected node count | per-request projected-node admission bound | `TBD(measurement)` nodes |
-| `emit.use_location_work_units` | E4 consuming-use metadata producer | node visit count | `EmitLimits` and spine `PackageLimits` producer visits | 16777216 visits |
-| `emit.use_location_storage` | E4 consuming-use metadata producer | logical storage | `EmitLimits` and spine `PackageLimits` producer storage | 16777216 logical units |
 | `export.output_bytes` | export | input bytes | the export limits' output_bytes: the bytes of the TLA+ or Lean target text (FR-1015) | 16777216 bytes |
 | `export.nodes` | export | node count | the export limits' nodes: the nodes of the dependency closures the mapper reads | 100000 nodes |
 | `export.steps` | export | step count | one step per distinct package node classified and per export definition written (FR-1015) | 16777216 steps |
@@ -230,28 +214,8 @@ available only when a `native-monitor/1` request has `target`; the effective
 value is required in the monitor caller limits and supplies
 `MonitorTarget.max_activations`, without a duplicate value in `target`.
 
-Each I2 read uses one `StorageBudget` for its native identity joins (FR-531).
-The setting operation, replay `stage_limits`, and library limits bind
-`i2.native_join_storage` to `V2ReadLimits.storage`. Strict-read heap bytes
-are bounded independently by `i2.read_storage_bytes` in
-`V2ReadLimits.read_storage_bytes`. The checked compile handoff supplies its
-logical-storage ceiling in `handoff.native_join.storage` (FR-517).
-The shared item `Budget` holds no row for native-join storage. The native
-storage owner retains the configured bound and cumulative reservations.
-
-Package `run` and `call` settlement report `stage_limit_exceeded` on native
-storage denial. Package `analyze` admission reports the same refusal; a denied
-engine read settles the item `incomplete` with a `limit-reached` diagnostic.
-Source `analyze` applies the limit to admitted-package read-back and settlement.
-Value synthesis shares its allowance across checked-package admission, witness
-construction and the supply join. A denied supply join refuses synthesis.
-Replay re-reads use the run's `stage_limits` and settle as FR-255-AC-58 states.
-The checked compile handoff refuses compile when its configured storage is denied.
-
-`V2ReadLimits.storage` is required and has no `Default`. The outer
-configuration (such as `SpineLimits.imports`) supplies the published default
-16777216. Library fixtures supply explicit storage. `V2ReadLimits::bounded(storage)`
-uses that value and the remaining bounded-reader defaults.
+Each I2 read applies its configured input size and structural count limits.
+The reader polls cancellation and preserves physical allocation failures.
 
 Settings discovery omits the retired names `i2.steps` and `i2.work_units`.
 Settings operands and CLI limit overrides naming either are refused. Native
@@ -276,23 +240,6 @@ bounds do not accumulate charges for reservations, initialization or
 intermediate facts. The E4 emitter separately enforces `emit.output_bytes`
 against the canonical package bytes of its emission.
 
-The independent `emit.use_location_work_units` and
-`emit.use_location_storage` settings bound construction of FR-531's
-consuming-use metadata and FR-621 graph-only identity indexes for one
-emission. Each has the published default
-16777216, resolved by the public limits/configuration boundary when omitted,
-including the compatibility `EmitLimits::new(output_bytes)` constructor.
-Both remain explicit finite fields in the limits passed to lower emit
-helpers, with zero used unchanged. One shared producer ledger covers every
-root and delegated ID/text/path operation. No read-back limit or earlier
-checking ledger supplies this allowance, and neither setting changes the
-output-byte limit. An operation that accepts `emit.output_bytes` for its E4
-work SHALL also accept these producer settings through the same limits and
-stage-limit mapping. Exhaustion is `stage_limit_exceeded` naming the actual
-producer setting, configured bound and attempted count. Physical allocation
-failure, checked-size overflow and original cancellation retain their
-distinct causes.
-
 The `export.*` settings bound one TLA+ or Lean export (FR-1015, FSpec FR-817).
 `export.output_bytes` remains 16777216, `export.nodes` takes `s3.nodes`'s
 100000 and `export.steps` takes `s3.steps`'s 16777216. These remain separate
@@ -313,12 +260,6 @@ memory bounds depend on the host's speed and load, so a run that reaches one is
 not reproducible: two runs of the same request can differ in whether they
 reach it, and a result under them never claims determinism. A nested `export.limits` entry and a caller value of the same `export.*` setting are refused as
 Behavior 16 states.
-
-The I2 storage bounds are `u64` allowances. A native join that cannot admit
-its next storage reservation returns the `stage_limit_exceeded`-class refusal
-of Behavior 1 with kind `logical storage`, setting `i2.native_join_storage`,
-configured bound and attempted count. The typed library failure retains the
-storage stop and its original locus.
 
 ## Engine limit setting names
 
@@ -401,8 +342,6 @@ its row (FR-315 "Size limits").
 | `zone_check.max_zone_bytes` | `max_zone_bytes` | EN-6 zone search | `ZoneCheckLimits` max_zone_bytes | 1073741824 bytes | FR-239 |
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 10000000 visits for task-product search and certificate checking | FR-239 |
 | `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
-| `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
-| `storage.checker_bytes` | `checker_bytes` | certificate checker retained and working bytes, including an analysis item's counterexample readmission replay | the checker's storage owner, built at the item from `AnalyzeLimits.engines` | 1073741824 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
 | `certificate_check.max_certificate_bytes` | `max_certificate_bytes` | certificate checkers | `CertificateCheckLimits` max_certificate_bytes; EN-5 `ExactProbLimits.document.bytes` | 1073741824 bytes | FR-245, FR-201 |
 | `certificate_check.max_working_bytes` | `max_working_bytes` | probability document writer/reader, the EN-5 dense linear solver (`dense_system`, FR-203-AC-28) | `ExactProbLimits.document.storage_bytes`; source checker document storage ceiling | 1073741824 working bytes | FR-201, FR-203, FR-282 |
@@ -413,7 +352,6 @@ its row (FR-315 "Size limits").
 | `monitor.retained_positions` | `retained_positions` | monitor evidence retention | the monitor run's retained_positions | 1048576 positions | FR-194, FR-643 |
 | `monitor.retained_identities` | `retained_identities` | monitor evidence retention | the monitor run's retained_identities | 4096 identities | FR-194, FR-643 |
 | `monitor.preparation_work_units` | `work_units` | monitor plan preparation | `MonitorPreparationLimits.work` | required caller-supplied value; no default specified here | FR-194 |
-| `monitor.preparation_storage` | `storage` | monitor plan read storage | `MonitorPreparationLimits.storage` | 268435456 bytes in `fsl monitor` (driver FR-003); other library callers supply their own value | FR-194 |
 | `inspect.max_view_entries` | `max_view_entries` | typed view construction | `fsl_inspect::InspectLimits` max_view_entries | 10000000 entries | FR-297 |
 | `hybrid.max_solver_steps` | `max_solver_steps` | hybrid provider; `fsl-hybrid-reference` publishes this default in its descriptor `bounds` and counts one step per Picard attempt (FR-1019) | `hybrid.limits` max_solver_steps | 1000000 steps | FR-250, FR-1019 |
 | `hybrid.max_solver_time` | `max_solver_time` | hybrid provider; `fsl-hybrid-reference` publishes this default in its descriptor `bounds` (FR-1019) | `hybrid.limits` max_solver_time | 60 seconds | FR-250, FR-1019 |
@@ -502,8 +440,7 @@ observation, identity, I2-read, value-size and storage settings:
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings,
+all `value.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -514,7 +451,7 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `task_product.max_steps`,
-`analysis.retained_bytes`, `analysis.packing_workspace_bytes`,
+`analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`, `hybrid.max_solver_steps`,
 `hybrid.max_solver_time`, `hybrid.max_boxes`, `hybrid.max_constraints`,
 `hybrid.max_witnesses`, `hybrid.max_coefficient_bits`,
@@ -546,22 +483,20 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings, `evaluation.live_occurrences`,
+all `value.*` settings, `evaluation.live_occurrences`,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
 `library.single_artifact_bytes`, `intake.input_bytes`,
 `monitor.max_window_values`, `monitor.retained_positions`,
-`monitor.retained_identities`, `progress.covered_positions`, `monitor.preparation_work_units`, and
-`monitor.preparation_storage`. It SHALL also accept `monitor.max_activations`
+`monitor.retained_identities`, `progress.covered_positions`, and `monitor.preparation_steps`. It SHALL also accept `monitor.max_activations`
 if and only if the request has `target`; a present target requires an
 effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
 work. The preparation settings are accepted but unused without a target; with
 a target they bound plan preparation. If `items` requests provider-routed analysis,
 monitor also accepts all twelve existing `model_check.*` settings, all thirteen `exact_prob.*`, all
-four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
+four `statistical.*`, all five `zone_check.*`,
 `analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`,
 `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `hybrid.max_boxes`,
@@ -593,19 +528,16 @@ lists (FR-323-AC-8): the `s1.*`, `s3.*`, `environment.*`, `model.*`,
 `emit.output_bytes`, and, only in a request whose `ModelGraph` evidence carries
 a zone certificate, `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes` and `zone_check.max_check_work`. This
-specification adds to that list `i2.read_storage_bytes`, the step counters of
-the work-budget interface (`model.steps`, `admission.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
-`emit.use_location_storage` and the `value.*` settings; a
+specification adds `evaluation.deadline_ms` and the `value.*` settings. A
 `value.*` entry replaces the request's value limit of that name (Behavior 10).
-The `storage.*` owner settings and `output.projected_nodes` are compile-request
-settings: a replay request refuses them as
-`invalid_runtime_input/unknown-member`; the replay command refuses them as
-operation-unavailable (FR-255-AC-24). Every setting the replay does not
+`output.projected_nodes` applies to compile requests. Replay refuses it as
+`invalid_runtime_input/unknown-member` in a request and as operation-unavailable
+at the command (FR-255-AC-24). Every setting the replay does not
 execute is refused the same way on each surface, including `exact_prob.*`,
 `statistical.*`, `zone_check.*` other than the certificate case above, the
 other `certificate_check.*` settings, `schedule.max_demand_points`, `hybrid.*`,
 `smt_encoding.*`, `smt.*`, `plan_search.*`, `task_product.max_steps`,
-`analysis.retained_bytes`, `analysis.packing_workspace_bytes`,
+`analysis.packing_workspace_bytes`,
 `model_check.witness_samples`,
 `model_check.max_walk_steps`, `model_check.max_witness_set`,
 `model_check.max_relation_tuples`, `model_check.max_live_instances`,
@@ -635,8 +567,7 @@ An item's `temporal.limits.max_states`, `max_transitions` and
 timed model; that refusal is made once the program is compiled, before any
 item runs.
 
-The eight `value.*` settings are the single-value size limits; `storage.*`
-settings bound each retained-storage owner. The thirteen `temporal_evidence.*` names are
+The eight `value.*` settings bound individual values. The thirteen `temporal_evidence.*` names are
 `temporal_evidence.formula_nodes`,
 `temporal_evidence.instances`, `temporal_evidence.positions`,
 `temporal_evidence.valuations`, `temporal_evidence.captures`,
@@ -749,27 +680,8 @@ The eight semantic value-size settings are `integer_bits`,
 `normalized_scalars`, `unit_edges` and `value_occurrences`. Each bounds one
 value at its language-level boundary and has a finite practical default,
 recorded as `TBD(measurement)` until QSL-4938 publishes calibrated values.
-The four owner storage settings `storage.checker_bytes`,
-`storage.cache_bytes`, `storage.session_bytes` and `storage.builder_bytes` are
-protective ceilings, not example peaks: 1 GiB for the certificate checker's
-retained and working bytes and for collection builders with their key bytes,
-and 256 MiB each for evaluator caches and for suspended sessions with their
-pending operands. A builder also holds every successor of the states a search
-expands at once, so its ceiling follows the state count of one expansion and
-not the size of one collection.
-Raw input bytes, scale distances and unit-path lengths retain their own named
-input constraints. A workspace reservation denial is distinct from a
-semantic value-limit refusal.
-
-Storage limits are separate finite byte settings owned by each retained-data
-owner: collection builders, suspended evaluation sessions, mandatory checker
-data, optional caches, and output or projection owners. Each owner reserves
-measured bytes before growing and releases them when retained values are
-dropped. Mandatory data stops at its byte bound; optional caches skip or
-evict entries. Logical retained bytes include keys spilled to disk. Physical
-allocation failure is reported separately. The cumulative counters
-`work_units`, `result_units` and `projection_bytes` are removed; a result or
-projection is bounded by its owner's byte limit.
+Input and output size limits apply to the value or document they name.
+Allocation failure has a separate cause.
 
 ## Behavior
 
@@ -786,7 +698,7 @@ projection is bounded by its owner's byte limit.
 | Bound owner | Stop cause | Settings |
    | --- | --- | --- |
 | Semantic value-size bounds | `value-limit` | `value.*`, `supplied.numeric_magnitude_bits`, `s3.rational_bits`, `s3.decimal_scale`, `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`, `exact_prob.precision_bits`, `exact_prob.max_precision_bits`, `exact_prob.max_rational_bits`, `exact_prob.max_clock_scale`, `exact_prob.max_clock_cap`, `hybrid.max_coefficient_bits` |
-| Retained, working or produced-output byte bounds | `storage-limit` | `storage.*`, `analysis.retained_bytes`, `i2.native_join_storage`, `i2.read_storage_bytes`, `monitor.preparation_storage`, `prepare.code_bytes`, `model_check.native_prepare_code_bytes`, `model_check.spill_memory_ceiling_bytes`, `generate.output_bytes`, `emit.use_location_storage`, `plan_search.max_state_key_bytes`, `zone_check.max_zone_bytes`, `certificate_check.max_working_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_memory`, `export_evidence.max_output` |
+| Input and output size bounds | `storage-limit` | `generate.output_bytes`, `plan_search.max_state_key_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_output` |
 | Supplied or document input-byte bounds | `input-limit` | `extraction.source_bytes`, `s1.input_bytes`, `s3.input_bytes`, `intake.input_bytes`, `observation.input_bytes`, `identity.input_bytes`, `i2.input_bytes`, `replay.input_bytes`, `dependency.source_bytes`, `library.artifact_bytes`, `library.single_artifact_bytes`, `temporal_evidence.request_bytes`, `temporal_evidence.member_bytes`, `certificate_check.max_certificate_bytes`, `export_evidence.max_artifact` |
 | Discrete stage, engine and reader counts | `search-limit` | The remaining settings whose table limit kind is a record, node, edge, candidate, trial, state, transition, visit, sample, draw, iteration, witness, activation or test count, including `model.sequence_maximum`, `exact_prob.max_clocks`, `temporal_evidence.history_span`, `output.projected_nodes` and `progress.covered_positions` |
 | Live-frame bound | `live-frames` | `evaluation.live_occurrences` |
@@ -900,15 +812,6 @@ add aliases to `StopRecord.cause`.
     published default. "Two sources of one bound" below states the bounds that
     are refused, and not ranked, when both sources state them.
 
-15. **Retained bytes.** For parallel analysis, `AnalysisRetainedBytes` caps
-    the actual simultaneously live capacity reserved by frontier and visited
-    storage at buffer growth; there is no logical per-entry estimate, and
-    opaque `State`, `Transition` and `Reconstruction` payloads are outside this
-    cap. Full peak RSS is measured and recorded. Other routes retain their
-    route-local retained-byte ceilings; producer, certificate checking and
-    witness replay do not share a charge total or require matching stop
-    points. A per-engine byte setting remains a separate local ceiling.
-
 16. **Two sources of one bound.** A caller's value SHALL replace the
     request's value for what the caller names and for nothing else: a caller's
     value-size or storage setting replaces that bound and a caller's stage or
@@ -962,15 +865,9 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-5 | The settings operation given `s9.nodes=1`, given `s3.nodes=ten`, given `s3.nodes=-1`, and given `s3.nodes=5` and `s3.nodes=6` together, each returns a usage refusal naming the offending operand, and no stage runs. | Test (TC-721) |
 | FR-255-AC-6 | A compile with no limit configured at any entry point runs each stage at the defaults the table lists, and the effective limits a checked package records equal those defaults; an unconfigured format operation uses 1048576 output bytes. | Test (TC-721, TC-931) |
 | FR-255-AC-7 | The settings operation exposes the eight value-size limits with finite defaults; each is `TBD(measurement)` until the QSL-4938 measured table lands, and no default is `u64::MAX`. A caller override changes only the selected setting. | Test (TC-921) |
-| FR-255-AC-8 | Every retained-storage owner reserves its finite byte bound before growth and releases reserved bytes when the value is dropped. Mandatory checker storage stops on denial; an optional cache skips or evicts; spilled keys remain included in logical retained bytes. | Test (TC-921) |
 | FR-255-AC-9 | Setting names are unique across value, storage, stage and engine limits and match the FSL setting-name grammar. A reached limit reports the owning setting, bound and needed size or count. | Test (TC-1161) |
 | FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; a ceiling of 1024 bytes that stops after spill names `spill_memory_bytes`, value 1024 and `model_check.spill_memory_ceiling_bytes`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161, TC-3245) |
 | FR-255-AC-14 | The settings operation given `smt_encoding.max_constants=8` returns `SmtEncodingLimits` with `max_constants` 8 and its other five members at their defaults, and given `smt.max_solver_steps=1000` and `smt.max_solver_time=5` returns `SmtRunLimits` with those values; given no operand it returns both at the engine table's defaults; given `smt.max_solver_time=0` or `smt_encoding.max_monitor_states=0` it returns a usage refusal naming the operand. A replay request's `stage_limits` entry `smt_encoding.max_constants` at 8 refuses at decode, naming the entry: a replay encodes no SMT query, so it consumes no `smt_encoding.*` setting ("Lifecycle caller-limit coverage"). FR-315-AC-40's `max_constants` 7 refusal names the row's limit name and setting, and FR-182-AC-14's solver stops name `max_solver_steps` with `smt.max_solver_steps` and `max_solver_time` with `smt.max_solver_time`. | Test (TC-1250) |
-| FR-255-AC-15 | The outer configuration defaults I2 logical storage to 16777216 (`i2.native_join_storage`) and strict-reader heap bytes to 268435456 (`i2.read_storage_bytes`). Library `V2ReadLimits` construction requires an explicit logical-storage ceiling. | Test (TC-721) |
-| FR-255-AC-16 | The library, replay `stage_limits`, and settings operation bind `i2.native_join_storage` and `i2.read_storage_bytes` independently to `V2ReadLimits.storage` and `V2ReadLimits.read_storage_bytes`. `handoff.native_join.storage` supplies the handoff allowance. | Test (TC-721) |
-| FR-255-AC-17 | Both I2 storage settings accept 0 and `u64::MAX`. Zero refuses the relevant nonempty join or strict read on its first positive charge; `u64::MAX` admits it. | Test (TC-721) |
-| FR-255-AC-18 | For a fixed identity join whose measured logical storage is S, with earlier stages and other limits funded, S admits the join and S - 1 refuses naming `i2.native_join_storage`. | Test (TC-721) |
-| FR-255-AC-19 | A native join refused on a storage charge returns the common `StopRecord` with cause `storage-limit`, setting, bound and needed amount. The typed owner error retains the original locus. | Test (TC-721) |
 | FR-255-AC-20 | Setting `emit.output_bytes` through the emit limits' builder, a replay request's `stage_limits` and the settings operation changes only `EmitLimits.output_bytes` (`PackageLimits.output_bytes` of the compile lifecycle); `EmitLimits` has no `Default`, so a limits value built without an output-byte value does not compile and a fixture states an explicit value; the outer configuration's `PackageLimits::default()` supplies 67108864; and the setting accepts 0 and `u64::MAX`. | Test (TC-721) |
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
 | FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.steps` with defaults 16777216, 100000 and 16777216; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.steps` 1 stops `incomplete` naming `export.steps`, bound 1, exit 22. | Test (TC-2993) |
@@ -978,9 +875,7 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. Monitor accepts `monitor.preparation_work_units` and `monitor.preparation_storage`; for a request with `target`, it requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. With a target, preparation visit exhaustion returns the common `StopRecord` with cause `search-limit`, setting, bound and needed count before reading records; storage exhaustion uses cause `storage-limit`. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
 | FR-255-AC-25 | An `analyze` request whose item states an engine limit in its own member (for example a `simulation` item with `max_steps` 5 or a probabilistic item with `limits.max_states` 5) and whose caller also passes that setting (`--limit simulation.max_steps=2`) is refused `invalid-request` naming the item and the setting, exit 20, with no item run; with the item silent, the caller's bound takes effect on the source route and the package route alike. | Test (TC-721) |
 | FR-255-AC-26 | For every setting-table row, setting its value to the maximum representable value of the bound's type is accepted and preserved unchanged by every entry point listed for that row; a setting above that type's maximum cannot be represented and is refused at the entry point's input boundary. No setting applies an additional configured ceiling. | Test (TC-720) |
-| FR-255-AC-27 | Given no setting, the settings operation returns `s1.tokens` 100000, `emit.output_bytes` 67108864, `zone_check.max_symbolic_states` 1048576, `zone_check.max_check_work` 10000000 and `analysis.retained_bytes` 4294967296. Given `analysis.retained_bytes=0` or `zone_check.max_check_work=0`, it returns a usage refusal naming the operand. | Test |
-| FR-255-AC-28 | A setting bound of 3, charged one unit at a time by two parts of one item that share its allowance, admits the first three charges and refuses the fourth with bound 3, count 4 and the setting's name; the step the fourth charge would have paid for does not run. | Test |
-| FR-255-AC-29 | A refinement check (`check_refinement`) with a protocol binding, run with `analysis.retained_bytes=1`, stops at its first closure path, before that path is stored, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`. Two runs give equal outcomes. | Test |
+| FR-255-AC-27 | The settings operation publishes the configured defaults for `s1.tokens`, `emit.output_bytes` and `zone_check.max_symbolic_states`. | Test |
 | FR-255-AC-30 | Replaying a protocol refinement step whose check needs at least three transitions, with the `ModelCheckLimits` the caller gives the replay holding `max_transitions` 2 (the protocol closures of the replay share that allowance), stops naming `max_transitions`, value 2 and setting `model_check.max_transitions`, and expands no third transition. | Test |
 | FR-255-AC-31 | A replay of a clause over a model with caller setting `emit.output_bytes` 1 returns `stage_limit_exceeded` with bound 1 and setting `emit.output_bytes`. A hyper clause whose body has five expression nodes (`1 + 1 + 1`), checked with `s3.nodes` 4, returns `stage_limit_exceeded` with bound 4, count 5 and setting `s3.nodes`. An 11-byte snapshot read with `observation.input_bytes` 10 refuses with bound 10, count 11 and that setting. | Test |
 | FR-255-AC-32 | Synthesis uses its own stage-local visit bounds, independently of model construction and value limits. A `refinement_transfer` request and a monitor request whose checked source holds `1 + 1 + 1`, each run with `s3.nodes` 4, return `stage_limit_exceeded` with bound 4, count 5 and setting `s3.nodes`. | Test |
@@ -991,25 +886,18 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-37 | A `call` run from source and a `clause` run from source, each given the caller setting `export.output_bytes` 1, are refused `invalid-request` naming `export.output_bytes`, exit 20. A `call` run over a package and a synthesis over a package, each given `s1.tokens` 1, are refused naming `s1.tokens`, since neither reads source text. | Test |
 | FR-255-AC-38 | Export, compile and check reject settings outside their supported limit groups. A parser-visit bound of 1 over a source requiring more parser visits stops or refuses at that bound; the source is never reported as checked. | Test |
 | FR-255-AC-39 | A `clause` run over a selected package and a run from source, each given `observation.input_bytes` one byte below the length of its observation file, independently stop at that route's bound and name `observation.input_bytes`. Their stop positions or diagnostics need not match. | Test |
-| FR-255-AC-40 | A deadlock-freedom analyze item over a model subject, decided by EN-1, run with `analysis.retained_bytes=1`, stops before it stores its first state, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`. The same item with no setting settles as it does at the published default. | Test |
 | FR-255-AC-41 | A synthesis goal whose typed expression has five nodes, checked under a caller's `s3.nodes` 4, is refused at the typing stage naming the node limit, bound 4 and count 5; under `s3.nodes` 5 it checks. | Test |
-| FR-255-AC-42 | An EN-1 liveness item over a model or protocol subject charges `analysis.retained_bytes` for each product state before storing it: run with `analysis.retained_bytes=1`, it stops with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`; a model liveness item whose product has four states stops likewise at 1024, and with no setting settles as it does at the published default. | Test |
-| FR-255-AC-43 | An EN-1 hyper item over a lockstep clause, run with `analysis.retained_bytes=1`, stops before it stores its first product state with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; two runs give equal outcomes, and with no setting the item settles as it does at the published default. | Test |
-| FR-255-AC-44 | An EN-1 state-graph item over a model subject with an enabled step, run with `analysis.retained_bytes=1`, stops before it stores the first successor its expansion returns, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`, and its graph holds only the initial states; with no setting it settles as it does at the published default. | Test |
 | FR-255-AC-45 | At the published defaults, each of these crash-size inputs ends typed, never in a crash, an unbounded run or an untyped failure, and the limit one short of it refuses naming the setting, the bound and the count: a package of 1,000 declared types admits under `model.declaration_records`, and with `model.declaration_records` one record short of its records the model intake refuses naming `model.declaration_records` and the record that passes the bound; a 1,000-link `redefines` chain links under `model.family_steps`, and with `model.family_steps` 999 the dispatch walk stops `Incomplete` naming `model.family_steps`; a snapshot sequence of 100,000 elements is refused `stage_limit_exceeded` naming `observation.input_bytes`, with that raised naming `observation.values` with bound 100000 and count 100001, and with both raised refused `cardinality_out_of_bound` by the declared collection maximum. Nesting 1,000 deep (FR-106-AC-16, FR-256-AC-1) and flat chains of 10,000 are bounded by their own criteria. | Test |
 | FR-255-AC-46 | A package of 1,011 declaration records run with `model.declaration_records` 1,010 stops before retaining the over-limit record with setting `model.declaration_records`, bound 1,010 and needed count 1,011; a 1,000-link chain normalized with `model.derivation_facts` 1,504,501 stops before retaining the over-limit fact with setting `model.derivation_facts`, bound 1,504,501 and needed count 1,504,502. Each stop uses only the common bounded-execution record. | Test |
-| FR-255-AC-47 | A protocol system whose replay retained bytes are bounded to 1 (`bound_replay_retained`), checked directly by `check_protocol_initial`, stops at its first closure path with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; a protocol system nobody bounded takes `model_check.max_transitions` 100000000 and `analysis.retained_bytes` 4294967296 for its replay, and the value-check `evaluate` and `replay` of one assignment take `max_cases` 1048576; a value evaluation that passes its case budget returns `CaseLimit`, which the backend-agreement recheck refuses as `resource_exhausted` naming `value_check.max_cases`. Refinement checking and counterexample replay apply their own retained-byte ceilings. The assumption-witness replay charges its roots and each closure path it queues by its route-local byte formula, and counts every successor an expansion yields against `max_transitions`; with a non-empty internal initial closure, an allowance of the root's bytes stops it at the first successor with `LimitReached{limit: retained_bytes, value: <that allowance>}`. | Test |
 | FR-255-AC-48 | `make limit-literals` runs `arch-lint limit-literals --fsl .` and exits nonzero, listing the file, kind and counts, when a production file holds more findings of a kind than its row of `tools/arch-lint/limit-literals.allow` allows, or fewer; it exits zero over the workspace at the allowlist. The failure prints each failing key's sites as `path:line: kind` and says to bound the site with the budget or to name an exception with a reason and ticket for review; it does not invite adding a row. Every row's reason names a ticket, and a baseline row (`baseline N at QSL-3573`) raised above N fails unless its reason names a ticket other than QSL-3573. | Test |
 | FR-255-AC-49 | `analyze` caller limits and `monitor` limits beside routed items accept the published `exact_prob.*` settings, the four hybrid certificate-check settings, and `expansion.max_candidates`. Product search, independent checking, witness replay and re-exploration use the finite limits each phase owns. A hybrid certificate checker receives `hybrid.max_boxes`, `hybrid.max_constraints`, `hybrid.max_witnesses` and `hybrid.max_coefficient_bits`. The frontend arms the finite request deadline resolved from `evaluation.deadline_ms`; expiry returns cause `deadline`, while direct cancellation returns `cancelled`. Existing item-level duplicate-setting refusals remain in force. | Test (TC-721) |
-| FR-255-AC-50 | The settings operation, direct emission limits, spine package limits and replay stage-limit overrides accept emit.use_location_work_units and emit.use_location_storage, each with default 16777216 and explicit zero preserved. Each override changes only its named producer allowance. A producer denial names that setting with its configured bound and attempted count; independent output-byte and I2 read limits retain their own settings and counters. Neither lower helpers nor each new root creates a replacement allowance. | Test |
-| FR-255-AC-51 | The strict V2 reads used to admit the packages created by export, synthesis and package-run charge their heap-byte requests to `i2.read_storage_bytes`; with bound zero, a fixture that requests heap is refused naming the setting, bound 0 and attempted byte count, and with a bound equal to the measured request each path admits. Changing this setting leaves `i2.native_join_storage` unchanged. | Test (TC-721) |
-| FR-255-AC-52 | A `native-replay/1` run given the caller override `analysis.retained_bytes=1` is refused `invalid-request` naming `analysis.retained_bytes`, and a `native-replay/1` request whose `stage_limits` holds that entry is refused `invalid-request` with the decode cause `invalid_runtime_input/unknown-member` naming it: a native replay opens no refinement system, so it has no retained allowance to bound (extends FR-255-AC-33). | Test |
+| FR-255-AC-52 | A native replay request accepts only the stage limits its route applies. A caller override or a `stage_limits` entry for a removed setting is refused before replay. | Test |
 | FR-255-AC-53 | A value synthesis run given an observation setting such as `observation.input_bytes` is refused `invalid-request` naming it, with the compile done and before package admission and before any identity row is built: the same run also given `i2.nodes=1`, which fails admission, is refused naming the observation setting, not the admission failure. | Test |
 | FR-255-AC-54 | A source package whose synthesis claim bodies (each `satisfies` and `objective` expression) each fit under `s3.nodes` but together exceed it is refused `stage_limit_exceeded` naming `s3.nodes`, as a single body over the bound is (FR-255-AC-41). | Test |
 | FR-255-AC-55 | A plan synthesis run given an observation setting such as `observation.input_bytes` applies it: with the setting below the size of its initial snapshot the run is refused naming `observation.input_bytes`, and with the setting above it the plan search runs. | Test |
 | FR-255-AC-56 | The synthesis claim bodies of FR-255-AC-54 check under `s3.nodes` at the least bound that holds all of them, and are refused naming `s3.nodes` at one unit below it: the bound is the package's total, not each body's (NFR-011). | Test |
-| FR-255-AC-57 | When an `analyze` run is given `--limit i2.native_join_storage=B` (or any other `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
-| FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.native_join_storage`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
+| FR-255-AC-57 | When an `analyze` run is given `--limit i2.input_bytes=B` (or a supported structural `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
+| FR-255-AC-58 | If a replay re-read exceeds a package size or structural bound, the item settles `inconclusive` with a replay refusal naming the setting, bound and needed size or count. | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 | FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
 | FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`, whose four fields default to FR-239-AC-7's bounds from the setting table. | Test |
@@ -1018,18 +906,11 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 | FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
 | FR-255-AC-66 | Each native operation above enforces its measured logical-storage boundary through the shared native `StorageBudget`. Its storage does not debit the item `Budget`, and its cancellation checkpoints remain active. | Test |
-| FR-255-AC-67 | Reading an original recording result succeeds at the read-back owner's measured storage allowance S. At S − 1 the read refuses with the owner's typed storage stop, preserving its storage class, configured bound and needed amount. Requested cancellation and a deadline still return their original causes. | Test (TC-721) |
 | FR-255-AC-68 | For an output storage denial, the typed failure retains its owner setting, byte bound and needed size. The wire stop contains the shared stop fields and publishes no partial answer. | Test (TC-720) |
 | FR-255-AC-69 | Replay claim binding counts population and member visits against its stage-local search bound and stops before the first visit beyond the bound, without debiting an evaluation or kernel counter. | Test |
 | FR-255-AC-70 | With one universe of at least three keys, population admission counts attempted key visits against its own finite `admission.*` stage bound and stops before copying a key beyond that bound. It does not debit a kernel or shared work counter. | Test |
 | FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
-| FR-255-AC-72 | For checked navigation and completion on a document without imports, the output owner reserves each output byte against `emit.output_bytes` before retention. A zero byte bound stops at the first byte reservation with a storage stop carrying the setting and needed size; no cumulative work limit participates, and a stale receipt exposes no denial or applicable payload. | Test (TC-720) |
-| FR-255-AC-73 | The settings operation lists `storage.checker_bytes` 1073741824, `storage.cache_bytes` 268435456, `storage.session_bytes` 268435456 and `storage.builder_bytes` 1073741824, each a finite default that is not `u64::MAX`; a caller override changes only the selected setting, and none of the four names appears under an unrelated operation's limits. | Test (TC-3312) |
-| FR-255-AC-74 | The certificate checker reserves its retained and working bytes against `storage.checker_bytes` before growing and releases them when the retained value is dropped, on success, failure and cancellation alike. A certificate whose retained data needs more than the bound returns FR-286's common `StopRecord` with cause `storage-limit`, setting `storage.checker_bytes`, the configured bound and the exact bytes needed, never an allocation failure and never a rejection of a valid certificate as invalid. An analysis item whose checker stops this way settles `incomplete` with `limit-reached`, limit `checker_bytes`, setting `storage.checker_bytes` and the configured bound, and the request's other items still run. | Test (TC-3312) |
-| FR-255-AC-75 | An evaluator cache reserves each entry against `storage.cache_bytes` before inserting it and releases the entry's bytes when it is evicted or dropped. When an entry does not fit, the cache skips or evicts and the evaluation still returns the answer it returns with the cache disabled; no `storage-limit` stop is raised for an optional cache. Caller cancellation during cache-backed evaluation eventually returns the typed cancelled outcome; no per-hit polling position is required. A bound of 0 equals running with the cache off. Every model system and worker of one `analyze` request reserves against the one owner the request's `storage.cache_bytes` sets. | Test (TC-3312) |
-| FR-255-AC-76 | A suspended evaluation reserves its pending operands and suspended-task bytes against `storage.session_bytes` before growth. A deep pending list that needs more than the bound stops with cause `storage-limit` naming `storage.session_bytes`, the bound and the needed bytes, before the allocation, and releases every reserved byte when the session is dropped. | Test (TC-3312) |
-| FR-255-AC-77 | A collection builder reserves its element and key bytes against `storage.builder_bytes` before each growth, including growth by duplicate-heavy input that is later collapsed, and releases them when the builder or its result is dropped. A builder whose large leaves or key bytes need more than the bound stops with cause `storage-limit` naming `storage.builder_bytes`, the bound and the needed bytes, and the distinct-result semantics of the builder are unchanged below the bound. | Test (TC-3312) |
-| FR-255-AC-78 | With an evaluator cache on and with it off, a deep pending list that exceeds `storage.session_bytes`, and large leaves or high-duplicate-rate input that exceed `storage.builder_bytes`, each end with a `storage-limit` stop naming that owner's setting, its bound and the needed bytes, and not with an allocation failure or an abort; the cache's bound does not change the stop. | Test (TC-3312) |
+| FR-255-AC-72 | A checked navigation or completion result whose canonical size exceeds `emit.output_bytes` is refused before publication. The stop names the output setting and the needed size. A stale receipt exposes neither payload nor denial. | Test (TC-720) |
 | FR-255-AC-79 | A certified claim over a program whose compiled package is above 1048576 bytes and below 16777216 bytes settles `proved` with every setting at its default. With `replay.input_bytes` at 1048576 the same request does not settle `proved`. | Test |
 | FR-255-AC-80 | Settings discovery omits `i2.steps` and `i2.work_units`. The settings operation and CLI `--limit` refuse either name and identify the operand. A `native-replay/1` request refuses `invalid_runtime_input`/`unknown-member` naming the exact entry in `stage_limits` before replay work. Source and checked-package plan synthesis refuse `unknown-member` at `/request/synthesis/i2/steps` or `/request/synthesis/i2/work_units`, respectively, before package intake and without a plan document. An omitted or empty `i2` member leaves plan synthesis unchanged. | Test (TC-721) |
 | FR-255-AC-81 | Source and checked-package calls of nullary `seven` independently complete at each route's measured live-frame need and stop one occurrence below it with `live-frames`, setting `evaluation.live_occurrences`, the configured bound and needed count. Both use the published default when omitted; their stop positions and diagnostics need not match. The `OWN_VALUE` replay runs under default reader limits and refuses a one-byte `replay.input_bytes` bound at `/package`, required 4140 bytes. The `StaysLow` monitor over the five-node `Load` source completes with default limits and refuses `s3.nodes=4` in S3 at attempted count 5. Settlement of `CONTRACT` with `model_check.max_states=1` becomes resource-incomplete when admission tries the second distinct state and preserves the applicable setting, bound and unavailable truth without a witness. Output admission at `output.projected_nodes=5` admits four projected nodes and refuses two more with its output diagnostic, bound 5 and attempted count 6. Strict read-back preserves each emitted record's local setting, bound and nullable needed amount. The monitor's unavailable output override refuses at request. The reached cancellation checkpoints in TC-778, TC-1165 and TC-531 preserve their typed causes. | Test (TC-721) |
@@ -1039,37 +920,13 @@ Each semantic search bound SHALL identify its owning setting. A local storage fa
 
 The existing setting table, the one-mapping-per-limits-type rule, the
 builders, the settings operation, a request's `stage_limits` and their
-defaults are implemented (TC-720, TC-721). FR-255-AC-15 to FR-255-AC-19 specify native-join
-setting bindings, defaults and refusals; their implementation is not yet complete.
-Of the retained entries, the states of EN-1's safety and reduced searches
-(FR-255-AC-40), the product states of its liveness searches (FR-255-AC-42),
-the product states of its hyper searches (FR-255-AC-43), the successors of
-its state-graph expansion (FR-255-AC-44), the closure paths of a protocol
-refinement (FR-255-AC-29) and EN-6 symbolic vertices charge
-`analysis.retained_bytes`. The model states a liveness search keeps where its
-automaton has no move, and the product states of a refinement search, do not
-yet charge it. No analyze item builds a protocol-abstract refinement yet, so
-FR-255-AC-29 is reached through `check_refinement` with a protocol binding.
-FR-255-AC-30 is implemented in `replay_refinement_trace`, whose native `RefinementReplayRequest` retains the original
-`model_check` limits: the protocol closures of one replay share the
-`max_transitions` allowance, and the analyze refinement item passes its own.
-No replay request route carries `stage_limits` into that call yet: the
-caller retains its `ModelCheckLimits` in the native replay request.
-The replay closure paths, the public
-`check_protocol_initial` and `check_protocol_step` when called directly, and
-the closure of the protocol assumption-witness replay
-(`replay_protocol_assumption_witness`) are bounded (FR-255-AC-47). Each
-operation uses its applicable route-local `model_check.max_transitions` and
-`analysis.retained_bytes` limits. Refinement checking and replay apply their
-own limits; shared counters and matching stop points across those operations
-are not required.
+defaults are implemented (TC-720, TC-721). Protocol refinement replay
+uses the original request's `model_check.max_transitions` search bound
+(FR-255-AC-30).
 `NormalizationLimitKind::is_cumulative` derives from `Setting::count_kind`, so
 one table decides which model counters are cumulative and which high-water
 (FR-255-AC-46); the step ceilings `ancestor_steps` and `family_steps` are
 cumulative by that table.
-The item-level retained-byte test exercises each operation's own limit at the
-API. No analyze item builds a protocol-abstract refinement yet, so refinement
-checking and replay are exercised separately rather than through `analyze`.
 The `limit-literals` scan compares counts per file and kind. A swap within a
 file, one site bounded while another is added under the same kind, keeps the
 count and passes; the gate does not fingerprint sites. That is a documented
@@ -1082,8 +939,7 @@ model walk) counts attempted candidates of one expansion against the
 `expansion.max_candidates` the caller's limits give, starts at zero for each expansion, and includes
 the first refused attempt in the common stop's `needed` count. A bound of one therefore reports two
 needed candidates. It ends in the expansion stop the case generation settles (FR-752), where the
-route's `Budget` is cumulative within that operation and ends in a `LimitExceeded`. The EN-1 hyper subject precheck (HC-8) charges its subject states
-to `analysis.retained_bytes` like the product states.
+search reports its reached candidate bound as `LimitExceeded`.
 FR-255-AC-31 is tested for `observation.input_bytes` (a snapshot), for
 `emit.output_bytes` (a clause replay over a model, source route; a package
 run emits nothing and has no emission to bound) and for `s3.nodes` (a hyper

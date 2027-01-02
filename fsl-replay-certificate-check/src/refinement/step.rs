@@ -3678,46 +3678,4 @@ mod tests {
             assert!(matches!(verdict, StepVerdict::Fault(_)), "{verdict:?}");
         }
     }
-
-    fn retained_budget(bound: u64) -> Budget {
-        let mut limits = crate::limits::EngineLimits::default();
-        limits.analysis_retained_bytes = bound;
-        Budget::from_settings(&limits, &filament_exact::Cancel::new())
-    }
-
-    /// FR-255-AC-29: charge a shared root once, then each branch node once;
-    /// the exact retained-byte total admits all three nodes and one byte less
-    /// stops before the last node is stored.
-    #[trace("FR-255-AC-29")]
-    #[test]
-    fn retained_bytes_charge_shared_protocol_path_nodes_once() {
-        let keys: [&[u8]; 3] = [b"shared-root", b"left-leaf", b"right-leaf"];
-        let charges = keys.map(closure_path_node_bytes);
-        let total = charges.into_iter().fold(0_u64, u64::saturating_add);
-
-        let exact = retained_budget(total);
-        for key in keys {
-            assert!(charge_closure_path(Some(&exact), key).is_ok());
-        }
-        assert_eq!(exact.consumed(Setting::AnalysisRetainedBytes), Some(total));
-
-        let short = retained_budget(total - 1);
-        for key in &keys[..2] {
-            assert!(charge_closure_path(Some(&short), key).is_ok());
-        }
-        let stopped = charge_closure_path(Some(&short), keys[2])
-            .expect_err("one byte below the exact total stops on the last node");
-        assert!(matches!(
-            stopped.as_ref(),
-            StepVerdict::Stopped(StopRecord {
-                setting: Some("analysis.retained_bytes"),
-                bound: Some(value),
-                ..
-            }) if *value == total - 1
-        ));
-        assert_eq!(
-            short.consumed(Setting::AnalysisRetainedBytes),
-            Some(charges[0] + charges[1])
-        );
-    }
 }
