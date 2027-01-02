@@ -2548,6 +2548,8 @@ impl<Request> ProtocolReplay<'_, Request> {
                         .map(|(walk, _)| walk)
                         .or_else(|| checked_path.as_ref().map(|(walk, _)| walk));
                     if let Some((walk, lasso)) = walk.zip(payload.lasso.as_ref()) {
+                        let checked_letters =
+                            letters.ok_or_else(|| fault("bounded-replay-letters"))?;
                         let states = match fair(lasso, ctx)? {
                             Ok(states) => states,
                             Err(settlement) => return Ok(settlement),
@@ -2556,7 +2558,7 @@ impl<Request> ProtocolReplay<'_, Request> {
                             .with_zero_count_loop(lasso.entry, ctx, |proof, ctx| {
                                 settle_formula_outcome(
                                     payload,
-                                    walk.evaluate_lasso(&proof, formula.letters, ctx),
+                                    walk.evaluate_lasso(&proof, checked_letters, ctx),
                                     states,
                                 )
                             })

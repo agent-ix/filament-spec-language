@@ -352,8 +352,11 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         let observation = CompleteLoopObservation {
             original_request: self.request,
             ordered_edges: edges,
+            entry: Some(entry),
             trace: Some(TemporalTrace::Lasso {
-                prefix: u64::try_from(entry)
+                // Keep the first entry visit in the stem. Later passes enter
+                // that cycle class through the original closing transition.
+                prefix: u64::try_from(entry + 1)
                     .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
                 loop_len: u64::try_from(edges.len())
                     .map_err(|_| ProtocolWalkError::Open { entry, steps })?,
@@ -380,10 +383,8 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         let refused = || TemporalRefusal::LassoUnderBoundedProfile {
             profile: self.clause.profile(),
         };
-        let trace @ TemporalTrace::Lasso { prefix, .. } = proof.trace.ok_or_else(refused)? else {
-            return Err(refused());
-        };
-        let entry = usize::try_from(prefix).map_err(|_| refused())?;
+        let trace = proof.trace.ok_or_else(refused)?;
+        let entry = proof.entry.ok_or_else(refused)?;
         if !letters
             .prepared_clause()
             .is_some_and(|prepared| std::ptr::addr_eq(prepared, self.prepared))
@@ -399,6 +400,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
         let mut letters = ProtocolReplayLetters {
             walk: self,
             letters,
+            entry,
             captures: std::collections::BTreeMap::new(),
             activation: None,
         };
@@ -409,6 +411,7 @@ impl<'r, 'm, M: MemoryModel, Request> CheckedProtocolWalk<'r, 'm, M, Request> {
 struct ProtocolReplayLetters<'a, 'r, 'm, M: MemoryModel, Request> {
     walk: &'a CheckedProtocolWalk<'r, 'm, M, Request>,
     letters: &'a crate::simulation::model::ClauseLetters<'a, 'r>,
+    entry: usize,
     captures: std::collections::BTreeMap<u64, Vec<Value>>,
     activation: Option<u64>,
 }
@@ -508,7 +511,7 @@ impl<M: MemoryModel, Request> TemporalLetters for ProtocolReplayLetters<'_, '_, 
     fn counts_loop_edge(&self) -> bool {
         self.walk
             .edges()
-            .last()
+            .get(self.entry)
             .is_none_or(ProtocolTransition::counts)
     }
 }
@@ -551,6 +554,7 @@ pub struct CompleteLoopObservation<'a, Request, Edge> {
     original_request: &'a Request,
     ordered_edges: &'a [Edge],
     admission: Option<ZeroCountProtocolAdmission<'a, Request, Edge>>,
+    entry: Option<usize>,
     trace: Option<TemporalTrace>,
 }
 
@@ -590,6 +594,7 @@ mod compile_controls {
         let observation = CompleteLoopObservation {
             original_request: &request,
             ordered_edges: &edges,
+            entry: None,
             trace: None,
             admission: Some(ZeroCountProtocolAdmission {
                 original_request: &request,
