@@ -240,6 +240,7 @@ pub(super) struct Disjuncts {
     seen: HashSet<String>,
     bytes: usize,
     max_bytes: u64,
+    nonlinear: bool,
 }
 
 impl Disjuncts {
@@ -249,6 +250,7 @@ impl Disjuncts {
             seen: HashSet::new(),
             bytes: 0,
             max_bytes,
+            nonlinear: false,
         }
     }
 
@@ -261,6 +263,7 @@ impl Disjuncts {
         if term.is_truth(false) {
             return Ok(());
         }
+        self.nonlinear |= term.has_nonlinear_product();
         let text = term.text(route)?;
         if self.seen.contains(&text) {
             return Ok(());
@@ -822,7 +825,7 @@ impl Query<'_, '_> {
                         parts.push(&disjunct.not(), self.route)?;
                     }
                 }
-                script.assert_text(&joined("and", &parts.parts, "true"));
+                script.assert_text(&joined("and", &parts.parts, "true"), parts.nonlinear);
                 self.check_size(&script)?;
             }
         }
@@ -1116,7 +1119,7 @@ impl Query<'_, '_> {
                 parts.push(&disjunct, self.route)?;
             }
         }
-        script.assert_text(&joined("or", &parts.parts, "false"));
+        script.assert_text(&joined("or", &parts.parts, "false"), parts.nonlinear);
         Ok(())
     }
 }

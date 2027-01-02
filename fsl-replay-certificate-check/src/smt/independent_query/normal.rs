@@ -83,6 +83,10 @@ enum Rewrite {
     Subtract,
     Negate,
     Scale(Rc<Integer>),
+    Product,
+    Quotient(Rc<Integer>),
+    Division,
+    Remainder,
     Modulo(Rc<Integer>),
     If,
 }
@@ -117,6 +121,10 @@ impl Fold for Normalizing<'_> {
             Term::Subtract(..) => Rewrite::Subtract,
             Term::Negate(_) => Rewrite::Negate,
             Term::Scale(factor, _) => Rewrite::Scale(Rc::clone(factor)),
+            Term::Product(..) => Rewrite::Product,
+            Term::Quotient(_, divisor) => Rewrite::Quotient(Rc::clone(divisor)),
+            Term::Division(..) => Rewrite::Division,
+            Term::Remainder(..) => Rewrite::Remainder,
             Term::Modulo(_, divisor) => Rewrite::Modulo(Rc::clone(divisor)),
             Term::If(..) => Rewrite::If,
         };
@@ -155,6 +163,10 @@ impl Fold for Normalizing<'_> {
             }
             Rewrite::Negate => linear_form(opposite(operand()?, route)?, route)?,
             Rewrite::Scale(factor) => linear_form(product(factor, operand()?, route)?, route)?,
+            Rewrite::Product => nonlinear_product(operand()?, operand()?, route)?,
+            Rewrite::Quotient(divisor) => quotient(operand()?, divisor, route)?,
+            Rewrite::Division => division(operand()?, operand()?, route)?,
+            Rewrite::Remainder => remainder_term(operand()?, operand()?, route)?,
             Rewrite::Modulo(divisor) => remainder(operand()?, divisor, route)?,
             Rewrite::If => {
                 let condition = operand()?;
@@ -376,6 +388,45 @@ fn product(mut factor: Rc<Integer>, mut term: Term, route: &dyn Route) -> Result
             _ => return Ok(Term::Scale(factor, Box::new(term))),
         }
     }
+}
+
+/// The exact product of two normal terms, retaining non-literal multiplication.
+fn nonlinear_product(left: Term, right: Term, route: &dyn Route) -> Result<Term, Stop> {
+    if let (Term::Int(left), Term::Int(right)) = (&left, &right) {
+        return Ok(literal(exact(
+            IntegerArithmetic::Multiply(left, right),
+            route,
+        )?));
+    }
+    Ok(Term::Product(Box::new(left), Box::new(right)))
+}
+
+/// An integer quotient by a literal divisor, folded when its numerator is literal.
+fn quotient(term: Term, divisor: Rc<Integer>, route: &dyn Route) -> Result<Term, Stop> {
+    if divisor.is_zero() {
+        return Ok(Term::Quotient(Box::new(term), divisor));
+    }
+    let Term::Int(value) = &term else {
+        return Ok(Term::Quotient(Box::new(term), divisor));
+    };
+    let (quotient, _) = exact_ops::floor_div_mod(value, &divisor, route)?;
+    Ok(literal(quotient))
+}
+
+/// Exact symbolic integer division, folded for a literal divisor.
+fn division(numerator: Term, denominator: Term, route: &dyn Route) -> Result<Term, Stop> {
+    if let Term::Int(divisor) = &denominator {
+        return quotient(numerator, Rc::clone(divisor), route);
+    }
+    Ok(Term::Division(Box::new(numerator), Box::new(denominator)))
+}
+
+/// Exact symbolic integer remainder, folded for a literal divisor.
+fn remainder_term(numerator: Term, denominator: Term, route: &dyn Route) -> Result<Term, Stop> {
+    if let Term::Int(divisor) = &denominator {
+        return remainder(numerator, Rc::clone(divisor), route);
+    }
+    Ok(Term::Remainder(Box::new(numerator), Box::new(denominator)))
 }
 
 /// Collect an integer-linear expression into coefficients of its atoms,

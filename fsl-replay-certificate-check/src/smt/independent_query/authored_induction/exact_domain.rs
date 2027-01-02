@@ -44,6 +44,12 @@ impl Grid {
         }
     }
 
+    pub(super) fn factor(&self) -> &Integer {
+        match self {
+            Self::Rational(factor) | Self::Decimal { factor, .. } => factor,
+        }
+    }
+
     pub(super) fn include_domain(
         &mut self,
         domain: Domain<'_>,
