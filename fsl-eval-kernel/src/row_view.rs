@@ -268,12 +268,30 @@ impl PayloadIssuer {
             .try_reserve_exact(clocks.len())
             .map_err(|_| RowBufferError::Allocation)?;
         retained.extend_from_slice(clocks);
-        let location = buffer.try_push_payload(bytes)?;
+        let mut payload = Vec::new();
+        payload
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        payload.extend_from_slice(bytes);
+        self.push_owned_checked_payload(buffer, payload, retained)
+    }
+
+    /// Transfer already reserved bytes and clock offsets into this issuer's row.
+    pub fn push_owned_checked_payload(
+        &self,
+        buffer: &mut RowBuffer,
+        bytes: Vec<u8>,
+        clocks: Vec<(usize, filament_exact::UniverseId)>,
+    ) -> Result<SegmentSlice, RowBufferError> {
+        if buffer.last_component.is_some() {
+            return Err(RowBufferError::InvalidOrder);
+        }
+        let location = buffer.append_owned_payload(bytes)?;
         let entry = buffer
             .payload_locations
             .last_mut()
             .ok_or(RowBufferError::InvalidOrder)?;
-        entry.clocks = retained;
+        entry.clocks = clocks;
         entry.schema = Some(self.0.id());
         Ok(location)
     }
@@ -374,6 +392,21 @@ impl PayloadIssuer {
         id: RowComponentId,
         bytes: &[u8],
     ) -> Result<(), RowBufferError> {
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        owned.extend_from_slice(bytes);
+        self.push_owned_component(buffer, id, owned)
+    }
+
+    /// Transfer an already reserved graph component into its checked slot.
+    pub fn push_owned_component(
+        &self,
+        buffer: &mut RowBuffer,
+        id: RowComponentId,
+        bytes: Vec<u8>,
+    ) -> Result<(), RowBufferError> {
         if id.schema != self.0.id()
             || buffer
                 .last_component
@@ -385,7 +418,7 @@ impl PayloadIssuer {
         if id.ordinal != buffer.last_component.map_or(0, |last| last.ordinal + 1) {
             return Err(RowBufferError::InvalidOrder);
         }
-        buffer.append_payload(bytes)?;
+        buffer.append_owned_payload(bytes)?;
         buffer.last_component = Some(id);
         Ok(())
     }
@@ -451,6 +484,54 @@ impl Default for RowBuffer {
 }
 
 impl RowBuffer {
+    /// Transfer the fixed header from a writer before its final validation.
+    pub fn replace_header(&mut self, bytes: Vec<u8>) {
+        self.issued_for = None;
+        self.bytes = bytes;
+    }
+
+    /// Reserve space for one payload's directory entry. Admission sees the
+    /// peak before growth and the settled directory capacity after growth.
+    pub fn reserve_payload_directory<E: From<RowBufferError>>(
+        &mut self,
+        mut admit: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        fn reserve<T, E: From<RowBufferError>>(
+            entries: &mut Vec<T>,
+            other_bytes: usize,
+            admit: &mut impl FnMut(usize) -> Result<(), E>,
+        ) -> Result<(), E> {
+            if entries.len() == entries.capacity() {
+                let wanted = entries.capacity().saturating_mul(2).max(4);
+                admit(other_bytes.saturating_add(
+                    (entries.capacity().saturating_add(wanted)).saturating_mul(size_of::<T>()),
+                ))?;
+                entries
+                    .try_reserve_exact(wanted - entries.len())
+                    .map_err(|_| RowBufferError::Allocation)?;
+            }
+            Ok(())
+        }
+        reserve(
+            &mut self.payloads,
+            self.payload_locations
+                .capacity()
+                .saturating_mul(size_of::<PayloadEntry>()),
+            &mut admit,
+        )?;
+        let segments = self
+            .payloads
+            .capacity()
+            .saturating_mul(size_of::<Vec<u8>>());
+        reserve(&mut self.payload_locations, segments, &mut admit)?;
+        admit(
+            segments.saturating_add(
+                self.payload_locations
+                    .capacity()
+                    .saturating_mul(size_of::<PayloadEntry>()),
+            ),
+        )
+    }
     /// Create an empty row buffer.
     #[must_use]
     pub fn new() -> Self {
@@ -494,6 +575,15 @@ impl RowBuffer {
     }
 
     fn append_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(payload.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        retained.extend_from_slice(payload);
+        self.append_owned_payload(retained)
+    }
+
+    fn append_owned_payload(&mut self, payload: Vec<u8>) -> Result<SegmentSlice, RowBufferError> {
         let owner = self.owner.ok_or(RowBufferError::Allocation)?;
         let ordinal = u64::try_from(self.payloads.len()).map_err(|_| RowBufferError::Allocation)?;
         let length = u64::try_from(payload.len()).map_err(|_| RowBufferError::Allocation)?;
@@ -503,18 +593,13 @@ impl RowBuffer {
         self.payload_locations
             .try_reserve(1)
             .map_err(|_| RowBufferError::Allocation)?;
-        let mut retained = Vec::new();
-        retained
-            .try_reserve_exact(payload.len())
-            .map_err(|_| RowBufferError::Allocation)?;
-        retained.extend_from_slice(payload);
         let location = SegmentSlice {
             segment: SegmentId::new(owner, ordinal),
             offset: 0,
             length,
         };
         self.issued_for = None;
-        self.payloads.push(retained);
+        self.payloads.push(payload);
         self.payload_locations.push(PayloadEntry {
             location,
             schema: None,

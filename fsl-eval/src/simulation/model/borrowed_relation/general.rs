@@ -1342,6 +1342,7 @@ impl BorrowedRelation<'_, '_> {
             distribution,
             stride: prepared.frame_stride,
             candidate_payload_bytes: 0,
+            candidate_scratch_bytes: 0,
             execution: ActionObservation {
                 reported: &self.action_execution,
                 entered: 0,
@@ -1691,6 +1692,8 @@ impl<S: SuccessorSink> Distribution<'_, S> {
         &mut self,
         fixed_bytes: usize,
         payload_bytes: u128,
+        prior_scratch: u128,
+        scratch: u128,
     ) -> Result<(), ExpansionFailure> {
         let candidate_bytes = fixed_bytes as u128 + payload_bytes;
         match self {
@@ -1699,6 +1702,7 @@ impl<S: SuccessorSink> Distribution<'_, S> {
             } => {
                 let mut next = **stage_usage;
                 next.candidate_tile_bytes = candidate_bytes;
+                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
                 sink.resize_producer(next)?;
                 **stage_usage = next;
                 Ok(())
@@ -1706,17 +1710,21 @@ impl<S: SuccessorSink> Distribution<'_, S> {
             Self::Reselect { capacity, .. } => {
                 let mut next = *capacity.usage;
                 next.candidate_tile_bytes = candidate_bytes;
+                next.merge_workspace_bytes = next.merge_workspace_bytes - prior_scratch + scratch;
                 capacity.restore(next)
             }
-            Self::Selected { sink, .. } => sink.resize_producer(if payload_bytes == 0 {
-                ResidentUsage::default()
-            } else {
-                ResidentUsage {
-                    candidate_tile_rows: 1,
-                    candidate_tile_bytes: candidate_bytes,
-                    ..ResidentUsage::default()
-                }
-            }),
+            Self::Selected { sink, .. } => {
+                sink.resize_producer(if payload_bytes == 0 && scratch == 0 {
+                    ResidentUsage::default()
+                } else {
+                    ResidentUsage {
+                        candidate_tile_rows: 1,
+                        candidate_tile_bytes: candidate_bytes,
+                        merge_workspace_bytes: scratch,
+                        ..ResidentUsage::default()
+                    }
+                })
+            }
             Self::Choices(_) | Self::Direct { .. } => Ok(()),
         }
     }
@@ -1953,6 +1961,7 @@ struct Traversal<'a, 's, 'm, 'output, 'cursor, S> {
     distribution: Distribution<'output, S>,
     stride: u128,
     candidate_payload_bytes: u128,
+    candidate_scratch_bytes: u128,
     execution: ActionObservation<'a>,
 }
 
@@ -2349,13 +2358,19 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
         &mut self,
         out: &mut CheckedRowBuffer,
     ) -> Result<(), ExpansionFailure> {
-        if self.candidate_payload_bytes == 0 {
+        if self.candidate_payload_bytes == 0 && self.candidate_scratch_bytes == 0 {
             return Ok(());
         }
-        out.discard_candidate_payloads();
+        if self.candidate_payload_bytes != 0 {
+            out.discard_candidate_payloads();
+        }
         self.candidate_payload_bytes = 0;
-        self.distribution
-            .resize_candidate(self.relation.layout.row_schema().byte_len(), 0)
+        self.distribution.resize_candidate(
+            self.relation.layout.row_schema().byte_len(),
+            0,
+            std::mem::take(&mut self.candidate_scratch_bytes),
+            0,
+        )
     }
 
     fn invocation(
@@ -2712,12 +2727,15 @@ impl<S: SuccessorSink> Traversal<'_, '_, '_, '_, '_, S> {
                             effects.len(),
                             out,
                             eval,
-                            |bytes| {
+                            |bytes, scratch| {
                                 self.distribution.resize_candidate(
                                     layout.row_schema().byte_len(),
                                     bytes as u128,
+                                    self.candidate_scratch_bytes,
+                                    scratch as u128,
                                 )?;
                                 self.candidate_payload_bytes = bytes as u128;
+                                self.candidate_scratch_bytes = scratch as u128;
                                 Ok(())
                             },
                         )?;

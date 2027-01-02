@@ -1880,7 +1880,7 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
 
     struct Sink<'a> {
         lease: ResidentLease<'a>,
-        observed: usize,
+        observed: Vec<usize>,
         peak_request: u128,
     }
 
@@ -1911,55 +1911,59 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
                 panic!("expected the checked write as a successor");
             };
             let post = step.post_state();
-            assert!(post.payload_at(0).unwrap().len() > post.bytes().len());
-            self.observed += 1;
+            self.observed.push(post.payload_at(0).unwrap().len());
             Ok(())
         }
     }
 
-    let package = "test/residual-candidate-payload";
-    let world = World::new(&Model {
-        package,
-        object: "Cell",
-        population: "cells",
-        key: "a",
-        integers: vec![("Level", 0, 9_000_000_000_000_000_000)],
-        fields: vec![("value", format!("ix://{package}/Level"))],
-        operations: vec![Operation {
-            name: "widen",
-            parameters: Vec::new(),
-            modifies: vec!["value"],
-        }],
-        body: "invariant TypeOK using v on M::Cell at current { self.value >= 0 }
-               post Widen using v on M::Cell::widen { self.value = 9000000000000000000 }"
-            .into(),
-        initial: json!({"value": {"integer": "0"}}),
-    });
-    let system = world.system();
-    let initial = initial(&system);
-    crate::simulation::test_route::with_ctx(|eval| {
-        let relation = system
-            .residual_borrowed_relation(&initial, "TypeOK", eval)
-            .unwrap();
-        let root = relation.root().row_view().unwrap();
-        let context = relation.context(NativeParentOrdinal(0), root).unwrap();
-        let fixed_bytes = root.bytes().len() as u64;
-        let small_payload = root.payload_at(0).unwrap().len() as u64;
-        let mut scratch = ExpansionScratch::new(&mut []);
-        for (limit, allowed) in [(fixed_bytes + small_payload, false), (4096, true)] {
+    let run = |value: i64, limit: u64, allowed| {
+        let package = "test/residual-candidate-payload";
+        let world = World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            // A domain of 2^64 values uses an indirect slot in the row schema.
+            integers: vec![("Level", i64::MIN, i64::MAX)],
+            fields: vec![("value", format!("ix://{package}/Level"))],
+            operations: vec![Operation {
+                name: "widen",
+                parameters: Vec::new(),
+                modifies: vec!["value"],
+            }],
+            body: format!(
+                "invariant TypeOK using v on M::Cell at current {{ self.value >= 0 }}
+               post Widen using v on M::Cell::widen {{ self.value = {value} }}"
+            ),
+            initial: json!({"value": {"integer": "0"}}),
+        });
+        let system = world.system();
+        let initial = initial(&system);
+        crate::simulation::test_route::with_ctx(|eval| {
+            let relation = system
+                .residual_borrowed_relation(&initial, "TypeOK", eval)
+                .unwrap();
+            let root = relation.root().row_view().unwrap();
+            let context = relation.context(NativeParentOrdinal(0), root).unwrap();
+            let fixed_bytes = root.bytes().len() as u64;
+            let small_payload = root.payload_at(0).unwrap().len();
+            let mut scratch = ExpansionScratch::new(&mut []);
             let budget = NativeExecutionBudget::new(NativeExecutionLimitsV1 {
                 candidate_tile_bytes: limit,
                 ..NativeExecutionLimitsV1::default()
             });
             let mut sink = Sink {
                 lease: budget.reserve(ResidentUsage::default()).unwrap(),
-                observed: 0,
+                observed: Vec::new(),
                 peak_request: 0,
             };
             let result = relation.expand(root, &context, eval, &mut scratch, &mut sink);
             if allowed {
                 assert!(result.unwrap().enabled);
-                assert_eq!(sink.observed, 1);
+                let [actual] = sink.observed[..] else {
+                    panic!("expected one successor");
+                };
+                assert_eq!(actual, small_payload + value.ilog10() as usize);
             } else {
                 let Err(ExpansionFailure::Stopped(record)) = result else {
                     panic!("expected a native candidate tile refusal");
@@ -1968,7 +1972,7 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
                     NativeExecutionLimit::from_stop(&record),
                     Some(NativeExecutionLimit::CandidateTileBytes)
                 );
-                assert_eq!(sink.observed, 0);
+                assert!(sink.observed.is_empty());
                 assert!(sink.peak_request > u128::from(limit));
                 assert!(scratch
                     .successor
@@ -1979,8 +1983,13 @@ fn residual_candidate_admits_indirect_payload_before_publication() {
                 sink.lease.available().candidate_tile_bytes,
                 u128::from(limit - fixed_bytes)
             );
-        }
-    });
+            u64::try_from(sink.peak_request).unwrap()
+        })
+    };
+    let narrow_peak = run(1, 4096, true);
+    assert_eq!(run(1, narrow_peak, true), narrow_peak);
+    run(9_000_000_000_000_000_000, narrow_peak, false);
+    assert!(run(9_000_000_000_000_000_000, 4096, true) > narrow_peak);
 }
 
 #[test]

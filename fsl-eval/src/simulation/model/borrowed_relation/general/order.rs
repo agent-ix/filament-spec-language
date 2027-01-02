@@ -131,7 +131,7 @@ impl MembershipRun {
         values: &mut Scratch<FieldValue>,
         out: &'a mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
-        admit_payload: impl FnMut(usize) -> Result<(), ExpansionFailure>,
+        admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
     ) -> Result<RowRef<'a>, ExpansionFailure> {
         if self.membership.is_empty() && self.fields.is_empty() {
             return Ok(parent);
@@ -992,7 +992,7 @@ impl Delivery<'_, '_, '_, '_> {
                 for (run_index, run) in group.runs.iter().enumerate() {
                     for (choice, result) in run.frame.accepted() {
                         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                        let base = page.usage.candidate_tile_bytes;
+                        let base = page.usage;
                         let offered = (|| {
                             let row = run.row(
                                 choice,
@@ -1001,7 +1001,13 @@ impl Delivery<'_, '_, '_, '_> {
                                 &mut values,
                                 out,
                                 eval,
-                                |bytes| page.resize_candidate(base + bytes as u128, sink),
+                                |bytes, scratch| {
+                                    page.resize_candidate(
+                                        base.candidate_tile_bytes + bytes as u128,
+                                        base.merge_workspace_bytes + scratch as u128,
+                                        sink,
+                                    )
+                                },
                             )?;
                             let (key, _scratch) =
                                 self.relation.leased_canonical_key(row, eval, |bytes| {
@@ -1026,9 +1032,15 @@ impl Delivery<'_, '_, '_, '_> {
                                 sink,
                             )
                         })();
-                        let released = if page.usage.candidate_tile_bytes != base {
+                        if page.usage.candidate_tile_bytes != base.candidate_tile_bytes {
                             out.discard_candidate_payloads();
-                            page.resize_candidate(base, sink)
+                        }
+                        let released = if page.usage != base {
+                            page.resize_candidate(
+                                base.candidate_tile_bytes,
+                                base.merge_workspace_bytes,
+                                sink,
+                            )
                         } else {
                             Ok(())
                         };
@@ -1120,9 +1132,10 @@ impl Delivery<'_, '_, '_, '_> {
                 values,
                 out,
                 eval,
-                |bytes| {
+                |bytes, scratch| {
                     let mut next = live;
                     next.candidate_tile_bytes = usage.candidate_tile_bytes + bytes as u128;
+                    next.merge_workspace_bytes = usage.merge_workspace_bytes + scratch as u128;
                     sink.resize_producer(next)?;
                     live = next;
                     Ok(())
@@ -1229,12 +1242,15 @@ impl CheckedPage {
     fn resize_candidate(
         &mut self,
         bytes: u128,
+        merge: u128,
         sink: &mut impl SuccessorSink,
     ) -> Result<(), ExpansionFailure> {
         let mut usage = self.live_usage();
         usage.candidate_tile_bytes = bytes;
+        usage.merge_workspace_bytes = merge;
         sink.resize_producer(usage)?;
         self.usage.candidate_tile_bytes = bytes;
+        self.usage.merge_workspace_bytes = merge;
         Ok(())
     }
 

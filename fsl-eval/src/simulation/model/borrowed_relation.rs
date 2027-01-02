@@ -728,16 +728,22 @@ fn checked_write_sequence<'a>(
     effect_count: usize,
     out: &mut CheckedRowBuffer,
     eval: &EvalContext<'_>,
-    mut admit_payload: impl FnMut(usize) -> Result<(), ExpansionFailure>,
+    mut admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
 ) -> Result<(), ExpansionFailure> {
     let mut refusal = None;
-    let written =
-        layout.apply_update_sequence(parent, effects, effect_count, out, eval, &mut |bytes| {
-            admit_payload(bytes).map_err(|failure| {
+    let written = layout.apply_update_sequence(
+        parent,
+        effects,
+        effect_count,
+        out,
+        eval,
+        &mut |bytes, scratch| {
+            admit_payload(bytes, scratch).map_err(|failure| {
                 refusal = Some(failure);
                 RowLayoutError::new(RowLayoutErrorCode::Stopped)
             })
-        });
+        },
+    );
     if let Some(failure) = refusal {
         return Err(failure);
     }

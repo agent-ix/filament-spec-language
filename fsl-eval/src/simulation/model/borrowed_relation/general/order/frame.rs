@@ -335,7 +335,7 @@ impl CheckedFrame {
         values: &mut Scratch<FieldValue>,
         out: &mut CheckedRowBuffer,
         eval: &EvalContext<'_>,
-        admit_payload: impl FnMut(usize) -> Result<(), ExpansionFailure>,
+        admit_payload: impl FnMut(usize, usize) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         values.clear();
         let mut rank = u128::from(choice);
