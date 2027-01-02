@@ -274,7 +274,6 @@ fn general_temporal_cells_follow_tl_order_and_refuse_foreign_rows() {
                     &context,
                     TemporalPositionRead::Progress { captures: &[] },
                     0,
-                    None,
                     |_, _| panic!("a foreign loan must fail before TL progression")
                 ),
                 Err(TemporalRowError::Observation(
